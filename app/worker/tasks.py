@@ -5,6 +5,8 @@
 - ``resume_requirement(request_id)`` — claim + HITL ``continue_run``
 - ``cancel_ticket(ticket_id, project_id, conversation_id)`` — STOP finalize
 - ``retry_card_action(card_id, retry_target, project_id)`` — retry dispatch
+- ``build_version(version_id, build_id=None, ticket_id=None, assignment_id=None)``
+  — builder-sandbox build/verify + builds/artifacts persistence (S1-05)
 """
 
 from __future__ import annotations
@@ -121,6 +123,36 @@ def cancel_ticket(
     return f"cancel_ticket:{ticket_id}:{outcome}"
 
 
+@app.task(name="build_version", pass_context=True)
+def build_version(
+    context: JobContext,
+    version_id: str,
+    build_id: str | None = None,
+    ticket_id: str | None = None,
+    assignment_id: str | None = None,
+) -> str:
+    from app.worker.version_pipeline import build_version as run_build
+
+    outcome = run_build(
+        version_id=version_id,
+        build_id=build_id,
+        ticket_id=ticket_id,
+        assignment_id=assignment_id,
+    )
+    logger.info(
+        "build_version completed",
+        extra={
+            "action": "build_version_completed",
+            "task": "build_version",
+            "job_id": _job_id(context),
+            "version_id": version_id,
+            "build_id": outcome.build_id,
+            "status": outcome.status,
+        },
+    )
+    return f"build_version:{version_id}:{outcome.build_id}:{outcome.status}"
+
+
 @app.task(name="retry_card_action", pass_context=True)
 def retry_card_action(
     context: JobContext,
@@ -183,6 +215,23 @@ def enqueue_cancel_ticket(
         project_id=project_id,
         conversation_id=conversation_id,
     )
+
+
+def enqueue_build_version(
+    version_id: str,
+    *,
+    build_id: str | None = None,
+    ticket_id: str | None = None,
+    assignment_id: str | None = None,
+) -> int | None:
+    kwargs: dict[str, Any] = {"version_id": version_id}
+    if build_id is not None:
+        kwargs["build_id"] = build_id
+    if ticket_id is not None:
+        kwargs["ticket_id"] = ticket_id
+    if assignment_id is not None:
+        kwargs["assignment_id"] = assignment_id
+    return _defer(build_version, "build_version", **kwargs)
 
 
 def enqueue_retry_card_action(

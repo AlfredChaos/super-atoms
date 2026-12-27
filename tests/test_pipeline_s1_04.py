@@ -8,8 +8,61 @@ from typing import Any
 
 import pytest
 
-from app.agent_runtime.prompts import MiloDecision
+from app.agent_runtime.prompts import MiloDecision, PipCheck, PipVerdict
 from app.agent_runtime.types import RequirementInfo, RunResult
+from app.worker.sandbox import SandboxOutcome
+
+
+def _default_pip_verdict() -> PipVerdict:
+    return PipVerdict(
+        verdict="pass",
+        checks=[
+            PipCheck(
+                item="页面实现了用户任务描述的核心功能与内容",
+                result="pass",
+                evidence="DOM 标题与正文非空",
+            ),
+            PipCheck(
+                item="界面完整可用、标题与正文清晰且无运行时报错",
+                result="pass",
+                evidence="console_errors=0, page_errors=0, failed_requests=0",
+            ),
+            PipCheck(
+                item="应用通过 window.atomsdb 真实读写数据",
+                result="pass",
+                evidence="src/App.tsx 调用 window.atomsdb.list/set",
+            ),
+        ],
+        evidence=["verify report clean"],
+    )
+
+
+def _write_default_app(root: str | None) -> None:
+    """Simulate Nova file-tool writes: a small app with /sdk.js + atomsdb calls."""
+    if not root:
+        return
+    from pathlib import Path
+
+    base = Path(root)
+    app_file = base / "src" / "App.tsx"
+    app_file.parent.mkdir(parents=True, exist_ok=True)
+    app_file.write_text(
+        "import { useEffect, useState } from 'react'\n"
+        "function App() {\n"
+        "  const [items, setItems] = useState<string[]>([])\n"
+        "  useEffect(() => {\n"
+        "    window.atomsdb.list('todo:').then((rows) => setItems(rows.map((r) => r.key)))\n"
+        "  }, [])\n"
+        "  async function add() {\n"
+        "    await window.atomsdb.set('todo:1', { text: 'x' })\n"
+        "    setItems((cur) => [...cur, 'todo:1'])\n"
+        "  }\n"
+        "  return <main><h1>待办清单</h1><button onClick={add}>添加</button>"
+        "<ul>{items.map((i) => <li key={i}>{i}</li>)}</ul></main>\n"
+        "}\n"
+        "export default App\n",
+        encoding="utf-8",
+    )
 
 
 class FakeRuntime:
@@ -18,6 +71,7 @@ class FakeRuntime:
     def __init__(self) -> None:
         self.milo_calls: list[dict[str, Any]] = []
         self.nova_calls: list[dict[str, Any]] = []
+        self.pip_calls: list[dict[str, Any]] = []
         self.continue_calls: list[dict[str, Any]] = []
         self.cancel_calls: list[dict[str, Any]] = []
         self.milo_decision: Any = MiloDecision(
@@ -25,7 +79,9 @@ class FakeRuntime:
         )
         self.milo_error: dict[str, Any] | None = None
         self.nova_results: list[Any] = []
+        self.pip_results: list[Any] = []
         self.continue_results: list[Any] = []
+        self.write_app_files = True
 
     def _run_result(
         self,
@@ -83,14 +139,40 @@ class FakeRuntime:
                 if isinstance(spec, RunResult):
                     return spec
                 if isinstance(spec, dict):
-                    return self._run_result(
+                    result = self._run_result(
                         agent_key="nova", kwargs=kwargs, prefix="nova", **spec
                     )
-            return self._run_result(
+                    if self.write_app_files and result.status == "completed":
+                        _write_default_app(kwargs.get("root"))
+                    return result
+            result = self._run_result(
                 agent_key="nova",
                 kwargs=kwargs,
                 prefix="nova",
                 content="页面已完成",
+            )
+            if self.write_app_files and result.status == "completed":
+                _write_default_app(kwargs.get("root"))
+            return result
+        if key == "pip":
+            self.pip_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
+            if self.pip_results:
+                spec = self.pip_results.pop(0)
+                if isinstance(spec, Exception):
+                    raise spec
+                if isinstance(spec, RunResult):
+                    return spec
+                if isinstance(spec, PipVerdict):
+                    spec = {"structured_output": spec}
+                if isinstance(spec, dict):
+                    return self._run_result(
+                        agent_key="pip", kwargs=kwargs, prefix="pip", **spec
+                    )
+            return self._run_result(
+                agent_key="pip",
+                kwargs=kwargs,
+                prefix="pip",
+                structured_output=_default_pip_verdict(),
             )
         raise AssertionError(f"unexpected agent_ref {agent_ref!r}")
 
@@ -101,18 +183,69 @@ class FakeRuntime:
             if isinstance(spec, Exception):
                 raise spec
             if isinstance(spec, dict):
-                return self._run_result(agent_key="nova", kwargs=kwargs, prefix="nova", **spec)
+                result = self._run_result(
+                    agent_key="nova", kwargs=kwargs, prefix="nova", **spec
+                )
+                if self.write_app_files and result.status == "completed":
+                    _write_default_app(kwargs.get("root"))
+                return result
             return spec
-        return self._run_result(
+        result = self._run_result(
             agent_key="nova",
             kwargs=kwargs,
             prefix="nova",
             content="恢复后完成",
         )
+        if self.write_app_files and result.status == "completed":
+            _write_default_app(kwargs.get("root"))
+        return result
 
     def cancel(self, run_id: str, *, session_id: str | None = None) -> dict[str, Any]:
         self.cancel_calls.append({"run_id": run_id, "session_id": session_id})
         return {"run_id": run_id, "cancelled": True}
+
+
+class FakeSandbox:
+    """Deterministic builder-sandbox double returning a clean build + verify."""
+
+    def __init__(self) -> None:
+        self.requests: list[dict[str, Any]] = []
+        self.results: list[Any] = []
+        self.verify: dict[str, Any] = {
+            "console_errors": [],
+            "page_errors": [],
+            "failed_requests": [],
+            "dom": {"title": "待办清单", "text_excerpt": "待办清单 添加 列表"},
+        }
+
+    def build_and_verify(self, payload: dict[str, Any]) -> SandboxOutcome:
+        self.requests.append(payload)
+        if self.results:
+            spec = self.results.pop(0)
+            if callable(spec):
+                return spec(payload)
+            return spec
+        files = payload.get("files") or {}
+        index_html = str(files.get("index.html") or "<!doctype html><div id='root'></div>")
+        dist_files = [
+            {"path": "index.html", "encoding": "utf8", "content": index_html},
+            {"path": "assets/app.js", "encoding": "utf8", "content": "console.log('ok')"},
+        ]
+        return SandboxOutcome(
+            status="passed",
+            build_status="passed",
+            duration_ms=12,
+            log="vite build ok",
+            dist={
+                "files": dist_files,
+                "file_count": len(dist_files),
+                "total_bytes": sum(len(item["content"].encode("utf-8")) for item in dist_files),
+            },
+            verify=self.verify,
+        )
+
+    def close(self) -> None:
+        pass
 
 
 @pytest.fixture
@@ -147,8 +280,12 @@ def pipeline_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path):
     finally:
         session.close()
 
+    from app.worker import sandbox as sandbox_module
+
     runtime = FakeRuntime()
+    sandbox = FakeSandbox()
     monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+    monkeypatch.setattr(sandbox_module, "get_sandbox_client", lambda: sandbox)
     queued: list[tuple[str, dict[str, Any]]] = []
 
     def _record_process(*, inbox_event_id: str) -> int:
@@ -169,6 +306,7 @@ def pipeline_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path):
         "owner_hash": "owner_hash_test",
         "agents": agents,
         "runtime": runtime,
+        "sandbox": sandbox,
         "queued": queued,
     }
 

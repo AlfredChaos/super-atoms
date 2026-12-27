@@ -21,11 +21,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.errors import RequestResolutionError
+from app.agent_runtime.events import DomainEvent
 from app.agent_runtime.hitl import (
     create_requests_from_requirements,
     resume_from_request,
 )
 from app.agent_runtime.prompts import build_nova_instruction_prompt
+from app.agent_runtime.starter import SANDBOX_ALLOWED_DEPENDENCIES
 from app.agent_runtime.types import RunResult
 from app.core.db import get_session_factory, session_scope
 from app.domain.events import append_event
@@ -34,10 +36,12 @@ from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import (
     Assignment,
     Card,
+    Conversation,
     Message,
     Project,
     Request,
     Ticket,
+    Version,
 )
 from app.domain.serialize import message_dict
 from app.domain.tickets import (
@@ -51,12 +55,25 @@ from app.domain.tickets import (
     start_attempt,
     stop_ticket,
 )
+from app.domain.versions import (
+    mark_version_failed_for_error,
+    pipeline_of,
+    set_pipeline,
+)
 from app.worker.common import (
     EventPersister,
     error_from_result,
     error_pair,
     get_runtime,
     redact_text,
+)
+from app.worker.version_pipeline import (
+    MAX_REPAIR_ROUNDS,
+    ensure_draft_version,
+    evaluate_version,
+    finalize_failed,
+    finalize_verified,
+    stop_if_cancelled,
 )
 
 logger = logging.getLogger("super_atoms.worker.attempt")
@@ -178,6 +195,26 @@ def _cancelled_check(ticket_id: uuid.UUID):
     return _check
 
 
+def _nova_constraints(feedback: str | None = None) -> list[str]:
+    allowed = ", ".join(sorted(SANDBOX_ALLOWED_DEPENDENCIES))
+    constraints = [
+        "Work only through file tools in the draft tree.",
+        "Do not run shell commands or deploy.",
+        f"Build a static Vite + React + TypeScript app; allowed dependencies only: {allowed}.",
+        "No backend, no external network requests, no extra npm packages.",
+        'index.html must include <script src="/sdk.js"></script>; the app must read/write '
+        "real data via window.atomsdb (get/set/remove/list/batch). Do not fake persistence "
+        "with in-memory state or static HTML.",
+        "All files are UTF-8 text at relative paths (<=200 files, <=2MB total); entry file "
+        "is index.html; do not add node_modules/dist.",
+    ]
+    if feedback:
+        constraints.append(
+            "Previous attempt failed verification. Fix these problems:\n" + feedback
+        )
+    return constraints
+
+
 def _invoke_nova(
     runtime: Any,
     *,
@@ -189,15 +226,16 @@ def _invoke_nova(
     root: str | None,
     session_id: str | None,
     run_id: str | None = None,
+    version_id: str | None = None,
+    baseline_files: list[str] | None = None,
+    feedback: str | None = None,
     persister: EventPersister,
 ) -> tuple[RunResult | None, tuple[str, str] | None]:
     prompt = build_nova_instruction_prompt(
         task=task_text,
         acceptance=acceptance,
-        constraints=[
-            "Work only through file tools in the draft tree.",
-            "Do not run shell commands or deploy.",
-        ],
+        starter_files=baseline_files,
+        constraints=_nova_constraints(feedback),
     )
     owner_hash = project.owner_token_hash if project is not None else None
     try:
@@ -211,6 +249,7 @@ def _invoke_nova(
             ticket_id=str(ticket.id),
             assignment_id=str(assignment.id),
             root=root,
+            version_id=version_id,
             event_callback=persister,
             cancel_check=_cancelled_check(ticket.id),
         )
@@ -226,67 +265,6 @@ def _signal_cancels(runtime: Any, refs: list[tuple[str, str | None]]) -> None:
             runtime.cancel(run_id, session_id=session_id)
         except Exception as exc:  # cancellation is best effort
             logger.warning("failed to signal runtime cancel: %s", redact_text(str(exc)))
-
-
-def _create_bot_reply(
-    session: Session,
-    *,
-    ticket: Ticket,
-    assignment: Assignment,
-    message: Message | None,
-    conversation_id: uuid.UUID | None,
-    content: str,
-) -> Message | None:
-    if conversation_id is None:
-        return None
-    now = datetime.now(UTC)
-    reply = Message(
-        project_id=ticket.project_id,
-        conversation_id=conversation_id,
-        role="bot",
-        agent_key="nova",
-        status="completed",
-        queue_order=0,
-        reply_to_message_id=message.id if message is not None else None,
-        content=content[:BOT_REPLY_LIMIT],
-        created_at=now,
-        updated_at=now,
-    )
-    session.add(reply)
-    session.flush()
-    append_event(
-        session,
-        ticket.project_id,
-        "message.created",
-        conversation_id=conversation_id,
-        ticket_id=ticket.id,
-        data={"message": message_dict(session, reply), "summary": "Nova 回复"},
-    )
-    return reply
-
-
-def _complete_user_message(
-    session: Session,
-    *,
-    message: Message | None,
-    ticket: Ticket,
-) -> bool:
-    if message is None or message.status == "completed":
-        return False
-    now = datetime.now(UTC)
-    message.status = "completed"
-    message.error = None
-    message.updated_at = now
-    session.flush()
-    append_event(
-        session,
-        ticket.project_id,
-        "message.updated",
-        conversation_id=message.conversation_id,
-        ticket_id=ticket.id,
-        data={"message": message_dict(session, message), "summary": "消息处理完成"},
-    )
-    return True
 
 
 def _apply_nova_result(
@@ -367,6 +345,13 @@ def _apply_nova_result(
         if status == "error":
             if message is not None:
                 mark_follow_up_status(ticket, message.id, "failed")
+            mark_version_failed_for_error(
+                session,
+                ticket=ticket,
+                message=message,
+                error_code=error_code,
+                error_message=error_message,
+            )
             fail_attempt(
                 session,
                 ticket=ticket,
@@ -395,6 +380,9 @@ def _apply_nova_result(
                 current_message_id=message_id,
                 state="paused",
             )
+            pipeline = pipeline_of(ticket)
+            pipeline["phase"] = "paused"
+            set_pipeline(ticket, pipeline)
             created = create_requests_from_requirements(
                 session,
                 project_id=ticket.project_id,
@@ -439,17 +427,9 @@ def _apply_nova_result(
                 current_message_id=message_id,
                 state="running",
             )
-            if message is not None:
-                mark_follow_up_status(ticket, message.id, "completed")
-            _complete_user_message(session, message=message, ticket=ticket)
-            _create_bot_reply(
-                session,
-                ticket=ticket,
-                assignment=assignment,
-                message=message,
-                conversation_id=conversation_id,
-                content=_result_text(result),
-            )
+            pipeline = pipeline_of(ticket)
+            pipeline["phase"] = "evaluating"
+            set_pipeline(ticket, pipeline)
             append_event(
                 session,
                 ticket.project_id,
@@ -458,7 +438,7 @@ def _apply_nova_result(
                 ticket_id=ticket.id,
                 data={
                     "assignment": assignment_summary(assignment),
-                    "summary": "运行返回结果",
+                    "summary": "Nova 运行完成，进入构建与验收",
                 },
             )
             return "completed"
@@ -466,6 +446,13 @@ def _apply_nova_result(
         # Unknown status is a failure, never silently accepted.
         if message is not None:
             mark_follow_up_status(ticket, message.id, "failed")
+        mark_version_failed_for_error(
+            session,
+            ticket=ticket,
+            message=message,
+            error_code="unknown_status",
+            error_message=f"未知运行状态：{status}",
+        )
         fail_attempt(
             session,
             ticket=ticket,
@@ -475,6 +462,235 @@ def _apply_nova_result(
             error_message=f"未知运行状态：{status}",
         )
         return "failed"
+
+
+def _handle_nova_outcome(
+    runtime: Any,
+    *,
+    ticket_id: uuid.UUID,
+    assignment_id: uuid.UUID,
+    message_id: uuid.UUID | None,
+    result: RunResult | None,
+    call_error: tuple[str, str] | None,
+    persister: EventPersister,
+) -> str:
+    """Apply a Nova result and, when completed, run build + Pip + finalize."""
+    action = _apply_nova_result(
+        runtime,
+        ticket_id=ticket_id,
+        assignment_id=assignment_id,
+        message_id=message_id,
+        result=result,
+        call_error=call_error,
+        persister=persister,
+    )
+    if action != "completed":
+        return action
+    return _run_generation_pipeline(
+        runtime,
+        ticket_id=ticket_id,
+        assignment_id=assignment_id,
+        message_id=message_id,
+        initial_result=result,
+        persister=persister,
+    )
+
+
+def _run_generation_pipeline(
+    runtime: Any,
+    *,
+    ticket_id: uuid.UUID,
+    assignment_id: uuid.UUID,
+    message_id: uuid.UUID | None,
+    initial_result: RunResult | None,
+    persister: EventPersister,
+) -> str:
+    """Build → Pip → finalize loop with at most 2 Nova repair rounds."""
+    bot_reply_text = _result_text(initial_result)
+    for _ in range(MAX_REPAIR_ROUNDS + 1):
+        with session_scope() as session:
+            probe = session.get(Ticket, ticket_id)
+            if probe is None:
+                return "not_found"
+            _lock_scope(session, probe)
+            ticket = _reload_ticket(session, ticket_id)
+            if ticket is None:
+                return "not_found"
+            if ticket.stage in TERMINAL_TICKET_STAGES:
+                return ticket.outcome or "idempotent"
+            if ticket.cancel_requested_at is not None:
+                stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
+                return "stopped"
+            pipeline = pipeline_of(ticket)
+            version_id = pipeline.get("version_id")
+            root = pipeline.get("root")
+            conversation_id = ticket.conversation_id
+        if not version_id:
+            return "failed"
+
+        outcome = evaluate_version(
+            runtime,
+            ticket_id=ticket_id,
+            assignment_id=assignment_id,
+            message_id=message_id,
+            version_id=version_id,
+            root=root,
+        )
+        if outcome.cancelled:
+            action = stop_if_cancelled(ticket_id, conversation_id)
+            if action == "failed" or action == "not_found":
+                return action
+            return "stopped" if action in ("stopped", "not_cancelled") else "idempotent"
+
+        if outcome.verdict == "pass":
+            action = finalize_verified(
+                ticket_id=ticket_id,
+                assignment_id=assignment_id,
+                message_id=message_id,
+                version_id=version_id,
+                assessment=outcome.assessment,
+                bot_reply_text=bot_reply_text,
+            )
+            if action in ("verified", "idempotent"):
+                return "completed"
+            return action
+
+        repair_snapshot: dict[str, Any] | None = None
+        with session_scope() as session:
+            probe = session.get(Ticket, ticket_id)
+            if probe is None:
+                return "not_found"
+            _lock_scope(session, probe)
+            ticket = _reload_ticket(session, ticket_id)
+            if ticket is None:
+                return "not_found"
+            if ticket.stage in TERMINAL_TICKET_STAGES:
+                return ticket.outcome or "idempotent"
+            if ticket.cancel_requested_at is not None:
+                stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
+                return "stopped"
+            pipeline = pipeline_of(ticket)
+            repair_round = int(pipeline.get("repair_round") or 0)
+            if repair_round < MAX_REPAIR_ROUNDS:
+                repair_round += 1
+                pipeline["repair_round"] = repair_round
+                pipeline["phase"] = "repairing"
+                pipeline["assessment"] = {
+                    "verdict": outcome.assessment.get("verdict"),
+                    "eval_score": outcome.assessment.get("eval_score"),
+                    "eval_detail": outcome.assessment.get("eval_detail"),
+                    "checks": outcome.assessment.get("checks", []),
+                    "evidence": outcome.assessment.get("evidence", []),
+                    "hard_checks": outcome.assessment.get("hard_checks", {}),
+                    "failures": outcome.assessment.get("failures", []),
+                }
+                set_pipeline(ticket, pipeline)
+                project = session.get(Project, ticket.project_id)
+                assignment = _reload_assignment(session, assignment_id)
+                if assignment is None:
+                    return "not_found"
+                message = _reload_message(session, message_id)
+                mandate = mandate_of(ticket)
+                acceptance = (
+                    list(mandate.get("acceptance"))
+                    if isinstance(mandate.get("acceptance"), list)
+                    else None
+                )
+                runtime_meta = _runtime_meta(ticket)
+                session_id = (
+                    runtime_meta.get("session_id")
+                    or assignment.session_id
+                    or f"sess_{uuid.uuid4().hex[:16]}"
+                )
+                run_id = str(uuid.uuid4())
+                root = pipeline.get("root")
+                version_id = pipeline.get("version_id")
+                version_row = session.get(Version, uuid.UUID(str(version_id)))
+                baseline_files = (
+                    sorted(version_row.files.keys())
+                    if version_row is not None and isinstance(version_row.files, dict)
+                    else None
+                )
+                save_run_refs(
+                    session,
+                    ticket=ticket,
+                    assignment=assignment,
+                    run_id=run_id,
+                    session_id=session_id,
+                    root=root,
+                    agent_key="nova",
+                    agent_definition_id=assignment.agent_definition_id,
+                    user_id=project.owner_token_hash if project is not None else None,
+                    current_message_id=message_id,
+                    state="running",
+                )
+                repair_snapshot = {
+                    "project": project,
+                    "ticket": ticket,
+                    "assignment": assignment,
+                    "task_text": _nova_task_text(ticket, message),
+                    "acceptance": acceptance,
+                    "root": root,
+                    "session_id": session_id,
+                    "run_id": run_id,
+                    "version_id": version_id,
+                    "baseline_files": baseline_files,
+                    "feedback": outcome.repair_guidance,
+                    "project_id": ticket.project_id,
+                    "conversation_id": ticket.conversation_id,
+                }
+
+        if repair_snapshot is None:
+            action = finalize_failed(
+                ticket_id=ticket_id,
+                assignment_id=assignment_id,
+                message_id=message_id,
+                version_id=version_id,
+                assessment=outcome.assessment,
+                error_code=outcome.error_code or "eval_failed",
+                error_message=outcome.error_message or "版本验收未通过",
+            )
+            if action == "stopped":
+                return "stopped"
+            return "failed"
+
+        repair_persister = EventPersister(
+            project_id=repair_snapshot["project_id"],
+            conversation_id=repair_snapshot["conversation_id"],
+            ticket_id=ticket_id,
+            assignment_id=assignment_id,
+            agent_key="nova",
+            message_id=message_id,
+        )
+        repair_result, repair_error = _invoke_nova(
+            runtime,
+            project=repair_snapshot["project"],
+            ticket=repair_snapshot["ticket"],
+            assignment=repair_snapshot["assignment"],
+            task_text=repair_snapshot["task_text"],
+            acceptance=repair_snapshot["acceptance"],
+            root=repair_snapshot["root"],
+            session_id=repair_snapshot["session_id"],
+            run_id=repair_snapshot["run_id"],
+            version_id=repair_snapshot["version_id"],
+            baseline_files=repair_snapshot["baseline_files"],
+            feedback=repair_snapshot["feedback"],
+            persister=repair_persister,
+        )
+        action = _apply_nova_result(
+            runtime,
+            ticket_id=ticket_id,
+            assignment_id=assignment_id,
+            message_id=message_id,
+            result=repair_result,
+            call_error=repair_error,
+            persister=repair_persister,
+        )
+        if action != "completed":
+            return action
+        if repair_result is not None:
+            bot_reply_text = _result_text(repair_result)
+    return "failed"
 
 
 def _drain_followups_and_finalize(
@@ -535,7 +751,20 @@ def _drain_followups_and_finalize(
                 project = session.get(Project, ticket.project_id)
                 runtime_meta = _runtime_meta(ticket)
                 mandate = mandate_of(ticket)
-                root = runtime_meta.get("root")
+                conversation = (
+                    session.get(Conversation, ticket.conversation_id)
+                    if ticket.conversation_id is not None
+                    else None
+                )
+                draft = ensure_draft_version(
+                    session,
+                    ticket=ticket,
+                    project=project,
+                    conversation=conversation,
+                    message=follow_message,
+                    message_id=entry_message_id,
+                )
+                root = draft.root
                 previous_session = runtime_meta.get("session_id")
                 run_id = str(uuid.uuid4())
                 session_id = previous_session or f"sess_{uuid.uuid4().hex[:16]}"
@@ -564,6 +793,10 @@ def _drain_followups_and_finalize(
                 ticket_snapshot = ticket
                 assignment_snapshot = assignment
                 project_snapshot = project
+                version_id = str(draft.version.id)
+                baseline_files = sorted(draft.files.keys())
+                draft_created = draft.created
+                draft_number = int(draft.version.number)
                 session.flush()
 
         if action_stopped:
@@ -578,6 +811,18 @@ def _drain_followups_and_finalize(
             agent_key="nova",
             message_id=message_id,
         )
+        if draft_created:
+            persister(
+                DomainEvent(
+                    type="run.step",
+                    data={
+                        "agent_key": "nova",
+                        "title": f"创建草稿版本 V{draft_number}",
+                        "status": "done",
+                        "version_id": version_id,
+                    },
+                )
+            )
         result, call_error = _invoke_nova(
             runtime,
             project=project_snapshot,
@@ -588,9 +833,11 @@ def _drain_followups_and_finalize(
             root=root,
             session_id=session_id,
             run_id=run_id,
+            version_id=version_id,
+            baseline_files=baseline_files,
             persister=persister,
         )
-        action = _apply_nova_result(
+        action = _handle_nova_outcome(
             runtime,
             ticket_id=ticket_id,
             assignment_id=assignment_id,
@@ -670,9 +917,21 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
                 project = session.get(Project, ticket.project_id)
                 runtime_meta = _runtime_meta(ticket)
                 mandate = mandate_of(ticket)
+                conversation = (
+                    session.get(Conversation, ticket.conversation_id)
+                    if ticket.conversation_id is not None
+                    else None
+                )
+                draft = ensure_draft_version(
+                    session,
+                    ticket=ticket,
+                    project=project,
+                    conversation=conversation,
+                    message=primary_message,
+                )
                 run_id = str(uuid.uuid4())
                 session_id = runtime_meta.get("session_id") or f"sess_{uuid.uuid4().hex[:16]}"
-                root = runtime_meta.get("root")
+                root = draft.root
                 owner_hash = project.owner_token_hash if project is not None else None
                 save_run_refs(
                     session,
@@ -711,6 +970,10 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
                     "message_id": primary_message.id if primary_message is not None else None,
                     "conversation_id": ticket.conversation_id,
                     "project_id": ticket.project_id,
+                    "version_id": str(draft.version.id),
+                    "baseline_files": sorted(draft.files.keys()),
+                    "draft_created": draft.created,
+                    "draft_number": int(draft.version.number),
                 }
 
     if stopped_refs:
@@ -726,6 +989,18 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
             agent_key="nova",
             message_id=run_meta["message_id"],
         )
+        if run_meta.get("draft_created"):
+            persister(
+                DomainEvent(
+                    type="run.step",
+                    data={
+                        "agent_key": "nova",
+                        "title": f"创建草稿版本 V{run_meta['draft_number']}",
+                        "status": "done",
+                        "version_id": run_meta["version_id"],
+                    },
+                )
+            )
         result, call_error = _invoke_nova(
             runtime,
             project=run_meta["project"],
@@ -736,9 +1011,11 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
             root=run_meta["root"],
             session_id=run_meta["session_id"],
             run_id=run_meta["run_id"],
+            version_id=run_meta["version_id"],
+            baseline_files=run_meta["baseline_files"],
             persister=persister,
         )
-        action = _apply_nova_result(
+        action = _handle_nova_outcome(
             runtime,
             ticket_id=ticket_uuid,
             assignment_id=assignment.id,
@@ -891,7 +1168,7 @@ def resume_requirement(request_id_str: str) -> str:
             status="error",
             error={"code": code, "message": message_text},
         )
-        action = _apply_nova_result(
+        action = _handle_nova_outcome(
             runtime,
             ticket_id=context["ticket_id"],
             assignment_id=context["assignment_id"],
@@ -902,7 +1179,7 @@ def resume_requirement(request_id_str: str) -> str:
         )
         return action
     persister.persist_result_events(resumed.run_result)
-    action = _apply_nova_result(
+    action = _handle_nova_outcome(
         runtime,
         ticket_id=context["ticket_id"],
         assignment_id=context["assignment_id"],

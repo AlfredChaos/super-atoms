@@ -1,0 +1,18 @@
+{
+  "name": "super-atoms-builder-sandbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Stateless builder-sandbox HTTP service: offline Vite build + headless Chromium verification per docs/api/11-internal-sandbox.md",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "start": "node lib/server.js",
+    "test": "node scripts/run-tests.mjs",
+    "warm-cache": "node scripts/warm-cache.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

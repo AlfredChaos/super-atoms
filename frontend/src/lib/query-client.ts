@@ -9,8 +9,12 @@ export function createQueryClient(): QueryClient {
         staleTime: 30_000,
         refetchOnWindowFocus: false,
         retry: (failureCount, error) => {
-          // 4xx (including 401/503 provider errors) are deterministic — don't retry.
-          if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
+          // 4xx and provider_not_configured are deterministic — don't retry.
+          if (
+            error instanceof ApiError &&
+            (error.code === "provider_not_configured" ||
+              (error.status >= 400 && error.status < 500))
+          ) {
             return false;
           }
           return failureCount < 1;

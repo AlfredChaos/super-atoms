@@ -1,0 +1,41 @@
+import { ApiError } from "@/lib/api";
+
+const ERROR_MESSAGES: Record<string, string> = {
+  version_not_verified: "该版本尚未通过验证，不能预览或发布。",
+  entry_route_not_found: "入口路由不在该版本的页面列表中。",
+  slug_locked: "首次发布后 slug 已锁定，不能再修改。",
+  slug_taken: "该 slug 已被占用，请换一个。",
+  invalid_slug: "slug 格式不合法：需为 3–24 位小写字母、数字或连字符，且首尾不能是连字符。",
+  slug_reserved: "该 slug 是保留词，请换一个。",
+  message_queue_full: "排队消息已达上限（20 条），请等待或停止当前运行。",
+  empty_message: "消息内容不能为空。",
+  message_too_long: "消息超过最大长度限制。",
+  request_already_answered: "该请求已被回答（答案与本次不同），已同步最新状态。",
+  request_cancelled: "该请求已被取消。",
+  request_expired: "该请求已过期，无法再响应。",
+  invalid_action: "不支持的操作。",
+  message_not_editable: "只有排队中的消息可以编辑。",
+  message_not_cancellable: "只有排队中的消息可以取消。",
+  conversation_busy: "会话正在运行中，暂时不能切换当前版本或分支。",
+  project_not_found: "项目不存在或已被移除。",
+  conversation_not_found: "会话不存在。",
+  network_error: "无法连接服务器，请检查网络后重试。",
+  card_action_not_supported: "该卡片不支持这个动作。",
+  unauthenticated: "会话已失效，请刷新页面重新建立匿名会话。",
+  forbidden: "没有权限执行该操作。",
+};
+
+/** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */
+export function describeError(error: unknown, fallback = "操作失败，请重试"): string {
+  if (error instanceof ApiError) {
+    const mapped = ERROR_MESSAGES[error.code];
+    if (mapped) return mapped;
+    return error.message || `${fallback}（${error.status}）`;
+  }
+  if (error instanceof Error && error.message) return error.message;
+  return fallback;
+}
+
+export function errorCode(error: unknown): string | null {
+  return error instanceof ApiError ? error.code : null;
+}

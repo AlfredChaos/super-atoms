@@ -1,20 +1,76 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("open-bot-avatar/dom", () => ({
   mountAvatar: () => ({ update: () => undefined, destroy: () => undefined }),
 }));
 
 import App from "@/App";
+import {
+  BOOTSTRAP,
+  CARDS,
+  CONVERSATION,
+  CONVERSATION_ID,
+  HOME,
+  MESSAGES,
+  OVERVIEW,
+  PROJECT,
+  PROJECT_ID,
+  PUBLISH_STATE,
+  SESSION,
+  VERSION,
+} from "./fixtures";
+import { installFetch, jsonResponse, sseHelloFrame, sseResponse } from "./mock-api";
+
+function installDefaultApi() {
+  return installFetch((request) => {
+    const { method, path } = request;
+    if (method === "POST" && path === "/api/session/bootstrap") return jsonResponse(BOOTSTRAP);
+    if (method === "GET" && path === "/api/session") return jsonResponse(SESSION);
+    if (method === "GET" && path === "/api/home") return jsonResponse(HOME);
+    if (method === "GET" && path === "/api/projects") {
+      return jsonResponse({ items: [PROJECT], next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}`) return jsonResponse(PROJECT);
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/overview`) {
+      return jsonResponse(OVERVIEW);
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/conversations`) {
+      return jsonResponse({ items: [CONVERSATION], next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/cards`) {
+      return jsonResponse({ items: CARDS, next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/versions`) {
+      return jsonResponse({ items: [VERSION], next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/publish`) {
+      return jsonResponse(PUBLISH_STATE);
+    }
+    if (method === "GET" && path === `/api/conversations/${CONVERSATION_ID}/messages`) {
+      return jsonResponse({ items: MESSAGES, next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/events`) {
+      return sseResponse([sseHelloFrame(PROJECT_ID, 10)], { keepOpen: true });
+    }
+    return undefined;
+  });
+}
 
 function renderAt(route: string) {
   window.history.pushState({}, "", route);
   return render(<App />);
 }
 
-describe("AppShell routing", () => {
-  it("renders the three-column workspace shell with nav, chat, and the four workspace tabs (no timeline tab)", async () => {
-    renderAt("/projects/demo");
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("AppShell routing (S1 workbench)", () => {
+  it("bootstraps, renders the three-column workspace shell, real overview and the four workspace tabs (no timeline tab)", async () => {
+    installDefaultApi();
+    renderAt(`/projects/${PROJECT_ID}`);
 
     expect(await screen.findByTestId("app-shell")).toBeInTheDocument();
     expect(screen.getByTestId("narrow-fallback")).toBeInTheDocument();
@@ -31,10 +87,25 @@ describe("AppShell routing", () => {
     expect(tabs.map((tab) => tab.textContent)).toEqual(["概要", "预览", "画布", "文件"]);
     expect(screen.queryByRole("tab", { name: "时间线" })).not.toBeInTheDocument();
 
-    expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("overview-tab")).toBeInTheDocument());
+    expect(await screen.findByText("山野咖啡 · 品牌官网", { selector: "p" })).toBeInTheDocument();
+    expect(await screen.findByTestId("bot-milo")).toHaveAttribute("data-bot-state", "idle");
+    expect(await screen.findByTestId("bot-nova")).toHaveAttribute("data-bot-state", "working");
+
+    // Real chat timeline from REST snapshot.
+    expect(await screen.findByText("收到，已接收为交付任务，Nova 开始搭建页面。")).toBeInTheDocument();
+    expect(await screen.findByTestId("card-decision")).toBeInTheDocument();
+    expect(await screen.findByTestId("card-preview")).toBeInTheDocument();
+
+    // Global nav project list from GET /api/projects.
+    expect(await within(screen.getByTestId("nav-project-list")).findByText("山野咖啡 · 品牌官网")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("tab", { name: "预览" }));
-    expect(await screen.findByTestId("preview-tab")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId("preview-tab")).toBeInTheDocument());
+    expect(await screen.findByTestId("preview-iframe")).toHaveAttribute(
+      "src",
+      VERSION.preview_url,
+    );
   });
 
   it.each([
@@ -46,7 +117,8 @@ describe("AppShell routing", () => {
     ["/eval", "eval-page"],
     ["/connectors", "connectors-page"],
     ["/does-not-exist", "not-found-page"],
-  ])("renders placeholder route %s", async (route, testId) => {
+  ])("renders route %s", async (route, testId) => {
+    installDefaultApi();
     renderAt(route);
     expect(await screen.findByTestId(testId)).toBeInTheDocument();
   });

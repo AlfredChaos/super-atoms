@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense } from "react";
 import { Maximize2Icon } from "lucide-react";
 import { cn } from "cn";
 
@@ -10,7 +10,7 @@ const CanvasTab = lazy(() => import("@/components/workspace/CanvasTab"));
 const FilesTab = lazy(() => import("@/components/workspace/FilesTab"));
 const EventsBadge = lazy(() => import("@/components/workspace/EventsBadge"));
 
-type WorkspaceTabId = "overview" | "preview" | "canvas" | "files";
+export type WorkspaceTabId = "overview" | "preview" | "canvas" | "files";
 
 const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTabId; label: string }> = [
   { id: "overview", label: "概要" },
@@ -19,22 +19,44 @@ const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTabId; label: string }> = [
   { id: "files", label: "文件" },
 ];
 
+export interface WorkspacePaneProps {
+  projectId: string;
+  conversationId?: string | null;
+  activeTab?: WorkspaceTabId;
+  onTabChange?: (tab: WorkspaceTabId) => void;
+  selectedVersionId?: string | null;
+  onSelectVersion?: (versionId: string) => void;
+}
+
 /**
  * Right project workspace pane (ADR-0007): four peer tabs — 概要 / 预览 / 画布 / 文件.
  * No standalone timeline tab. Canvas (React Flow), files (CodeMirror) and the
  * SSE store live in their own lazy chunks so they never enter the entry bundle.
  */
-export function WorkspacePane({ projectId }: { projectId: string }) {
-  const [activeTab, setActiveTab] = useState<WorkspaceTabId>("overview");
+export function WorkspacePane({
+  projectId,
+  conversationId,
+  activeTab: controlledTab,
+  onTabChange,
+  selectedVersionId,
+  onSelectVersion,
+}: WorkspacePaneProps) {
+  const activeTab = controlledTab ?? "overview";
+  const setActiveTab = onTabChange ?? (() => undefined);
 
   return (
     <section
       aria-label="项目工作区"
       data-testid="workspace-pane"
-      className="flex h-full min-h-0 w-[44%] min-w-[460px] max-w-[620px] shrink-0 flex-col border-l border-border bg-background"
+      className="flex h-full min-h-0 w-[42%] min-w-[430px] max-w-[600px] shrink-0 flex-col border-l border-border bg-background"
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
-        <div role="tablist" aria-label="项目工作区" className="flex items-center gap-1" data-testid="workspace-tabs">
+        <div
+          role="tablist"
+          aria-label="项目工作区"
+          className="flex items-center gap-1"
+          data-testid="workspace-tabs"
+        >
           {WORKSPACE_TABS.map((tab) => {
             const active = tab.id === activeTab;
             return (
@@ -75,11 +97,20 @@ export function WorkspacePane({ projectId }: { projectId: string }) {
       <div
         id={`workspace-panel-${activeTab}`}
         role="tabpanel"
-        className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4"
+        className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
       >
         <Suspense fallback={<RouteLoading label="加载分区…" />}>
-          {activeTab === "overview" && <OverviewTab projectId={projectId} />}
-          {activeTab === "preview" && <PreviewTab />}
+          {activeTab === "overview" && (
+            <OverviewTab projectId={projectId} conversationId={conversationId} />
+          )}
+          {activeTab === "preview" && (
+            <PreviewTab
+              projectId={projectId}
+              conversationId={conversationId}
+              selectedVersionId={selectedVersionId ?? null}
+              onSelectVersion={onSelectVersion}
+            />
+          )}
           {activeTab === "canvas" && <CanvasTab />}
           {activeTab === "files" && <FilesTab />}
         </Suspense>

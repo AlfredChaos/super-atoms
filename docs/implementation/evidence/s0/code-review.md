@@ -1,7 +1,7 @@
 # GATE-S0 集中 Code Review（S0 脚手架）
 
-> **日期**：2026-12-28 · **对应 issue**：GitHub #10（GATE-S0）· **Risk**：normal
-> **评审对象**：`AlfredChaos/super-atoms` 的 `main@9779cb5`（S0-01 后端、S0-02 前端、S0-03 sandbox、S0-04 CI/K8s 及 follow-ups）；评审分支 `gate-s0-verify`。
+> **日期**：2026-12-28（复评 2026-12-28T22:34Z）· **对应 issue**：GitHub #10（GATE-S0）· **Risk**：normal
+> **评审对象**：`AlfredChaos/super-atoms` 的 `main@9779cb5`（S0-01 后端、S0-02 前端、S0-03 sandbox、S0-04 CI/K8s 及 follow-ups）；复评基于 `main@665554c`（含 B-1..B-3 与 S-2 修复）；评审分支 `gate-s0-verify`。
 > **方法**：静态阅读（代码、配置、manifests、CI、部署文档）+ 干净环境实测（见 [`gate-s0-verification.md`](gate-s0-verification.md)）+ 只读 CI/线上查询。未修改任何业务代码；未执行集群变更。
 > **范围文件**：`app/main.py`、`app/core/{config,db,logging,errors,alembic_filters}.py`、`app/db.py`、`app/api/{health,static,middleware}.py`、`app/worker/{__main__,app,tasks}.py`、`alembic/{env.py,versions/0000_baseline.py}`、`scripts/{export_openapi.py,local_pg.sh}`、`tests/*`、`Dockerfile`、`.dockerignore`、`.gitignore`、`.env.example`、`.github/workflows/ci.yml`、`deploy/k8s/*.yaml`、`builder_sandbox/{Dockerfile,package.json,lib/*.js,scripts/*.mjs,fixtures/warm/*}`、`frontend/{package.json,vite.config.ts,src/lib/*,src/components/AppShell.tsx,src/components/BootstrapGate.tsx,src/App.tsx}`、`docs/implementation/{plan,issues,spike-report,deploy}.md`、`docs/architecture/05-deployment-crosscutting.md`、ADR-0001/0002/0005。
 
@@ -13,11 +13,19 @@
 | **should-fix** | **9** | 不阻塞（登记 owner，后续切片或 W3 处理） |
 | **nit** | **6** | 不阻塞 |
 
-> **本分支修复状态**：S-1、S-5、N-3 已由本分支 commit `b3e52fe` 修复（见 §2–§3 对应条目与 §4 矩阵）；B-1..B-3 仍打开，线上部署仍 `[待部署]`，GATE-S0 结论不变。
->
-> 并行分支 `gate-s0-deploy` 在评审期间提交 `3c67708 fix(ci): warm sandbox offline npm cache and registry metadata`（仅修改 `.github/workflows/ci.yml`，未合入 `main`）。该提交让 CI 的 sandbox 测试通过（63/63），但未修 `warm-cache.mjs` 本地路径，也未覆盖随后暴露的 sandbox Dockerfile 构建失败。
+> **复评状态（2026-12-28T22:34Z）**：B-1、B-2、B-3 已全部 **CLOSED**（见 §1 状态表）；S-1、S-2、S-5、N-3 已修复；线上部署与冒烟已完成，GATE-S0 结论更新为 **PASS**（见 [`../../gate-s0.md`](../../gate-s0.md)）。
 
-## 1. Blockers（阻塞 GATE-S0）
+## 1. Blockers（原记录，复评已全部 CLOSED）
+
+### 1.1 复评 blocker 状态表
+
+| ID | 复评状态 | 修复 commit（main） | 关闭证据 |
+|---|---|---|---|
+| **B-1** | **CLOSED** | `3c67708`（`fix(ci): warm sandbox offline npm cache and registry metadata`） | CI run `52179049126`（`main@23bab5c`）与 `52180996537`（`main@a92b532`）四个 job 全绿（backend/frontend/sandbox/images）；`images` 产出 `<sha>` 镜像。 |
+| **B-2** | **CLOSED** | `2821f67`（`fix(sandbox): cache npm packuments and restrict baked asset types`） | `warm-cache.mjs` 锁定安装缓存 tarball + 无锁安装缓存 packument（148 packument / 55 tarball，干净缓存 69/69，README 更新）；CI run `52180996537` sandbox job ✓（2m37s，含新增用例）；部署 Pod 内无锁 `npm install --offline --package-lock=false` 成功（`deploy.md §12.7`）。 |
+| **B-3** | **CLOSED** | `836e3c5`（`fix(sandbox): create /tmp/build before playwright browser install`） | CI run `52179049126`/`52180996537` 的 `Build sandbox image` ✓ 并产出 `super-atoms-sandbox:<sha>`；`deploy.md §12` 记录 `builder-sandbox` 滚动到 `a92b532` 1/1 Ready，容器内 `/healthz` 200（`chromium=ok`）。 |
+
+> **B-1..B-3 均不再阻塞 GATE-S0**。以下保留原始 finding、影响与建议，供审计追溯。
 
 | ID | 文件 / 位置 | 问题 | 影响 | 证据 | 建议修复 | 阻塞 GATE-S0 | Owner |
 |---|---|---|---|---|---|---|---|
@@ -30,7 +38,7 @@
 | ID | 文件 / 位置 | 问题 | 影响 | 建议 | Owner |
 |---|---|---|---|---|---|
 | **S-1** | `app/api/static.py:23-29`（`PROTECTED_PREFIXES` 含 `"/skills"`，第 28 行）；`tests/test_static_frontend.py:169` | 静态托管保护前缀包含 `/skills`，但前端有 `/skills` 路由（`frontend/src/App.tsx`）。`is_protected_path()` 对精确路径 `/skills` 也返回 True，直达或刷新 `/skills` 返回 FastAPI 404 JSON，而不是 SPA。 | 用户直接打开/刷新“技能”页面得到 404；客户端内导航正常，故不易在手工点测中发现。测试仅锁了 `/skills/foo`，未覆盖精确 `/skills`。 | 移除 `/skills` 保护（后端当前没有 `/skills` 路由；未来 API 走 `/api/skills`），或仅保护 `/skills/` 子路径并放行精确 `/skills`；补一条 `/skills` 返回 SPA 的测试。评估为 S0 遗留小缺陷，S1-07 接线前修复。**已修复（本分支 commit `b3e52fe`）**：`app/api/static.py` 将 `/skills` 移入 `PROTECTED_SUBTREES`（仅保护 `/skills/...` 子路径，放行精确 `/skills`），`tests/test_static_frontend.py` 覆盖 `/skills` SPA 回退与 `/skills`、`/skills/foo` 分类。 | S0-01 / S1-07 |
-| **S-2** | `builder_sandbox/lib/validate.js:307-326`；`builder_sandbox/lib/verify.js` MIME 表 | `assets[]` 只校验 `mime` 形如 `type/subtype`，未做 MIME/扩展名白名单；路径只要求 `public/assets/…`。请求可把 `public/assets/evil.html`（`text/html`）或 SVG 烘焙进 dist，`verify.js` 的静态服务会按 `.html` 返回 `text/html`。 | 防御纵深缺口：上游 T0-05 `LocalDirAssetStore` 会拒绝 SVG/HTML/脚本，但 sandbox 作为独立服务不应依赖调用方已过滤；被烘焙的 HTML/SVG 在预览/发布子域可执行脚本（虽子域隔离，仍违背“二进制资产”语义）。 | 对 `assets[]` 增加 MIME 与扩展名白名单（图片/视频/音频/字体等），拒绝 `text/html`、`image/svg+xml`、JS/CSS 等可执行类型或 `.html/.svg/.js` 扩展；补 2 条拒绝用例。 | S0-03 / S1-05 |
+| **S-2** | `builder_sandbox/lib/validate.js:307-326`；`builder_sandbox/lib/verify.js` MIME 表 | `assets[]` 只校验 `mime` 形如 `type/subtype`，未做 MIME/扩展名白名单；路径只要求 `public/assets/…`。请求可把 `public/assets/evil.html`（`text/html`）或 SVG 烘焙进 dist，`verify.js` 的静态服务会按 `.html` 返回 `text/html`。 | 防御纵深缺口：上游 T0-05 `LocalDirAssetStore` 会拒绝 SVG/HTML/脚本，但 sandbox 作为独立服务不应依赖调用方已过滤；被烘焙的 HTML/SVG 在预览/发布子域可执行脚本（虽子域隔离，仍违背“二进制资产”语义）。 | 对 `assets[]` 增加 MIME 与扩展名白名单（图片/视频/音频/字体等），拒绝 `text/html`、`image/svg+xml`、JS/CSS 等可执行类型或 `.html/.svg/.js` 扩展；补 2 条拒绝用例。**已修复（main `2821f67`）**：`validate.js` 增加二进制扩展名+MIME 白名单并拒绝 HTML/SVG/JS 内容与不匹配组合，`run-tests.mjs` 新增用例（69 passed）；线上容器内验证 `public/assets/x.html` 返回 400 `bad_request`（`deploy.md §12.7`）。 | S0-03 / S1-05 |
 | **S-3** | `deploy/k8s/configmap.yaml:12,21`；`app/core/config.py` | ConfigMap 注入 `PUBLIC_WILDCARD_BASE` 与 `BUILDER_SANDBOX_URL`，但 `Settings` 没有这两个字段，`extra="ignore"` 会静默忽略；`deploy.md` 已把它们标为假设项。 | 当前 S0 无代码消费，不报错；S1-05（worker 调沙箱）与 S1-06（子域路由）实现时若照抄部署文档而不加字段，会出现“配置了却不生效”。 | 在 S1-05/S1-06 落地时把字段加入 `Settings`（并加入 `.env.example`、测试），同步删除 configmap 的 ASSUMPTION 注释与 `deploy.md` 假设行。 | S1-05 / S1-06 |
 | **S-4** | `docs/implementation/deploy.md:102,120,349-366`；`docs/implementation/README.md:5-10`；`builder_sandbox/README.md` 本机运行/缓存说明 | 文档过时：`deploy.md §4.2` 写 frontend/sandbox 尚未合入、各 job 会显式报错；§10/§11 写“本机 Docker daemon 未运行 / 镜像未验证 / 待 S0-02、S0-03 合并后”；`docs/implementation/README.md` 仍写 `deploy.md`“待创建”、“尚未开始运行时实现”；`builder_sandbox/README.md` 称离线缓存约 275 MB / 40 s、63 项全过，而本次干净预热实测 40 MB / 7.4 s、61/63（B-2 修复后需重测更新）。 | 误导后续 worker 与门禁复评；S0 完成后读者无法判断哪些假设已关闭。 | S0 收尾时更新 `deploy.md` 的状态/验证记录、`docs/implementation/README.md` 文件表，并随 B-2 修复同步 sandbox README 的缓存数据；(本次门禁未改历史文档正文，按任务边界只登记)。 | Conductor / 文档 owner |
 | **S-5** | `.gitignore:1-18` | `.gitignore` 未包含 Python 产物（`__pycache__/`、`*.py[cod]`、`.venv/`）；运行任意 Python 命令后 `git status` 出现大量未跟踪 `__pycache__`。`.dockerignore` 已包含这些模式，但本地开发会持续产生噪声。 | 容易误提交 `.pyc`；与 `.dockerignore` 不一致。 | 在 `.gitignore` 增加 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`（可根据需要保留现有规则）。**已修复（本分支 commit `b3e52fe`）**：`.gitignore` 已新增 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`，未改变既有规则语义。 | S0-01 / Conductor |
@@ -100,7 +108,7 @@
 | `.gitignore` / `.dockerignore` | 通过 | `.dockerignore` 排除 `.env*`、`node_modules`、缓存、`dist`、`tests`、`scripts`、`deploy`、`builder_sandbox`、`spikes`、`prototype`；`.gitignore` 已补 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`（S-5 已修复）；`builder_sandbox/.gitignore`、`frontend/.gitignore` 覆盖 `node_modules`/`dist`/`.cache`/`.tmp` |
 | 静态托管路径穿越 / 前缀保护 | 部分通过 | `has_unsafe_segments` 拒绝 `..`、NUL、反斜杠；`resolve_safe_file` 用 `resolve()` + `is_relative_to` 拒绝符号链接逃逸；`/api/nope`、`/health/nope`、缺失 `/assets/*.js`、`POST /api/nope` 均 404；实测穿越请求 404；**`/skills` 误保护已修复（S-1，本分支 commit `b3e52fe`）**：精确 `/skills` 走 SPA，`/skills/foo` 仍 404 |
 | 日志脱敏 | PASS | `SecretRedactionFilter` + `JsonFormatter` 双重脱敏；环境变量名单、Authorization/Bearer、`sk-`、JWT、数据库连接串等规则；`tests/test_logging_redaction.py` 通过 |
-| sandbox 路径 / 依赖白名单 / 请求体 / 超时 / 清理 | 通过（有 2 个缺口） | `validate.js` 拒绝绝对路径、`.`/`..`、反斜杠、控制字符、隐藏段、`node_modules/`、`dist/`，资产限 `public/assets/…`；依赖白名单 14 个包 + 简单 semver + 忽略并重写 `scripts`；裸 import 扫描；body 40 MB 上限、limits 取 `min(request, server_default)`；进程组 SIGKILL + 每请求 `mkdtemp` + `finally cleanup`；日志/栈路径脱敏；`verify.js` 拦截非本机请求；**缺口：资产 MIME/扩展名无白名单（S-2）；镜像构建失败（B-3）** |
+| sandbox 路径 / 依赖白名单 / 请求体 / 超时 / 清理 | PASS | `validate.js` 拒绝绝对路径、`.`/`..`、反斜杠、控制字符、隐藏段、`node_modules/`、`dist/`，资产限 `public/assets/…` 并强制二进制扩展名/MIME 白名单（S-2 已修复，main `2821f67`）；依赖白名单 14 个包 + 简单 semver + 忽略并重写 `scripts`；裸 import 扫描；body 40 MB 上限、limits 取 `min(request, server_default)`；进程组 SIGKILL + 每请求 `mkdtemp` + `finally cleanup`；日志/栈路径脱敏；`verify.js` 拦截非本机请求；镜像构建已由 CI `images` 验证（B-3 已关闭） |
 | sandbox 隔离（K8s） | 通过（待加固） | 无 Secret/PVC/DB 挂载；ClusterIP 无 Ingress；NetworkPolicy 默认拒绝全部 Ingress/Egress，仅放通 `component=worker` → 8080；exec 探针避开 HTTP 探针拦截；`sandbox.yaml` 未设只读根文件系统（S-7） |
 | worker 优雅退出 | PASS | `terminationGracePeriodSeconds: 180` > `WORKER_SHUTDOWN_GRACE_SECONDS: 150`；实测 SIGTERM 等待任务完成、退出 0、`procrastinate_workers` 清空 |
 | 导入边界 / AgentOS 未暴露 | PASS | `tests/test_import_boundaries.py` 通过；`scripts/export_openapi.py` 只有 `/health/live`、`/health/ready`；`app.main` 不导入 `agno` |
@@ -118,5 +126,5 @@
 ## 5. 结论
 
 - 后端与前端脚手架实现质量良好：测试、lint、迁移幂等、健康检查、worker 优雅退出、静态托管与导入边界均实测通过；`.env.example`、ConfigMap、Dockerfile、manifests 的配置名与启动命令总体一致，无真实密钥入库。
-- **3 个 blocker 均集中在 sandbox 的“可复现构建/CI”链路**：main CI 红（B-1）、本地干净缓存只有 61/63（B-2）、sandbox 镜像构建失败（B-3）。三者都可小范围修复，但截至本评审未关闭，按 GATE-S0 验收标准判定为**阻塞**；S1 应等待修复合并并复跑 CI（含 `images`）后再放行。
-- 非 blocker 共 15 项（9 should-fix + 6 nit），已登记 owner 与建议修复；其中 S-1（`/skills` SPA 路由）、S-5（`.gitignore` Python 产物）与 N-3（`DATA_DIR` 空串校验）已在本分支 commit `b3e52fe` 修复并补测试（`ruff` 通过，`pytest` 60 passed）；其余非 blocker 仍打开，S-2（sandbox 资产白名单）建议随 sandbox 修复一并处理。
+- **3 个 blocker 复评均已 CLOSED**：B-1 `3c67708` + CI 全绿（run `52179049126`/`52180996537`）；B-2 `2821f67`（干净缓存 148 packument/55 tarball、69/69，部署 Pod 内无锁离线安装通过）；B-3 `836e3c5`（CI `images` 成功产出镜像，sandbox Pod 运行 1/1 Ready）。GATE-S0 结论由 FAIL 更新为 **PASS**。
+- 非 blocker 共 15 项（9 should-fix + 6 nit）：S-1、S-5、N-3（`b3e52fe`）与 S-2（`2821f67`）已修复；其余 S-3、S-4、S-6..S-9 与 N-1..N-6 保持登记（不阻塞），由后续切片处理；部署记录另见一条非阻塞观察：web uvicorn access logger 出现 `--- Logging error ---`（归 S1 日志修复，见 `deploy.md §12.5`）。

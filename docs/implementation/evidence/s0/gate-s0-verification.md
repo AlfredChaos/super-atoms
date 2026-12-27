@@ -1,7 +1,7 @@
 # GATE-S0 独立验证记录（干净环境）
 
-> **验证日期**：2026-12-28（本机 2026-12-27 22:00Z 前后）· **对应 issue**：GitHub #10（GATE-S0）· **Risk**：normal
-> **验证对象**：`AlfredChaos/super-atoms` 的 `main` 提交 `9779cb5`（含 S0-01..04 与 follow-ups）；分支 `gate-s0-verify`（基于 `origin/main`）。
+> **验证日期**：2026-12-28（本机 2026-12-27 22:00Z 前后；最终复评 2026-12-28T22:34Z）· **对应 issue**：GitHub #10（GATE-S0）· **Risk**：normal
+> **验证对象**：`AlfredChaos/super-atoms` 的 `main` 提交 `9779cb5`（含 S0-01..04 与 follow-ups）；分支 `gate-s0-verify`（基于 `origin/main`）。**最终复评基于 `main@665554c`（含 B-1..B-3/S-2 修复）与线上部署 `a92b532`；原 FAIL 记录保留，关闭证据见 §8。**
 > **结论入口**：[`../../gate-s0.md`](../../gate-s0.md)；集中 review 见 [`code-review.md`](code-review.md)。
 > **范围**：在干净环境重新安装依赖并实际执行后端、前端、sandbox 的构建/测试/冒烟；只读检查 CI 与线上 URL。未修改业务代码，未部署集群，未 push main，未开 PR。本文件不含任何密钥值。
 
@@ -166,3 +166,52 @@ uvicorn 启动参数：`DATABASE_URL=…/super_atoms`、`DATA_DIR=<worktree>/.tm
 - HTTP 指标 grep 等未测项不属 S0 范围；1280×800 与 390px 响应式像素检查由人工验收，未在本次记录。
 - `pytest` 的 PostgreSQL fixture 使用临时集群而非 CI service container；两者使用同一连接方式，但容器时区/权限差异未在本机验证。
 - 本机同时存在两套 uv/Node，命令解析版本见 §1；所有后端/sandbox/前端命令实际使用同一 `.venv` 与同一仓库树。
+
+## 8. 最终复评附注（2026-12-28T22:34Z）
+
+> 本节记录 B-1..B-3 关闭后的最终复评；原 §0–§7 的 FAIL 记录与时间点保留，供审计追溯。复评后 GATE-S0 结论为 **PASS**（见 [`../../gate-s0.md`](../../gate-s0.md)）。
+
+### 8.1 代码与 CI 复核（只读）
+
+- 分支 `gate-s0-verify` 已 `git merge --ff-only origin/main` 快进到 **`665554c`**（`docs(deploy): record a92b532 rollout with B-2/S-2 sandbox fixes`）。
+- `main` 关键修复 commit：`3c67708`（B-1，CI 预热离线 npm 缓存与 registry 元数据）、`836e3c5`（B-3，sandbox Dockerfile 在 Playwright 安装前创建 `/tmp/build`）、`2821f67`（B-2/S-2，warm-cache 锁定缓存 tarball + 无锁缓存 packument；`validate.js` 资产扩展名/MIME 白名单与内容拒绝；新增用例 69 项）。
+- CI 复核（`gh run view`）：
+
+| Run | 提交 | 结论 | Job 时间（UTC） |
+|---|---|---|---|
+| [`52179049126`](https://github.com/AlfredChaos/super-atoms/actions/runs/52179049126) | `main@23bab5c` | **success** | backend 22:10:04→22:10:47；frontend 22:10:03→22:10:23；sandbox 22:10:04→22:13:32；images 22:13:38→22:16:16 |
+| [`52180996537`](https://github.com/AlfredChaos/super-atoms/actions/runs/52180996537) | `main@a92b532` | **success** | backend 22:26:14→22:26:53；frontend 22:26:26→22:26:49；sandbox 22:26:15→22:28:52（2m37s）；images 22:29:10→22:30:56 |
+
+- 查询时 `main@665554c`（仅 deploy.md 记录）的 CI run `52181879275` 状态为 in_progress（backend/frontend 已 success，sandbox 进行中）；门禁 CI 证据取自已部署的 `a92b532` 全绿 run。未等待该 docs-only run。
+
+### 8.2 线上 curl 复核（`https://super-atoms.alfred-develop.online`，2026-12-27T22:34Z–22:35Z UTC）
+
+| 请求 | 状态码 | Content-Type / 大小 | 摘要 | 判定 |
+|---|---|---|---|---|
+| `GET /health/live` | **200** | `application/json` / 42 B | `{"status":"alive","service":"super-atoms"}` | PASS |
+| `GET /health/ready` | **200** | `application/json` / 118 B | `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"not_implemented","asset_store":"ok"}}` | PASS |
+| `GET /` | **200** | `text/html; charset=utf-8` / 514 B | `<title>Super Atoms</title>`，脚本 `/assets/index-Do1fhTsi.js` | PASS |
+| `GET /skills` | **200** | `text/html; charset=utf-8` / 514 B | 与 `/` 逐字节相同（S-1 修复已在线上生效） | PASS |
+| `GET /skills/foo` | **404** | `application/json` / 100 B | `{"error":{"code":"not_found","message":"Not Found"},"request_id":"…"}` | PASS |
+| `GET /assets/index-Do1fhTsi.js` | **200** | `text/javascript; charset=utf-8` / 402,239 B | Vite 入口 bundle | PASS |
+| `GET /api/nope` | **404** | `application/json` / 100 B | 错误信封，未返回 index.html | PASS |
+| `GET /skills/`（附加） | **404** | `application/json` / 100 B | 子路径保护保持 | PASS |
+| `GET https://hello.alfred-develop.online/`（可选通配） | **200** | `text/html; charset=utf-8` / 514 B | 通配 host 落到 web | PASS |
+| `GET https://pv-test.alfred-develop.online/health/live`（可选通配） | **200** | `application/json` / 42 B | `{"status":"alive","service":"super-atoms"}` | PASS |
+
+响应头：`server: cloudflare`、`strict-transport-security: max-age=31536000; includeSubDomains`、`x-request-id`。无密钥或连接串出现在记录中。
+
+### 8.3 部署与 blocker 关闭证据（来自 `docs/implementation/deploy.md §12`）
+
+- 部署对象 `main@a92b532`，GHCR 镜像 `ghcr.io/alfredchaos/super-atoms-web:a92b532f9f86c0b60ba104b45af56358e1bed55c` 与 `…-sandbox:a92b532f9f86c0b60ba104b45af56358e1bed55c`（public）；`web`、`worker`、`builder-sandbox` 1/1 Ready；`web`/`sandbox` 内部健康检查 200；T0-04 `hello-*` 资源已清理；迁移 Job 可重入（`alembic: head; procrastinate: installed` → `already-present`）。
+- B-1 CLOSED：`3c67708` + CI `52179049126` / `52180996537` 四个 job 全绿。
+- B-2 CLOSED：`2821f67`（warm-cache 148 packument / 55 tarball，干净缓存 `warm-cache` → `npm test` 69 passed / 0 failed；部署 Pod 内无锁 `npm install --offline --package-lock=false` 成功，`deploy.md §12.7`）。
+- B-3 CLOSED：`836e3c5` + CI `images` 成功构建并推送镜像；线上 `builder-sandbox` 容器 `/healthz` 200（`chromium=ok`）。
+- 线上容器内 S-2 验证：合法 PNG 通过；`public/assets/x.html` + `text/html` 被拒（HTTP 400 `bad_request`，`deploy.md §12.7`）。
+- 部署记录非阻塞观察：web 日志在每次响应后有 uvicorn access logger 的 `--- Logging error ---`（`SecretRedactionFilter` 将 `record.args` 置 `None`，请求仍 200、结构化 JSON 日志正常）；归 S1 日志修复，不阻塞 GATE-S0（`deploy.md §12.5`）。
+
+### 8.4 复评后仍为未验证/保留项
+
+- 真 `system_provider` 配置/探针仍为占位 `not_implemented`（归 S1-01）。
+- 1280×800 / 390px 响应式人工像素验收未在本次记录。
+- 非阻塞 findings 保留：S-3、S-4、S-6..S-9、N-1..N-6，以及部署记录中的 access logger 错误；均不阻塞 GATE-S0。

@@ -1,0 +1,32 @@
+PASS: model=deepseek-chat elapsed=3.19s status=RunStatus.completed content_type=MiloDecision parsed={'outcome': 'accept', 'reason': 'The owner explicitly requested a booking form landing page for their bakery in chat, and the project is in auto accept mode, so the request is routed for intake.', 'matched_rule': 'owner_explicit_request', 'confidence': 0.9, 'needs_approval': False}
+WARNING Failed to parse cleaned JSON: Expecting value: line 1 column 1 (char 0)
+WARNING All parsing attempts failed.
+WARNING Failed to convert response to output_schema
+WARNING Failed to parse cleaned JSON: 3 validation errors for MiloDecision
+outcome
+  Input should be 'accept', 'ignore', 'stop' or 'would_accept' [type=literal_error, input_value='maybe', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/literal_error
+reason
+  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short
+confidence
+  Field required [type=missing, input_value={'outcome': 'maybe', 'reason': ''}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/missing
+WARNING Validation failed on merged data: 3 validation errors for MiloDecision
+outcome
+  Input should be 'accept', 'ignore', 'stop' or 'would_accept' [type=literal_error, input_value='maybe', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/literal_error
+reason
+  String should have at least 1 character [type=string_too_short, input_value='', input_type=str]
+    For further information visit https://errors.pydantic.dev/2.14/v/string_too_short
+confidence
+  Field required [type=missing, input_value={'outcome': 'maybe', 'reason': ''}, input_type=dict]
+    For further information visit https://errors.pydantic.dev/2.14/v/missing
+WARNING All parsing attempts failed.
+WARNING Failed to convert response to output_schema
+PASS: stub mode=invalid_json: agno returned status=RunStatus.completed content_type=str (silent degradation); wrapper raised StructuredOutputError: structured_output_invalid: expected MiloDecision, got invalid JSON string (1 validation error for MiloDecision
+  Invalid JSON: expected ident at line 1 column 2 [type=json_invalid,
+PASS: stub mode=wrong_schema: agno returned status=RunStatus.completed content_type=str (silent degradation); wrapper raised StructuredOutputError: structured_output_invalid: expected MiloDecision, got invalid JSON string (3 validation errors for MiloDecision
+outcome
+  Input should be 'accept', 'ignore', 'stop' or 'would_accep
+SCHEMA_ACCEPTANCE=PASS

@@ -1,0 +1,4 @@
+PASS: deny path -> status=RunStatus.completed tool_calls=0 content='The deploy tool call was rejected: **"not allowed in spike"** — so the staging release did not go ou'
+FINDING: replay continue_run on completed run -> new run_id=41e44c7c-f8de-4b1f-87fb-e5e931378ff6 (forked=True), tool_calls(original)=1, tool_calls(fork)=0
+FINDING: continue_run(run_response=<loaded DB run>, requirements=[confirmed req]) -> tool rejected; tool_calls=0; tools=[{'tool': 'deploy_release', 'confirmed': False, 'error': True}]; content='The deploy request to staging was rejected — no release was deployed. Let me kno'
+HITL_PATHS_ACCEPTANCE=PASS

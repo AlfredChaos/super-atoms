@@ -1,0 +1,11 @@
+schemas: public=5 agno=18 other=[]
+public tables: ['alembic_version', 'spike_events', 'spike_requests', 'spike_runs', 'spike_tool_calls']
+agno tables: ['agno_aggregate_metrics', 'agno_approvals', 'agno_component_configs', 'agno_component_links', 'agno_component_metrics', 'agno_components', 'agno_eval_runs', 'agno_knowledge', 'agno_learnings', 'agno_memories', 'agno_metrics_refreshes', 'agno_runs', 'agno_schedule_runs', 'agno_schedules', 'agno_schema_versions', 'agno_service_accounts', 'agno_sessions', 'agno_tool_results']
+alembic_version: ['0001_spike_domain']
+PASS: Agno tables live in separate schema; no table name overlap; alembic_version intact
+PASS: agno_schema_versions rows=agno_aggregate_metrics=3.3.6, agno_approvals=3.3.6, agno_component_configs=3.3.6, agno_component_links=3.3.6, agno_component_metrics=3.3.6, agno_components=3.3.6 ...
+PASS: alembic upgrade head re-run is idempotent (exit 0)
+alembic check rc=0 stdout='No new upgrade operations detected.' stderr='INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.\nINFO  [alembic.runtime.migration] Will assume transactional DDL.\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogenerate.schemas\nINFO  [alembic.runtime.plugins] setting up autogenerate plugin alembic.autogener'
+PASS: alembic check ignores agno_* tables and reports no pending domain operations
+alembic current: 0001_spike_domain (head)
+MIGRATION_ACCEPTANCE=PASS

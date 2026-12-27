@@ -1,0 +1,9 @@
+PASS: GET /health -> 200 {'status': 'ok', 'service': 't0-01-agno-spike', 'db': 'ok', 'agno_schema': 'agno', 'custom_route': True}
+PASS: GET /spike/session without cookie -> 401 (expected)
+PASS: POST /spike/session/bootstrap -> owner=owner_9c0a1961f24e4045; Set-Cookie contains sa_owner/HttpOnly/SameSite=lax
+PASS: GET /spike/session with cookie -> 200 same owner (cookie survives AgentOS middleware)
+PASS: AgentOS GET /agents -> 200, agents=['milo']
+PASS: AgentOS GET /agents/milo -> 200
+PASS: Custom SSE GET /spike/runs/nonexistent/events -> 200 text/event-stream with end event
+PASS: GET /docs -> 404 (AgentOS docs_enabled=False disabled FastAPI docs on shared base_app)
+COEXIST_ACCEPTANCE=PASS

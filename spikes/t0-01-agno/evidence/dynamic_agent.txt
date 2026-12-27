@@ -1,0 +1,7 @@
+PASS: rev1 miss -> agent id=proj-a/nova model=deepseek-chat tools=1 key=da5c0bddd86ebd03
+PASS: same definition hit -> cache object reused (True)
+PASS: revision bump -> new agent (hit=False) key=fcc2f6f347747b2e
+PASS: model_config change -> new agent (hit=False) model=deepseek-reasoner key=304ddb3f30d6eab7
+PASS: non-whitelisted tool rejected: tool_not_whitelisted: shell.exec
+RECOMMENDATION: cache key = sha256(agent_id | revision | canonical(model_config) | sorted(tools_whitelist) | skills_hash); include owner/project isolation where agents share a pool
+DYNAMIC_AGENT_ACCEPTANCE=PASS

@@ -1,0 +1,17 @@
+[project]
+name = "t0-01-agno-spike"
+version = "0.0.0"
+description = "Disposable T0-01 Agno 3.3.6 runtime spike"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+  "agno[os,openai,postgres]>=3.3.6,<3.4",
+  "fastapi>=0.115",
+  "uvicorn>=0.34",
+  "alembic>=1.14",
+  "psycopg[binary]>=3.2",
+  "sqlalchemy[asyncio]>=2.0",
+  "httpx>=0.28",
+]
+
+[tool.uv]
+package = false

@@ -38,6 +38,7 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/super_atoms_ci
+      TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/super_atoms_ci
       AGNO_TELEMETRY: "false"
       DEMO_TOOLS_ENABLED: "false"
     steps:
@@ -159,9 +160,9 @@ jobs:
         run: |
           missing=""
           [ -f pyproject.toml ] || missing="$missing pyproject.toml"
+          grep -qE '^\[tool\.alembic\]' pyproject.toml 2>/dev/null || missing="$missing pyproject.toml[tool.alembic]"
           [ -f uv.lock ] || missing="$missing uv.lock"
           [ -d app ] || missing="$missing app/"
-          [ -f alembic.ini ] || missing="$missing alembic.ini"
           [ -d alembic ] || missing="$missing alembic/"
           [ -f frontend/package.json ] || missing="$missing frontend/package.json"
           [ -f frontend/pnpm-lock.yaml ] || missing="$missing frontend/pnpm-lock.yaml"

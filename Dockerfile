@@ -19,6 +19,8 @@ COPY frontend/ ./
 RUN pnpm build
 
 # ---- Stage 2: Python dependencies (S0-01) ----------------------------------
+# pyproject.toml sets [tool.uv] package = false: there is no project build step,
+# and Alembic config lives in pyproject.toml [tool.alembic] (no alembic.ini).
 FROM python:${PYTHON_VERSION}-slim-bookworm AS python-builder
 # Pinned uv is not required for runtime; `latest` keeps uv.lock compatibility.
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -31,7 +33,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-project
 COPY app/ ./app/
 COPY alembic/ ./alembic/
-COPY alembic.ini ./
+COPY skills/ ./skills/
+# Re-run after copying code so runtime deps match the final tree; app code is
+# imported from PYTHONPATH=/app (package = false, nothing to install).
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev
 

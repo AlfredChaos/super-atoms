@@ -94,12 +94,12 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 
 | Job | 内容 | 依赖的目录 |
 |---|---|---|
-| `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/`（**S0-01**） |
+| `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`（迁移 smoke 用）、`TEST_DATABASE_URL`（pytest 的 `pg_url` fixture 用，S0-01 `tests/conftest.py` 约定）、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/`（**S0-01**，已合入 `main`） |
 | `frontend` | `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm test`（Node 22，pnpm 10.11.0） | `frontend/package.json`、`frontend/pnpm-lock.yaml`（**S0-02**） |
 | `sandbox` | `npm ci` → `npm test` → 构建 `builder_sandbox/Dockerfile`（不推送） | `builder_sandbox/package.json`、`package-lock.json`、`Dockerfile`（**S0-03**） |
 | `images` | `needs: [backend, frontend, sandbox]`；PR 上只构建校验；`push main` 时登录 `ghcr.io` 并推送 `super-atoms-web:<sha>`、`super-atoms-web:latest`、`super-atoms-sandbox:<sha>`、`super-atoms-sandbox:latest`（`linux/amd64`，`cache-from/to: type=gha`） | 根 `Dockerfile` + 上面全部 |
 
-**诚实失败**：本分支（S0-04）尚无 `app/`、`frontend/`、`builder_sandbox/`，各 job 第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。等 S0-01/S0-02/S0-03 合入 `main` 后 CI 才会真正跑通；合并顺序不需要固定，但 `images` job 需三者全部存在。
+**诚实失败**：S0-01 已合入 `main`（`app/`、`pyproject.toml`、`uv.lock`、`alembic/`），`backend` job 可运行；`frontend/`（S0-02）与 `builder_sandbox/`（S0-03）尚未合入，对应 job 与 `images` job 的第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。合并顺序不需要固定，但 `images` job 需三者全部存在。
 
 ### 4.3 镜像约定
 
@@ -112,7 +112,7 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 
 根 `Dockerfile` 三阶段：
 1. `frontend-builder`（`node:22-bookworm-slim` + pnpm 10.11.0）：`pnpm install --frozen-lockfile` + `pnpm build`；
-2. `python-builder`（`python:3.13-slim-bookworm` + `ghcr.io/astral-sh/uv:latest`）：`uv sync --frozen --no-dev --no-install-project`，再复制 `app/`、`alembic/`、`alembic.ini` 并 `uv sync --frozen --no-dev`；
+2. `python-builder`（`python:3.13-slim-bookworm` + `ghcr.io/astral-sh/uv:latest`）：`uv sync --frozen --no-dev --no-install-project`，再复制 `app/`、`alembic/`、`skills/` 并 `uv sync --frozen --no-dev`。S0-01 的 `pyproject.toml` 设 `[tool.uv] package = false`（无项目构建步骤，运行时代码由 `PYTHONPATH=/app` 导入），Alembic 配置在 `pyproject.toml [tool.alembic]`，**没有 `alembic.ini`**；`app/core/db.py` 以 `ROOT=/app` 读取 `/app/pyproject.toml` 与 `/app/alembic/`；
 3. `runtime`：复制 `/opt/venv`、`/app` 与前端 `dist` 到 `/app/frontend-dist`；创建 uid/gid `10001` 的 `app` 用户，`USER app`；`EXPOSE 8000`；`ENTRYPOINT ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]`；不写任何密钥。
 
 `.dockerignore` 排除 `.git`、`.github`、`.env*`、`node_modules`、`spikes/`、`docs/`、`prototype/`、`deploy/`、`builder_sandbox/`、缓存与本地构建输出。
@@ -167,7 +167,7 @@ kubectl -n super-atoms get pods,pvc,svc,ingress -o wide
 
 # 公网冒烟（本机或任意有网环境）
 curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/live   # 期望 200
-curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/ready  # S1-01 后启用；缺 LLM key 时 503
+curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/ready  # S0-01 已实现：DB/迁移/资产目录就绪返回 200，否则 503
 
 # 集群内检查
 kubectl -n super-atoms logs deploy/web --tail=100
@@ -187,7 +187,7 @@ httpHeaders:
     value: super-atoms.alfred-develop.online
 ```
 
-当前两者都访问 `/health/live`；S1-01 落地 `/health/ready`（校验 provider 配置，缺 key 返回 503）后，可把 readiness 切到 `/health/ready`。
+当前两者都访问 `/health/live`。S0-01 已实现 `/health/ready`（检查数据库连接、Alembic head 与 `DATA_DIR` 可写；`system_provider` 仍为 `not_implemented` 占位，不阻塞 200，S1-01 补全 provider 校验）；部署冒烟通过后可把 readiness 切到 `/health/ready`。
 `builder-sandbox` 的探针使用 `exec` 调用容器内 `node` 访问 `http://127.0.0.1:8080/healthz`，避免 NetworkPolicy 拦截 kubelet 的 HTTP 探针流量。`worker` 不暴露 HTTP 端口，未配置 HTTP 探针。
 
 ### 5.5 Worker 优雅退出
@@ -342,23 +342,26 @@ kubectl -n super-atoms get pods -o wide
 | 假设 | 现状 / 待办 |
 |---|---|
 | Web 镜像内置前端 `dist` 到 `/app/frontend-dist`（`FRONTEND_DIST_DIR`） | S0-02 提供 `frontend/` + `pnpm build` 输出 `dist/`；S0-01 FastAPI 需按该目录/变量托管 SPA，若变量名不同改 `Dockerfile` 与 `web.yaml` |
-| 后端入口 `app.main:app`、worker `python -m app.worker`、迁移 `python -m app.db setup` | 来自契约冻结（T0-02）；S0-01 合并后核对 `alembic.ini`/`alembic/` 路径与 `uv sync` 是否包含全部运行时依赖 |
+| 后端入口 `app.main:app`、worker `python -m app.worker`、迁移 `python -m app.db setup` | 已与 S0-01 对齐：`uv sync --frozen` 逻辑、`python -m app.db setup`（`app/db.py`）、`alembic/` 与 `pyproject.toml [tool.alembic]`；无 `alembic.ini` |
 | 沙箱端口 8080、健康检查 `/healthz`、Node ≥18 | 来自 T0-03；以 `builder_sandbox/README.md` 与 S0-03 `Dockerfile` 为准；若端口/健康路径不同改 `sandbox.yaml`、`configmap.yaml` 中 `BUILDER_SANDBOX_URL` 与 NetworkPolicy 端口 |
 | worker 调用沙箱的环境变量名 `BUILDER_SANDBOX_URL` | S0-01/S0-03 合并后核对；如不同改 `configmap.yaml` |
 | `builder_sandbox/Dockerfile` 由 S0-03 提供并以非 root 运行 | CI `sandbox`/`images` job 与 `sandbox.yaml`（`runAsNonRoot: true`）依赖此点；若镜像默认 root，需 S0-03 修复 Dockerfile（本 issue 不改 `builder_sandbox/`） |
 | 沙箱 Chromium 在容器 `/dev/shm`（默认 64 MiB）下可运行 | 若 S0-03 镜像未加 `--disable-dev-shm-usage`，部署后按需给 `sandbox.yaml` 加 `emptyDir` `/dev/shm` 并处理非 root 权限 |
-| S0-01 提供 `/health/ready` | `web` readiness 暂用 `/health/live`；S1-01 实现 `/health/ready` 后切换 |
+| S0-01 提供 `/health/ready` | S0-01 已实现（system_provider 为占位）；`web` readiness 暂用 `/health/live`，S1-01 补全 provider 校验后可切换 `/health/ready` |
 | S0-02/S0-03 合并后主分支 CI 需全绿 | 三目录未齐前各 job 的显式 guard 会失败（有意）；全部合并后在 `main` 验证 CI 并产出一版 SHA 镜像，再执行 §8 替换与 §5 部署 |
 
-## 11. 本次验证记录（2026-12-28）
+## 11. 验证记录（2026-12-28；S0-01 合入后已复核）
 
 | 验证 | 命令 | 结果 |
 |---|---|---|
 | YAML 解析（workflow + `deploy/k8s/*.yaml`） | `python3` + `yaml.safe_load_all` | 11 个文件全部解析成功（`networkpolicy.yaml`、`sandbox.yaml`、`web.yaml` 为多文档） |
 | 工作流静态检查 | `actionlint 1.7.12 .github/workflows/ci.yml` | 通过（无输出，退出码 0） |
+| 后端 Stage 2 依赖与入口（本地 uv 0.12.13 模拟，非 Docker） | `UV_PROJECT_ENVIRONMENT=/tmp/... uv sync --frozen --no-dev --no-install-project` → 再 `uv sync --frozen --no-dev`；`from app.main import app`；`python -m app.db --help`；带 `DATABASE_URL` 导入 `app.worker.tasks` | 两次 sync 成功（72 包，第二次 `Checked 72 packages in 10ms`）；`app.main:app OK FastAPI`；`python -m app.db` 子命令 `setup/migrate/ensure-procrastinate`；`app.worker.tasks import OK App`；无需 `alembic.ini`（配置来自 `pyproject.toml [tool.alembic]`） |
+| 后端 lint/test（本地，与 CI 同命令） | `uv run --frozen ruff check .`；`uv run --frozen pytest -q`（本地临时 PostgreSQL 集群，非 CI service container） | `All checks passed!`；`48 passed in 22.86s` |
+| CI backend env 对齐 | 检查 `tests/conftest.py` 的 `pg_url` fixture | `pg_url` 读取 `TEST_DATABASE_URL`，已在 `ci.yml` backend env 中与 `DATABASE_URL` 一起指向 service container 的 `super_atoms_ci` 库 |
 | API Server dry-run（非 Ingress） | 经 SSH `bangkok` 在临时目录替换 `__IMAGE_TAG__` 为 40 位 SHA 后 `kubectl apply --dry-run=server -k .` | namespace/configmap/pvc/service(2)/deployment(3)/job/networkpolicy(2) 共 11 个资源全部 `created (server dry run)` 或 `configured (server dry run)`；**唯一失败**为 `Ingress super-atoms` 被 nginx admission webhook 拒绝：`host "super-atoms.alfred-develop.online" and path "/" is already defined in ingress super-atoms/hello-web`（预期：按要求不替换 T0-04 `hello-web`） |
 | Ingress 结构验证（替代） | 临时目录中把 host 改为不冲突的 `s040-dryrun.alfred-develop.online` / `*.s040-dryrun.alfred-develop.online` 后 `kubectl apply --dry-run=server -f ingress.yaml` | `ingress.networking.k8s.io/super-atoms created (server dry run)`，退出码 0 |
 | T0-04 线上未破坏 | `curl -sS -o /dev/null -w '%{http_code}' https://super-atoms.alfred-develop.online/health/live` | `http_code=200`，body `{"status":"ok","service":"super-atoms-web","probe":"live"}` |
 | 集群现状（dry-run 后） | `ssh bangkok 'kubectl get ingress,deploy,pvc -n super-atoms -o wide'` | 仅 T0-04 资源：`ingress/hello-web`、`deployment/hello-web`(1/1)、`deployment/hello-worker-sim`(1/1)、`pvc/hello-data`(Bound 1Gi)；未创建任何新资源 |
-| Docker 镜像构建 | — | **未执行**：本机 Docker daemon 未运行，且当前分支缺少 `app/`、`frontend/`、`builder_sandbox/`；由 CI `images` job 在 S0 目录合并后执行 |
+| Docker 镜像构建 | — | **`[未验证]`**：本机 Docker daemon 未运行；且当前分支仍缺 `frontend/`（S0-02）、`builder_sandbox/`（S0-03），根 `Dockerfile` 的 `COPY frontend/` 会显式失败；由 CI `images` job 在 S0 目录合并后执行 |
 | 实际 apply | — | **未执行**（按任务要求只做 dry-run；真实替换在 GATE-S0 后按 §8/§5 执行） |

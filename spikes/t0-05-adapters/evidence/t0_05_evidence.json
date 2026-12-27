@@ -1,0 +1,1067 @@
+{
+  "generated_at": "2026-12-27T21:27:26.086222+00:00",
+  "spike": "T0-05",
+  "versions": {
+    "python": "3.13.7",
+    "agno": "3.3.6",
+    "mcp": "2.4.1",
+    "fastmcp": "4.2.11",
+    "openai": "3.76.1",
+    "pydantic": "2.14.4"
+  },
+  "providers": {
+    "seed_provider_configs": [
+      {
+        "id": "sys_deepseek",
+        "kind": "llm",
+        "scope": "system",
+        "owner_token_hash": null,
+        "adapter": "deepseek",
+        "label": "DeepSeek (system default)",
+        "base_url": null,
+        "api_key_ref": "DEEPSEEK_API_KEY",
+        "default_model": "deepseek-chat",
+        "params": {},
+        "capabilities": {
+          "tool_calling": true,
+          "structured_output": true,
+          "streaming": true,
+          "vision": false
+        },
+        "enabled": true,
+        "is_default": true,
+        "read_only": true
+      },
+      {
+        "id": "sys_media_mock",
+        "kind": "media",
+        "scope": "system",
+        "owner_token_hash": null,
+        "adapter": "mock",
+        "label": "Mock media (system default)",
+        "base_url": null,
+        "api_key_ref": "MOCK_MEDIA_API_KEY",
+        "default_model": "mock-media-1",
+        "params": {},
+        "capabilities": {
+          "image": true,
+          "video": true
+        },
+        "enabled": true,
+        "is_default": true,
+        "read_only": true
+      }
+    ],
+    "llm_capability_fields": [
+      "tool_calling",
+      "structured_output",
+      "streaming",
+      "vision"
+    ],
+    "media_capability_fields": [
+      "image",
+      "video"
+    ],
+    "resolution_matrix": [
+      {
+        "case": "agent_explicit_owner_provider",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_owner_mock",
+            "model": "agent-model",
+            "params": {
+              "temperature": 0.2
+            }
+          },
+          "required_capabilities": [
+            "tool_calling",
+            "structured_output"
+          ],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": true,
+          "resolved": {
+            "provider_id": "pc_owner_mock",
+            "provider_config_id": "pc_owner_mock",
+            "scope": "owner",
+            "source": "agent_config",
+            "adapter": "openai_like",
+            "model": "agent-model",
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key_ref": "MOCK_LLM_KEY",
+            "capabilities": {
+              "tool_calling": true,
+              "structured_output": true,
+              "streaming": true,
+              "vision": false
+            },
+            "required_capabilities": [
+              "tool_calling",
+              "structured_output"
+            ],
+            "params": {
+              "temperature": 0.2
+            }
+          }
+        }
+      },
+      {
+        "case": "agent_explicit_system_provider_model_override",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "sys_deepseek",
+            "model": "deepseek-v4-pro",
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": true,
+          "resolved": {
+            "provider_id": "sys_deepseek",
+            "provider_config_id": "sys_deepseek",
+            "scope": "system",
+            "source": "agent_config",
+            "adapter": "deepseek",
+            "model": "deepseek-v4-pro",
+            "base_url": null,
+            "api_key_ref": "DEEPSEEK_API_KEY",
+            "capabilities": {
+              "tool_calling": true,
+              "structured_output": true,
+              "streaming": true,
+              "vision": false
+            },
+            "required_capabilities": [],
+            "params": {}
+          }
+        }
+      },
+      {
+        "case": "owner_default",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": null,
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": true,
+          "resolved": {
+            "provider_id": "pc_owner_mock",
+            "provider_config_id": "pc_owner_mock",
+            "scope": "owner",
+            "source": "owner_default",
+            "adapter": "openai_like",
+            "model": "mock-model",
+            "base_url": "http://127.0.0.1:1/v1",
+            "api_key_ref": "MOCK_LLM_KEY",
+            "capabilities": {
+              "tool_calling": true,
+              "structured_output": true,
+              "streaming": true,
+              "vision": false
+            },
+            "required_capabilities": [],
+            "params": {}
+          }
+        }
+      },
+      {
+        "case": "system_default",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": null,
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": []
+        },
+        "output": {
+          "ok": true,
+          "resolved": {
+            "provider_id": "sys_deepseek",
+            "provider_config_id": "sys_deepseek",
+            "scope": "system",
+            "source": "system_default",
+            "adapter": "deepseek",
+            "model": "deepseek-chat",
+            "base_url": null,
+            "api_key_ref": "DEEPSEEK_API_KEY",
+            "capabilities": {
+              "tool_calling": true,
+              "structured_output": true,
+              "streaming": true,
+              "vision": false
+            },
+            "required_capabilities": [],
+            "params": {}
+          }
+        }
+      },
+      {
+        "case": "missing_all",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": null,
+          "required_capabilities": [],
+          "visible_provider_ids": [],
+          "system_defaults": [],
+          "owner_defaults": []
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_not_configured",
+            "message": "No llm provider configured (no agent override, owner default, or system default).",
+            "details": {
+              "kind": "llm"
+            }
+          }
+        }
+      },
+      {
+        "case": "missing_explicit_provider_id_no_fallback",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_missing",
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_not_found",
+            "message": "Provider config pc_missing was not found for this owner.",
+            "details": {
+              "provider_config_id": "pc_missing"
+            }
+          }
+        }
+      },
+      {
+        "case": "cross_owner_explicit_no_fallback",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_owner_mock",
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": []
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_not_found",
+            "message": "Provider config pc_owner_mock was not found for this owner.",
+            "details": {
+              "provider_config_id": "pc_owner_mock"
+            }
+          }
+        }
+      },
+      {
+        "case": "disabled_explicit_no_fallback",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_disabled",
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_owner_mock",
+            "pc_disabled"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_disabled",
+            "message": "Provider config pc_disabled is disabled.",
+            "details": {
+              "provider_config_id": "pc_disabled",
+              "source": "agent_config"
+            }
+          }
+        }
+      },
+      {
+        "case": "capability_missing_no_fallback",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_no_structured",
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [
+            "tool_calling",
+            "structured_output"
+          ],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_no_structured"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_no_structured"
+          ]
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_capability_missing",
+            "message": "Provider config pc_no_structured (openai_like) does not declare required capabilities: structured_output.",
+            "details": {
+              "provider_config_id": "pc_no_structured",
+              "adapter": "openai_like",
+              "missing": [
+                "structured_output"
+              ],
+              "declared": {
+                "tool_calling": true,
+                "structured_output": false,
+                "streaming": true
+              }
+            }
+          }
+        }
+      },
+      {
+        "case": "missing_default_model",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": null,
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "pc_owner_mock"
+          ],
+          "system_defaults": [],
+          "owner_defaults": [
+            "pc_owner_mock"
+          ]
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_config_invalid",
+            "message": "Provider config pc_owner_mock has no default_model and the Agent did not set a model.",
+            "details": {
+              "provider_config_id": "pc_owner_mock"
+            }
+          }
+        }
+      },
+      {
+        "case": "wrong_kind_explicit",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": {
+            "provider_config_id": "pc_media",
+            "model": null,
+            "params": {}
+          },
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_media"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": []
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_config_invalid",
+            "message": "Provider config pc_media has kind=media, expected kind=llm.",
+            "details": {
+              "provider_config_id": "pc_media"
+            }
+          }
+        }
+      },
+      {
+        "case": "multiple_owner_defaults",
+        "input": {
+          "owner_token_hash": "owner_a",
+          "kind": "llm",
+          "agent_model_config": null,
+          "required_capabilities": [],
+          "visible_provider_ids": [
+            "sys_deepseek",
+            "pc_a",
+            "pc_b"
+          ],
+          "system_defaults": [
+            "sys_deepseek"
+          ],
+          "owner_defaults": [
+            "pc_a",
+            "pc_b"
+          ]
+        },
+        "output": {
+          "ok": false,
+          "error": {
+            "code": "provider_config_invalid",
+            "message": "Multiple owner default providers exist for this kind.",
+            "details": {
+              "kind": "llm",
+              "provider_ids": [
+                "pc_a",
+                "pc_b"
+              ]
+            }
+          }
+        }
+      }
+    ],
+    "connection_probes": {
+      "openai_like_mock_endpoint": {
+        "endpoint": "http://127.0.0.1:59469/v1",
+        "is_mock": true,
+        "result": {
+          "ok": true,
+          "latency_ms": 62,
+          "adapter": "openai_like",
+          "model": "mock-model",
+          "error": null,
+          "response_preview": "pong"
+        },
+        "observed_http": {
+          "request_count": 1,
+          "model": "mock-model",
+          "has_auth_header": true,
+          "adapter_class": "OpenAILike"
+        }
+      },
+      "llm_call_record": {
+        "run_id": "run_t0_05_demo",
+        "provider_config_id": "pc_owner_mock",
+        "adapter": "openai_like",
+        "model": "mock-model",
+        "source": "owner_default",
+        "capabilities": {
+          "tool_calling": true,
+          "structured_output": true,
+          "streaming": true,
+          "vision": false
+        },
+        "required_capabilities": [
+          "tool_calling",
+          "structured_output"
+        ],
+        "ok": true,
+        "latency_ms": 62,
+        "error": null
+      },
+      "deepseek_native_against_mock_base_url": {
+        "endpoint": "http://127.0.0.1:59469/v1",
+        "is_mock": true,
+        "adapter_class": "DeepSeek",
+        "result": {
+          "ok": true,
+          "latency_ms": 5,
+          "adapter": "deepseek",
+          "model": "deepseek-chat",
+          "error": null,
+          "response_preview": "pong"
+        },
+        "observed_http": {
+          "request_count": 1,
+          "model": "deepseek-chat"
+        }
+      },
+      "deepseek_real_endpoint": {
+        "status": "unverified",
+        "endpoint": "https://api.deepseek.com",
+        "reason": "DEEPSEEK_API_KEY is not set in this environment; only mock base_url path was exercised."
+      },
+      "missing_key": {
+        "ok": false,
+        "adapter": "deepseek",
+        "model": "deepseek-chat",
+        "error": {
+          "code": "provider_key_missing",
+          "message": "Secret ref DEEPSEEK_API_KEY is not configured in the environment.",
+          "details": {
+            "api_key_ref": "DEEPSEEK_API_KEY"
+          }
+        }
+      },
+      "missing_dependency_anthropic": {
+        "ok": false,
+        "adapter": "anthropic",
+        "model": "claude-sonnet-4-5",
+        "error": {
+          "code": "provider_dependency_missing",
+          "message": "Agno adapter 'anthropic' requires an uninstalled dependency: `anthropic` not installed. Please install it with `pip install anthropic`",
+          "details": {
+            "provider_config_id": "pc_anthropic",
+            "adapter": "anthropic"
+          }
+        }
+      },
+      "openai_like_missing_base_url": {
+        "ok": false,
+        "adapter": "openai_like",
+        "model": "mock-model",
+        "error": {
+          "code": "provider_config_invalid",
+          "message": "openai_like providers require base_url.",
+          "details": {
+            "provider_config_id": "pc_owner_mock"
+          }
+        }
+      },
+      "unsupported_adapter": {
+        "ok": false,
+        "adapter": "carrier_pigeon",
+        "model": "mock-model",
+        "error": {
+          "code": "provider_adapter_unsupported",
+          "message": "Adapter 'carrier_pigeon' is not registered in the spike registry.",
+          "details": {
+            "provider_config_id": "pc_owner_mock",
+            "adapter": "carrier_pigeon"
+          }
+        }
+      },
+      "secret_redaction": {
+        "result": {
+          "ok": false,
+          "latency_ms": 2,
+          "adapter": "openai_like",
+          "model": "mock-model",
+          "error": {
+            "code": "provider_auth_failed",
+            "message": "invalid api key *** (***"
+          }
+        },
+        "secret_leaked_in_result": false,
+        "logger_suppressed_during_probe": true
+      }
+    }
+  },
+  "mcp": {
+    "mock_server_tools_list": [
+      "GMAIL_FETCH_EMAILS",
+      "GMAIL_SEND_EMAIL",
+      "GOOGLECALENDAR_EVENTS_INSERT",
+      "GOOGLECALENDAR_EVENTS_LIST",
+      "SLACK_LIST_CHANNELS",
+      "SLACK_SEND_MESSAGE"
+    ],
+    "include_tools": {
+      "requested": [
+        "GMAIL_FETCH_EMAILS"
+      ],
+      "agent_visible_tools": [
+        "GMAIL_FETCH_EMAILS"
+      ],
+      "hidden_server_tools": [
+        "GMAIL_SEND_EMAIL",
+        "GOOGLECALENDAR_EVENTS_INSERT",
+        "GOOGLECALENDAR_EVENTS_LIST",
+        "SLACK_LIST_CHANNELS",
+        "SLACK_SEND_MESSAGE"
+      ],
+      "close_on_context_exit_initialized": false
+    },
+    "header_provider": {
+      "middleware_requires_header": "x-mock-session",
+      "connect_call": [
+        {
+          "run_id": null,
+          "account_id": "ca_gmail_1",
+          "header_keys": [
+            "x-connector-account",
+            "x-mock-connector",
+            "x-mock-session"
+          ]
+        }
+      ],
+      "wrong_header_connect_result": "connector_mcp_connect_failed"
+    },
+    "tool_call_and_audit": {
+      "response_content": "pong",
+      "llm_requests": [
+        {
+          "path": "/v1/chat/completions",
+          "model": "mock-model",
+          "message_roles": [
+            "user"
+          ],
+          "tool_names": [
+            "GMAIL_FETCH_EMAILS"
+          ],
+          "has_auth_header": true
+        },
+        {
+          "path": "/v1/chat/completions",
+          "model": "mock-model",
+          "message_roles": [
+            "user",
+            "assistant",
+            "tool"
+          ],
+          "tool_names": [
+            "GMAIL_FETCH_EMAILS"
+          ],
+          "has_auth_header": true
+        }
+      ],
+      "audit_records": [
+        {
+          "created_at": "2026-12-27T21:27:27.806900+00:00",
+          "run_id": "d0edcb4a-22e2-454f-be89-e43d079293b9",
+          "session_id": "47fbbeca-58dd-499d-be28-8ec0660f16bd",
+          "ticket_id": "t_1",
+          "agent_definition_id": "agent_milo",
+          "connector_account_id": "ca_gmail_1",
+          "toolkit": "gmail",
+          "tool_name": "GMAIL_FETCH_EMAILS",
+          "tool_kind": "read",
+          "mock": true,
+          "arguments_summary": "{\"query\": \"invoice\"}",
+          "decision": "allow",
+          "approved_by": null,
+          "ok": true,
+          "error_summary": null,
+          "result_summary": "{\"account\": \"ca_gmail_1\", \"emails\": [{\"from\": \"billing@example.com\", \"id\": \"mock-mail-1\", \"snippet\": \"Your invoice #1042 is ready.\", \"subject\": \"Invoice #1042\"}], \"mock_connector\": true, \"query\": \"inv…"
+        }
+      ],
+      "audit_count": 1,
+      "close_called": 1,
+      "initialized_after_run": false,
+      "header_calls": [
+        {
+          "run_id": null,
+          "account_id": "ca_gmail_1",
+          "header_keys": [
+            "x-connector-account",
+            "x-mock-connector",
+            "x-mock-session"
+          ]
+        },
+        {
+          "run_id": "d0edcb4a-22e2-454f-be89-e43d079293b9",
+          "account_id": "ca_gmail_1",
+          "header_keys": [
+            "x-connector-account",
+            "x-mock-connector",
+            "x-mock-session"
+          ]
+        }
+      ]
+    },
+    "no_grant": {
+      "no_grant_built_count": 0,
+      "disabled_grant_built_count": 0,
+      "write_policy_deny_only_built_count": 0,
+      "mcp_factory_calls": 0
+    },
+    "write_policy": {
+      "approval_required_record": [
+        {
+          "created_at": "2026-12-27T21:27:27.823972+00:00",
+          "run_id": "df0bd940-0b65-4b60-9a5f-7941ba099d17",
+          "session_id": "b8a4d1ae-18c8-4461-b3f8-d767dbd7d007",
+          "ticket_id": null,
+          "agent_definition_id": "agent_nova",
+          "connector_account_id": "ca_slack_1",
+          "toolkit": "slack",
+          "tool_name": "SLACK_SEND_MESSAGE",
+          "tool_kind": "write",
+          "mock": true,
+          "arguments_summary": "{\"channel\": \"#general\", \"text\": \"<redacted>\"}",
+          "decision": "approval",
+          "approved_by": null,
+          "ok": false,
+          "error_summary": "approval_required",
+          "result_summary": null
+        }
+      ],
+      "approved_record": [
+        {
+          "created_at": "2026-12-27T21:27:27.852216+00:00",
+          "run_id": "c26ae8a9-e20a-49bf-97d8-0335794e6122",
+          "session_id": "92f65415-512b-4aaf-9e57-d4f129b70dcb",
+          "ticket_id": null,
+          "agent_definition_id": "agent_nova",
+          "connector_account_id": "ca_slack_1",
+          "toolkit": "slack",
+          "tool_name": "SLACK_SEND_MESSAGE",
+          "tool_kind": "write",
+          "mock": true,
+          "arguments_summary": "{\"channel\": \"#general\", \"text\": \"<redacted>\"}",
+          "decision": "allow",
+          "approved_by": "owner",
+          "ok": true,
+          "error_summary": null,
+          "result_summary": "{\"account\": \"ca_slack_1\", \"channel\": \"#general\", \"id\": \"mock-msg-1\", \"mock_connector\": true, \"ok\": true, \"text_length\": 15}"
+        }
+      ],
+      "approved_close_called": 1,
+      "approved_initialized_after_context": false,
+      "raw_secret_body_leaked_in_audit": false
+    },
+    "grant_validation_errors": {
+      "missing_account": "connector_account_unavailable",
+      "cross_owner_account": "connector_account_unavailable",
+      "not_connected": "connector_account_not_connected",
+      "unknown_tool": "connector_tool_unknown",
+      "wildcard_denied": "connector_grant_invalid",
+      "empty_tools": "connector_grant_invalid",
+      "toolkit_mismatch": "connector_account_unavailable"
+    },
+    "mock_and_real_boundary": {
+      "mock_mcp": {
+        "verified": true,
+        "is_mock": true,
+        "server": "FastMCP streamable-http local subprocess",
+        "toolkits": [
+          "gmail",
+          "google_calendar",
+          "slack"
+        ],
+        "tools": [
+          "GMAIL_FETCH_EMAILS",
+          "GMAIL_SEND_EMAIL",
+          "GOOGLECALENDAR_EVENTS_INSERT",
+          "GOOGLECALENDAR_EVENTS_LIST",
+          "SLACK_LIST_CHANNELS",
+          "SLACK_SEND_MESSAGE"
+        ],
+        "mock_cli_default_off_note": "DEMO_TOOLS_ENABLED gates mock accounts; production default false (ADR-0016)"
+      },
+      "composio_real": {
+        "verified": false,
+        "is_mock": false,
+        "status": "unverified",
+        "reason": "Real Composio API key/OAuth is not available and deferred to the acceptance stage; mock MCP uses the same protocol and tool names."
+      }
+    }
+  },
+  "assets": {
+    "contract": {
+      "storage_key": "assets/proj_a/as_1/photo.png",
+      "mime": "image/png",
+      "bytes": 40,
+      "sha256_matches": true,
+      "on_disk": true,
+      "mode": "0o600",
+      "exists": true,
+      "get_matches": true,
+      "delete": true,
+      "exists_after_delete": false,
+      "get_after_delete_error": "not_found"
+    },
+    "project_isolation": {
+      "project_a_prefix": "assets/proj_a/as_1/photo.png",
+      "project_b_exists": false,
+      "project_b_get": "not_found"
+    },
+    "path_traversal": {
+      "cases": [
+        {
+          "field": "project_id",
+          "value": "../proj",
+          "code": "invalid_path"
+        },
+        {
+          "field": "project_id",
+          "value": "a/b",
+          "code": "invalid_path"
+        },
+        {
+          "field": "project_id",
+          "value": "..",
+          "code": "invalid_path"
+        },
+        {
+          "field": "project_id",
+          "value": ".hidden",
+          "code": "invalid_path"
+        },
+        {
+          "field": "project_id",
+          "value": "proj%2e%2e",
+          "code": "invalid_path"
+        },
+        {
+          "field": "asset_id",
+          "value": "..",
+          "code": "invalid_path"
+        },
+        {
+          "field": "asset_id",
+          "value": "as/1",
+          "code": "invalid_path"
+        },
+        {
+          "field": "asset_id",
+          "value": ".as",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "../escape.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "a/../../escape.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "/etc/passwd",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "..\\escape.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "sub/file.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": ".hidden.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "bad\u0000.png",
+          "code": "invalid_path"
+        },
+        {
+          "field": "filename",
+          "value": "a%2e%2e%2fescape.png",
+          "code": "invalid_path"
+        }
+      ],
+      "all_rejected": true,
+      "escaped_files_found": []
+    },
+    "symlink_escape": {
+      "code": "invalid_path",
+      "outside_written": false
+    },
+    "mime_whitelist": {
+      "allowed_mimes": [
+        "audio/mpeg",
+        "audio/wav",
+        "image/gif",
+        "image/jpeg",
+        "image/png",
+        "image/webp",
+        "text/markdown",
+        "text/plain",
+        "video/mp4",
+        "video/webm"
+      ],
+      "rejected_mimes": [
+        {
+          "mime": "image/svg+xml",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "text/html",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "application/xhtml+xml",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "application/javascript",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "text/javascript",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "application/x-sh",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "text/x-python",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "application/x-httpd-php",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "application/octet-stream",
+          "code": "unsupported_media_type"
+        },
+        {
+          "mime": "",
+          "code": "unsupported_media_type"
+        }
+      ],
+      "all_rejected_unsupported": true,
+      "accepted_samples": [
+        {
+          "filename": "photo.png",
+          "mime": "image/png",
+          "ok": true,
+          "bytes": 40
+        },
+        {
+          "filename": "clip.mp4",
+          "mime": "video/mp4",
+          "ok": true,
+          "bytes": 28
+        },
+        {
+          "filename": "song.mp3",
+          "mime": "audio/mpeg",
+          "ok": true,
+          "bytes": 19
+        },
+        {
+          "filename": "notes.txt",
+          "mime": "text/plain",
+          "ok": true,
+          "bytes": 6
+        },
+        {
+          "filename": "notes.md",
+          "mime": "text/markdown",
+          "ok": true,
+          "bytes": 8
+        }
+      ]
+    },
+    "content_sniffing": {
+      "cases": [
+        {
+          "filename": "fake.png",
+          "declared_mime": "image/png",
+          "code": "unsupported_media_type"
+        },
+        {
+          "filename": "evil.txt",
+          "declared_mime": "text/plain",
+          "code": "unsupported_media_type"
+        },
+        {
+          "filename": "evil.md",
+          "declared_mime": "text/markdown",
+          "code": "unsupported_media_type"
+        },
+        {
+          "filename": "not_really.png",
+          "declared_mime": "image/png",
+          "code": "unsupported_media_type"
+        },
+        {
+          "filename": "wrong.jpg",
+          "declared_mime": "image/jpeg",
+          "code": "unsupported_media_type"
+        }
+      ],
+      "all_rejected_unsupported": true
+    },
+    "size_limit": {
+      "code": "file_too_large",
+      "details": {
+        "bytes": 40,
+        "max_bytes": 16
+      }
+    }
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "t0-03-sandbox-spike",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "T0-03 spike: offline Vite build + headless Chromium verify behind the stateless docs/api/11 HTTP contract",
+  "scripts": {
+    "warm-cache": "node scripts/warm-cache.mjs",
+    "spike": "node scripts/run-spike.mjs",
+    "serve": "node lib/server.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.63.0"
+  }
+}

@@ -1,0 +1,831 @@
+#!/usr/bin/env node
+// T0-03 acceptance spike. Starts the stateless sandbox HTTP server in-process,
+// runs the offline Vite build + headless Chromium verify pipeline over real HTTP,
+// exercises every contract error path from docs/api/11, and writes raw evidence
+// to .tmp/spike-results.json (gitignored).
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createSandboxServer } from '../lib/server.js';
+import { resolveConfig, SPIKE_ROOT, STARTER_DIR, ALLOWED_DEPENDENCIES, SERVER_DEFAULTS, VERIFY_DEFAULTS } from '../lib/config.js';
+import { validateRequest } from '../lib/validate.js';
+import { runBuild } from '../lib/builder.js';
+import { verifyDist } from '../lib/verify.js';
+import { chromiumAvailable } from '../lib/chromium.js';
+
+const config = resolveConfig();
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+const ENVELOPE_KEYS = ['build', 'build_id', 'dist', 'error', 'request_id', 'status', 'verify', 'version_id'];
+const BUILD_KEYS = ['duration_ms', 'error', 'log', 'status'];
+const DIST_KEYS = ['file_count', 'files', 'total_bytes'];
+const FILE_KEYS = ['content', 'encoding', 'path'];
+const VERIFY_KEYS = ['console_errors', 'dom', 'failed_requests', 'page_errors', 'screenshot_png_base64'];
+const DOM_KEYS = ['text_excerpt', 'title'];
+
+function dirSize(dir) {
+  let total = 0;
+  const stack = [dir];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    let entries = [];
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const abs = path.join(current, entry.name);
+      if (entry.isDirectory()) stack.push(abs);
+      else if (entry.isFile()) total += fs.statSync(abs).size;
+    }
+  }
+  return total;
+}
+
+function loadStarterFiles() {
+  const out = {};
+  function walk(dir, rel) {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name === 'node_modules' || entry.name === 'dist') continue;
+      const abs = path.join(dir, entry.name);
+      const relPath = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) walk(abs, relPath);
+      else if (entry.isFile()) out[relPath] = fs.readFileSync(abs, 'utf8');
+    }
+  }
+  walk(STARTER_DIR, '');
+  return out;
+}
+
+function makeBaseRequest(overrides = {}) {
+  return {
+    request_id: 'bvr_spike_ok_1',
+    version_id: 'v_spike_1',
+    build_id: 'b_spike_1',
+    entry_file: 'index.html',
+    files: loadStarterFiles(),
+    limits: {},
+    options: { capture_screenshot: false },
+    ...overrides,
+  };
+}
+
+function makeSuccessRequest(overrides = {}) {
+  const files = loadStarterFiles();
+  files['index.html'] = files['index.html'].replace(
+    '<div id="root"></div>',
+    '<img id="baked-asset" src="/assets/hero.png" alt="baked asset" width="16" height="16" />\n    <div id="root"></div>',
+  );
+  return {
+    request_id: 'bvr_spike_ok_1',
+    version_id: 'v_spike_1',
+    build_id: 'b_spike_1',
+    entry_file: 'index.html',
+    files,
+    assets: [
+      {
+        path: 'public/assets/hero.png',
+        asset_id: 'as_spike_hero',
+        mime: 'image/png',
+        content_base64: TINY_PNG_B64,
+      },
+    ],
+    limits: {},
+    options: { capture_screenshot: true },
+    ...overrides,
+  };
+}
+
+function withPackageJsonMutation(mutator) {
+  const req = makeBaseRequest();
+  const pkg = JSON.parse(req.files['package.json']);
+  mutator(pkg);
+  req.files['package.json'] = JSON.stringify(pkg, null, 2);
+  return req;
+}
+
+function assert(condition, message, detail) {
+  if (!condition) {
+    throw new Error(detail === undefined ? message : `${message} (${JSON.stringify(detail)})`);
+  }
+}
+
+function assertKeys(object, expectedKeys, label) {
+  assert(object && typeof object === 'object', `${label} must be an object`);
+  const actual = Object.keys(object).sort();
+  const expected = [...expectedKeys].sort();
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${label} keys mismatch: [${actual.join(', ')}] !== [${expected.join(', ')}]`,
+  );
+}
+
+function assertEnvelope(body) {
+  assertKeys(body, ENVELOPE_KEYS, 'envelope');
+  assertKeys(body.build, BUILD_KEYS, 'build');
+  assert(typeof body.build.status === 'string', 'build.status must be a string');
+  assert(typeof body.build.duration_ms === 'number', 'build.duration_ms must be a number');
+  assert(typeof body.build.log === 'string', 'build.log must be a string');
+  assert(body.build.error === null || typeof body.build.error === 'object', 'build.error must be null or object');
+  assert(['passed', 'failed', 'error'].includes(body.status), `unexpected status ${body.status}`);
+}
+
+function assertDist(dist, limits = SERVER_DEFAULTS) {
+  assertKeys(dist, DIST_KEYS, 'dist');
+  assert(Array.isArray(dist.files), 'dist.files must be an array');
+  assert(dist.file_count === dist.files.length, 'dist.file_count must equal dist.files.length');
+  assert(dist.file_count > 0, 'dist must not be empty');
+  assert(dist.file_count <= limits.max_dist_files, 'dist.file_count exceeds max_dist_files');
+  assert(dist.total_bytes > 0 && dist.total_bytes <= limits.max_dist_bytes, 'dist.total_bytes out of bounds');
+  let computed = 0;
+  for (const file of dist.files) {
+    assertKeys(file, FILE_KEYS, 'dist file');
+    assert(typeof file.path === 'string' && !file.path.startsWith('/') && !file.path.includes('..'), `unsafe dist path ${file.path}`);
+    assert(['utf8', 'base64'].includes(file.encoding), `bad encoding ${file.encoding}`);
+    computed += file.encoding === 'utf8' ? Buffer.byteLength(file.content, 'utf8') : Buffer.from(file.content, 'base64').length;
+  }
+  assert(computed === dist.total_bytes, `dist.total_bytes mismatch: declared ${dist.total_bytes}, computed ${computed}`);
+}
+
+function assertVerify(verify) {
+  assertKeys(verify, VERIFY_KEYS, 'verify');
+  assert(Array.isArray(verify.console_errors), 'verify.console_errors must be an array');
+  assert(Array.isArray(verify.page_errors), 'verify.page_errors must be an array');
+  assert(Array.isArray(verify.failed_requests), 'verify.failed_requests must be an array');
+  assertKeys(verify.dom, DOM_KEYS, 'verify.dom');
+  assert(typeof verify.dom.title === 'string', 'verify.dom.title must be a string');
+  assert(typeof verify.dom.text_excerpt === 'string', 'verify.dom.text_excerpt must be a string');
+  assert(
+    verify.screenshot_png_base64 === null || typeof verify.screenshot_png_base64 === 'string',
+    'verify.screenshot_png_base64 must be null or string',
+  );
+}
+
+function assertStructuredError(res, { httpStatus, code, requestId }) {
+  assert(res.httpStatus === httpStatus, `expected HTTP ${httpStatus}, got ${res.httpStatus}`, res.body);
+  assert(res.body && typeof res.body === 'object', `response is not JSON: ${res.raw.slice(0, 300)}`);
+  assert(res.body.error && typeof res.body.error === 'object', 'error object missing', res.body);
+  assert(typeof res.body.error.code === 'string' && typeof res.body.error.message === 'string', 'error.code/message missing', res.body.error);
+  assert(res.body.error.code === code, `expected error.code ${code}, got ${res.body.error.code}`, res.body.error);
+  if (requestId !== undefined) {
+    assert(res.body.request_id === requestId, `expected request_id ${requestId}, got ${res.body.request_id}`);
+  }
+}
+
+async function postJson(baseUrl, { request, rawBody, contentType = 'application/json' }) {
+  const started = Date.now();
+  const res = await fetch(`${baseUrl}/internal/build-and-verify`, {
+    method: 'POST',
+    headers: { 'content-type': contentType },
+    body: rawBody !== undefined ? rawBody : JSON.stringify(request),
+  });
+  const text = await res.text();
+  let body = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    body = null;
+  }
+  return { httpStatus: res.status, body, raw: text, durationMs: Date.now() - started };
+}
+
+function summarizeSuccessBody(body) {
+  const distFileSummary = body.dist
+    ? body.dist.files.map((f) => ({
+        path: f.path,
+        encoding: f.encoding,
+        bytes: f.encoding === 'utf8' ? Buffer.byteLength(f.content, 'utf8') : Buffer.from(f.content, 'base64').length,
+      }))
+    : null;
+  const screenshot = body.verify?.screenshot_png_base64 ?? null;
+  return {
+    request_id: body.request_id,
+    version_id: body.version_id,
+    build_id: body.build_id,
+    status: body.status,
+    build: {
+      status: body.build?.status,
+      duration_ms: body.build?.duration_ms,
+      log_bytes: body.build?.log ? Buffer.byteLength(body.build.log, 'utf8') : 0,
+      log_excerpt: body.build?.log ? body.build.log.slice(-1200) : '',
+      error: body.build?.error ?? null,
+    },
+    dist: body.dist
+      ? { file_count: body.dist.file_count, total_bytes: body.dist.total_bytes, files: distFileSummary }
+      : null,
+    verify: body.verify
+      ? {
+          console_errors: body.verify.console_errors,
+          page_errors: body.verify.page_errors,
+          failed_requests: body.verify.failed_requests,
+          dom: body.verify.dom,
+          screenshot_png_base64_bytes: screenshot ? Buffer.from(screenshot, 'base64').length : 0,
+          screenshot_png_base64_prefix: screenshot ? screenshot.slice(0, 40) : null,
+        }
+      : null,
+    error: body.error ?? null,
+  };
+}
+
+function truncateExample(body) {
+  const clone = JSON.parse(JSON.stringify(body));
+  if (clone.dist?.files) {
+    for (const file of clone.dist.files) {
+      if (typeof file.content === 'string' && file.content.length > 140) {
+        file.content = `${file.content.slice(0, 140)}…[truncated ${file.content.length - 140} chars]`;
+      }
+    }
+  }
+  if (clone.verify?.screenshot_png_base64) {
+    clone.verify.screenshot_png_base64 = `${clone.verify.screenshot_png_base64.slice(0, 48)}…[truncated]`;
+  }
+  if (typeof clone.build?.log === 'string' && clone.build.log.length > 2000) {
+    clone.build.log = `…[truncated ${clone.build.log.length - 2000} chars]\n${clone.build.log.slice(-2000)}`;
+  }
+  return clone;
+}
+
+async function main() {
+  if (!fs.existsSync(path.join(config.npmCacheDir, '_cacache'))) {
+    throw new Error(`offline npm cache missing at ${config.npmCacheDir}; run "npm run warm-cache" once with network access`);
+  }
+  await fsp.mkdir(config.tmpRoot, { recursive: true });
+
+  const server = createSandboxServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const results = [];
+  const examples = {};
+  let measurements = null;
+  let firstSuccessBody = null;
+  let failures = 0;
+
+  async function runCase(name, fn) {
+    const started = Date.now();
+    try {
+      const info = (await fn()) || {};
+      const duration = Date.now() - started;
+      results.push({ name, ok: true, duration_ms: duration, ...info });
+      console.log(`PASS ${name} (${duration}ms)${info.summary ? ` :: ${info.summary}` : ''}`);
+    } catch (err) {
+      failures += 1;
+      const duration = Date.now() - started;
+      results.push({ name, ok: false, duration_ms: duration, error: err.message });
+      console.log(`FAIL ${name}: ${err.message}`);
+    }
+  }
+
+  try {
+    await runCase('healthz', async () => {
+      const res = await fetch(`${baseUrl}/healthz`);
+      const body = await res.json();
+      assert(res.status === 200, `expected 200, got ${res.status}`);
+      assert(body.status === 'ok' && body.runtime === 'node' && body.chromium === 'ok', 'unexpected healthz body', body);
+      assertKeys(body, ['chromium', 'runtime', 'status'], 'healthz');
+      return { http_status: res.status, body, summary: JSON.stringify(body) };
+    });
+
+    await runCase('success_offline_build_and_verify', async () => {
+      const request = makeSuccessRequest();
+      const res = await postJson(baseUrl, { request });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
+      assertEnvelope(body);
+      assert(body.request_id === request.request_id, 'request_id mismatch');
+      assert(body.version_id === request.version_id, 'version_id mismatch');
+      assert(body.build_id === request.build_id, 'build_id mismatch');
+      assert(body.status === 'passed', `expected status passed, got ${body.status}`, { error: body.error, build: body.build?.error });
+      assert(body.build.status === 'passed', `build.status=${body.build.status}`, body.build.error);
+      assert(body.build.error === null, 'build.error must be null');
+      assert(body.build.duration_ms > 0, 'build.duration_ms must be > 0');
+      assert(body.build.log.includes('vite v'), 'build.log should include vite banner');
+      assert(body.build.log.includes('built in'), 'build.log should include vite build summary');
+      assertDist(body.dist);
+      const indexFile = body.dist.files.find((f) => f.path === 'index.html');
+      assert(indexFile && indexFile.encoding === 'utf8' && indexFile.content.includes('/assets/'), 'dist/index.html missing or not rewritten');
+      const jsFile = body.dist.files.find((f) => f.path.endsWith('.js'));
+      assert(jsFile && jsFile.encoding === 'utf8' && jsFile.content.length > 1000, 'dist js bundle missing');
+      const assetFile = body.dist.files.find((f) => f.path === 'assets/hero.png');
+      assert(assetFile, 'baked asset assets/hero.png missing from dist', body.dist.files.map((f) => f.path));
+      assert(assetFile.encoding === 'base64' && assetFile.content === TINY_PNG_B64, 'baked asset content/encoding mismatch');
+      assertVerify(body.verify);
+      assert(body.verify.console_errors.length === 0, 'console_errors not empty', body.verify.console_errors);
+      assert(body.verify.page_errors.length === 0, 'page_errors not empty', body.verify.page_errors);
+      assert(body.verify.failed_requests.length === 0, 'failed_requests not empty', body.verify.failed_requests);
+      assert(body.verify.dom.title === 'Super Atoms Starter', `unexpected title "${body.verify.dom.title}"`);
+      assert(body.verify.dom.text_excerpt.includes('Get started'), `unexpected text_excerpt "${body.verify.dom.text_excerpt}"`);
+      const shot = body.verify.screenshot_png_base64;
+      assert(typeof shot === 'string' && shot.startsWith('iVBORw0KGgo'), 'screenshot_png_base64 missing or not PNG');
+      const shotBytes = Buffer.from(shot, 'base64').length;
+      assert(shotBytes <= VERIFY_DEFAULTS.screenshot_max_bytes, `screenshot ${shotBytes} bytes exceeds limit`);
+      assert(body.error === null, 'top-level error must be null');
+      const serialized = JSON.stringify(body);
+      assert(!serialized.includes(config.tmpRoot), 'response leaks sandbox tmp path');
+      assert(!serialized.includes(config.npmCacheDir), 'response leaks npm cache path');
+      firstSuccessBody = body;
+      examples.success_response = truncateExample(body);
+      const summary = summarizeSuccessBody(body);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summary,
+        screenshot_bytes: shotBytes,
+        summary: `status=${body.status} build=${body.build.duration_ms}ms dist=${body.dist.file_count}f/${body.dist.total_bytes}B verify(dom="${body.verify.dom.title}",shot=${shotBytes}B)`,
+      };
+    });
+
+    await runCase('success_repeat_idempotent', async () => {
+      const request = makeSuccessRequest();
+      const res = await postJson(baseUrl, { request });
+      const body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'passed', `repeat failed: ${res.httpStatus}/${body?.status}`);
+      assertEnvelope(body);
+      const firstDist = firstSuccessBody.dist;
+      assert(body.dist.file_count === firstDist.file_count, 'repeat dist.file_count differs');
+      assert(body.dist.total_bytes === firstDist.total_bytes, 'repeat dist.total_bytes differs');
+      const firstPaths = firstDist.files.map((f) => f.path).sort();
+      const repeatPaths = body.dist.files.map((f) => f.path).sort();
+      assert(JSON.stringify(firstPaths) === JSON.stringify(repeatPaths), 'repeat dist paths differ', { firstPaths, repeatPaths });
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        summary: `status=${body.status} dist=${body.dist.file_count}f/${body.dist.total_bytes}B (paths+bytes identical to first run)`,
+      };
+    });
+
+    // --- Request-level structured errors (400 / 413 / 422) ---
+    await runCase('bad_request_malformed_json', async () => {
+      const res = await postJson(baseUrl, { rawBody: '{"request_id":' });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: null });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('bad_request_missing_fields', async () => {
+      const res = await postJson(baseUrl, { request: {} });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: null });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('bad_request_content_type', async () => {
+      const res = await postJson(baseUrl, { request: {}, contentType: 'text/plain' });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request' });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('bad_request_invalid_limit_type', async () => {
+      const req = makeBaseRequest();
+      req.limits = { timeout_ms: 'fast' };
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    const pathCases = [
+      ['path_traversal_parent', '../evil.txt'],
+      ['path_absolute', '/etc/passwd'],
+      ['path_traversal_nested', 'src/../../x.ts'],
+      ['path_backslash', 'src\\..\\evil.ts'],
+      ['path_hidden_env', '.env'],
+      ['path_node_modules', 'node_modules/evil.js'],
+      ['path_dist_prefix', 'dist/index.html'],
+      ['path_binary_in_files', 'public/assets/spot.png'],
+    ];
+    for (const [name, badPath] of pathCases) {
+      await runCase(name, async () => {
+        const req = makeBaseRequest();
+        req.files[badPath] = 'evil';
+        const res = await postJson(baseUrl, { request: req });
+        assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: req.request_id });
+        return { http_status: res.httpStatus, error: res.body.error, summary: `${badPath} -> ${res.body.error.message}` };
+      });
+    }
+
+    await runCase('path_asset_traversal', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0].path = 'public/assets/../../evil.png';
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('path_asset_outside_public_assets', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0].path = 'public/evil.png';
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('missing_required_index_html', async () => {
+      const req = makeBaseRequest();
+      delete req.files['index.html'];
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('missing_required_package_json', async () => {
+      const req = makeBaseRequest();
+      delete req.files['package.json'];
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_package', async () => {
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.dependencies.lodash = '^4.17.21';
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      assert(res.body.error.details?.rejected?.[0]?.name === 'lodash', 'rejected dependency details missing', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_alias_specifier', async () => {
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.dependencies.react = 'npm:lodash@^4.17.21';
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_overrides', async () => {
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.overrides = { lodash: '4.17.21' };
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_import', async () => {
+      const req = makeBaseRequest();
+      req.files['src/App.tsx'] = `import debounce from 'lodash/debounce'\n${req.files['src/App.tsx']}`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_node_builtin', async () => {
+      const req = makeBaseRequest();
+      req.files['src/App.tsx'] = `import fs from 'node:fs'\n${req.files['src/App.tsx']}`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_max_files', async () => {
+      const req = makeBaseRequest();
+      for (let i = 0; i < 200; i += 1) req.files[`src/extra/f${String(i).padStart(3, '0')}.ts`] = `export const x = ${i};\n`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.field === 'max_files', 'expected max_files detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_request_tightened_max_files', async () => {
+      const req = makeBaseRequest();
+      req.limits = { max_files: 3 };
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.limit === 3, 'expected tightened limit 3', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_request_limit_clamped_to_server_default', async () => {
+      const req = makeBaseRequest();
+      req.limits = { max_files: 999999 };
+      for (let i = 0; i < 200; i += 1) req.files[`src/extra/c${String(i).padStart(3, '0')}.ts`] = `export const y = ${i};\n`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.limit === SERVER_DEFAULTS.max_files, 'request limit must clamp to server default', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_source_bytes', async () => {
+      const req = makeBaseRequest();
+      req.files['src/big.ts'] = `export const big = '${'a'.repeat(2 * 1024 * 1024 + 1024)}';\n`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.field === 'max_source_bytes', 'expected max_source_bytes detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_assets_count', async () => {
+      const req = makeSuccessRequest();
+      req.assets = Array.from({ length: 31 }, (_, i) => ({
+        path: `public/assets/a${i}.png`,
+        asset_id: `as_${i}`,
+        mime: 'image/png',
+        content_base64: TINY_PNG_B64,
+      }));
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.field === 'max_assets', 'expected max_assets detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_assets_bytes', async () => {
+      const req = makeSuccessRequest();
+      req.limits = { max_assets_bytes: 10 };
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: req.request_id });
+      assert(res.body.error.details?.field === 'max_assets_bytes', 'expected max_assets_bytes detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('bad_request_invalid_asset_base64', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0].content_base64 = 'not-base64!!';
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('limits_exceeded_request_body', async () => {
+      const smallServer = createSandboxServer({ maxBodyBytes: 1024 * 1024 });
+      await new Promise((resolve, reject) => {
+        smallServer.once('error', reject);
+        smallServer.listen(0, '127.0.0.1', resolve);
+      });
+      try {
+        const smallBase = `http://127.0.0.1:${smallServer.address().port}`;
+        const bigRaw = `{"request_id":"bvr_spike_body","pad":"${'a'.repeat(1200 * 1024)}"}`;
+        const res = await postJson(smallBase, { rawBody: bigRaw });
+        assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: null });
+        return { http_status: res.httpStatus, error: res.body.error, summary: `body=${bigRaw.length}B > 1MiB server cap :: ${res.body.error.message}` };
+      } finally {
+        await new Promise((resolve) => smallServer.close(resolve));
+      }
+    });
+
+    // --- Execution-phase structured failures (HTTP 200 + status:failed) ---
+    await runCase('package_json_scripts_sanitized', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_scripts_ignored' });
+      const pkg = JSON.parse(req.files['package.json']);
+      pkg.scripts = { build: 'exit 42', preinstall: 'exit 43', postinstall: 'exit 44' };
+      req.files['package.json'] = JSON.stringify(pkg, null, 2);
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'passed', 'sanitized scripts should still build', body);
+      assertEnvelope(body);
+      assert(body.build.log.includes('tsc -b && vite build'), 'canonical build script must be used');
+      return {
+        http_status: res.httpStatus,
+        summary: 'malicious package.json scripts ignored; canonical "tsc -b && vite build" ran',
+      };
+    });
+
+    await runCase('limits_exceeded_dist_files', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_dist_files_limit', limits: { max_dist_files: 2 } });
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.status === 'failed', `expected build.status failed, got ${body.build.status}`);
+      assert(body.build.error?.code === 'limits_exceeded', `expected limits_exceeded, got ${JSON.stringify(body.build.error)}`);
+      assert(body.build.error.details?.stage === 'dist' && body.build.error.details?.field === 'max_dist_files', 'dist limit details missing', body.build.error);
+      assert(body.dist === null && body.verify === null && body.error === null, 'dist/verify/error must be null on dist limit failure');
+      return {
+        http_status: res.httpStatus,
+        summary: `status=${body.status} build.error=${body.build.error.code} field=${body.build.error.details?.field} actual=${body.build.error.details?.actual} limit=${body.build.error.details?.limit}`,
+      };
+    });
+
+    await runCase('limits_exceeded_dist_bytes', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_dist_bytes_limit', limits: { max_dist_bytes: 1000 } });
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.error?.code === 'limits_exceeded', `expected limits_exceeded, got ${JSON.stringify(body.build.error)}`);
+      assert(body.build.error.details?.stage === 'dist' && body.build.error.details?.field === 'max_dist_bytes', 'dist limit details missing', body.build.error);
+      assert(body.dist === null && body.verify === null, 'dist/verify must be null on dist limit failure');
+      return {
+        http_status: res.httpStatus,
+        summary: `status=${body.status} build.error=${body.build.error.code} field=${body.build.error.details?.field} actual=${body.build.error.details?.actual} limit=${body.build.error.details?.limit}`,
+      };
+    });
+
+    await runCase('build_failed_syntax_error', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_build_fail' });
+      req.files['src/App.tsx'] = req.files['src/App.tsx'].replace('function App() {', 'function App( {');
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.status === 'failed', `expected build.status failed, got ${body.build.status}`);
+      assert(body.build.error?.code === 'build_failed', `expected build_failed, got ${JSON.stringify(body.build.error)}`);
+      assert(body.build.error.details?.stage === 'build', 'expected stage=build', body.build.error);
+      assert(body.build.duration_ms > 0, 'duration_ms must be > 0');
+      assert(body.dist === null && body.verify === null && body.error === null, 'dist/verify/error must be null on build failure');
+      assert(!JSON.stringify(body).includes(config.tmpRoot), 'build failure response leaks sandbox tmp path');
+      assert(!JSON.stringify(body).includes(config.npmCacheDir), 'build failure response leaks npm cache path');
+      examples.build_failed_response = truncateExample(body);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summarizeSuccessBody(body),
+        summary: `status=${body.status} build.error=${body.build.error.code}(${body.build.error.details?.stage}) dist=null verify=null`,
+      };
+    });
+
+    await runCase('timeout_build_phase', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_timeout', limits: { timeout_ms: 25 } });
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.status === 'failed', `expected build.status failed, got ${body.build.status}`);
+      assert(body.build.error?.code === 'timeout', `expected timeout, got ${JSON.stringify(body.build.error)}`);
+      assert(body.build.error.details?.timeout_ms === 25, 'timeout details missing', body.build.error);
+      assert(body.build.duration_ms < 10000, `timeout took too long: ${body.build.duration_ms}ms`);
+      assert(body.dist === null && body.verify === null, 'dist/verify must be null on timeout');
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summarizeSuccessBody(body),
+        summary: `status=${body.status} build.error=${body.build.error.code} stage=${body.build.error.details?.stage} duration=${body.build.duration_ms}ms`,
+      };
+    });
+
+    await runCase('verify_failed_page_error', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_verify_pageerror' });
+      req.files['src/App.tsx'] = req.files['src/App.tsx'].replace(
+        'const [count, setCount] = useState(0)',
+        "const [count, setCount] = useState(0)\n  throw new Error('spike boom')",
+      );
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.status === 'passed' && body.build.error === null, 'build should pass before verify fails', body.build);
+      assertDist(body.dist);
+      assertVerify(body.verify);
+      assert(body.error?.code === 'verify_failed', `expected error.code verify_failed, got ${JSON.stringify(body.error)}`);
+      assert(
+        body.verify.page_errors.length + body.verify.console_errors.length > 0,
+        'expected page_errors or console_errors',
+        body.verify,
+      );
+      assert(body.verify.screenshot_png_base64 === null, 'screenshot must be null on verify failure');
+      examples.verify_failed_response = truncateExample(body);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summarizeSuccessBody(body),
+        summary: `status=${body.status} error=${body.error.code} page_errors=${body.verify.page_errors.length} console_errors=${body.verify.console_errors.length}`,
+      };
+    });
+
+    await runCase('verify_failed_missing_asset_404', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_verify_missing_asset' });
+      req.files['index.html'] = req.files['index.html'].replace(
+        '</body>',
+        '<img src="/missing-asset.png" alt="missing" />\n  </body>',
+      );
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assert(body.build.status === 'passed', 'build should pass');
+      assertVerify(body.verify);
+      assert(body.error?.code === 'verify_failed', `expected verify_failed, got ${JSON.stringify(body.error)}`);
+      const hit = body.verify.failed_requests.find((f) => f.failure === 'HTTP 404' && f.url === '/missing-asset.png');
+      assert(hit, 'expected failed_requests to contain 404 for /missing-asset.png', body.verify.failed_requests);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summarizeSuccessBody(body),
+        summary: `status=${body.status} failed_requests=${JSON.stringify(body.verify.failed_requests)}`,
+      };
+    });
+
+    await runCase('verify_blocks_external_network', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_external_blocked' });
+      req.files['index.html'] = req.files['index.html'].replace(
+        '</head>',
+        '<script src="https://example.com/external-spike.js"></script>\n  </head>',
+      );
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`);
+      assertVerify(body.verify);
+      assert(body.error?.code === 'verify_failed', `expected verify_failed, got ${JSON.stringify(body.error)}`);
+      const hit = body.verify.failed_requests.find(
+        (f) => f.failure === 'blocked_external_network' && f.url.startsWith('https://example.com/'),
+      );
+      assert(hit, 'expected external request to be blocked and reported', body.verify.failed_requests);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        body_summary: summarizeSuccessBody(body),
+        summary: `external request blocked: ${JSON.stringify(body.verify.failed_requests)}`,
+      };
+    });
+
+    await runCase('direct_timing_breakdown', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_spike_direct' });
+      const pre = validateRequest(req);
+      assert(pre.ok, 'validateRequest failed', pre.body);
+      const built = await runBuild(pre.plan, config);
+      try {
+        assert(built.ok, 'runBuild failed', built.build?.error);
+        const verified = await verifyDist({
+          distDir: built.distDir,
+          entryFile: pre.plan.entry_file,
+          captureScreenshot: pre.plan.captureScreenshot,
+          config,
+        });
+        assert(!verified.hardFailure, 'verify failed', verified.verify);
+        measurements = {
+          install_ms: built.timings.install_ms,
+          build_ms: built.timings.build_ms,
+          build_total_ms: built.build.duration_ms,
+          verify_ms: verified.timing.duration_ms,
+          end_to_end_ms: built.build.duration_ms + verified.timing.duration_ms,
+          dist_files: built.dist.file_count,
+          dist_total_bytes: built.dist.total_bytes,
+          screenshot_bytes: verified.screenshot_bytes,
+          screenshot_skipped_reason: verified.screenshot_skipped_reason,
+          browser_version: verified.browser_version,
+          chromium_executable: verified.chromium_executable.replace(os.homedir(), '~'),
+          dom: verified.verify.dom,
+        };
+        return { measurements, summary: JSON.stringify(measurements) };
+      } finally {
+        await built.cleanup();
+      }
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  const leftover = fs.readdirSync(config.tmpRoot).filter((name) => name.startsWith('build-') || name.startsWith('warm-'));
+  await runCase('cleanup_temp_dirs', async () => {
+    assert(leftover.length === 0, 'temp dirs not cleaned up', leftover);
+    return { summary: 'no build-*/warm-* dirs left in .tmp' };
+  });
+
+  const env = {
+    generated_at: new Date().toISOString(),
+    node: process.version,
+    npm: spawnSync('npm', ['--version'], { encoding: 'utf8' }).stdout.trim(),
+    platform: `${process.platform}-${process.arch}`,
+    os_release: os.release(),
+    cpu_model: os.cpus()[0]?.model?.trim() || 'unknown',
+    cpu_count: os.cpus().length,
+    playwright_core: JSON.parse(fs.readFileSync(path.join(SPIKE_ROOT, 'node_modules', 'playwright-core', 'package.json'), 'utf8')).version,
+    chromium_available: chromiumAvailable(config.chromiumPath),
+    npm_cache_bytes: dirSize(config.npmCacheDir),
+    starter_files: Object.keys(loadStarterFiles()).length,
+    starter_source_bytes: Object.values(loadStarterFiles()).reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0),
+    allowed_dependencies: ALLOWED_DEPENDENCIES,
+    server_defaults: SERVER_DEFAULTS,
+    verify_defaults: VERIFY_DEFAULTS,
+    tmp_root_leftover: leftover,
+  };
+
+  const report = {
+    env,
+    passed: results.filter((r) => r.ok).length,
+    failed: failures,
+    assert_failures: failures,
+    measurements,
+    examples,
+    results,
+  };
+  await fsp.writeFile(path.join(config.tmpRoot, 'spike-results.json'), JSON.stringify(report, null, 2));
+
+  console.log('\n=== summary ===');
+  console.log(JSON.stringify({ passed: report.passed, failed: failures, env: { node: env.node, npm: env.npm, platform: env.platform, playwright_core: env.playwright_core, cache_bytes: env.npm_cache_bytes }, measurements }, null, 2));
+  if (failures > 0) {
+    console.log('\nFailures:');
+    for (const r of results.filter((x) => !x.ok)) console.log(` - ${r.name}: ${r.error}`);
+    process.exitCode = 1;
+  }
+}
+
+main().catch((err) => {
+  console.error(err.stack || err.message);
+  process.exit(1);
+});

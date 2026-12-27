@@ -126,3 +126,33 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 | `status != passed` | 不把版本置 verified；修复轮 ≤2；仍失败出 `system_problem` 卡并记录 Eval；版本 `failed` |
 
 > 沙箱不读写领域表；`builds`/`artifacts`/`versions` 仅由 Worker 写。完整运行流程见架构 04 §6.2；实现后由集成测试验证无 DB/外网访问与超时/恶意路径样本。
+
+## 4. T0-03 校准与冻结补充（2026-12-28）
+
+> 本节由 T0-03 spike（`spikes/t0-03-sandbox/`、[`docs/implementation/spikes/T0-03.md`](../implementation/spikes/T0-03.md)）实测确认，补齐前文的歧义与默认值，不改变前文字段与语义。S0-03 按本节实现并由测试覆盖。
+
+### 4.1 响应与错误落点
+
+- 请求级预检错误返回 HTTP 4xx，body 为 `{"error":{"code","message","details"?},"request_id": string|null}`：400 `bad_request`（JSON 非法、字段类型错误、`content-type` 非 `application/json`）、413 `limits_exceeded`（请求体/files/assets 超限）、422 `path_invalid` / `dependency_not_allowed`（路径、必填文件、依赖校验）。
+- 构建阶段失败（`build_failed`、`timeout`、构建后 `dist` 超限 `limits_exceeded`）返回 HTTP 200：`status:"failed"`，`build.status:"failed"`，`build.error:{code,message,details}`，`dist:null`，`verify:null`，顶层 `error:null`。
+- 页面验证硬错误（`console_errors`、`page_errors`、`failed_requests` 任一非空）返回 HTTP 200：`status:"failed"`，`build.status:"passed"` 且 `build.error:null`，`verify` 完整返回，顶层 `error:{code:"verify_failed",message,details:{console_errors,page_errors,failed_requests}}`（数字为计数）。
+- 沙箱内部错误返回 HTTP 500：`{"error":{"code":"internal_error","message",...},"request_id"}`。
+- `timeout_ms` 覆盖沙箱内 `npm install --offline --ignore-scripts` + `npm run build`；页面验证有独立的固定 30s 上限，不占用 `timeout_ms`。worker/网关侧的整体超时与 504 仍按前文规则判定。
+- `verify` 条目形态：
+  - `console_errors[]`：`{type:"error", text, location}`。
+  - `page_errors[]`：`{message, stack|null}`（`stack` 去掉本地 `http://127.0.0.1:<port>` 前缀）。
+  - `failed_requests[]`：`{url, method, failure}`；`failure` 为 `HTTP <status>`、`blocked_external_network` 或浏览器错误文本；本地 URL 只保留 path。
+  - `dom`：`{title, text_excerpt}`，`text_excerpt` 最长 500 字符。
+  - 验证期间所有非 `127.0.0.1`/`localhost` 请求被阻止并记入 `failed_requests`，因此验证不需要外网。
+- 响应中不出现沙箱临时目录、依赖缓存路径或环境变量；`build.log` 中工作目录替换为 `<workdir>`，缓存目录替换为 `<npm-cache>`。
+
+### 4.2 请求校验、白名单与默认值（T0 冻结）
+
+- `entry_file` 在 P0 固定为 `index.html`；`files` 必须包含 `package.json` 与 `index.html`；构建产物必须包含 `dist/index.html`。
+- `files` 路径拒绝绝对路径、`.`、`..`、反斜杠、控制字符、空段、隐藏段（`.` 开头）、`node_modules/`、`dist/`；`public/assets/...` 只能通过 `assets` 数组提交。
+- `assets[].path` 必须位于 `public/assets/...`；base64 严格校验；解码后字节数计入 `max_assets_bytes`；路径穿越、路径冲突或越界返回 422 `path_invalid`。
+- `package.json` 校验：dependencies/devDependencies/optionalDependencies/peerDependencies 的包名必须在白名单内；版本 specifier 只接受简单 semver（拒绝 `npm:` alias、git/file/http URL 与 dist-tag）；拒绝 `workspaces`、`overrides`、`resolutions`、`bundleDependencies`/`bundledDependencies`；`scripts` 被忽略并重写为固定 `{dev:"vite", build:"tsc -b && vite build", preview:"vite preview"}`，不执行请求自带脚本。
+- 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
+- 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`。离线缓存应包含白名单内全部依赖；缺少时 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
+- `limits` 取 `min(request, server_default)`；默认值：`max_files=200`、`max_source_bytes=2097152`、`max_dist_bytes=10485760`、`max_dist_files=500`、`timeout_ms=120000`、`max_assets_bytes=20971520`、`max_assets=30`、请求体上限 `41943040` 字节（40MB）。`dist` 文件数与总大小在构建完成后收集产物时校验。
+- 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。

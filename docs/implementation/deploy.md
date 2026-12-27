@@ -1,6 +1,6 @@
 # Super Atoms 部署手册（Bangkok k3s）
 
-> **状态**：S0-04 产出（2026-12-28）；**GATE-S0 真实部署已于 2026-12-28 完成**（`main@23bab5c4effe15fa517c4a669fe2a461ecad9db5`），`hello-*` 资源已按 §8 清理，线上冒烟与验证记录见 §12。
+> **状态**：S0-04 产出（2026-12-28）；**GATE-S0 真实部署已于 2026-12-28 完成**（`main@23bab5c4effe15fa517c4a669fe2a461ecad9db5`），`hello-*` 资源已按 §8 清理；随后滚动更新到 `main@a92b532f9f86c0b60ba104b45af56358e1bed55c`（B-2/S-2 沙箱修复上线，见 §12.7）。线上冒烟与验证记录见 §12。
 > **对应 issue**：GitHub #2（T0-04 事实来源）、#9（S0-04）。
 > **安全声明**：本文只记录资源名称、键名与命令模板，**不含任何 Secret 值、kubeconfig 或连接串明文**。
 
@@ -425,7 +425,22 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 
 ### 12.6 回滚参考
 
-- 业务回滚：`kubectl -n super-atoms rollout undo deploy/web deploy/worker deploy/builder-sandbox`，或以已知良好 SHA `kubectl set image`（见 §9）；无更早业务镜像时，当前 `23bab5c` 为基线。
+- 业务回滚：`kubectl -n super-atoms rollout undo deploy/web deploy/worker deploy/builder-sandbox`，或以已知良好 SHA `kubectl set image`（见 §9）；当前良好基线为 `a92b532`，上一版为 `23bab5c`（见 §12.7）。
 - 回到 T0-04 `hello-*`：用 bangkok `/tmp/t0-04-hello-backup.yaml` 重新 apply，并先删除 Ingress `super-atoms` 释放 host；`hello-data` PVC 内容已随删除丢弃（原为 T0-04 演示数据）。
 - 数据库：迁移只前进；本次仅 `0000_baseline` 空迁移 + Procrastinate schema，无破坏性变更。
 - 仍待 SRE：§7 的 #6 PostgreSQL 定时备份、#7 `DATA_DIR` 备份策略、#8 资源配额、#10 NodePort 防火墙。
+
+### 12.7 滚动更新（2026-12-28；`main@a92b532`，B-2/S-2 上线）
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `a92b532f9f86c0b60ba104b45af56358e1bed55c`（合并 `56fa21f` deploy.md 记录 + `2821f67` fix-s0-sandbox-cache：B-2 warm-cache 预热 packuments、S-2 烘焙资产扩展名/MIME 白名单） |
+| main CI run | [`52180996537`](https://github.com/AlfredChaos/super-atoms/actions/runs/52180996537)（`push`，2026-12-27T22:26:08Z → 22:30:56Z，结论 **success**） |
+| Job 结果 | `backend` ✓（22:26:14→22:26:53Z，39s）；`frontend` ✓（22:26:26→22:26:49Z，23s）；`sandbox` ✓（22:26:15→22:28:52Z，2m37s）；`images` ✓（22:29:10→22:30:56Z，1m46s） |
+| 镜像 | `ghcr.io/alfredchaos/super-atoms-web:a92b532f9f86c0b60ba104b45af56358e1bed55c`、`ghcr.io/alfredchaos/super-atoms-sandbox:a92b532f9f86c0b60ba104b45af56358e1bed55c`；两包 public，匿名 manifest 拉取 HTTP 200 |
+| 变更范围 | `app/`、`deploy/`、`alembic/`、`.github/`、根 `Dockerfile` 相对 `23bab5c` 无改动 → **无需迁移**（schema 仍为 `0000_baseline` + Procrastinate）；只做滚动更新 |
+| Rollout（22:31Z） | 用新 SHA 渲染 `deploy/k8s/{web,worker,sandbox}.yaml` 并 `kubectl apply`；`rollout status` 三个 Deployment 全部成功，旧 Pod 正常终止；`web-b6d99d8d9-h9vd6`、`worker-7fbd68dc5f-9rgt4`、`builder-sandbox-6b8746976d-bz728` 均 Running 1/1（镜像 tag `a92b532…`） |
+| 内部检查 | `web` `/health/ready` 200（`database=ok,migrations=ok,asset_store=ok,system_provider=not_implemented`）；`builder-sandbox` 容器内 `/healthz` 200（`chromium=ok`）；`worker`→sandbox Service `/healthz` 200；worker 日志正常启动（`worker_id=2`，无错误） |
+| 线上冒烟（22:32Z） | `/health/live` 200 `{"status":"alive","service":"super-atoms"}`；`/health/ready` 200 `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"not_implemented","asset_store":"ok"}}`；`/` 200 `text/html` 514 B 含 `<div id="root">`；`/assets/index-Do1fhTsi.js` 200 `text/javascript` 402239 B；`/api/nope` 404 `application/json` 错误信封 |
+| B-2 上线验证（容器内） | 在 `builder-sandbox` Pod 内用 `/opt/npm-cache` 执行无锁 `npm install --offline --package-lock=false`（白名单 warm fixture）→ 成功（packuments 已进镜像缓存） |
+| S-2 上线验证（容器内） | 调用 `/app/lib/validate.js` 的 `validateRequest`：合法 PNG 资产通过；`public/assets/x.html` + `text/html` 返回 HTTP 400 `bad_request`（`assets[0].path has an extension that is not allowed for binary assets: ".html"`） |

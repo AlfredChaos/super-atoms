@@ -1,11 +1,12 @@
 # Super Atoms — 项目提案（Proposal）
 
-> **状态**：提案草案 v0.5（2026-12-28 原型 v03 对齐复核），等待负责人复核；细节敲定前不开始实现、不派单。  
-> **v0.5 修订摘要**：对象存储降为 **P1**，P0 资产走 `LocalDirAssetStore`（本地目录/共享 PVC，ADR-0010 Accepted）；按 Muse 原型 v03 补齐 **全局导航（首页/项目/定时/智能体/技能）**、**项目列表 + Issues 看板/依赖 DAG/抽屉**、**会话级团队**、**逻辑分支/版本谱系**、**技能市场 + 我的技能库**、**预览手机框**、**VS Code 风格只读文件视图**；**ADR-0012（Skills 市场/存储/渐进加载）与 ADR-0013（预览手机框/CodeMirror）已 Accepted**；**ADR-0011（Issues 模型）仍 Proposed**；架构复核见 [`docs/architecture/08-prototype-v03-review.md`](architecture/08-prototype-v03-review.md)。  
-> **v0.4.1 修订摘要**：ADR-0008 更正——**Scout 保留为调研 Bot**，只移除它的 Connector Bot 身份与连接器特权；连接器仍为 owner 账号 + 每 Agent 授权；右侧项目 tab 的「首页」改为「**概要**」（左侧全局导航的「首页」保持不变）；系统模板为 **Milo / Nova / Pip / Scout**；新增 **ADR-0009（Proposed）**：内部 Agent 通信走领域事件、不经过 A2A，Agno A2A 仅作跨边界可选接口。  
+> **状态**：提案 v0.5 产品基线（2026-12-28）；架构缺口已补齐、完整 API 契约已完成、ADR-0001–0016 全部 Accepted；实现尚未开始（T0 spike 前）。产品需求看本文；运行时/数据/API 以 [`docs/architecture/`](architecture/README.md) 与 [`docs/api/`](api/README.md) 为准。  
+> **v0.5 修订摘要**：对象存储降为 **P1**，P0 资产走 `LocalDirAssetStore`（本地目录/共享 PVC，ADR-0010）；按 Muse 原型 v03 补齐 **全局导航（首页/项目/定时/智能体/技能）**、**项目列表 + Issues 看板/依赖 DAG/抽屉**、**会话级团队**、**逻辑分支/版本谱系**、**技能市场 + 我的技能库**、**预览手机框**、**VS Code 风格只读文件视图**；ADR-0012/0013 已接受；ADR-0011（Issues 模型）已接受；架构复核与缺口关闭见 [`docs/architecture/08-prototype-v03-review.md`](architecture/08-prototype-v03-review.md)。  
+> **v0.5.1 补完摘要（2026-12-28）**：新增 **ADR-0014（会话队列/停止/附件）**、**ADR-0015（版本谱系/恢复/预览发布）**、**ADR-0016（首访 bootstrap/系统默认 Provider）**；补齐 Issue 事件闭环、画布分组/视口/派生边、atomsdb 持久化验收；完整 API 见 [`docs/api/`](api/README.md)。  
+> **v0.4.1 修订摘要**：ADR-0008 更正——**Scout 保留为调研 Bot**，只移除它的 Connector Bot 身份与连接器特权；连接器仍为 owner 账号 + 每 Agent 授权；右侧项目 tab 的「首页」改为「**概要**」（左侧全局导航的「首页」保持不变）；系统模板为 **Milo / Nova / Pip / Scout**；新增 **ADR-0009**：内部 Agent 通信走领域事件、不经过 A2A，Agno A2A 仅作跨边界可选接口。  
 > **v0.4 修订摘要**：ADR-0006 模型供应商改 **Provider Registry（Agno 原生适配 + `OpenAILike`，不引 Pi/LiteLLM）**；ADR-0007 **World Canvas 保留为唯一画布，资产节点并入；时间线/代码不作为画布内视图，代码文件为右侧工作区同级 tab**；ADR-0008 **连接器归 owner 账号 + 每 Agent 授权**；工作区原型三栏落地（左导航 / 中聊天会话 / 右 `概要 / 预览 / 画布 / 文件`）；P0 纳入资产存储/上传与 AIGC mock。  
 > **v0.2–v0.3 修订摘要**：v0.2 Python 单服务（FastAPI + Agno SDK + AgentOS 机制，不引 CompanyOS / Super Agent）；Builder 多文件 + 构建 + 预览；v0.2.1 沙箱/子域、依赖白名单、自定义 Agent 调 P1、MIT；v0.2.2 发布短子域；v0.2.3 ADR-0001~0004、配置后置、公开演示仅 owner、限额占位、演示视频后置；v0.3 开源栈（ADR-0005，shadcn/ui + AI Elements + @xyflow/react + open-bot-avatar + Procrastinate + Playwright、stateless 沙箱）。
-> **本文件是当前阶段的单一事实来源**：背景、岗位 JD、已确认决策、调研结论、产品与技术方案、范围与排期、决策状态都记在这里。关键架构决策已拆为 [`docs/adr/`](adr/) 的 ADR-0001~0013（ADR-0009/0011 为 Proposed；ADR-0010/0012/0013 Accepted；摘要并回链到 §3、§6.8、§6.9、§6.10）。  
+> **文档分工**：本文保留产品背景、岗位 JD、决策、调研、范围与排期；架构基线与运行时契约见 [`docs/architecture/`](architecture/README.md)，API 契约见 [`docs/api/`](api/README.md)，关键决策见 [`docs/adr/`](adr/)（ADR-0001–0016 全部 Accepted）。  
 > **仓库**：<https://github.com/AlfredChaos/super-atoms>（public）  
 > **Linear**：<https://linear.app/alfred-office/project/super-atoms-b3e18eb79f38>  
 > **笔试文档（负责人副本）**：<https://my.feishu.cn/wiki/LBwawTFJqivJSykJm4LccT5sneg?from=from_copylink>
@@ -110,11 +111,11 @@
 | 连接器 / Scout（v0.4.1） | **owner 级 `connector_accounts` + 项目 Agent 级 `agent_tool_grants`**；默认拒绝；写工具默认审批；**Scout 保留为调研 Bot**，只移除 Connector Bot 身份与连接器特权（ADR-0008） |
 | World Canvas / 资产（v0.4） | **保留 World Canvas 为唯一无限画布**；图片/视频等**资产节点并入同一画布**，不做第二个资产画布；`assets` + `asset_jobs` + `canvas_items` + `version_assets`；媒体文件 P0 本地/PVC、P1 对象存储；AIGC 作为工具能力（开发期 mock）（ADR-0007 / ADR-0010） |
 | 资产存储（v0.5 / ADR-0010） | **对象存储降为 P1**；P0 用 `LocalDirAssetStore` + `DATA_DIR`/共享 PVC（跨 Pod 必须共享卷，否则单副本）；P1 再接 S3-compatible，API/表不变 |
-| 原型 v03 对齐（v0.5） | 左导航 `首页 / 项目 / 定时 / 智能体 / 技能`；项目列表 + Issues 看板/DAG/抽屉；会话级团队 + 逻辑分支/版本谱系；定时默认由 Milo 执行；技能市场/我的技能库；预览手机框；VS Code 风格只读文件视图（ADR-0012/0013 Accepted；Issues 模型见 ADR-0011 Proposed） |
+| 原型 v03 对齐（v0.5） | 左导航 `首页 / 项目 / 定时 / 智能体 / 技能`；项目列表 + Issues 看板/DAG/抽屉；会话级团队 + 逻辑分支/版本谱系；定时默认由 Milo 执行；技能市场/我的技能库；预览手机框；VS Code 风格只读文件视图（ADR-0012/0013 Accepted；Issues 模型见 ADR-0011） |
 | 工作区布局（v0.4.1） | 三栏：左全局导航 / 中聊天会话（多会话 tab，唯一聊天入口）/ 右项目工作区 `概要 / 预览 / 画布 / 文件`；**没有独立时间线 tab；画布内不聊天、不放代码；文件与画布同级**；左侧全局导航 `首页` 与右侧 `概要` 区分（ADR-0007） |
 | 后端形态（v0.2） | **Python 单一服务**（FastAPI）：`AgentOS` 运行时机制 + 领域路由/SSE + 同代码库 worker（Procrastinate 任务队列）；PostgreSQL；构建/页面验证沙箱为独立 Deployment（stateless HTTP，无 DB 权限、无业务密钥）。不引 Go、不引 CompanyOS、不引 Super Agent |
 | Agno 边界（v0.2） | 引入 **SDK 执行层 + AgentOS 运行时机制**（Agent loop、tools、Skills、MCPTools、hooks/guardrails、HITL、sessions/runs、tracing、eval runner）；领域模型与产品契约自建（见 6.8） |
-| Agent 间通信（v0.4.1 / ADR-0009 Proposed） | 内部 Milo/Nova/Pip/Scout **不经过 A2A**，通过领域事件/工单/卡片协作；Agno 的 A2A（AgentOS A2A 接口、A2AClient、RemoteAgent）保留为**可选跨边界接口**，P0 不启用 `a2a_interface=True`；外部接入必须显式白名单 + 鉴权适配 |
+| Agent 间通信（v0.4.1 / ADR-0009） | 内部 Milo/Nova/Pip/Scout **不经过 A2A**，通过领域事件/工单/卡片协作；Agno 的 A2A（AgentOS A2A 接口、A2AClient、RemoteAgent）保留为**可选跨边界接口**，P0 不启用 `a2a_interface=True`；外部接入必须显式白名单 + 鉴权适配 |
 | Builder 形态（v0.2） | **多文件项目 + 构建 + 预览**：Vite + React + TypeScript + Tailwind starter、依赖白名单、独立构建沙箱、隔离子域预览/发布；Pip 做构建门禁 + 无头浏览器页面验证 + LLM 清单（见 6.9） |
 | 时间与施工（v0.2） | 24 小时墙钟（48 小时提交窗口内）；契约先冻结、spike 先行、AI coding 并行 bot 施工；砍单线见 10.2 |
 | 用户自定义 Agent（v0.2.1） | 产品要支持用户创建自己的持久化 Agent（定义 + 记忆 + 触发器，归 owner 所有，共享 runtime 池隔离执行，见 6.8）；**最小形态列入 P1**（负责人 2026-12-27 定；本轮不阻塞主线） |
@@ -128,7 +129,7 @@
 | 演示视频（v0.2.3） | 暂不拍；验收阶段再决策是否补录 |
 | 开源栈（v0.3） | 按 ADR-0005：前端 **shadcn/ui + shadcn AI Elements + @xyflow/react + open-bot-avatar + CodeMirror 6（`@codemirror/merge`）/Recharts/TanStack Query/Zustand/Zod + `@dnd-kit`/`@dagrejs/dagre`**；后端 **FastAPI + SQLAlchemy/Alembic + Agno + Procrastinate + croniter + Playwright + MCP SDK**；不引 LiteLLM / tldraw / Temporal / CompanyOS 等（见 ADR-0005 不引入表；ADR-0013 Accepted 不引 Monaco/Shiki） |
 | 构建沙箱与子域（v0.2.1 / v0.3） | 已确认：允许新增 `builder-sandbox` Deployment；允许使用 `*.alfred-develop.online` 下的单级子域做预览与发布（通配证书已就绪）；**沙箱为无数据库权限的 stateless HTTP 内部服务**（worker 提交文件树，返回 dist 与验证报告） |
-| 架构决策记录（v0.5） | [`docs/adr/`](adr/)：ADR-0001 后端形态、ADR-0002 Agno 边界、ADR-0003 Builder 管线、ADR-0004 发布 URL、ADR-0005 开源栈与复用边界、ADR-0006 Provider Registry、ADR-0007 World Canvas 与资产、ADR-0008 连接器授权与 Scout 保留为调研 Bot、ADR-0009 A2A 边界（Proposed）、ADR-0010 P0 本地资产存储（Accepted）、ADR-0011 Issues 模型（Proposed）、ADR-0012 Skills 市场（Accepted）、ADR-0013 预览/文件查看（Accepted） |
+| 架构决策记录（v0.5） | [`docs/adr/`](adr/)：ADR-0001–0016（全部 Accepted），含 ADR-0009 A2A 边界、ADR-0010 P0 本地资产存储、ADR-0011 Issues 模型、ADR-0012 Skills、ADR-0013 预览/文件、ADR-0014 会话队列/停止/附件、ADR-0015 版本/恢复/发布、ADR-0016 首访/系统 Provider |
 | 流程 | 先完成本地目录 → GitHub 仓库并关联 → Linear 项目 → 本提案；**细节未敲定前不派单、不写实现代码** |
 | Atoms 试用 | 仅用于体验研究；已消耗 2.29 积分（余额 12.71），后续不再动用 |
 
@@ -348,11 +349,11 @@
 
 | 表 | 关键字段 | 说明 |
 |---|---|---|
-| `projects` | id, name, slug, key, is_default, description, status, priority, tags, owner_token_hash, published_version_id, created_at, updated_at | 项目；匿名访客凭浏览器 token 认领；`key` 用于 Issue 编号（ADR-0011 Proposed） |
-| `issues`（v0.5 / ADR-0011 Proposed） | id, project_id, number, key, title, description, acceptance_checklist jsonb, status, priority, assignee_type, assignee_agent_id, assignee_owner_token_hash, labels jsonb, estimate, branch, source_ticket_id, created_at, updated_at, completed_at | Linear 风格**项目工作项**；与 `tickets` 并存分工：Issue 回答“交付什么”，Ticket 回答“这次事件执行什么”；Issue 可有多个执行 Ticket，Ticket 的 `issue_id` 可空；`issues.status` 由领域服务按 Ticket/owner 操作汇总 |
-| `tickets`（v0.5 / ADR-0011 Proposed） | id, project_id, issue_id nullable, title, kind, source_type, source_id, decision_id, mandate jsonb, stage, outcome, priority, thread_key, conversation_id, created_at, closed_at | **通用执行订单**：定时/Webhook/聊天/Issue/审批/重试等任一触发都可有 Ticket；`issue_id` 可空；`source_type/source_id` 记录触发；`stage` 为执行阶段；执行产物继续引用 `ticket_id` |
+| `projects` | id, name, slug, key, is_default, description, status, priority, tags, owner_token_hash, published_version_id, created_at, updated_at | 项目；匿名访客凭浏览器 token 认领；`key` 用于 Issue 编号（ADR-0011） |
+| `issues`（v0.5 / ADR-0011） | id, project_id, number, key, title, description, acceptance_checklist jsonb, status, priority, assignee_type, assignee_agent_id, assignee_owner_token_hash, labels jsonb, estimate, branch, source_ticket_id, created_at, updated_at, completed_at | Linear 风格**项目工作项**；与 `tickets` 并存分工：Issue 回答“交付什么”，Ticket 回答“这次事件执行什么”；Issue 可有多个执行 Ticket，Ticket 的 `issue_id` 可空；`issues.status` 由领域服务按 Ticket/owner 操作汇总 |
+| `tickets`（v0.5 / ADR-0011） | id, project_id, issue_id nullable, title, kind, source_type, source_id, decision_id, mandate jsonb, stage, outcome, priority, thread_key, conversation_id, created_at, closed_at | **通用执行订单**：定时/Webhook/聊天/Issue/审批/重试等任一触发都可有 Ticket；`issue_id` 可空；`source_type/source_id` 记录触发；`stage` 为执行阶段；执行产物继续引用 `ticket_id` |
 | `issues` ... 详情 | 见 ADR-0011 | Issue 与 Ticket 不是替代关系；Ticket 可创建多个 Issue（`issues.source_ticket_id`），Issue 可派生多个 Ticket（`tickets.issue_id`） |
-| `issue_dependencies`（v0.5 / ADR-0011 Proposed） | issue_id, depends_on_issue_id | 依赖边（DAG）；拒绝环；依赖未完成时 Issue 被阻塞 |
+| `issue_dependencies`（v0.5 / ADR-0011） | issue_id, depends_on_issue_id | 依赖边（DAG）；拒绝环；依赖未完成时 Issue 被阻塞 |
 | `conversation_agents`（v0.5） | conversation_id, agent_definition_id | 会话级可调度团队；Milo 固定；只影响该会话调度，不复制 Agent 定义 |
 | `skill_catalog` / `owner_skills` / `skill_files` / `agent_skill_bindings`（v0.5 / ADR-0012 Accepted） | 市场链接元数据；owner 技能快照；文本文件（path/content/sha256）；Agent 绑定 | 市场只存 GitHub 链接；安装时抓取技能子目录快照到 DB；运行期 materialize 给 Agno `LocalSkills` |
 | `agent_definitions` | id, owner_token_hash, project_id nullable, is_template, template_key, name, role, avatar, instructions, model_config jsonb, tools_whitelist jsonb, skills jsonb, triggers jsonb, revision, created_at | 系统模板（Milo/Nova/Pip/Scout）与项目级 Agent（项目创建时克隆）；用户自定义 P1；模型引用 `provider_configs` |
@@ -369,7 +370,7 @@
 | `artifacts` | id, version_id, files jsonb（dist 路径→内容或对象存储 manifest）, total_bytes, created_at | 构建产物；预览/发布子域按 Host 读取 |
 | `inbox_events` | id, project_id, source(chat/schedule/webhook/gmail), external_id, dedupe_key, text, payload, thread_key, status, received_at | 统一收件箱 |
 | `decisions` | id, event_id, mode(observe/auto), model, outcome(accept/ignore/stop/would_accept), reason, matched_rule, confidence, needs_approval, latency_ms, tokens | Milo 的准入 Eval 结果 |
-| `tickets` | id, project_id, issue_id nullable, title, kind, source_type, source_id, decision_id, mandate jsonb, stage, outcome, priority, thread_key, conversation_id, created_at, closed_at | 工单/通用执行订单；阶段见 6.3；执行产物 `assignments/requests/versions/assets/tool_calls` 继续引用 `ticket_id`（ADR-0011 Proposed） |
+| `tickets` | id, project_id, issue_id nullable, title, kind, source_type, source_id, decision_id, mandate jsonb, stage, outcome, priority, thread_key, conversation_id, created_at, closed_at | 工单/通用执行订单；阶段见 6.3；执行产物 `assignments/requests/versions/assets/tool_calls` 继续引用 `ticket_id`（ADR-0011） |
 | `assignments` | id, ticket_id, worker, status, attempt, run_id, session_id, started_at, finished_at | Nova 的一次执行；`run_id`/`session_id` 关联 Agno 运行 |
 | `cards` | id, project_id, thread_key, kind, state, payload jsonb, request_id, created_at, completed_at | 持久化卡片（可重放） |
 | `requests` | id, project_id, ticket_id, kind(approval/question/oauth), payload, status, answered_action, run_id, requirement_id, answered_at | 服务器发起的请求；回答后唤醒工单（`requirement_id` ↔ Agno 暂停态） |
@@ -464,9 +465,9 @@
 
 - **头像状态由后端事件驱动**：LLM 调用流式期间 `thinking`；Nova 生成/工具执行 `working`；等待批准/回答 `waiting`；异常/超时 `blocked`；交付成功 `done`（带定时庆祝）；空闲 `idle`。
 - **Milo 的 Look around**：定时只读巡检（Inbox 的忽略记录、连接器未读摘要、失败的工单），产出建议卡片，不自动执行写入。
-- **Agent 间协作**：Milo 分派 Nova；Pip 结果回传；Scout 按需调研；需要连接器时由持有 grant 的 Agent 调工具并把结果交 Milo 汇总；P1 支持“Pip 失败通知 Milo 或另一个 Bot”。内部协作走领域事件/工单，**不经过 A2A**（ADR-0009 Proposed）。
+- **Agent 间协作**：Milo 分派 Nova；Pip 结果回传；Scout 按需调研；需要连接器时由持有 grant 的 Agent 调工具并把结果交 Milo 汇总；P1 支持“Pip 失败通知 Milo 或另一个 Bot”。内部协作走领域事件/工单，**不经过 A2A**（ADR-0009）。
 - **Agno 落地（v0.4.1）**：**四个 Bot（Milo / Nova / Pip / Scout）** 是 `agent_definitions` 的系统模板（instructions / model_config / tools_whitelist / skills / triggers）；创建项目时克隆为项目级 Agent（可覆盖模型、记忆、连接器 grants）；用户可创建自己的 Agent（P1，6.8）。**Scout 保留为调研 Bot，不拥有连接器特权**（ADR-0008）。Agent 对象按定义版本缓存于共享运行池；每次工单 attempt 是一次 Agno run，`run_id` / `session_id` 记入 `assignments`。
-- **Agent 间通信边界（ADR-0009 Proposed）**：内部 Milo/Nova/Pip/Scout 不走 A2A；Agno 提供 AgentOS A2A 接口、`A2AClient`、`RemoteAgent(protocol="a2a")` 与 Agent Card/任务生命周期，但 P0 不启用 `a2a_interface=True`；将来如需对外互操作，只用显式 `A2A(agents=[...])` 白名单 + 鉴权适配，且 A2A task/context 不覆盖领域状态。
+- **Agent 间通信边界（ADR-0009）**：内部 Milo/Nova/Pip/Scout 不走 A2A；Agno 提供 AgentOS A2A 接口、`A2AClient`、`RemoteAgent(protocol="a2a")` 与 Agent Card/任务生命周期，但 P0 不启用 `a2a_interface=True`；将来如需对外互操作，只用显式 `A2A(agents=[...])` 白名单 + 鉴权适配，且 A2A task/context 不覆盖领域状态。
 - **Bot 名册回答三问**：这是谁（名字 + 头像 + 一句话职责）→ 在做什么（头像动作 + 状态行）→ 需要我知道多少（Needs you 角标 / 悬停详情）。
 
 ### 6.5 策略、记忆、权限与安全
@@ -842,7 +843,7 @@
 12. **World Canvas / 资产（v0.4 / ADR-0007）**：保留 World Canvas 为唯一画布；上传/AIGC 图片视频作为资产节点并入；P0 本地/PVC（P1 对象存储，ADR-0010）；AIGC 开发期 mock；不做第二个资产画布。
 13. **工作区布局（v0.4.1 / ADR-0007）**：三栏（左导航 / 中聊天会话 / 右 `概要/预览/画布/文件`）；无独立时间线 tab；画布内不聊天、不放代码；文件/画布同级；原型已确认。
 14. **连接器 / Scout（v0.4.1 / ADR-0008）**：owner 级连接器账号 + 每项目 Agent `agent_tool_grants`；默认拒绝；写工具默认审批；**Scout 保留为调研 Bot，仅移除 Connector Bot 身份**；系统模板为 Milo/Nova/Pip/Scout。
-15. **A2A 边界（v0.4.1 / ADR-0009 Proposed）**：内部 Agent 协作不经过 A2A，通过领域事件/工单/卡片；Agno 的 A2A 能力（AgentOS A2A 接口、A2AClient、RemoteAgent）保留为跨边界可选接口；P0 不启用 `a2a_interface=True`，如未来启用则显式白名单 + 授权适配。
+15. **A2A 边界（v0.4.1 / ADR-0009）**：内部 Agent 协作不经过 A2A，通过领域事件/工单/卡片；Agno 的 A2A 能力（AgentOS A2A 接口、A2AClient、RemoteAgent）保留为跨边界可选接口；P0 不启用 `a2a_interface=True`，如未来启用则显式白名单 + 授权适配。
 
 **待验收阶段处理（不阻塞开发）**：
 
@@ -853,7 +854,7 @@
 - 是否录制 2–3 分钟演示视频并提交飞书副本。
 - 产品级限额/限流的真正实现（本轮不做）。
 
-> 架构决策记录：ADR-0001 后端形态、ADR-0002 Agno 边界、ADR-0003 Builder 管线、ADR-0004 发布 URL、ADR-0005 开源栈与复用边界、ADR-0006 Provider Registry、ADR-0007 World Canvas 与资产、ADR-0008 连接器账号/Agent grants（Scout 保留为调研 Bot）、ADR-0009 A2A 边界（Proposed），见 [`docs/adr/`](adr/README.md)。
+> 架构决策记录：ADR-0001 后端形态、ADR-0002 Agno 边界、ADR-0003 Builder 管线、ADR-0004 发布 URL、ADR-0005 开源栈与复用边界、ADR-0006 Provider Registry、ADR-0007 World Canvas 与资产、ADR-0008 连接器账号/Agent grants（Scout 保留为调研 Bot）、ADR-0009 A2A 边界，见 [`docs/adr/`](adr/README.md)。
 
 ---
 

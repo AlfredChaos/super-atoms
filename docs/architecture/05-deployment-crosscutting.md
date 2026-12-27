@@ -1,6 +1,6 @@
 # 7. 部署视图
 
-> **对应 ARC42 §7**；上游依据：`docs/proposal.md` v0.5 §6.9/§10、ADR-0004–0013。环境细节（namespace、IngressClass、实例规格、存储）以 T0 SRE 实测为准。**P0 不部署对象存储，媒体资产使用本地目录/共享 PVC（ADR-0010）；原型 v03 复核见附录 A。**
+> **对应 ARC42 §7**；上游依据：`docs/proposal.md` v0.5 §6.9/§10、ADR-0004–0016、API [`docs/api/`](../api/README.md)。环境细节（namespace、IngressClass、实例规格、存储）以 T0 SRE 实测为准。**P0 不部署对象存储，媒体资产使用本地目录/共享 PVC（ADR-0010）；原型 v03/v04 复核与缺口关闭见附录 A。**
 
 ## 7.1 部署拓扑
 
@@ -29,13 +29,13 @@
 - 沙箱隔离：NetworkPolicy 只放通 Worker → sandbox 的 HTTP；sandbox 不挂载任何 Secret；镜像内预装 Vite starter 离线依赖与 Chromium。
 - 资产存储：P0 本地/PVC 通过 Web 内部接口读取（不挂公网）；P1 对象存储不暴露公网桶，Web 通过签名/内部接口返回短期媒体 URL；发布应用使用自身 dist 中的资产副本（构建时烘焙），不依赖画布会话。技能文本快照存 PostgreSQL（ADR-0012 Accepted），不占对象存储。
 - 日志/观测：应用日志、Agno traces、`llm_calls` / `tool_calls` / `asset_jobs` 在数据库与服务日志中可查；不依赖 Langfuse（P0 决策）。
-- A2A 边界（ADR-0009 Proposed）：默认不注册 A2A 路由，不设置 `a2a_interface=True`；如未来启用，仅通过显式 `A2A(agents=[...])` 暴露白名单组件并接入授权，不开放匿名公网端点。
+- A2A 边界（ADR-0009）：默认不注册 A2A 路由，不设置 `a2a_interface=True`；如未来启用，仅通过显式 `A2A(agents=[...])` 暴露白名单组件并接入授权，不开放匿名公网端点。
 
 ## 7.3 域名、TLS 与 Host 路由
 
 | Host | 路由到 | 内容 | 隔离与安全 |
 |---|---|---|---|
-| `super-atoms.alfred-develop.online` | Web `/api/*`、SSE、工作台 SPA | 控制台、聊天/画布/卡片、Eval、设置 | owner token/Cookie 仅此域（host-only）；CORS/CSP 限制 |
+| `super-atoms.alfred-develop.online` | Web `/api/*`、SSE、工作台 SPA | 控制台、聊天/画布/卡片、Eval、设置 | `sa_owner` Cookie 仅此域（HttpOnly/host-only）；CORS/CSP 限制 |
 | `pv-<shortid>.alfred-develop.online` | Web 按版本 Host 路由 | 指定版本的 dist（预览） | 随机 shortid；独立 origin；无 owner cookie；预览命名空间 `atomsdb` |
 | `<slug>.alfred-develop.online` | Web 按 slug Host 路由 | 已发布 dist + `/api/apps/:slug/state` | 独立 origin；无 owner cookie；CSP `connect-src 'self'`；匿名访客只读写应用数据 |
 | `super-atoms.../s/<slug>`（回退） | Web path 路由 | 仅在子域 TLS/Ingress 不通时使用 | **安全降级**：iframe 需无 `allow-same-origin`；`atomsdb` 依赖限制写入文档 |
@@ -75,8 +75,9 @@ flowchart LR
 |---|---|---|
 | 数据库与队列 | `DATABASE_URL`；Procrastinate 使用同一 Postgres | 只注入 Web/Worker；沙箱无连接 |
 | 公共地址与子域 | `PUBLIC_BASE_URL=https://super-atoms.alfred-develop.online`；`pv-*` / `<slug>` 由 Host 路由 | 域名规则集中配置；不散落前端 |
-| 模型供应商 | `provider_configs`：adapter、base_url、`api_key_ref`、默认模型、capabilities | 密钥由 Secret 注入；per-agent `model_config` 引用 provider_config_id + model；开发期默认 DeepSeek，其他供应商验收阶段补 |
-| AIGC 供应商 | `media_provider_configs` / provider adapter；`api_key_ref` | 开发期 mock；真实厂商验收/后续接入；不落日志 |
+| 模型供应商 | `provider_configs`（`kind=llm`、`scope=system|owner`、`is_default`）：adapter、base_url、`api_key_ref`、default_model、params、capabilities | 启动/迁移从 `SYSTEM_LLM_ADAPTER` / `SYSTEM_LLM_MODEL` / `SYSTEM_LLM_API_KEY`（Secret）/ 可选 `SYSTEM_LLM_BASE_URL` seed system default；agent `model_config` 解析 Agent→owner→system；首访无 owner 配置可用；`/health/ready` 校验；真实 key 不落库（ADR-0006/0016） |
+| AIGC 供应商 | `provider_configs`（`kind=media`）或独立 media adapter 配置；`api_key_ref` | 开发期 mock；真实厂商验收/后续接入；不落日志；`DEMO_TOOLS_ENABLED` 仅开发环境开 mock 连接器/工具 |
+| 会话与首访 | `sa_owner` Cookie（HttpOnly/Secure/SameSite=Lax/host-only）+ Origin 校验；`DEMO_TOOLS_ENABLED`（默认 false） | Cookie 只在工作台域；bootstrap 幂等创建默认项目/内置技能；`DEMO_TOOLS_ENABLED=true` 才创建 `is_mock=true` mock 连接器账号（ADR-0014/0016） |
 | 资产存储 | `ASSET_STORE=local`（P0，默认）或 `s3`（P1）与 `DATA_DIR`/bucket/prefix/凭据 | P0 本地目录/共享 PVC；P1 对象存储；媒体文件不进 Postgres；生产私有桶；T0 确认共享卷或 bucket（ADR-0010） |
 | 连接器 | `COMPOSIO_API_KEY`；owner `connector_accounts` + 项目 Agent `agent_tool_grants` | 验收阶段接真实 key；开发期 mock MCP；不写日志/prompt；OAuth/工具授权分离 |
 | Agno | `AGNO_TELEMETRY=false`；版本 pin `agno>=3.3.6,<3.4` | 升级先过 T0 / 回归评测 |
@@ -98,17 +99,18 @@ flowchart LR
 
 | 维度 | 机制 | 失败后果 / 验证 |
 |---|---|---|
-| 身份 | 浏览器本地匿名 owner token → 服务端只存 hash；无注册/登录 | token 泄露只影响对应项目；host-only cookie |
-| 项目所有权 | 所有项目 API 以 token 校验 `projects.owner_token_hash`；查询强制 owner 过滤 | A 的 token 读不到 B 的项目/卡片/版本 |
+| 身份 | `POST /api/session/bootstrap` 下发 `sa_owner` Cookie（HttpOnly/Secure/SameSite=Lax/Path=/，无 Domain）；服务端只存 SHA-256 hash；无注册/登录；修改请求校验 Origin/Referer | 无痕首访创建 owner、默认项目、内置技能；Cookie JS 不可读、应用子域收不到；A 读不到 B 资源 |
+| 项目所有权 | 所有项目 API 校验 `projects.owner_token_hash`；owner 查询强制过滤；默认项目部分唯一索引 | A 的 token 读不到 B 的项目/卡片/版本；默认项目不会被其他 owner 覆盖 |
+| 首访默认 Provider | `provider_configs(scope=system,is_default=true)` 由环境变量/Secret seed；解析 Agent→owner→system；`/health/ready` 校验 | 新 owner 无需配置 key；缺失 system default 时 readiness 503 + `system_problem` 卡；不静默换模型（ADR-0016） |
 | Agent 定义 ACL | `agent_definitions.owner_token_hash`；系统模板只读共享；用户自定义仅 owner 触发器可派发 | 自定义 Agent（P1）不能跨 owner 使用 |
 | 运行上下文 | 每次 run 按 `(user_id/project_id/agent_id/session_id)` 构建；共享运行池不存用户态在实例上 | 单实例缓存键包含定义版本/模型；不串会话 |
 | 记忆命名空间 | 四文件记忆按项目/Bot 隔离；**禁用 `namespace="global"`** 等共享命名空间 | A 项目读不到 B 记忆（越权测试） |
 | 连接器 | `connector_accounts` 为 owner 级；`agent_tool_grants` 按项目 Agent 绑定账号/工具/写策略；无 grant 不构造 MCPTools | 不可拿 B 的 session/grant 调 A 的工具；不同项目 Agent 工具集隔离 |
 | 沙箱 | per-request 临时目录清空；无 DB/密钥/外网；输出限制 | 不同请求不共享文件（并发下亦如此） |
-| 资产 | `assets` 按 `project_id` 归属；P0 本地/PVC 按项目目录隔离，P1 对象存储按项目前缀隔离；访问需 owner token/签名 URL；版本通过 `version_assets` 钉住 | A 读不到 B 的资产/文件；发布页不访问 dashboard 资产接口；删除节点不删资产 |
-| 画布 | `canvas_items` 按项目隔离；位置更新需 owner token + ref 校验 | 不能通过画布 ref_id 读写其他项目对象 |
-| 应用子域 | `<slug>` 与 `pv-*` 独立 origin；应用数据按 `(app_slug, client_id, key)`；发布/预览命名空间隔离 | 发布页不能读 dashboard localStorage/token |
-| 公开演示边界 | 连接器 / Composio、AIGC、定时器、owner 设置、资产上传仅 owner 生效 | 访客 → 403 / 不暴露入口；越权测试 |
+| 资产 | `assets` 按 `project_id` 归属；P0 本地/PVC 按项目目录隔离，P1 对象存储按项目前缀隔离；访问需 `sa_owner` Cookie/短期签名 URL；版本通过 `version_assets` 钉住 | A 读不到 B 的资产/文件；发布页不访问 dashboard 资产接口；删除节点不删资产 |
+| 画布 | `canvas_items`/`canvas_groups` 按项目隔离；位置/分组/视口写入需 owner Cookie + `canvas_revision` 校验；派生边只读计算 | 不能通过画布 ref_id 读写其他项目对象；删除节点不删资产；并发写入 409 |
+| 应用子域 | `<slug>` 与 `pv-*` 独立 origin；应用数据按 `(namespace, client_id, key)`；发布/预览命名空间隔离 | 发布页不能读 dashboard Cookie/localStorage；namespace 必须匹配 Host |
+| 公开演示边界 | 连接器 / Composio、AIGC、定时器、owner 设置、资产上传仅 owner 生效；已发布应用/匿名访客不可用 | 访客 → 403 / 不暴露入口；应用子域无 `sa_owner`；越权测试；mock 工具账号 `is_mock=true` 仅开发开关 |
 | 日志与审计 | `llm_calls` / `tool_calls` / `decisions` / `eval_runs` 带 project/ticket/run 关联 | 审计不混租户；不存完整敏感内容 |
 
 ## 8.2 安全与信任边界
@@ -116,7 +118,7 @@ flowchart LR
 ```mermaid
 flowchart LR
   subgraph PUB["不可信公网"]
-    B["浏览器 SPA<br/>owner token"]
+    B["浏览器 SPA<br/>sa_owner Cookie"]
     V["应用访客<br/>iframe"]
   end
   subgraph K8S["K8s 平台边界（内网）"]
@@ -145,13 +147,14 @@ flowchart LR
 
 | 威胁 | 控制措施 | 验证 / 备注 |
 |---|---|---|
-| 提示注入（邮件 / Webhook / 网页文本） | 不可信输入按数据处理；Milo 默认无工具；连接器必须 owner grant 且写工具审批；不执行模型生成命令 | `triage-20` 含注入样本；`connector-6`；代码评审 |
+| 提示注入（邮件 / Webhook / 网页文本 / Issue 描述 / 附件文本） | 不可信输入按数据处理；Milo 默认无工具；连接器必须 owner grant 且写工具审批；不执行模型生成命令；附件按 MIME/内容类型处理，不直接执行 | `triage-20` 含注入样本；`connector-6`；上传/附件安全测试；代码评审 |
+| 预览/分享链接扩散 | 预览 slug 随机不可枚举；只对 verified 版本；分享只给预览链接、不改变线上；可轮换/关闭；无 owner Cookie | `pv-*` 无 `sa_owner`；关闭后 404；公开页只应指向发布 slug；文档提示不要分享含敏感数据的预览 |
 | 生成代码读取 owner 凭证 | 工作台与应用子域独立 origin；应用域无 owner cookie；CSP；iframe 不放 dashboard 同源 | 子域隔离测试；host-only cookie 检查 |
 | 路径遍历 / 依赖投毒 | 文件树路径规范化校验；依赖白名单；`npm install --offline --ignore-scripts`；无外网 | 沙箱单测 + T0；白名单外拒绝 |
 | 沙箱逃逸 / 资源耗尽 | 无 DB/密钥/外网；非 root；CPU/内存/超时/文件数限制；临时目录清空；P2 microVM | T0 资源上限测试；NetworkPolicy 验证 |
 | 多租户越权 | token hash 过滤、run 命名空间、连接器 session、工具白名单、越权测试 | 安全测试套件；Reviewer 检查 |
 | 未批准写入 | 写工具 `requires_confirmation`；拒绝不执行；`tool_calls` 审计 `approved_by`；连接器硬指标 0 违规 | `connector-6`；线上审计 |
-| 匿名滥用 / 额度消耗 | 仅保留字段占位（不执行限流/预算）；输入/上传大小限制；无连接器给访客；可随时暂停 | **已知残余风险**（§11）；不声称已防护 |
+| 匿名滥用 / 额度消耗 | 仅保留字段占位（不执行限流/预算）；输入/上传大小/队列长度限制；无连接器给访客（mock 连接器仅 `DEMO_TOOLS_ENABLED`）；可随时暂停 | **已知残余风险**（§11）；系统默认 Provider key 被共享消耗；不声称已防护 |
 | 恶意资产上传 | MIME 白名单；拒绝 SVG/HTML/脚本；图片重编码/去 EXIF；大小/数量上限；不通过 innerHTML 渲染；P0 本地目录隔离 / P1 对象存储私有桶 | 上传安全测试；T0 恶意文件样本 |
 | Webhook 伪造 | 来源白名单 + `dedupe_key`；签名/共享密钥方案 T0 细化 | Fast Path 记录来源；不可信内容隔离 |
 | 密钥泄露 | 仅 Web/Worker 挂载 Secret；不入镜像/日志/prompt；沙箱无 Secret | deployment 检查；日志抽样 |
@@ -166,6 +169,7 @@ flowchart LR
 | 结构化应用日志 | Web/Worker 日志（含 request_id / task_id / run_id） | 排障、错误链路 | 禁止打印完整密钥/敏感提示词 |
 | Agno tracing | `agno_*` traces / spans / sessions / runs | Agent 行为、工具与模型调用 | 依赖 Agno 持久化；版本固定 |
 | `llm_calls` | 领域表：provider/model/tokens/latency | 成本、模型对比、系统指标 | 即使预算不执行也照常记账 |
+| `project_events` | 领域表：seq/type/payload/project_id | SSE 断线重放、审计与前端同步 | 按项目隔离；超期事件发 `resync`；不存敏感原文 |
 | `tool_calls` | 领域表 + Agno tool hook | 审计、连接器 grants 硬指标、按 Agent/账号追溯 | 存摘要，不存完整敏感参数；含 agent_definition_id/connector_account_id/decision |
 | `asset_jobs` | 领域表 | 上传/AIGC 任务状态、失败率、耗时 | 记录 provider/model 与成本估算占位；不存大文件 |
 | `decisions` | 领域表：mode/outcome/confidence/matched_rule | Milo 可回放、Eval 黄金集 | 与 inbox event 关联 |
@@ -176,23 +180,26 @@ flowchart LR
 
 | 保证 / 问题 | 机制 | 边界 |
 |---|---|---|
-| 领域写入原子性 | Web/Worker 在单 PostgreSQL 事务内写领域行与任务行（如请求回答 + 卡片状态） | 不跨服务/不跨 Agno 事务 |
-| 任务至少一次 → 幂等 | Procrastinate 重试；`inbox_events.dedupe_key`、`requests.id`、`builds`/`versions` 约束；幂等键贯穿 | 副作用型外部调用仍需审批 + 审计；T0 验证重复投递 |
+| 领域写入原子性 | Web/Worker 在单 PostgreSQL 事务内写领域行、任务行与 `project_events`（如消息入队、回答幂等、状态更新） | 不跨服务/不跨 Agno 事务 |
+| 任务至少一次 → 幂等 | Procrastinate 重试；`inbox_events.dedupe_key`、`requests.id`、`messages.dedupe_key=chat:{id}`、`builds`/`versions` 约束；幂等键贯穿 | 副作用型外部调用仍需审批 + 审计；T0 验证重复投递 |
+| 消息队列一致性 | 每会话 `queue_order` 唯一递增 + Worker advisory lock；消息状态迁移 `queued→processing→completed/failed/cancelled`；STOP 幂等保留 draft | 不并发双写同一版本；重复/乱序投递不丢不重；T0 并发与停止测试（ADR-0014） |
+| 版本/发布指针一致性 | 只有 domain service 事务切换 `head_version_id` / `current_version_id` / `published_version_id`；恢复新建版本不覆盖历史；发布/下线不改旧版本文件 | 发布前校验 verified + entry_route；预览与发布命名空间隔离；T0 恢复/发布测试（ADR-0015） |
 | Agno 运行与领域状态关联 | `assignments.run_id/session_id`、`requests.requirement_id`、`tool_calls/llm_calls.run_id` | `agno_*` 表由 Agno 迁移管理；我方不手写 |
 | 构建产物写入 | 仅 Worker 在沙箱返回后写 `artifacts` / `builds`；沙箱无 DB 权限 | 构建失败不写假产物；大小上限 |
 | 资产元数据 vs 文件 | Postgres 事务写 `assets` 元数据；P0 本地/PVC 或 P1 对象存储写文件；状态机 pending→ready/failed；失败可重试/补偿 | 不把 metadata 写成 ready 而文件不存在；引用检查 `version_assets`；删除节点只删 `canvas_items` |
 | 资产版本钉住 | 版本构建时复制/烘焙资产到 dist，并写 `version_assets(path, sha256)`；发布版本不可被画布删除影响 | 删除被引用资产只归档；发布前校验资产哈希存在 |
 | 版本/发布一致性 | 版本文件树不可变；回滚生成新版本；`published_version_id` 指向通过版本 | 发布不自动发生；owner 操作 |
 | 迁移 | Alembic 迁移领域表；Agno 迁移单独执行；Procrastinate schema 由工具创建；发布前备份 | 迁移只前进/向后兼容；T0 验证共存 |
-| 事件重放 / 缓存 | SSE 以 DB 状态为准；前端断线重连按 seq 补拉快照 | 不把浏览器缓存当真相 |
+| 事件重放 / 缓存 | SSE 以 `project_events`/DB 状态为准；前端带 `Last-Event-ID` 重连，超期 `resync` 后重取快照 | 不把浏览器缓存当真相；`project_events` 按项目隔离与保留期清理 |
+| 首访初始化幂等 | `ensure_owner_workspace` 事务 + 默认项目部分唯一索引 + 内置技能幂等安装；system default provider seed 幂等 | 并发首访不产生两个默认项目/重复技能；T0 首访测试（ADR-0016） |
 
 ## 8.5 可配置性与特性开关
 
 | 开关 / 配置 | 取值范围 | 默认 / 现状 | 影响 |
 |---|---|---|---|
-| 模型供应商 | Provider Registry（Agno 原生 / OpenAI-compatible）；每 Agent 可覆盖 | 开发期默认 DeepSeek；其他供应商按配置接入/验收阶段补 | 缺失/能力不满足时显式失败并出错误卡；不静默切换模型 |
+| 模型供应商 | Provider Registry（`kind=llm`；`scope=system|owner`）；每 Agent 可覆盖 | 系统默认 DeepSeek 由 env/Secret seed；owner 可加 Secret 引用配置（P0 不接受明文 key）；其他供应商验收阶段补 | 解析 Agent→owner→system；缺失/能力不满足时 readiness 503 / `system_problem`，不静默切换模型 |
 | 连接器授权 | owner 账号 + 项目 Agent `agent_tool_grants` | 默认无 grant；写工具默认 approval | 无 grant 不构造工具；不自动授权 |
-| AIGC | mock adapter / 后续真实 provider | 默认 mock；真实 provider 后置 | 没有配置时返回明确错误；画布显示失败占位 |
+| AIGC | mock adapter / 后续真实 provider（`provider_configs(kind=media)`） | 默认 mock；真实 provider 后置 | 没有配置/授权时返回明确错误；画布显示失败占位；不伪装成功 |
 | 资产存储 | P0 本地/PVC；P1 对象存储 | P0 共享卷 T0 确认；P1 后置 | 不可用时上传失败并明示；发布前烘焙进产物（ADR-0010） |
 | 连接器通道 | mock MCP / real Composio Session MCP | 开发期 mock；真实 key/OAuth 验收阶段补 | 同一协议；审计记录来源 |
 | `accept_mode` | observe / auto | 默认 observe（推断事件只记 `would_accept`） | 显式请求在任何模式都有效；不执行观察模式写入 |
@@ -200,17 +207,19 @@ flowchart LR
 | 子域路由 | 子域 / 主域 path 回退 | 子域优先 | 回退有安全降级说明 |
 | 预算与配额 | 仅字段/设置入口占位 | 不执行限流/每日 token 拦截/并发的硬限制 | 已知残余风险；不能对外声称已防护 |
 | 自定义 Agent | 系统模板 / 用户自定义（P1） | P0 仅模板 | 不影响 P0 主线；P1 才引入 owner 自定义触发器 |
+| 首访 / mock 工具 | `sa_owner` Cookie（HttpOnly/host-only）；`DEMO_TOOLS_ENABLED` 默认 false | bootstrap 默认项目 + 内置技能；P0 不自动种子项目 | 开启 DEMO 时 mock 连接器标 `is_mock=true`；生产默认关闭；预算/限额仅占位 |
+| 版本/发布策略 | `default_branch='main'`；恢复新建版本；预览可轮换/关闭；首次发布后 slug 不可改 | 发布必须 verified + entry_route∈pages；更新线上=重新 publish；下线保留数据 | 不自动发布/恢复；回退主域 path 时有安全限制（ADR-0015） |
 
 ## 8.6 性能、容量与资源限制
 
 | 项 | 现状 / 目标 | 说明与验证 |
 |---|---|---|
 | 性能瓶颈 | LLM 延迟与构建/页面验证耗时 | Web 吞吐不是主要瓶颈；FastAPI 异步 + 横向扩展 |
-| Worker 并发 | 按 T0 压测结果配置；不预设未经验证的数字 | 不无限复制；同项目并发需受控；预算/并发限制当前为占位 |
+| Worker 并发 | 按 T0 压测结果配置；不预设未经验证的数字；同一会话由 advisory lock 串行 | 不无限复制；同项目并发需受控；单会话队列上限 20；预算/并发限制当前为占位 |
 | 构建/验证限制 | 源文件 ≤ 200 / ≤ 2 MB；dist ≤ 10 MB / ≤ 500 文件；120s 超时 | T0 校准；超限结构化拒绝；沙箱资源可配置 |
 | SSE 连接 | 按项目单事件流；断线重放 | 连接数目标未测；T+21 验收 |
 | 数据库/产物 | 单 PostgreSQL；`artifacts` 存 `jsonb`（有上限）；媒体资产 P0 本地/PVC、P1 对象存储；技能文本快照存 `skill_files` | 大文件不塞 Postgres；达到上限/增长后拆分更多存储后端（ADR-0010/0012） |
-| 资产限制 | T0 校准：单文件大小、每项目总量、图片/视频分辨率/时长、画布节点数 | 超限结构化拒绝；上传/生成异步队列；媒体节点懒加载与 poster |
+| 资产限制 | T0 校准：单文件大小、每项目总量、图片/视频分辨率/时长、画布节点数；消息附件最多 4 个/条 | 超限结构化拒绝（413/422）；上传/生成异步队列；媒体节点懒加载与 poster |
 | 配额执行 | **不实施**（仅占位） | 匿名公网存在消耗风险；`llm_calls` 记账仍保留，可人工暂停 |
 | 性能测试 | 未做 | T0/T+21 至少验证主链路与沙箱并发；不编造 p50/p95 数字 |
 
@@ -223,5 +232,5 @@ flowchart LR
 | 前端 UI | shadcn/ui、AI Elements、Radix、Tailwind、@xyflow/react、open-bot-avatar、shiki、CodeMirror、Recharts | 复制式 MIT 组件保留出处与许可；依赖 MIT/ISC |
 | 验证 / 测试 | Playwright（Apache-2.0）、pytest、Vitest | 页面验证是产品功能；不做 E2E 测试套件 |
 | 不引入 | LiteLLM、Pi、tldraw、Temporal、CompanyOS、专用 Connector Bot 等 | 原因见 ADR-0005/0006/0008；禁止引入商业许可受限包；Scout 保留为调研 Bot |
-| 资产存储/媒体 | P0 本地目录/PVC；P1 S3-compatible（MinIO 或平台 bucket）；Pillow/ffprobe 等（T0 核对） | 遵守 ADR-0007/0010；P0 共享卷；P1 私有桶；许可证登记 |
+| 资产存储/媒体 | P0 本地目录/PVC；P1 S3-compatible（MinIO 或平台 bucket）；Pillow/ffprobe 等（T0 核对）；`provider_configs` 统一 `kind=llm|media` | 遵守 ADR-0007/0010；P0 共享卷；P1 私有桶；许可证登记；media labels 不落日志 |
 | 许可登记 | 仓库 MIT；`THIRD_PARTY_NOTICES` | 实现时补齐；发布前检查 |

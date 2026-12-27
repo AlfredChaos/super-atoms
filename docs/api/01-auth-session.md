@@ -1,0 +1,181 @@
+# 01 · 认证、首访与首页
+
+> 相关：ADR-0016、04 §6.13、架构 §8.1。所有 `/api` 路径在工作台 Host 上；认证通过 `sa_owner` Cookie。
+
+## 1. 健康检查
+
+### `GET /health/live`
+
+进程存活探针；不校验依赖。200 示例：
+
+```json
+{"status":"alive","service":"super-atoms"}
+```
+
+### `GET /health/ready`
+
+就绪探针：检查 PostgreSQL 可连接、Alembic 迁移完成、存在启用的 `provider_configs(scope=system, is_default=true, kind=llm)`，以及 S3/本地资产存储配置可用（只读探测）。
+
+- 200：`{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"...","adapter":"deepseek","default_model":"deepseek-chat"}}`
+- 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`
+- 该端点不返回密钥/内部连接串；不暴露于应用子域（仅工作台 Host）。
+
+## 2. 首访与匿名 Owner
+
+### `POST /api/session/bootstrap`
+
+无需认证。幂等：已有有效 Cookie 时直接返回当前会话；无 Cookie 时在事务内 `ensure_owner_workspace` 并设置 Cookie。
+
+**行为**
+
+1. 若 `sa_owner` 无效/不存在：生成 256-bit 随机 token，只存 SHA-256 hash；事务创建：
+   - 默认项目（`is_default=true`，`key="SA"`，`name="未命名项目"`，`default_branch="main"`）；
+   - 内置技能安装到 `owner_skills`（快照自内置 `skill_catalog` 条目）；
+   - 默认 `policies`（`accept_mode="observe"`）。
+2. 校验 `provider_configs` 存在启用的 system default；缺失返回 503（见下），不返回可用工作区。
+3. 设置响应头：`Set-Cookie: sa_owner=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`（**不设 Domain**）。
+4. `DEMO_TOOLS_ENABLED=true` 时，可为新 owner 创建 `is_mock=true` 的 mock 连接器账号并安装最小 mock 工具；默认关闭。
+
+**请求**：无 body（或 `{}`）。
+
+**200 响应示例**
+
+```json
+{
+  "owner_created": true,
+  "authenticated": true,
+  "default_project": {
+    "id": "9d1e...",
+    "key": "SA",
+    "name": "未命名项目",
+    "is_default": true,
+    "default_branch": "main",
+    "status": "in_progress",
+    "priority": "P1"
+  },
+  "projects": [
+    {"id": "9d1e...", "key": "SA", "name": "未命名项目", "is_default": true, "status": "in_progress", "priority": "P1"}
+  ],
+  "system_provider_ok": true,
+  "features": {
+    "demo_tools": false,
+    "aigc": "mock",
+    "custom_agents": false
+  },
+  "limits": {
+    "message_chars": 16000,
+    "conversation_queue": 20,
+    "message_attachments": 4,
+    "quota_enforcement": "placeholder"
+  }
+}
+```
+
+**错误**
+
+- `503 provider_not_configured`：system default Provider 缺失/停用；不设 Cookie、不返回默认项目。响应带 `error.code`，客户端展示系统错误（部署/运维问题）。
+- `500 internal_error`：事务失败；不设置 Cookie。
+
+**安全属性（验收）**：Cookie `HttpOnly`、`Secure`、`SameSite=Lax`、无 `Domain`；页面 `document.cookie` 读不到；`pv-*.alfred-develop.online` 与 `<slug>.alfred-develop.online` 收不到；重复调用不产生第二个 owner/默认项目。
+
+### `GET /api/session`
+
+需要 Cookie。返回当前匿名 owner 的会话状态（无 owner 名称/邮箱；无注册信息）：
+
+```json
+{
+  "authenticated": true,
+  "default_project_id": "9d1e...",
+  "project_count": 1,
+  "system_provider_ok": true,
+  "features": {"demo_tools": false, "aigc": "mock", "custom_agents": false},
+  "limits": {"message_chars": 16000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "placeholder"}
+}
+```
+
+- 401 `unauthenticated`：无有效 Cookie（客户端应调用 bootstrap）。
+
+## 3. 首页
+
+### `GET /api/home`
+
+需要 Cookie。首页聚合数据；不返回示例/预置项目（首访只有默认项目）。
+
+```json
+{
+  "default_project": {"id": "9d1e...", "key": "SA", "name": "未命名项目", "is_default": true},
+  "projects": [
+    {"id": "9d1e...", "key": "SA", "name": "未命名项目", "is_default": true, "status": "in_progress", "priority": "P1", "issue_progress": {"done": 0, "total": 0}}
+  ],
+  "needs_you_count": 0,
+  "recent_conversations": [],
+  "suggestions": [
+    {"id": "todo-app", "title": "做一个可添加和勾选待办的网页", "prompt": "帮我做一个待办清单网页，数据刷新后还在"},
+    {"id": "booking-site", "title": "做一个咖啡店预约页", "prompt": "帮我做一个山野咖啡品牌官网，包含菜单和到店预约表单"},
+    {"id": "landing-page", "title": "做一个活动报名落地页", "prompt": "帮我做一个周末市集活动报名页，包含报名表单"}
+  ]
+}
+```
+
+- `needs_you_count`：当前项目/全部项目中 `requests` 仍 `pending` 的数量；可带 `?project_id=` 限定。
+- `suggestions`：服务端可配置的静态提示词，不是预生成项目。
+
+### `POST /api/home/messages`
+
+需要 Cookie。首页输入入口：落到默认项目，保证默认项目/会话已存在，并按 [03-conversations.md](03-conversations.md) 的消息语义入队。
+
+**请求**
+
+```json
+{
+  "content": "帮我做一个山野咖啡品牌官网，包含菜单和到店预约表单",
+  "attachment_ids": [],
+  "conversation_id": null
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `content` | string | 是 | 1–16,000 字符，非空 |
+| `attachment_ids` | string[] | 否 | ≤4 个同项目 `ready` 资产（上传走 `POST /api/projects/{pid}/assets`） |
+| `conversation_id` | string/null | 否 | 指定默认项目下会话；缺省使用/创建标题为「主聊天」的默认会话 |
+
+**响应 202**（与 03 的 `POST /messages` 同构）：
+
+```json
+{
+  "project_id": "9d1e...",
+  "conversation_id": "...",
+  "message": {
+    "id": "m_...",
+    "conversation_id": "...",
+    "role": "user",
+    "status": "queued",
+    "queue_order": 1,
+    "content": "帮我做一个山野咖啡品牌官网，包含菜单和到店预约表单",
+    "attachments": [],
+    "created_at": "2026-12-28T04:20:00Z"
+  }
+}
+```
+
+- 行为：事务写 `messages(status=queued, queue_order)` + `message_attachments` + `inbox_events(source=chat|home, source_id=message.id, dedupe_key=chat:{message.id})`；响应 `202`。
+- **Issue 产生**：默认项目下的显式交付请求由 Milo/领域服务在决定执行交付工作时创建 Issue（`source` 标记 home/chat）；纯问答/解释类请求可不建 Issue。该流程是异步的，客户端通过 SSE 或 `GET /api/issues` 看到。
+- 出错：400 `empty_message`、413/422 校验失败、409 `message_queue_full`、415/422 附件不可用（非 ready/跨项目/超过 4 个）。
+
+## 4. 典型调用序列
+
+```bash
+# 1) 首次拿 Cookie（-c 保存，-b 发送）
+curl -sS -c cookies.txt -X POST https://super-atoms.alfred-develop.online/api/session/bootstrap
+
+# 2) 查看首页
+curl -sS -b cookies.txt https://super-atoms.alfred-develop.online/api/home
+
+# 3) 从首页发起一句话需求
+curl -sS -b cookies.txt -H 'Content-Type: application/json' \
+  -d '{"content":"帮我做一个待办清单网页，数据刷新后还在"}' \
+  https://super-atoms.alfred-develop.online/api/home/messages
+```
+
+> 所有修改类请求需带 `Origin: https://super-atoms.alfred-develop.online`（浏览器自动带；服务端校验）；CLI 测试时手动加或由测试客户端配置。

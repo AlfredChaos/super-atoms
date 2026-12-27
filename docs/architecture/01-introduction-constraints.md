@@ -1,20 +1,20 @@
 # 1. 引言与目标
 
-> **依据**：`docs/proposal.md` v0.4.1（2026-12-28）；ADR-0001–ADR-0009；本页对应 ARC42 第 1 章。
+> **依据**：`docs/proposal.md` v0.5（2026-12-28）；ADR-0001–ADR-0016；API 契约见 [`docs/api/`](../api/README.md)；本页对应 ARC42 第 1 章。
 
 ## 1.1 系统是什么
 
 **Super Atoms 是一个“Always-on Super-agent App Studio”**：用户用一句话描述想法，Agent 团队生成可预览的多文件前端应用、构建并验证、发布到公网子域；用户离开后，系统仍可按定时、Webhook 或连接器事件主动唤醒并处理工作。
 
 - **产品支柱**：Build（生成应用）/ Alive（常驻事件运行时）/ Team（Bot 名册与动态头像）/ Trust（Eval 2.0）/ Connect（Composio MCP 连接器）。
-- **工作台**：左侧全局导航（`首页 / 项目 / 定时 / 智能体 / 技能`）+ 中间聊天会话窗口 + 右侧项目工作区（`概要 / 预览 / 画布 / 文件`）；**World Canvas** 是唯一无限画布，资产节点并入其中；原型 v03 对齐见 [附录 A](08-prototype-v03-review.md)。
+- **工作台**：左侧全局导航（`首页 / 项目 / 定时 / 智能体 / 技能`）+ 中间聊天会话窗口 + 右侧项目工作区（`概要 / 预览 / 画布 / 文件`）；**World Canvas** 是唯一无限画布，资产节点并入其中；原型 v03/v04 对齐与缺口关闭见 [附录 A](08-prototype-v03-review.md)。
 - **不是**：不是“用 Atoms 做 Atoms”，也不是单次聊天生成器；核心是将事件、Agent、工单、卡片、版本、资产、评测串成一条可审计的交付链。
 
 ## 1.2 业务与评分目标
 
 | 目标 | 要求 | 架构响应 |
 |---|---|---|
-| 可运行 Web 应用 | 真实交互与数据持久化；无注册功能 | 匿名 owner token；`app_state` + `atomsdb`；单域工作台 + 隔离子域应用 |
+| 可运行 Web 应用 | 真实交互与数据持久化；无注册功能 | 匿名 owner Cookie（bootstrap 下发）；`app_state` + `atomsdb`；单域工作台 + 隔离子域应用 |
 | 核心主流程 | 生成 → 预览 → 迭代 → 发布 | Nova 文件工具 + stateless 沙箱构建 + Pip 页面验证 + Version/发布路由 |
 | 延展能力 | 常驻、审批、连接器、AIGC 素材、评测 | Inbox + Procrastinate + Agno HITL + Composio MCP + 资产/画布 + Eval 2.0 |
 | 工程思维 | 24 小时墙钟内有取舍、可解释 | 单一 Python 服务、共享运行池、开源优先、ADR 记录 |
@@ -66,9 +66,13 @@
 | 工作区 | 三栏：左导航 + 中间聊天会话 + 右侧 `概要 / 预览 / 画布 / 文件`；没有独立时间线 tab，画布内不放聊天/代码 | ADR-0007 |
 | Builder 产物 | **Vite + React + TS + Tailwind** 多文件工程；依赖白名单；官方 Vite 模板 | ADR-0003 |
 | 构建 / 验证 | **builder-sandbox**：独立 Deployment 的 **stateless HTTP** 服务，无 DB 权限、无密钥、无外网；Node + Playwright/Chromium | ADR-0003 / ADR-0005 |
-| 资产 / AIGC | 资产节点并入 World Canvas；`assets` / `asset_jobs` / `version_assets`；媒体文件 P0 本地/PVC、P1 对象存储 | ADR-0007 / ADR-0010 |
+| 资产 / AIGC | 资产节点并入 World Canvas；`assets` / `asset_jobs` / `version_assets` / `canvas_groups`；媒体文件 P0 本地/PVC、P1 对象存储；画布连线为派生边 | ADR-0007 / ADR-0010 |
+| 会话运行时 | 消息队列（`messages.status/queue_order`）、会话级串行锁、停止保留 draft、附件复用 `assets`/`message_attachments` | ADR-0014 |
+| 版本与发布 | `versions.status/branch/parent_version_id`、会话当前版本与项目 head；恢复新建版本；Share=复制预览链接，Publish=稳定短域 | ADR-0015 |
+| 首访与默认 Provider | `POST /api/session/bootstrap` 创建匿名 owner、默认项目、内置技能；`provider_configs.scope=system` 提供默认模型；无自动示例项目 | ADR-0016 |
+| Issues | `issues`/`issue_dependencies`/`conversation_agents`；Issue 是工作项，Ticket 是任意事件执行单 | ADR-0011（Accepted） |
 | 连接器 | owner 级 `connector_accounts` + 项目 Agent 级 `agent_tool_grants`；默认拒绝；Scout 保留为调研 Bot，按同一 grant 规则，无连接器特权 | ADR-0008 |
-| 协议边界 | 内部 Agent 协作走领域事件/工单，不经过 A2A；Agno A2A 仅作为跨边界可选接口，P0 不启用 | ADR-0009（Proposed） |
+| 协议边界 | 内部 Agent 协作走领域事件/工单，不经过 A2A；Agno A2A 仅作为跨边界可选接口，P0 不启用 | ADR-0009（Accepted） |
 | 域名与 TLS | 主域名 `super-atoms.alfred-develop.online`；通配证书 `*.alfred-develop.online` **只覆盖一级子域**；发布 `https://<slug>.alfred-develop.online`，预览 `https://pv-<shortid>.alfred-develop.online` | ADR-0004 |
 | 部署 | Bangkok K8s + Ingress；T0 验证 namespace / IngressClass / TLS | proposal §6.9、§12 |
 | 许可 | 仓库 MIT；开源依赖优先 MIT / Apache-2.0 / BSD / ISC | ADR-0005 |
@@ -77,18 +81,18 @@
 
 | 约束 | 内容 | 架构含义 |
 |---|---|---|
-| 无注册 | 用户没有账号；浏览器本地 owner token 认领项目 | 项目/Agent/连接器所有权按 token hash 识别；token 只在 dashboard 域、host-only |
+| 无注册 | 用户没有账号；浏览器通过 `sa_owner` Cookie（HttpOnly/Secure/SameSite=Lax/host-only）认领项目 | 首次 `POST /api/session/bootstrap` 创建 owner、默认项目与内置技能；服务端只存 token hash；Cookie 不下发应用子域、页面 JS 不可读 |
 | 公开演示边界 | **连接器 / Composio、定时器、owner 设置只对 owner 生效**；已发布应用 / 匿名访客不可使用 | 连接器接口与定时器入口校验 owner；应用域无 owner API 权限 |
 | 应用数据隔离 | 发布页每个浏览器独立持久化；默认不共享 | `app_state` 按 `(slug, client_id, key)`；`client_id` 存 localStorage |
 | 预算与限额 | **仅保留字段/设置入口/文档占位**；不实施限流、每日 token 拦截、并发/调用次数硬限制 | 架构保留 `policies.daily_token_budget` 等字段但不执行；残余风险写入风险表 |
-| 配置后置 | Composio / 模型供应商 / AIGC 先按接口与文档实现；真实 key、OAuth、账号、base URL、模型 ID 验收阶段再补 | 开发期 mock MCP + 默认 DeepSeek + mock AIGC；适配器接口预留 |
+| 配置后置 | Composio / 模型供应商 / AIGC 先按接口与文档实现；真实 key、OAuth、账号、base URL、模型 ID 验收阶段再补 | 开发期 mock MCP + 系统默认 Provider（环境变量/Secret seed）+ mock AIGC；适配器接口预留；owner 不能在 P0 写入任意明文 key |
 | 演示视频 | 暂不拍，验收阶段再定 | 不影响架构 |
 
 ## 2.4 外部依赖与能力约束
 
 | 外部依赖 | 用途 | 当前状态 | 不可用时的降级 |
 |---|---|---|---|
-| LLM 供应商（Agno 原生 / OpenAI 兼容） | 模型推理（Provider Registry） | 开发期默认 DeepSeek；其他供应商按配置接入，真实配置后置 | 至少一个可用 Provider 配置；缺失/能力不满足时显式失败 |
+| LLM 供应商（Agno 原生 / OpenAI 兼容） | 模型推理（Provider Registry） | 开发期默认 DeepSeek；由 `provider_configs(scope=system,is_default=true)` 在启动/迁移时从环境变量 seed；其他供应商按配置接入，真实配置后置 | 系统默认 Provider 缺失 → `/health/ready` 503、run 出 `system_problem` 卡，不静默切模型；首访 owner 不依赖自带 key |
 | AIGC Provider | 图片/视频生成素材 | 开发期 mock adapter；真实厂商验收/后续接入 | mock 生成/上传占位；不阻塞画布与版本链路 |
 | Composio Session MCP | Gmail / Calendar / Slack 等工具代理 | 先按文档实现；真实 key/OAuth 验收阶段补；开发期 mock MCP | mock MCP 同协议；Scout 保留为调研 Bot，不拥有连接器 |
 | 本地资产存储（P0）/ S3（P1） | 图片/视频等媒体资产 | P0 本地目录/共享 PVC；对象存储已降为 P1（ADR-0010） | 跨 Pod 共享 PVC；否则单副本并记录限制；P1 再接 S3 |
@@ -118,4 +122,4 @@ flowchart LR
   A9 --> A7
 ```
 
-*读图：约束分别落到具体架构决定；这些决定的序列化记录见 ADR-0001–0009（ADR-0009 Proposed），T0 验证失败时按 §6.8 / §7.3 的回退路径切换。*
+*读图：约束分别落到具体架构决定；这些决定的序列化记录见 ADR-0001–0016，T0 验证失败时按 §6.8 / §7.3 的回退路径切换。*

@@ -23,6 +23,12 @@
 | R15 | AIGC 任务长时/失败/成本失控 | 中 | 中 | `asset_jobs` 长时间 running/失败多、消耗上升 | 异步 job + 可取消/重试；开发期 mock；真实 provider 验收阶段；额度仅占位但记录估算；手动暂停 |
 | R16 | 连接器授权模型复杂导致越权或配置错误 | 中 | 高 | 无 grant 仍调用、跨 Agent 工具泄漏 | 默认拒绝；`agent_tool_grants` 唯一约束；每 Agent 构造独立 MCPTools；`connector-6` 越权/未授权样本；审计字段 |
 | R17 | 供应商能力差异（模型不支持 tool calling/structured output） | 中 | 中 | 运行期 JSON 解析失败、工具调用不可用 | `provider_configs.capabilities` + 测试连接；运行前校验；失败出系统卡；不静默切换模型 |
+| R18 | 首访无 system default Provider / seed 失败 → 无痕用户无法生成 | 中 | 高 | `/health/ready` 503、run 返回 `provider_not_configured` | 启动/迁移 env seed + readiness 门禁；T0 无痕验收；错误显式出系统卡；不自动切换模型（ADR-0016） |
+| R19 | 消息队列/停止语义缺陷：丢消息、并发双写、STOP 后写坏版本 | 中 | 高 | 运行中追问未处理、同一会话双 run、STOP 后 current 被改 | 队列落库 + 会话 advisory lock + `dedupe_key`；STOP 幂等保留 draft；T0 并发/停止测试（ADR-0014） |
+| R20 | 版本/恢复/发布指针错乱（恢复覆盖历史、恢复即上线、预览/发布串数据） | 中 | 高 | 版本树断链、发布指向 draft、`pv-*` 数据污染正式应用 | 指针只由 domain 改；恢复新建版本不发布；预览/发布命名空间隔离；T0 恢复/发布测试（ADR-0015） |
+| R21 | 预览/分享链接外泄或可枚举 | 中 | 中 | `pv-*` 被猜中、预览链接被广泛传播 | 随机 slug 不可枚举；只对 verified 生效；可轮换/关闭；无 owner Cookie；文档提示不要分享敏感预览 |
+| R22 | 首次发布后换 slug 的数据/链接不一致 | 低 | 中 | 旧 slug 404 但希望旧数据跟新 slug | P0 明确 slug 首次发布后不可改；需先 unpublish；换 slug 不自动迁移 app_state（写文档/UI 提示） |
+| R23 | 原型死按钮/演示与生产契约漂移（例如 minimap、固定示例数据） | 中 | 中 | 浏览器审阅点击无响应、原型功能与 API 不一致 | 原型仅作设计稿；本补完以 API/ADR 为契约；生产实现清单按附录 A.7；验收手测所有可见按钮 |
 
 ## 11.2 技术债与待验证项
 
@@ -42,6 +48,10 @@
 | D12 | AIGC 只做 mock adapter，真实厂商能力/内容安全/定价未接 | 范围后置 | P1 接入真实 provider；先保留 `asset_jobs` 与 media provider 接口 | AIGC 演示只在 mock 语义下成立 |
 | D13 | 媒体节点缩略图/首帧、视频 Range、画布大量节点性能未验证 | 待 T0 | 上传图片/视频各一，测画布/预览性能；必要时只保留 poster | 画布性能与体验风险 |
 | D14 | 项目级 Agent 克隆/模板升级策略（3 个/项目）未细定 | 设计债 | T0 冻结；模板只读，项目实例可覆盖 | 模板变更传播需人工/迁移策略 |
+| D15 | `message queue`/`project_events` 在并发与长会话下的锁竞争、事件保留量未压测 | 未验证 | T0/T+21 测并发消息、停止、SSE 重连与 `resync` | 可能扩展为分区/归档 |
+| D16 | 预览链接/分享的生命周期（过期时间、水印、权限）未定义 | P1 | P0 仅随机 slug + 可轮换/关闭；后续按需补 | 预览外泄风险仍需用户注意 |
+| D17 | 首次发布后换 slug 不迁移 `app_state` | P0 取舍 | 文档/UI 明示；P1 评估迁移与旧 slug 重定向 | 换 slug 需用户接受数据隔离 |
+| D18 | `provider_configs` owner 自定义 key 在 P0 只接受 Secret 引用名 | P0 限制 | 验收阶段由运维配置 Secret；P1 评估加密密钥仓库 | UI 不能让 owner 任意输入明文 key |
 
 ## 11.3 演进路线
 
@@ -59,15 +69,15 @@
 | Super Atoms | 本项目；Always-on Super-agent App Studio（生成应用 + 常驻事件 + 团队协作 + 信任评测 + 连接器） |
 | ARC42 | 架构文档模板（本文档按 1–12 章组织）；C4 是其中的视图方法 |
 | C4 Model | Context / Container / Component / Code 四层架构表达；本文使用 L1–L3 |
-| Owner | 匿名主理人；通过浏览器本地 owner token 认领项目，无需注册 |
+| Owner | 匿名主理人；通过浏览器 `sa_owner` Cookie 认领项目（bootstrap 下发，host-only），无需注册 |
 | Owner token | 浏览器本地凭证；服务端只存 hash；只在工作台域（host-only）使用 |
 | 应用访客 | 访问已发布 `<slug>` 页面的匿名用户；只能使用发布应用与 `atomsdb` 数据 |
 | Inbox / `inbox_events` | 所有事件（聊天、定时、Webhook、Composio）的统一收件箱表 |
 | Fast Path | 零 LLM 的前置过滤：去重、来源/暂停校验、超长截断、显式/推断标记 |
 | Milo | 管家 / 准入与调度 Agent：决定 accept / ignore / stop / would_accept，并产出审计；默认无工具（可按 grant 获得连接器） |
 | Decision / `decisions` | Milo 的决策记录（mode、outcome、reason、matched_rule、confidence） |
-| Ticket（工单/执行订单） | **任意触发事件的通用执行单**（定时/Webhook/聊天/Issue/审批/重试）；阶段：queued / working / awaiting_answer / awaiting_review / blocked / failed / done；`issue_id` 可空；`assignments` 是其中一次 attempt（ADR-0011 Proposed） |
-| Issue（工作项） | 项目级 Linear 风格工作项：`projects.key` + 编号（如 `SY-98`）、状态（待办/进行中/待验收/已完成）、优先级、负责人（Agent/owner）、标签、pt、逻辑分支、依赖、验收清单；可由 Ticket 创建（`source_ticket_id`），也可派发多个执行 Ticket；与 run/version/asset/card 经 Ticket 关联（ADR-0011 Proposed） |
+| Ticket（工单/执行订单） | **任意触发事件的通用执行单**（定时/Webhook/聊天/Issue/审批/重试）；阶段：queued / working / awaiting_answer / awaiting_review / blocked / failed / done；`issue_id` 可空；`assignments` 是其中一次 attempt；停止=终态 done + outcome=stopped（ADR-0011/0014） |
+| Issue（工作项） | 项目级 Linear 风格工作项：`projects.key` + 编号（如 `SY-98`）、状态（待办/进行中/待验收/已完成）、优先级、负责人（Agent/owner）、标签、pt、逻辑分支、依赖、验收清单；可由 Ticket 创建（`source_ticket_id`），也可派发多个执行 Ticket；与 run/version/asset/card 经 Ticket 关联（ADR-0011）。Issue 状态由领域服务按 Ticket/owner 操作汇总，`blocked` 仅派生展示 |
 | 默认项目 | 每个 owner 初始化时创建的 `projects.is_default=true` 项目；首页输入默认进入它并建 Issue；可改名、切换、转移后删除 |
 | 逻辑分支 / 版本谱系 | 原型里的 branch / Git 树在 P0 是字符串标签 + `versions.parent_version_id` 谱系；不运行真 git（P2 再评估） |
 | Assignment | 一次工单 attempt（Nova/Pip 等执行记录）；关联 `run_id` / `session_id` |
@@ -84,9 +94,12 @@
 | MCP / Composio Session MCP | Model Context Protocol；Composio 提供的每用户会话式工具代理；写工具需审批；开发期 mock MCP |
 | Nova | Builder Agent：用文件工具（list/read/write/delete）写多文件应用，不执行 shell |
 | Pip | Verifier / Judge：硬规则 + 页面验证 + LLM 验收清单，输出证据与不确定项 |
-| Provider Registry / `provider_configs` | 模型供应商配置注册表：adapter/base_url/api_key_ref/capabilities；Agent 通过 `provider_config_id + model` 引用；支持 Agno 原生 + `OpenAILike` |
+| Provider Registry / `provider_configs` | 供应商/模型配置注册表：`kind=llm|media`、`scope=system|owner`、`is_default`、adapter/base_url/api_key_ref/default_model/params/capabilities；Agent 通过 `provider_config_id + model` 引用；支持 Agno 原生 + `OpenAILike`；解析顺序 Agent→owner→system（ADR-0006/0016） |
+| System Default Provider | `provider_configs(scope=system,is_default=true)`；启动/迁移从 `SYSTEM_LLM_*` 环境变量/Secret seed；首访与无 owner 配置时的模型来源；`/health/ready` 校验 |
 | Pi | TypeScript/Node 的 coding-agent/provider 生态；本项目评估后不引入 |
-| App / 工作区 | 三栏布局：左全局导航、中聊天会话、右项目工作区（概要/预览/画布/文件）；无独立时间线 tab |
+| App / 工作区 | 三栏布局：左全局导航、中聊天会话、右项目工作区（概要/预览/画布/文件）；无独立时间线 tab；会话输入支持队列/停止/附件 |
+| Message / Message Queue | 会话消息：`messages.status(queued|processing|completed|failed|cancelled)` + `queue_order`；同一会话串行；运行中追问直通活跃 Ticket 的下一个安全轮次边界；只有 queued 可编辑/取消（ADR-0014） |
+| Message Attachment | `message_attachments(message_id, asset_id, position)`；消息附件复用资产；P0 图片/文本可入模型，视频/音频仅资产引用；`vision=false` 明示不支持（ADR-0014） |
 | World Canvas | 唯一无限画布：版本/预览/卡片/Bot/信号/资产节点；位置存 `canvas_items`；画布内不聊天、不放代码 |
 | Conversation / `conversations` | 项目级聊天会话（可多开会话 tab，如主聊天/菜单改版/上线前检查）；消息属于会话 |
 | Asset / `assets` | 项目资产元数据（图片/视频/音频等）；文件 P0 在本地目录/共享 PVC、P1 对象存储；来源 upload/aigc/app；可被版本引用（ADR-0010） |
@@ -96,16 +109,23 @@
 | Connector Account / `connector_accounts` | Owner 级连接器账号（Gmail/Calendar/Slack 等）；一次 OAuth，多个 Agent 可被授权；不存明文 token |
 | Agent Tool Grant / `agent_tool_grants` | 项目 Agent 对某 connector 账号/工具/写策略的授权；默认拒绝；写工具默认审批 |
 | Scout | **调研 Bot**：资料检索/事实核对/参考整理；不是 Connector Bot，不拥有连接器特权；连接器能力通过 owner 账号 + 每 Agent grant 提供 |
-| A2A / Agent2Agent | 开放标准：Agent Card + JSON-RPC/HTTP 的跨框架 Agent 互操作协议；Agno 提供 AgentOS A2A 接口、`A2AClient` 与 `RemoteAgent`；本项目内部协作不用 A2A（ADR-0009 Proposed） |
+| A2A / Agent2Agent | 开放标准：Agent Card + JSON-RPC/HTTP 的跨框架 Agent 互操作协议；Agno 提供 AgentOS A2A 接口、`A2AClient` 与 `RemoteAgent`；本项目内部协作不用 A2A，P0 不启用（ADR-0009） |
 | builder-sandbox | 独立 Deployment 的 stateless HTTP 服务：离线 Vite 构建 + 无头 Chromium 页面验证；无 DB/密钥/外网 |
-| Version（版本） | 文件树快照 + 入口 + build/artifact 引用 + 自检分数；回滚生成新版本指向旧内容 |
+| Version（版本） | 文件树快照 + 入口 + build/artifact 引用 + 自检分数；`status(draft|verified|failed)`、`branch`（逻辑标签）、`parent_version_id`、`restored_from_version_id`、`pages`、`preview_slug`；verified 后不可变（ADR-0015） |
+| HITL | Human-in-the-loop：工具确认/提问时暂停 run，人类回答后继续同一 run |
+| Restore（恢复） | 新建 verified 版本：`source=restore`、`parent=conversation.current_version_id`、`restored_from=目标版本`；不覆盖历史、不自动发布；发布需再调用 publish（ADR-0015） |
+| Share / Preview / Publish | Share=复制当前预览链接（`pv-<preview_slug>`，无 owner Cookie）；Publish=首次/更新发布到稳定短域 `<slug>`；Unpublish=下线但保留 app_state；三者语义不同（ADR-0015） |
+| Canvas Group / Derived Edge | `canvas_groups` 是画布分组框；画布连线为只读派生边（版本谱系、资产引用、卡片/工单/Bot），P0 不存 `canvas_edges`；节点位置/视口用 `canvas_revision` 乐观锁（ADR-0007 §4） |
+| project_events | 项目级 SSE 事件日志（递增 seq、type、payload）；客户端用 `Last-Event-ID` 重放，超期 `resync`；以 DB 状态为准 |
+| Demo Tools | `DEMO_TOOLS_ENABLED` 开发/验收环境开关；为 owner 创建 `is_mock=true` mock 连接器账号；默认关闭，不得写成真实 OAuth（ADR-0016） |
+| Webhook Endpoint | `webhook_endpoints` 项目 webhook 端点：签名校验 secret、token hash、启用状态；入站写 `inbox_events` 且按不可信输入处理 |
 | Build / Artifact | 一次构建任务（pending/running/passed/failed）与构建产物 dist（JSON 存储、有大小上限） |
-| Preview / Publish | 预览 `pv-<shortid>.alfred-develop.online`；发布 `<slug>.alfred-develop.online`；均为单级子域、独立 origin |
-| atomsdb | 生成应用的轻量持久化 SDK：`window.atomsdb` → 同源 `/api/apps/:namespace/state`，匿名 `client_id` |
+| Preview / Publish | 预览 `pv-<preview_slug>.alfred-develop.online`；发布 `<slug>.alfred-develop.online`；均为单级子域、独立 origin；预览可分享/轮换/关闭，发布稳定；首次发布后 P0 不可改 slug |
+| atomsdb | 生成应用的轻量持久化 SDK：`window.atomsdb` → 同源 `/api/apps/{namespace}/state`，匿名 `client_id`；namespace = 发布 slug 或预览 `pv-<slug>`；示例应用必须演示写入→刷新仍在 |
 | Eval 2.0 | 双层评测：产物 Eval（硬规则/清单/页面验证/修复）+ Agent Eval（Milo/Nova/Pip/Scout 与持有 grant 的连接器 Agent/系统） |
 | `triage-20` / `judge-12` / `build-5` / `concierge-8` / `connector-6` | Eval 套件：Milo 准入 / Pip 裁判 / Nova 构建 / 管家对话 / 连接器能力（按 Agent grant 运行） |
 | Procrastinate | 基于 PostgreSQL 的任务队列（MIT）；本项目唯一普通任务队列（at-least-once，需幂等） |
 | Idempotency key / 幂等 | 重复投递/重复请求只产生一次效果；本文多处依赖此约束 |
 | Outbox / Watchdog / Look around | 通知发件队列 / 超时巡检修复 / 只读定时巡检并产出建议卡 |
 | P0 / P1 / P2 | 优先级：不交不行 / 有余量拉开差距 / 文档写明不做；详见 proposal §9 |
-| ADR | Architecture Decision Record；本项目见 `docs/adr/0001–0008` |
+| ADR | Architecture Decision Record；本项目见 `docs/adr/0001–0016` |

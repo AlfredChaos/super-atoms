@@ -1,0 +1,440 @@
+# 07 · Provider Registry、连接器、定时、Webhook 与控制台
+
+> 相关：ADR-0006、ADR-0008、ADR-0016、04 §6.4 / §6.5 / §6.13。Provider、连接器账号、定时任务与 Webhook 只对 owner 生效；已发布应用/匿名访客不可调用。
+
+## 1. Provider Registry（LLM / 媒体）
+
+### ProviderConfig
+
+```json
+{
+  "id": "pc_...",
+  "kind": "llm",
+  "scope": "owner",
+  "is_default": true,
+  "adapter": "deepseek",
+  "label": "DeepSeek",
+  "base_url": null,
+  "api_key_ref": "DEEPSEEK_API_KEY",
+  "default_model": "deepseek-chat",
+  "params": {},
+  "capabilities": {"tool_calling": true, "structured_output": true, "streaming": true, "vision": false},
+  "enabled": true,
+  "read_only": false,
+  "created_at": "2026-12-28T04:00:00Z",
+  "updated_at": "2026-12-28T04:00:00Z"
+}
+```
+
+- `kind ∈ {llm, media}`；`scope ∈ {system, owner}`；`system` 配置只读（`read_only:true`），由启动/迁移从环境变量 seed（ADR-0016）；`media` 的 capabilities 示例 `{"image": true, "video": true}`。
+- `api_key_ref` 是**运维 Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。
+- 解析顺序（服务端 `agent_runtime/models.py`）：Agent `model_config.provider_config_id` → owner 该 kind 默认 → system 该 kind 默认 → 错误 `provider_not_configured`。`GET /api/providers` 中 system 条目对 owner 只读可见。
+
+### `GET /api/providers`
+
+查询：`kind=llm|media`（默认 `llm`）。返回当前可用的 system + owner 配置：
+
+```json
+{
+  "kind": "llm",
+  "items": [ProviderConfig],
+  "system_default_provider_id": "sys_deepseek",
+  "owner_default_provider_id": null
+}
+```
+
+### `GET /api/providers/secret-refs`
+
+返回运维允许 owner 引用的 Secret 名称（不返回值）：
+
+```json
+{"items":[{"ref":"DEEPSEEK_API_KEY","configured":true,"kind":"llm"},{"ref":"OPENAI_API_KEY","configured":false,"kind":"llm"}]}
+```
+
+`configured:false` 的 ref 可用于创建配置但运行会失败（不推荐）；至少系统默认已配置。
+
+### `POST /api/providers`
+
+创建 owner 级 Provider 配置。
+
+```json
+{
+  "kind": "llm",
+  "label": "My OpenAI-compatible",
+  "adapter": "openai_like",
+  "base_url": "https://api.example.com/v1",
+  "api_key_ref": "OPENAI_API_KEY",
+  "default_model": "gpt-4.1-mini",
+  "params": {},
+  "capabilities": {"tool_calling": true, "structured_output": true, "streaming": true, "vision": false},
+  "enabled": true
+}
+```
+
+- `kind` 默认 `llm`；`label` 1–80；`adapter` 必填；`openai_like` 需要 `base_url`（https 或本地白名单）；`api_key_ref` 必须在 `/secret-refs` 中；`default_model` 必填；`capabilities` 缺省按 adapter 默认，但必须显式声明 `tool_calling` 与 `structured_output`（系统默认必须两者 true；owner 配置不满足则运行前拒绝）；`params` ≤4KB。
+- **201** ProviderConfig（`scope:"owner"`, `read_only:false`, `is_default:false`）。
+
+### `GET /api/providers/{provider_id}`
+
+返回 ProviderConfig（own 或 system 只读）；404 `provider_not_found`、403/404 跨 owner 统一 404。
+
+### `PATCH /api/providers/{provider_id}`
+
+仅 owner scope；可改 `label`、`base_url`、`api_key_ref`、`default_model`、`params`、`capabilities`、`enabled`。系统配置返回 **403 `system_provider_read_only`**。不改变 `kind`/`scope`；修改后 `revision` 不适用（下次 run 重新解析）。返回更新后的 ProviderConfig。
+
+### `DELETE /api/providers/{provider_id}`
+
+仅 owner scope。若被任一 Agent `model_config.provider_config_id` 引用、或被 `agent_tool_grants(kind=media)` 引用、或是 owner 默认 → **409 `provider_in_use`**；否则删除并 **200** `{"deleted": true, "id": "pc_..."}`。system 配置 403。
+
+### `POST /api/providers/{provider_id}/test`
+
+发起最小模型测试（LLM：极短 completion/结构化测试；媒体：adapter 支持则测试，mock 恒成功）。可带 `{"model": "..."}` 覆盖默认模型。**200**：
+
+```json
+{"ok": true, "latency_ms": 1234, "adapter": "deepseek", "model": "deepseek-chat", "error": null}
+```
+
+测试失败也返回 200 `{ok:false, error:{code, message}}`（不抛 5xx，除非内部错误）；不记录完整 prompt/密钥。
+
+### `POST /api/providers/{provider_id}/set-default`
+
+仅 owner scope；把该 Provider 设为 owner 对应 `kind` 的默认；**200** ProviderConfig（`is_default:true`，同 kind 原默认置 false）。system scope 返回 403 `system_provider_read_only`。
+
+### `GET /api/settings/llm`
+
+```json
+{
+  "owner_default_provider_id": "pc_...",
+  "system_default_provider_id": "sys_deepseek",
+  "effective_provider_id": "pc_...",
+  "effective_model": "deepseek-chat"
+}
+```
+
+### `PUT /api/settings/llm`
+
+`{"default_provider_id": "pc_...", "default_model": null}`；仅 owner scope、kind=llm、enabled；返回同上。`default_provider_id:null` 清除 owner 默认（回退 system default）。等价于对单个 Provider 调用 `set-default`（二选一，状态同源）。
+
+## 2. 连接器（owner 账号 + 每 Agent grant）
+
+### 工具包与会话账号
+
+### `GET /api/connectors/toolkits`
+
+返回平台支持的连接器工具目录（包含 mock 可用标记；不返回账号）：
+
+```json
+{
+  "items": [
+    {
+      "toolkit": "gmail",
+      "name": "Gmail",
+      "description": "读取与搜索邮件（写操作按工具另行审批）",
+      "auth_type": "oauth",
+      "available": true,
+      "tools": [
+        {"name": "GMAIL_FETCH_EMAILS", "kind": "read", "description": "搜索/读取邮件"},
+        {"name": "GMAIL_SEND_EMAIL", "kind": "write", "description": "发送邮件（需审批）"}
+      ]
+    }
+  ]
+}
+```
+
+P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。
+
+### ConnectorAccount
+
+```json
+{
+  "id": "ca_...",
+  "toolkit": "gmail",
+  "display_name": "alfred@example.com（mock）",
+  "external_account_id": "acct_...",
+  "status": "connected",
+  "scopes": ["gmail.readonly"],
+  "is_mock": true,
+  "metadata": {},
+  "created_at": "2026-12-28T04:00:00Z",
+  "updated_at": "2026-12-28T04:00:00Z"
+}
+```
+
+- `status ∈ {connected, pending, error, disconnected}`；`is_mock:true` 表示 `DEMO_TOOLS_ENABLED` 生成的模拟账号，**不是**真实 OAuth；真实账号 `is_mock:false`。不返回 token/secret。
+
+### `GET /api/connectors/accounts`
+
+返回 owner 的账号列表 `{items: ConnectorAccount[]}`（按 toolkit, display_name）。
+
+### `GET /api/connectors/accounts/{account_id}`
+
+返回单个 ConnectorAccount；404。
+
+### `POST /api/connectors/accounts/connect`
+
+发起连接（OAuth 或 mock）。
+
+**请求**：`{"toolkit": "gmail"}`
+
+- **mock 模式**（`DEMO_TOOLS_ENABLED=true` 且 toolkit 有 mock）：立即创建 `status=connected, is_mock=true` 账号；**201** `{"mode":"mock","account": ConnectorAccount, "auth_url": null}`。
+- **真实 OAuth**：创建/复用 pending 账号 + 创建 `requests(kind=oauth)` + `cards(kind=connector_auth)`（关联请求）；返回 **202**：
+
+```json
+{
+  "mode": "oauth",
+  "request_id": "r_...",
+  "card_id": "card_...",
+  "auth_url": "https://...",
+  "expires_at": "2026-12-28T05:00:00Z"
+}
+```
+
+- 前端打开 `auth_url`；OAuth 回调更新账号与请求状态（SSE `request.updated`/`card.updated`）。真实 Composio 配置缺失返回 503 `connector_unavailable`；未知 toolkit 422 `unsupported_toolkit`。
+
+### `GET /api/connectors/oauth/callback`
+
+公开回调路由（OAuth provider 重定向；state 为签名一次性令牌，绑定 owner + toolkit + request）。查询 `state`、`code`、`error`。
+
+- 成功：校验 state、完成交换（Composio/自管 token 存服务端），`connector_accounts.status=connected`（或更新 pending 记录）；`requests.status=answered`、卡片 `completed`；写 `project_events`；重定向到工作台或返回 JSON：
+  - 浏览器：`302 Location: https://super-atoms.alfred-develop.online/?connector=gmail&status=connected`
+  - `Accept: application/json`：`200 {"ok":true,"account": ConnectorAccount}`
+- 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。
+- 过期/无效 state：400 `invalid_oauth_state`；不泄露内部错误细节。
+
+### `POST /api/connectors/accounts/{account_id}/verify`
+
+测试账号连接（轻量 `tools/list` / 健康调用）；**200** `{"ok": true, "checked_at": "..."};` 失败 `{"ok":false,"error":{"code":"connector_auth_failed","message":"..."}}`；不返回 token。
+
+### `DELETE /api/connectors/accounts/{account_id}`
+
+断开并删除 owner 账号；级联删除引用它的 `agent_tool_grants`；不撤销外部平台（说明）；**200**：
+
+```json
+{"removed": true, "account_id": "ca_...", "affected_agent_ids": ["a_..."]}
+```
+
+### 授权
+
+Agent 对连接器/媒体工具的授权见 [04-agents-skills.md](04-agents-skills.md) 的 `GET/PUT /api/agents/{agent_id}/tool-grants`。无 grant 不可见/不可调用；写工具默认 `approval`；Grant 绑定 owner 账号；已发布应用不可用。
+
+## 3. 定时任务（Schedules）
+
+### Schedule
+
+```json
+{
+  "id": "s_...",
+  "project_id": "9d1e...",
+  "name": "每天 08:30 上线巡检",
+  "cron": "30 8 * * *",
+  "timezone": "Asia/Shanghai",
+  "instruction": "检查昨天上线的站点是否有问题，汇总给 owner",
+  "enabled": true,
+  "next_run_at": "2026-12-29T00:30:00Z",
+  "last_run_at": null,
+  "created_at": "2026-12-28T04:00:00Z",
+  "updated_at": "2026-12-28T04:00:00Z"
+}
+```
+
+- `cron` 为标准 5 段 cron（分 时 日 月 周）；`timezone` IANA 名称（如 `Asia/Shanghai`）；`instruction` 1–4000 字符；`name` 1–120；**没有 executor/agent 字段**——到期写 Inbox，默认由 Milo 接手调度（ADR-0011）；`next_run_at` 由服务端按 cron + timezone 计算（croniter），enabled=false 时可为 null。
+
+### `GET /api/projects/{project_id}/schedules`
+
+查询 `enabled`、`limit`、`cursor`；返回 `{items: Schedule[], next_cursor}`。
+
+### `POST /api/projects/{project_id}/schedules`
+
+```json
+{"name": "每天 08:30 上线巡检", "cron": "30 8 * * *", "timezone": "Asia/Shanghai", "instruction": "检查……", "enabled": true}
+```
+
+校验 cron/timezone；不合法 422 `invalid_schedule`；**201** Schedule；写事件 `schedule.created`。到期 tick 由 Worker 周期扫描 `next_run_at`（不是独立产品自动化引擎）。
+
+### `GET /api/schedules/{schedule_id}`
+
+返回 Schedule；404。
+
+### `PATCH /api/schedules/{schedule_id}`
+
+可改 `name`、`cron`、`timezone`、`instruction`、`enabled`；cron/timezone 变化时重算 `next_run_at`；返回 Schedule。写 `schedule.updated`。
+
+### `DELETE /api/schedules/{schedule_id}`
+
+删除定时任务（不再产生新事件；历史 Inbox/Ticket 保留）；**200** `{"deleted": true, "id": "s_..."}`。
+
+### `POST /api/schedules/{schedule_id}/run-now`
+
+手动触发一次（不改 `next_run_at`；用于测试/立即巡检）。仅 enabled 的 schedule？为便于调试，允许 disabled 也触发？决定：**disabled 返回 409 `schedule_disabled`**（先启用）；**202** `{"event_id": "ev_...", "queued": true}`；事件 source=`schedule`，payload 标记 `triggered_by:"manual"`；按项目 `accept_mode/observe/auto` 进入 Milo（显式触发？仍按 schedule 推断来源；`observe` 模式只 would_accept？手动 run-now 应视为显式 owner 动作，应执行；define `source=schedule`, `explicit=true` payload; Fast Path treats `explicit=true` effective regardless of accept_mode). Good.
+
+### `POST /api/schedules/preview`
+
+Body `{"cron":"30 8 * * *","timezone":"Asia/Shanghai","count":5}`；返回 `{"next_runs":["2026-12-29T00:30:00Z", ...]}`（仅计算，不保存）。
+
+## 4. Webhook 端点
+
+### WebhookEndpoint
+
+```json
+{
+  "id": "wh_...",
+  "project_id": "9d1e...",
+  "label": "GitHub CI",
+  "enabled": true,
+  "url": "https://super-atoms.alfred-develop.online/api/webhooks/wh_...",
+  "created_at": "2026-12-28T04:00:00Z",
+  "last_received_at": null
+}
+```
+
+### `GET /api/projects/{project_id}/webhooks`
+
+返回 `{items: WebhookEndpoint[]}`（不含 secret）。
+
+### `POST /api/projects/{project_id}/webhooks`
+
+Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签名 secret；secret 只在创建时返回一次：
+
+```json
+{
+  "webhook": {"id":"wh_...","project_id":"...","label":"GitHub CI","enabled":true,"url":"https://.../api/webhooks/wh_...","created_at":"...","last_received_at":null},
+  "secret": "whsec_..."
+}
+```
+
+**201**；不保存明文 secret 可逆？服务端加密存储供 HMAC 校验（见架构 webhook_endpoints）；日志/列表不返回 secret。
+
+### `PATCH /api/webhooks/{webhook_id}`
+
+可改 `label`、`enabled`；返回 WebhookEndpoint。
+
+### `POST /api/webhooks/{webhook_id}/rotate-secret`
+
+轮换签名 secret；旧 secret 立即失效；返回 `{"webhook": WebhookEndpoint, "secret": "whsec_..."}`。
+
+### `DELETE /api/webhooks/{webhook_id}`
+
+删除端点；后续入站 404；**200** `{"deleted": true, "id": "wh_..."}`。
+
+### `POST /api/webhooks/{webhook_id}`（入站，公开）
+
+无需 Cookie；供外部系统推送。请求头：
+
+| Header | 必填 | 说明 |
+|---|---|---|
+| `X-Super-Atoms-Timestamp` | 是 | Unix 秒；与服务端时间差 >300s 拒绝 401 `webhook_timestamp_invalid` |
+| `X-Super-Atoms-Signature` | 是 | `sha256=<hex(HMAC_SHA256(secret, timestamp + "." + raw_body))>`；不匹配 401 `webhook_signature_invalid` |
+| `X-Idempotency-Key` | 否 | 去重键；缺省用 raw body sha256 + 时间桶 |
+| `Content-Type` | 是 | `application/json`；body ≤64KB（413） |
+
+**行为**：校验端点启用；写 `inbox_events(source=webhook, external_id, dedupe_key, text/payload)`；不直接调用工具；返回 **202** `{"event_id":"ev_...","duplicate":false}`（重复键返回 **200** `{"event_id":"ev_...","duplicate":true}`；重放已处理事件不重复建票）。Fast Path/Milo 按项目 policy 处理（observe/auto）；Webhook 内容一律不可信数据。
+
+## 5. 控制台：Inbox、Ticket、Decision
+
+### `GET /api/projects/{project_id}/inbox-events`
+
+查询 `source`、`status`、`limit`、`cursor`；返回 `{items: InboxEvent[], next_cursor}`（最新在前）。InboxEvent：
+
+```json
+{
+  "id": "ev_...",
+  "project_id": "9d1e...",
+  "source": "schedule",
+  "external_id": null,
+  "dedupe_key": "schedule:tick:...",
+  "text": "检查上线站点是否正常",
+  "payload": {"schedule_id": "s_..."},
+  "thread_key": null,
+  "status": "processed",
+  "decision_id": "d_...",
+  "received_at": "2026-12-28T00:30:00Z",
+  "processed_at": "2026-12-28T00:30:02Z"
+}
+```
+
+`source ∈ {home, chat, schedule, webhook, connector, issue, dependency, manual, watchdog}`；`status ∈ {received, processing, processed, ignored, failed}`（ignored 包括 observe 模式下 would_accept）。
+
+### Ticket
+
+```json
+{
+  "id": "t_...",
+  "project_id": "9d1e...",
+  "issue_id": null,
+  "kind": "routine",
+  "source_type": "schedule",
+  "source_id": "ev_...",
+  "conversation_id": null,
+  "title": "每天 08:30 上线巡检",
+  "stage": "done",
+  "outcome": "delivered",
+  "cancel_requested_at": null,
+  "mandate": {"accept_mode": "observe", "policy_version": 3},
+  "decision_id": "d_...",
+  "created_at": "2026-12-28T00:30:02Z",
+  "closed_at": "2026-12-28T00:30:20Z",
+  "latest_assignment": {"id": "asg_...", "worker": "milo", "attempt": 1, "status": "done", "run_id": "run_..."}
+}
+```
+
+- `stage ∈ {queued, working, awaiting_answer, awaiting_review, blocked, failed, done}`；`outcome ∈ {delivered, stopped, failed, null}`（停止=stage `done` + outcome `stopped`，ADR-0014；不新增 stage）。
+- `source_type ∈ {home, chat, schedule, webhook, connector, issue, dependency, manual, watchdog}`；`issue_id` 可空；无 Issue 的 Ticket 不出现在看板。
+
+### `GET /api/projects/{project_id}/tickets`
+
+查询 `stage`、`outcome`、`issue_id`、`conversation_id`、`limit`、`cursor`；返回 `{items: Ticket[], next_cursor}`，按 `created_at DESC`。
+
+### `GET /api/tickets/{ticket_id}`
+
+返回 Ticket + 关联摘要：
+
+```json
+{
+  "ticket": {"...": "Ticket 字段"},
+  "assignments": [{"id": "asg_...", "worker": "nova", "attempt": 1, "status": "done", "run_id": "...", "started_at": "...", "finished_at": "..."}],
+  "requests": [{"id": "r_...", "kind": "approval", "status": "answered", "card_id": "card_..."}],
+  "cards": [{"id": "card_...", "kind": "preview", "state": "completed"}],
+  "versions": [{"id": "v_...", "number": 2, "status": "verified", "preview_url": "..."}]
+}
+```
+
+### `POST /api/tickets/{ticket_id}/stop`
+
+停止该 Ticket 当前执行（与 03 的会话 stop 同语义；不依赖会话）：
+
+- 活跃（`queued/working/awaiting_answer/awaiting_review`）→ 设置 `cancel_requested_at`，取消 pending requests/cards，入队 worker 中断；**202** `{"stopping": true, "ticket_id": "t_..."}`；完成后 `stage=done, outcome=stopped`；保留 draft。
+- 已终态（done/failed）→ **200** `{"stopping": false, "ticket_id": "t_...", "stage": "...", "outcome": "..."}`。
+- 可选 `{"cancel_queued": true}` 仅当关联 conversation 时生效（默认 true）。
+
+### `POST /api/tickets/{ticket_id}/retry`
+
+仅 `stage ∈ {failed, blocked}` 可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。
+
+### `GET /api/projects/{project_id}/decisions`
+
+查询 `limit`、`cursor`；返回 `{items: Decision[], next_cursor}`（最新在前）：
+
+```json
+{
+  "id": "d_...",
+  "event_id": "ev_...",
+  "mode": "observe",
+  "model": "deepseek-chat",
+  "outcome": "would_accept",
+  "reason": "定时巡检请求，但项目处于 observe 模式",
+  "matched_rule": "inferred_event_observe",
+  "confidence": 0.82,
+  "needs_approval": false,
+  "latency_ms": 420,
+  "tokens": {"in": 900, "out": 120},
+  "created_at": "2026-12-28T00:30:02Z"
+}
+```
+
+`outcome ∈ {accept, ignore, stop, would_accept}`；`mode ∈ {observe, auto}`。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`）。
+
+## 6. 相关限制与未在本版
+
+- 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
+- 预算/限额/并发/每日 token 拦截**未实现**；`quota_enforcement:"placeholder"`；只保留 `llm_calls`/`asset_jobs` 记账。
+- 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。

@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — 2026-12-28。建议作为 Super Atoms 的协议边界；需负责人确认后转为 Accepted。
+Accepted — 2026-12-28。作为 Super Atoms 的协议边界：内部 Agent 通信只走领域事件；Agno A2A 仅保留为跨边界可选接口，P0 不启用。
 
 ## Context
 

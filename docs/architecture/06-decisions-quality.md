@@ -12,13 +12,16 @@
 | [ADR-0004](../adr/0004-publish-url-subdomains.md) | 发布用单级短子域 `<slug>.alfred-develop.online`，预览 `pv-<shortid>...` | Accepted | 域名、隔离、Host 路由 |
 | [ADR-0005](../adr/0005-open-source-stack.md) | 开源栈与复用边界；**Procrastinate** 任务队列；沙箱改 **stateless HTTP** | Accepted；MinIO 行由 ADR-0007 修订 | 依赖、前端组件、冲突边界、队列 |
 | [ADR-0006](../adr/0006-provider-registry.md) | 模型供应商走 **Provider Registry**：Agno 原生适配 + `OpenAILike`；不引 Pi / LiteLLM | Accepted — 2026-12-28 | 模型配置、密钥、AI 适配 |
-| [ADR-0007](../adr/0007-world-canvas-assets.md) | **World Canvas 保留为唯一画布**；资产节点并入；文件与画布同级、聊天独立窗口；对象存储存媒体 | Accepted — 2026-12-28 | 前端布局、资产、AIGC、存储 |
+| [ADR-0007](../adr/0007-world-canvas-assets.md) | **World Canvas 保留为唯一画布**；资产节点并入；文件与画布同级、聊天独立窗口；对象存储存媒体；画布分组/视口与派生边 | Accepted — 2026-12-28；存储实现由 ADR-0010 修订 | 前端布局、资产、AIGC、存储、画布 |
 | [ADR-0008](../adr/0008-connector-grants.md) | 连接器 = **owner 账号 + 每 Agent 授权**；默认拒绝；**Scout 保留为调研 Bot**（移除 Connector Bot 身份） | Accepted — 2026-12-28 | 权限、连接器、Agent 模板、审计 |
-| [ADR-0009](../adr/0009-a2a-boundary.md) | 内部 Agent 通信走领域事件；Agno A2A 仅作跨边界可选接口，P0 不启用 | Proposed — 2026-12-28 | 协议边界、外部互操作、鉴权 |
+| [ADR-0009](../adr/0009-a2a-boundary.md) | 内部 Agent 通信走领域事件；Agno A2A 仅作跨边界可选接口，P0 不启用 | Accepted — 2026-12-28 | 协议边界、外部互操作、鉴权 |
 | [ADR-0010](../adr/0010-p0-asset-storage.md) | P0 资产存本地目录/共享 PVC；对象存储延后 P1；保留 `AssetStore` 抽象 | Accepted — 2026-12-28 | 存储、部署、资产安全 |
-| [ADR-0011](../adr/0011-project-issues.md) | **Issue 是项目工作项，Ticket 保留为任意触发事件的执行订单**（`issue_id` 可空）；默认项目/依赖 DAG/逻辑分支/会话级团队；复用 dnd-kit + dagre + @xyflow/react，不引完整 tracker | Proposed — 2026-12-28 | 项目、Issue、Ticket/调度、看板/DAG |
+| [ADR-0011](../adr/0011-project-issues.md) | **Issue 是项目工作项，Ticket 保留为任意触发事件的执行订单**（`issue_id` 可空）；默认项目/依赖 DAG/逻辑分支/会话级团队；复用 dnd-kit + dagre + @xyflow/react，不引完整 tracker | Accepted — 2026-12-28 | 项目、Issue、Ticket/调度、看板/DAG |
 | [ADR-0012](../adr/0012-skills-marketplace.md) | 技能市场只存 GitHub 链接；安装时快照技能子目录入库；Agno `Skills + LocalSkills` 渐进披露 + run 级 materializer | Accepted — 2026-12-28 | 技能、存储、Agent 上下文、安全 |
 | [ADR-0013](../adr/0013-preview-files-open-source.md) | 预览 iframe + 纯 CSS 手机框；文件只读 CodeMirror 6 + merge diff，不引 Monaco | Accepted — 2026-12-28 | 预览、设备框、文件查看器、包体 |
+| [ADR-0014](../adr/0014-conversation-queue-stop-attachments.md) | 会话消息队列（`queued→processing→completed/failed/cancelled`）、会话级串行、STOP 保留 draft、附件复用资产 | Accepted — 2026-12-28 | 会话输入、Worker 调度、失败/停止、附件 |
+| [ADR-0015](../adr/0015-version-preview-publish.md) | 版本谱系/逻辑分支/恢复；会话 current 与项目 head；Preview/Share 是预览，Publish 是稳定短域；不自动发布 | Accepted — 2026-12-28 | 版本、恢复、预览、发布、slug、atomsdb |
+| [ADR-0016](../adr/0016-anonymous-owner-bootstrap.md) | 首访匿名 owner bootstrap（HttpOnly Cookie、默认项目、内置技能、系统默认 Provider）；不自动种子项目；DEMO_TOOLS 仅开发开关 | Accepted — 2026-12-28 | 首访、Provider 解析、公开演示、安全 |
 
 ## 9.2 关键决策的代价与退出策略
 
@@ -31,11 +34,14 @@
 | Provider Registry + Agno 原生 | 新增 OpenAI-compatible 供应商通常只配一行；每 Agent 可换模型；密钥不落库 | 能力声明/测试连接要补；私有协议需薄适配；没有 Pi provider 生态兜底 | 若 Agno 无适配且非 OpenAI-compatible，写薄 `Model` 适配器或外部网关；不引入第二 runtime |
 | 多文件 Builder + stateless 沙箱 | 真实前端工程、页面验证、隔离干净 | 需要沙箱 Deployment/离线依赖/超时与大小限制；生成复杂度和成本上升 | 彻底阻塞 → 静态多文件无构建；T0 未过 → worker 内无密钥子进程 |
 | World Canvas + 资产节点 + P0 本地存储 | 一张画布同时承载关系与素材；AIGC 可扩展；版本可钉住资产；P0 少一个基础设施 | 本地卷单点/容量、上传校验、asset_jobs、引用/归档、缩略图与媒体性能；P1 仍需迁 S3 | 对象存储不可用/延后 → P0 本地/PVC 单副本；画布性能不足 → 列表视图；AIGC → mock（ADR-0010） |
-| 自建 Issues + 保留 Tickets（不引完整 tracker） | Issue 与 Ticket 分工清晰，非 Issue 触发（定时/Webhook/聊天）也有执行单；无第二套认证/DB/AGPL | 两个对象 + 状态汇总规则、看板/DAG/抽屉自写、逻辑分支非真 git | 不引 Plane/Huly/Kaneo；若将来需要外部同步，加 connector 不反转为真相源（ADR-0011 Proposed） |
+| 自建 Issues + 保留 Tickets（不引完整 tracker） | Issue 与 Ticket 分工清晰，非 Issue 触发（定时/Webhook/聊天）也有执行单；无第二套认证/DB/AGPL | 两个对象 + 状态汇总规则、看板/DAG/抽屉自写、逻辑分支非真 git | 不引 Plane/Huly/Kaneo；若将来需要外部同步，加 connector 不反转为真相源（ADR-0011） |
 | 技能链接市场 + DB 快照 + Agno 渐进加载 | 不镜像大仓库；租户隔离；Agno 原生渐进披露；不依赖对象存储 | GitHub 抓取/限流、DB 体积、远程脚本安全、materializer 清理 | 远程脚本禁执行；大参考文档 P1 再迁；可换自定义 `SkillLoader`（ADR-0012 Accepted） |
 | 预览 CSS 手机框 + CodeMirror | 真实 390px iframe；无新依赖；只读 diff 轻量 | 无设备手势/minimap/IDE 补全；缩放/长文件性能需调 | 手机框可换开源组件；需要真实编辑时再评估 Monaco（ADR-0013 Accepted） |
 | 工作区三栏（聊天/项目/文件） | 聊天、关系、代码边界清楚；无时间线 tab；文件与画布同级 | 需要节点/卡片跳转文件/预览；响应式复杂 | 窄屏降级为 tab/单栏；画布降级列表 |
 | 连接器 owner 账号 + Agent grants | 每个 Bot 可独立授权；审计到 Agent/账号/工具；Scout 也按同一规则、无特权路径 | 新增 grants 表/UI/运行时解析/越权测试；多 MCP 生命周期 | 无 grant 即无连接器；写工具仅审批；不启用自动授权 |
+| 会话消息队列/停止语义 | 不丢消息、不并发双写、停止保留 draft、附件复用资产 | 新增队列状态、会话锁、STOP 异步协调与前端中间态 | 队列上限 20；附件 4 个/条；失败可重发（ADR-0014） |
+| 版本谱系/恢复 + Preview/Share/Publish 分离 | 历史不可变、恢复可审计、分享不会误上线、发布稳定短域 | 新增版本状态/分支/指针与恢复复制 artifact；slug 首次发布后 P0 不可改 | 回退：无真实 git；发布/下线/换 slug 限制写文档（ADR-0015） |
+| 首访 bootstrap + 系统默认 Provider | 无痕评审打开即用；无 localStorage 依赖；Cookie 安全边界清晰 | 首访共享 key 消耗；owner P0 不能填任意新 key；需 seed/readiness 检查 | 共享 key 风险登记 §11；P1 再考虑密钥仓库（ADR-0016） |
 | 单级短子域 | 应用与工作台 origin 隔离；atomsdb 可用 localStorage | 受通配证书约束（仅一级）；需 Host 路由与 slug 唯一性 | TLS/Ingress 不通 → 主域 `/s/<slug>`（安全降级并文档说明） |
 | 开源优先 | 省去聊天组件/画布/头像/队列/浏览器验证的样板 | 依赖面扩大；需版本锁定、许可登记与 T0 集成验证 | 每层保留一个主框架；备选方案列入 ADR-0005 |
 
@@ -50,13 +56,18 @@
 | 固定三渠道 + 按供应商写适配分支 | 否决 | 每加一家都改代码；Agno 原生 + `OpenAILike` 已覆盖 |
 | 引入 Pi（TS provider 插件） | 否决 | TS/Node 生态，不能直接作为 Agno Python 插件；需侧车或换 runtime，成本不匹配 |
 | 引 LiteLLM / 第二套 Agent 框架 | 否决 | Provider Registry 已覆盖；第二套 loop 会带来两套状态 |
-| 嵌入 Plane / Huly / Kaneo / Linear / GitHub Issues 作为核心 Issue 存储 | 否决（或 P1 connector） | 独立认证/项目/DB/服务与许可成本；需双向同步；Issue 必须与 Ticket/run/版本/卡片同源（ADR-0011 Proposed） |
+| 嵌入 Plane / Huly / Kaneo / Linear / GitHub Issues 作为核心 Issue 存储 | 否决（或 P1 connector） | 独立认证/项目/DB/服务与许可成本；需双向同步；Issue 必须与 Ticket/run/版本/卡片同源（ADR-0011） |
 | 专用 Connector Bot（Scout 的连接器身份） | 否决 | 把连接器绑在一个人格上；其他 Bot/自定义 Agent 无法自然使用；审计对象应是授权而不是人格；Scout 保留为调研 Bot |
 | 另做独立资产画布 | 否决 | 与 World Canvas 造成两张画布心智分裂；资产节点并入同一画布 |
 | tldraw / Monaco / Temporal / Langfuse | 否决（本轮） | 商业许可或过重/不必要；对应替代见 ADR-0005 |
-| 内部 Agent 直接用 A2A 通信 / 默认开启 `a2a_interface=True` | 否决 | 同服务同库下会制造第二套任务状态与 HTTP 鉴权面；A2A 仅作为跨边界可选适配层（ADR-0009 Proposed） |
+| 内部 Agent 直接用 A2A 通信 / 默认开启 `a2a_interface=True` | 否决 | 同服务同库下会制造第二套任务状态与 HTTP 鉴权面；A2A 仅作为跨边界可选适配层（ADR-0009） |
 | 用户自定义 Agent 任意代码执行 | 暂缓 P2 | 权限、沙箱、评测风险过高；P1 只做最小定义/ACL |
 | 限额与限流的强制执行 | 暂缓 | 负责人决定仅占位；作为已知残余风险登记 |
+| 恢复时覆盖旧版本 / 恢复自动发布 | 否决 | 破坏审计与可回滚性；回滚线上必须 restore + publish 两步（ADR-0015） |
+| 把消息队列只放内存 / 运行中直接丢弃追问 | 否决 | Worker 崩溃丢消息；前端会以为已发送；必须落库+去重（ADR-0014） |
+| 首访自动克隆示例项目 / 依赖 localStorage 预置数据 | 否决 | 评审环境不同步；演示必须真实生成；bootstrap 只建默认项目与内置技能（ADR-0016） |
+| P0 存储手绘 `canvas_edges` / 把派生边写库 | 否决（P1 再评估） | 派生关系重复存储会与领域表漂移；P0 只读计算（ADR-0007 §4） |
+| P0 允许 owner 任意明文保存 Provider key | 否决（P1 密钥仓库） | 无加密存储方案时明文密钥风险高；P0 只接受运维 Secret 引用名（ADR-0016） |
 
 # 10. 质量要求
 
@@ -82,6 +93,9 @@ flowchart TB
   Q5 --> Q5a["进度可见 / 可停止"]
   Q5 --> Q5b["响应与等待体验"]
   Q5 --> Q5c["画布/文件/会话切换清楚"]
+  Q6["一致与可恢复"] --> Q6a["消息 FIFO / 去重"]
+  Q6 --> Q6b["版本/恢复/发布指针可追溯"]
+  Q6 --> Q6c["首访即用 / 默认 Provider"]
 ```
 
 ## 10.2 质量场景
@@ -98,6 +112,10 @@ flowchart TB
 | Q8 | 可用性 | 用户排队/构建中可停止；SSE 断线可重连并补事件 | UI 有停止/重试；断线重放；**待 T+21 验证** |
 | Q9 | 资产一致性 | 画布删除资产节点 → 已发布版本仍能加载该图片；显式删除被引用资产只能归档 | `version_assets` 检查；发布后浏览器验证；**待实现验证** |
 | Q10 | 授权正确性 | 给 Milo 授权 Gmail 只读、未给 Nova 授权 → Milo 可用、Nova 工具列表为空 | `agent_tool_grants` 测试；`connector-6`；**待实现验证** |
+| Q11 | 会话可靠性 | 运行中连发 2 条追问 → 按队列顺序处理、无丢失、无并发双写；STOP → 当前 run 取消、draft 保留、队列按参数处理 | 并发/停止测试；`messages.status/queue_order`；**待实现验证（ADR-0014）** |
+| Q12 | 首访可用性 | 无痕新访客 bootstrap → 默认项目 + 内置技能 + 无自配 key 即可生成；`/health/ready` 检查系统默认 Provider | 无痕首访验收 + readiness 检查；**待实现验证（ADR-0016）** |
+| Q13 | 版本与发布边界 | 生成 V1/V2 → 恢复 V1 得 V3；线上仍为 V2；publish V3 后切到 V3；预览 `pv-*` 可关闭/轮换 | API/浏览器测试；版本指针与预览隔离（ADR-0015） |
+| Q14 | 画布一致性与并发 | 两标签页同时拖动节点 → `canvas_revision` 冲突返回 409 并重取；删除画布节点后已发布版本仍可加载资产 | 并发/发布后测试；派生边只读（ADR-0007 §4） |
 
 ## 10.3 指标与验收目标
 
@@ -112,3 +130,5 @@ flowchart TB
 | 构建/页面验证 | 构建通过才进入版本；无硬失败伪装成功 | 硬规则先于 LLM | 设计约束 |
 | 端到端延迟 | T0 后测量 p50 / p95 | 事件→交付；不作为 24h 内承诺 | 未测量 |
 | 性能/容量 | 不编造数字；T0 / T+21 测量 | Web 吞吐不是主要瓶颈（LLM/构建耗时更大） | 未测量 |
+| 会话消息可靠性 | 运行中消息不丢失、不重复创建 Ticket；STOP 幂等 | 队列 FIFO/`dedupe_key=chat:{id}`/会话锁；消息状态机 | 未实测（T0） |
+| 首访可用性 | 无痕首访无配置即可生成 | bootstrap 默认项目 + system default Provider；问题率 0 | 未实测（T0） |

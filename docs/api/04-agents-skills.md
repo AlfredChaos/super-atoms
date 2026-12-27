@@ -1,0 +1,213 @@
+# 04 · Agent 配置、技能与工具授权
+
+> 相关：ADR-0008、ADR-0012、ADR-0016、04 §6.5、架构 §5.2.2。P0 只有四个系统模板（Milo/Nova/Pip/Scout）克隆的项目级 Agent；用户自定义 Agent 为 P1，不在本版端点中。
+
+## 1. 通用对象
+
+### AgentSummary / Agent
+
+```json
+{
+  "id": "a_...",
+  "project_id": "9d1e...",
+  "key": "nova",
+  "name": "Nova",
+  "role": "编码 · 页面与文件",
+  "description": "负责检索、读取项目文件、编写页面与样式，并跑构建；不负责最终验收与部署。",
+  "avatar": "open-bot-avatar:nova",
+  "instructions": "你是 Nova……",
+  "model_config": {"provider_config_id": null, "model": null, "params": {}},
+  "effective_model": {"provider_id": "sys_...", "adapter": "deepseek", "model": "deepseek-chat", "source": "system_default"},
+  "tools_whitelist": ["file.list", "file.read", "file.write", "file.delete"],
+  "revision": 3,
+  "skills": [{"owner_skill_id": "os_...", "slug": "react-vite-starter", "name": "React Vite Starter"}],
+  "tool_grants": [{"id": "g_...", "kind": "connector", "toolkit": "gmail", "tools": ["GMAIL_FETCH_EMAILS"], "write_policy": "deny", "enabled": true}],
+  "created_at": "2026-12-28T04:00:00Z",
+  "updated_at": "2026-12-28T04:10:00Z"
+}
+```
+
+- `key ∈ {milo, nova, pip, scout}`（项目级克隆保留模板 key）；`name`/`role`/`tools_whitelist` 只读；`instructions` 可改；`model_config` 可改。
+- `model_config`：`provider_config_id`（可空）与 `model`（可空）；都为空时按解析顺序使用 owner 默认 → system default；`effective_model` 只读展示实际解析结果；`source ∈ {agent_config, owner_default, system_default}`（无可用时返回 null 和问题标记？运行时才出 system_problem；API 返回 `null`）。
+- `tools_whitelist` 为该 Agent 允许的内置工具名（Nova：文件工具；Pip：只读校验；Scout：research 等）；任意自定义 shell/任意工具不可用。
+- `skills` 与 `tool_grants` 展开在 `GET /agents/{id}`；列表接口可返回摘要（不带完整 grants）。
+
+### ToolGrant（统一 connector / media）
+
+```json
+{
+  "id": "g_...",
+  "agent_definition_id": "a_...",
+  "kind": "connector",
+  "connector_account_id": "ca_...",
+  "provider_config_id": null,
+  "toolkit": "gmail",
+  "tools": ["GMAIL_FETCH_EMAILS"],
+  "write_policy": "deny",
+  "enabled": true
+}
+```
+
+- `kind ∈ {connector, media}`；`connector` 需要 `connector_account_id`（owner 的账号）且 `provider_config_id=null`；`media` 需要 `provider_config_id`（`provider_configs.kind=media`）且 `connector_account_id=null`；`toolkit` 为 connector 的 toolkit 或 `media`。
+- `tools` 为非空字符串数组（≤50），必须是该 toolkit/媒体 provider 支持的 tool 名称（只读工具名如 `GMAIL_FETCH_EMAILS`，写工具如 `SLACK_SEND_MESSAGE`，媒体 `generate_image`/`generate_video`）；P0 不接受 `*`。
+- `write_policy ∈ {approval, deny}`；连接器写工具默认 `approval`；媒体生成工具（付费/写副作用）默认 `approval`；读工具在 grant 内自动；`deny` 禁止写/付费调用。无 grant 即无权限；默认无 grant 行。
+- 账号 owner 级，授权项目 Agent 级；审计 `tool_calls` 带 agent_definition_id、connector_account_id、decision、approved_by（ADR-0008）。
+
+## 2. Agent
+
+### `GET /api/projects/{project_id}/agents`
+
+返回 `{items: AgentSummary[]}`，固定顺序 Milo、Nova、Pip、Scout，再按 name；只含项目 Agent（模板克隆）。
+
+### `GET /api/agents/{agent_id}`
+
+返回完整 Agent（含 skills 与 tool_grants、effective_model）。404 `agent_not_found`。
+
+### `PATCH /api/agents/{agent_id}`
+
+修改项目级 Agent 配置。
+
+**请求**（至少一项）
+
+```json
+{
+  "instructions": "新的系统提示词……",
+  "model_config": {"provider_config_id": "pc_...", "model": "deepseek-chat", "params": {}}
+}
+```
+
+- `instructions`：≤32,000 字符；非空；只影响后续 run。
+- `model_config`：可传 `{provider_config_id, model, params}`；`provider_config_id` 必须属于当前 owner 或为 system 可见 Provider（kind=llm）且 enabled；`model` 为空则用 provider 的 `default_model`；`params` 为对象（上限 4KB）；不可在此写入 API key。
+- 不允许改 `key`、`name`、`role`、`tools_whitelist`、`revision`（传入 422 `readonly_field` 或忽略？本契约规定拒绝 422）。
+- 成功：`revision += 1`，更新 `updated_at`，写 `agent.updated` 事件（项目 SSE）；返回完整 Agent。运行中的 Ticket 继续使用旧缓存快照直到下次 run；新 run 用新 revision。
+
+## 3. 工具授权
+
+### `GET /api/agents/{agent_id}/tool-grants`
+
+返回 `{items: ToolGrant[], revision: <agent.revision>}`。
+
+### `PUT /api/agents/{agent_id}/tool-grants`
+
+整体替换该 Agent 的 grants（事务内删除旧集合、插入新集合）。**默认拒绝**：未列出的工具不可见/不可调用。
+
+**请求**
+
+```json
+{
+  "grants": [
+    {
+      "kind": "connector",
+      "connector_account_id": "ca_...",
+      "tools": ["GMAIL_FETCH_EMAILS"],
+      "write_policy": "deny",
+      "enabled": true
+    },
+    {
+      "kind": "media",
+      "provider_config_id": "pc_media_...",
+      "tools": ["generate_image"],
+      "write_policy": "approval",
+      "enabled": true
+    }
+  ]
+}
+```
+
+- 每个 grant 校验：kind 对应字段；connector 账号属于当前 owner 且状态连接/可用；media provider 属于 owner 或 system 且 `kind=media` 启用；tools 非空、均在支持列表内；`write_policy` 合法；同账号/同 provider 的 `(tools)` 不重复（合并即可）；最多 20 条 grant/agent。
+- 写/付费工具默认 `approval`（未指定时按 approval）；`enabled=false` 保留配置但不生效。
+- 成功：`revision += 1`，写 `agent.updated`；返回 `{items: ToolGrant[], revision}`。
+- 错误：404、422 `invalid_grant` / `connector_account_not_connected` / `provider_not_found` / `tool_not_allowed`；409? 无。
+
+### Agent 技能绑定
+
+#### `PUT /api/agents/{agent_id}/skills`
+
+Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 `owner_skills`；整体替换绑定（去重）；Milo 也可以绑定（技能仅提供 instructions/references，不会越权）；最多绑定 20 个。成功 `revision += 1`、写 `agent.updated`，返回 `{items: [{owner_skill_id, slug, name}], revision}`。未安装/跨 owner → 422 `skill_not_installed`。
+
+（技能运行期由 Agno `Skills + LocalSkills` 渐进加载，见 ADR-0012；远程 scripts 默认不可执行。）
+
+## 4. 技能市场
+
+### SkillCatalogItem
+
+```json
+{
+  "id": "sk_react_vite_starter",
+  "slug": "react-vite-starter",
+  "name": "React Vite Starter",
+  "description": "Vite + React + TypeScript 脚手架规范与目录约定",
+  "category": "frontend",
+  "source_type": "official",
+  "repo_url": "https://github.com/...",
+  "path": "skills/react-vite-starter",
+  "ref": "main",
+  "license": "MIT",
+  "installed": true,
+  "installed_skill_id": "os_..."
+}
+```
+
+- `category` 为字符串分类（如 `frontend/design/data/research/ops/general`，对应 UI 筛选）；`source_type ∈ {official, community}`；市场只存 GitHub 链接，不预下载源码（ADR-0012）。
+- 内置技能在 bootstrap 时已安装并标记 `installed=true`；市场容器 seeded 条目数由部署配置决定。
+
+### `GET /api/skills/catalog`
+
+查询 `category`、`q`、`limit`、`cursor`；返回 `{items: SkillCatalogItem[], next_cursor}`；`installed` 针对当前 owner。无需项目参数（owner 级）。
+
+### `GET /api/skills/catalog/{skill_id}`
+
+返回单项 catalog 元数据 + `files_preview`（可选的 SKILL.md 元信息，不含完整正文）；404。
+
+### `POST /api/skills/catalog/{skill_id}/install`
+
+把技能子目录（`SKILL.md`、`references/`、`scripts/` 等，按 ADR-0012 上限）从 GitHub 拉取并快照到 `owner_skills` / `skill_files`（PostgreSQL 文本快照）；pin 到解析后的 commit SHA。
+
+- 成功 **201** OwnerSkill（见下）；已安装返回 **200** 现有 OwnerSkill（幂等，`already_installed:true`）。
+- 上限/校验（实现可按 T0 校准，但必须结构化拒绝）：文件数 ≤100、总文本 ≤2MB、必须含合法 `SKILL.md`（name/description 符合 Agent Skills）；超限 413 `skill_too_large`；拉取失败 502 `skill_fetch_failed`；无效 422 `invalid_skill`。
+- 脚本仅作为文件快照，不在服务端执行；远程 skills 不自动获得执行权限。
+
+### OwnerSkill
+
+```json
+{
+  "id": "os_...",
+  "catalog_id": "sk_...",
+  "slug": "react-vite-starter",
+  "name": "React Vite Starter",
+  "description": "...",
+  "source": {"repo_url": "...", "path": "skills/react-vite-starter", "ref": "main", "commit": "abc123..."},
+  "file_count": 4,
+  "total_bytes": 12345,
+  "files": [{"path": "SKILL.md", "bytes": 1234, "sha256": "..."}],
+  "installed_at": "2026-12-28T04:00:00Z"
+}
+```
+
+### `GET /api/skills/installed`
+
+返回当前 owner 已安装技能 `{items: OwnerSkill[]}`；含 bootstrap 安装的内置技能。
+
+### `GET /api/skills/installed/{owner_skill_id}`
+
+返回单个 OwnerSkill；`?include_content=true` 可在 files 中附带文本内容（总量上限内；默认只返回元数据）。
+
+### `GET /api/skills/installed/{owner_skill_id}/files/{path}`
+
+返回单个快照文本文件 `{path, content, bytes, sha256}`；`path` 需 URL 编码（含 `/`）；路径遍历/不存在 404。P0 只读。
+
+### `DELETE /api/skills/installed/{owner_skill_id}`
+
+卸载技能：删除 `agent_skill_bindings`（级联，记录受影响 Agent）并可清理/归档快照；**200**：
+
+```json
+{"removed": true, "owner_skill_id": "os_...", "affected_agents": ["a_..."]}
+```
+
+- 删除后运行中的 run 已物化快照不受影响；后续 run 不再加载。内置技能可卸载，之后可通过市场重新安装。
+
+## 5. 边界与 P1
+
+- 本版**没有** `POST /api/projects/{pid}/agents` 自定义 Agent 创建；用户自定义 Agent 放 P1（需 `features.custom_agents=true` 且另行发布端点契约）。
+- 本版没有自定义工具/任意代码/自定义 MCP 服务器注册；连接器只通过 owner 已有账号 + grant，媒体只通过 media provider + grant。
+- Agent 配置变更不自动重跑已有 Ticket；需要重新派发时使用 `POST /api/issues/{id}/dispatch` 或新消息。

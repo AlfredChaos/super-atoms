@@ -1,0 +1,253 @@
+# 05 · 版本、文件、恢复、预览与发布
+
+> 相关：ADR-0003、ADR-0004、ADR-0013、ADR-0015、04 §6.6。只有 `verified` 版本可以成为会话当前版本、项目 head 或发布版本；`draft` 保留但不可预览/发布。
+
+## 1. 通用对象
+
+### VersionSummary
+
+```json
+{
+  "id": "v_...",
+  "project_id": "9d1e...",
+  "number": 2,
+  "status": "verified",
+  "branch": "feat/booking-form",
+  "parent_version_id": "v_1...",
+  "restored_from_version_id": null,
+  "source_type": "chat",
+  "source_id": "m_...",
+  "ticket_id": "t_...",
+  "summary": "更新预约按钮文案与主题色",
+  "entry_file": "index.html",
+  "pages": [{"path": "/", "title": "山野咖啡"}],
+  "eval_score": "4/4",
+  "preview_url": "https://pv-a1b2c3d4.alfred-develop.online",
+  "preview_enabled": true,
+  "created_at": "2026-12-28T04:12:00Z",
+  "verified_at": "2026-12-28T04:13:00Z"
+}
+```
+
+- `status ∈ {draft, verified, failed}`；`number` 项目内递增，展示为 V1/V2…；`branch` 逻辑标签（ADR-0015；非真实 git 分支）；`source_type ∈ {chat, issue, restore, system}`；`restored_from_version_id` 仅恢复产生；`pages` 为构建发现的路由（P0 至少 `[{"path":"/"}]`）；`preview_url` 仅 `verified` 且 `preview_enabled=true` 时非空。
+
+### VersionDetail（在 Summary 基础上增加）
+
+```json
+{
+  "...": "VersionSummary 字段",
+  "file_count": 12,
+  "total_bytes": 48211,
+  "build": {
+    "id": "b_...",
+    "status": "passed",
+    "duration_ms": 28400,
+    "error": null
+  },
+  "eval_detail": {
+    "verdict": "pass",
+    "hard_checks": {"console_errors": 0, "page_errors": 0, "failed_requests": 0},
+    "checks": [{"item": "移动端布局", "result": "pass", "evidence": "..."}]
+  },
+  "restored_from": null
+}
+```
+
+`eval_detail` 为最近一次 Pip 验收摘要（可为 null）；完整评测记录见 Eval API。
+
+### Page
+
+`{"path": "/", "title": "首页"}`；`path` 以 `/` 开头；P0 starter 产出至少 `/`；若实现多页/路由，服务端从构建输出发现。
+
+## 2. 版本列表与文件
+
+### `GET /api/projects/{project_id}/versions`
+
+查询：`status`（draft/verified/failed）、`branch`、`limit`（默认 50 最大 200）、`cursor`。返回 `{items: VersionSummary[], next_cursor}`，按 `number DESC`。只返回项目内版本。
+
+### `GET /api/projects/{project_id}/versions/tree`
+
+查询：`branch`（可选，缺省返回全部）。返回逻辑版本树（供「Git 树 · 附近提交」）：
+
+```json
+{
+  "nodes": [
+    {"id": "v_1", "number": 1, "status": "verified", "branch": "feat/booking-form", "parent_version_id": null, "summary": "初始化项目与 Vite 模板", "created_at": "..."}
+  ],
+  "edges": [{"from": "v_1", "to": "v_2", "edge_type": "parent"}]
+}
+```
+
+> 逻辑树不是真实 git：没有 merge/冲突/分支提交对象；`parent_version_id` 指向谱系父版本；`branch` 是标签。
+
+### `GET /api/versions/{version_id}`
+
+返回 VersionDetail。404 `version_not_found`。
+
+### `GET /api/versions/{version_id}/files`
+
+返回该版本文件树（只读；`versions.files` 的 path→content 快照）：
+
+```json
+{
+  "version_id": "v_...",
+  "items": [
+    {"path": "index.html", "bytes": 412, "sha256": "..."},
+    {"path": "src/App.tsx", "bytes": 2310, "sha256": "..."}
+  ],
+  "file_count": 12,
+  "total_bytes": 48211
+}
+```
+
+### `GET /api/versions/{version_id}/files/{path}`
+
+按路径返回文件内容；`path` 需 URL 编码（如 `src%2FApp.tsx`）。返回：
+
+```json
+{"version_id": "v_...", "path": "src/App.tsx", "content": "...", "bytes": 2310, "sha256": "...", "language": "tsx"}
+```
+
+- 不存在的版本/路径 404 `file_not_found`；非文本文件（若构建产物含二进制）返回 415 `binary_file`（版本文件树只存文本源文件，dist 产物在 artifacts，不通过本 API 读取）。
+- 版本 `draft` 也可读取（停止保留的草稿供查看）；不可发布/预览。
+
+### `GET /api/versions/{version_id}/diff`
+
+查询 `against`（可选，默认 `parent_version_id`；若都没有则视为空基线）。返回：
+
+```json
+{
+  "version_id": "v_2",
+  "against_version_id": "v_1",
+  "files": [
+    {"path": "src/App.tsx", "status": "modified", "additions": 12, "deletions": 4, "patch": "--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ ..."},
+    {"path": "src/components/BookingForm.tsx", "status": "added", "additions": 38, "deletions": 0, "patch": "..."}
+  ],
+  "additions": 50,
+  "deletions": 4,
+  "truncated": false
+}
+```
+
+- `status ∈ {added, modified, deleted, renamed?}`（P0 不追踪 rename，按 added/deleted）；`patch` 为 unified diff 文本；总 patch 超过 256KB 时截断并 `truncated:true`（仍返回文件列表/计数）。
+- `against` 必须同项目版本；否则 404/422。
+
+## 3. 恢复（Restore）
+
+### `POST /api/projects/{project_id}/versions/{version_id}/restore`
+
+把历史已验证版本恢复为一个**新版本**；不覆盖历史、不自动发布（ADR-0015）。
+
+**请求**
+
+```json
+{"conversation_id": "c_..."}
+```
+
+- `conversation_id` 必填（同项目会话；恢复后的版本成为该会话 `current_version_id`）。
+- 规则：`version_id` 必须 `verified` 且属于该项目（否则 409 `version_not_verified` / 404）；在会话 `current_branch` 上创建新版本：
+  - `parent_version_id = conversation.current_version_id`（可为空）；
+  - `restored_from_version_id = version_id`；
+  - `source_type = restore`；`status = verified`；
+  - 复制源版本的 `files`、`page` 信息、`artifacts` 与 `eval_score/eval_detail`（不重新调用模型）；
+  - 更新会话 `current_version_id` / `current_branch` 为新版本；若分支等于项目 `default_branch`，更新 `projects.head_version_id`；
+  - `projects.published_version_id` **不变**；发布需再调用 publish。
+- **201** 返回新 VersionDetail（含新 id/number、`parent_version_id`、`restored_from_version_id`、`restored_from` 摘要）。
+- 幂等：同一请求重复提交会创建多个新版本（恢复是显式命令，不做隐式去重）；客户端应使用 `Idempotency-Key` 防重复点击。
+- 错误：404 `conversation_not_found`/`version_not_found`；409 `version_not_verified`/`missing_artifact`（异常数据需重建）；422。
+
+## 4. 预览与分享
+
+### `POST /api/projects/{project_id}/versions/{version_id}/preview-link`
+
+获取或轮换预览链接（预览/分享按钮使用）。仅 `verified` 版本。
+
+**请求**：`{"rotate": false}`（可选，默认 false）
+
+**200**
+
+```json
+{
+  "version_id": "v_...",
+  "preview_slug": "a1b2c3d4e5f6g7h8",
+  "preview_url": "https://pv-a1b2c3d4e5f6g7h8.alfred-develop.online",
+  "preview_enabled": true
+}
+```
+
+- 首次调用：生成随机不可枚举 `preview_slug`（≥16 字符），保存 `versions.preview_slug`、`preview_enabled=true`。
+- `rotate=true`：生成新 slug，旧 `pv-*` 立即 404；`preview_enabled` 置 true。
+- 同一版本在 `preview_enabled=true` 且未 rotate 时幂等返回同一 URL。
+- `versions.status != verified` → 409 `version_not_verified`；**不改变** `published_version_id` 或线上链接。
+- 预览分享就是复制 `preview_url`；无独立 share 实体；预览页无 `sa_owner` Cookie，可被任何拿到链接的人访问。
+
+### `DELETE /api/projects/{project_id}/versions/{version_id}/preview-link`
+
+关闭该版本的预览（`preview_enabled=false`）；**200** `{version_id, preview_enabled:false}`；`pv-*` 立即 404；幂等；不影响已发布 `<slug>`。
+
+> 预览 Host 行为：`GET /`（及静态路径）返回该版本 dist；`index.html` `Cache-Control: no-store`；`/api/apps/pv-<preview_slug>/state` 使用独立命名空间（见 [09-apps-runtime.md](09-apps-runtime.md)）。
+
+## 5. 发布
+
+### 发布状态对象
+
+```json
+{
+  "project_id": "9d1e...",
+  "slug": "shanye-coffee",
+  "published_version_id": "v_...",
+  "published_url": "https://shanye-coffee.alfred-develop.online",
+  "published_entry_route": "/",
+  "published_at": "2026-12-28T04:30:00Z",
+  "head_version_id": "v_...",
+  "latest_verified_version_id": "v_...",
+  "update_available": false
+}
+```
+
+- `published_version_id` 为 null 表示当前未发布；`published_at` 为最近一次成功发布时间（下线后保留，用于 slug 锁定）；`published_url` 仅在已发布时非空。
+- `update_available = (published_version_id === null && latest_verified_version_id !== null) || (published_version_id !== null && published_version_id !== latest_verified_version_id)`。
+
+### `GET /api/projects/{project_id}/publish`
+
+返回发布状态对象；404 `project_not_found`。
+
+### `POST /api/projects/{project_id}/publish`
+
+发布/更新线上（首次发布、更新线上均用本端点）。**只有 `verified` 版本可发布。**
+
+**请求**
+
+```json
+{
+  "version_id": "v_...",
+  "entry_route": "/",
+  "slug": "shanye-coffee"
+}
+```
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `version_id` | string | 否 | 缺省取 `projects.head_version_id`；若为空则取 `latest_verified_version_id`；必须属于项目且 `verified` |
+| `entry_route` | string | 否 | 默认 `/`；必须出现在该版本 `pages[].path` 中 |
+| `slug` | string | 首次发布可选/后续不可改 | 缺省时服务端生成合法 slug（如 `app-<短随机>`）；必须符合规则且未被占用；首次发布后传不同值 → 409 `slug_locked` |
+
+**行为**：校验 → 设置 `projects.published_version_id = version_id`、`published_entry_route`、`published_at=now()`、首次发布若项目 `slug` 为空则保存生成的 slug；写 `project_events`（`publish.updated`）；Host `<slug>` 立即路由到新版本 dist。**不修改版本文件/历史**。
+**200**：发布状态对象（`update_available:false` 或按最新计算）。首次发布成功事件顺序：`publish.updated`。
+**错误**：404 `project_not_found`/`version_not_found`；409 `version_not_verified`、`entry_route_not_found`、`slug_locked`、`slug_taken`；422 `invalid_slug`、`slug_reserved`。
+
+### `POST /api/projects/{project_id}/unpublish`
+
+下线当前发布版本：`published_version_id=null`；`published_at` 保留；`<slug>` 立即 404；`app_state` 保留（重新发布同 slug 数据仍在）。**200** 返回发布状态对象（`published_url:null`）。幂等（未发布时返回 200 当前状态）。**不会**清空版本、预览或画布。
+
+### 发布相关边界
+
+- **slug 规则**：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符，小写字母/数字/连字符，不能首尾连字符）；保留词 `www,app,api,admin,super-atoms,auth,docs,help,status,assets,static,cdn,mail,preview,pv`；`pv-` 前缀禁止；全局唯一（首次发布锁定）。
+- **slug 变更**：P0 首次发布后不可改；要换先 unpublish，再以新 slug 发布；旧 slug 404；`app_state` 不迁移（文档/UI 明示）。
+- **预览与发布隔离**：预览数据命名空间 `pv-<preview_slug>`；发布数据命名空间 `<slug>`；数据不互通。
+- **多页面**：`versions.pages` 来自构建；`entry_route` 选择入口；未列出的 route 发布 409/422。P0 starter 可能只有 `/`。
+- **atomsdb 持久化验收**：生成应用必须能用 `window.atomsdb` 写入数据，刷新后仍在；见 [09](09-apps-runtime.md)。
+
+## 6. 与版本相关的 SSE 事件
+
+`version.created` / `version.updated` / `version.restored` / `preview.updated` / `publish.updated` / `build.updated` 的 payload 见 [10-events-sse.md](10-events-sse.md)。客户端收到后重取 `GET /versions/{id}` 或版本列表；不要从事件 payload 推测指针状态。

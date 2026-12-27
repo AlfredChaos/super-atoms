@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — 2026-12-28，等待负责人确认后转为 Accepted。修订初版“`issues` 取代 `tickets`”的过度简化：两者是不同层级，不是替代关系。
+Accepted — 2026-12-28。修订初版“`issues` 取代 `tickets`”的过度简化：两者是不同层级，不是替代关系；架构与 API 按本 ADR 落地（运行闭环见 [ADR-0015](0015-version-preview-publish.md) 与 API 文档）。
 
 ## Context
 

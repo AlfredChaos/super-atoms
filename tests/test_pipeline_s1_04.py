@@ -1,0 +1,1193 @@
+"""Offline integration tests for S1-04 Inbox → Milo → Ticket → Nova pipeline."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from app.agent_runtime.prompts import MiloDecision
+from app.agent_runtime.types import RequirementInfo, RunResult
+
+
+class FakeRuntime:
+    """Deterministic runtime double; no network/Agno calls."""
+
+    def __init__(self) -> None:
+        self.milo_calls: list[dict[str, Any]] = []
+        self.nova_calls: list[dict[str, Any]] = []
+        self.continue_calls: list[dict[str, Any]] = []
+        self.cancel_calls: list[dict[str, Any]] = []
+        self.milo_decision: Any = MiloDecision(
+            outcome="accept", reason="owner request", confidence=0.95
+        )
+        self.milo_error: dict[str, Any] | None = None
+        self.nova_results: list[Any] = []
+        self.continue_results: list[Any] = []
+
+    def _run_result(
+        self,
+        *,
+        agent_key: str,
+        kwargs: dict[str, Any],
+        prefix: str,
+        status: str = "completed",
+        content: str | None = None,
+        structured_output: Any = None,
+        requirements: list[RequirementInfo] | None = None,
+        error: dict[str, Any] | None = None,
+    ) -> RunResult:
+        run_id = f"{prefix}_run_{len(self.nova_calls) + len(self.milo_calls) + 1}"
+        return RunResult(
+            run_id=run_id,
+            session_id=kwargs.get("session_id") or f"{prefix}_sess",
+            user_id=kwargs.get("user_id"),
+            agent_key=agent_key,
+            agent_definition_id=None,
+            status=status,
+            content=content,
+            structured_output=structured_output,
+            requirements=list(requirements or []),
+            error=error,
+            usage={"tokens_in": 10, "tokens_out": 5},
+            model={"model": "fake-model"},
+            root=kwargs.get("root") or f"/tmp/fake/{run_id}",
+        )
+
+    def start_run(self, agent_ref: Any, input: Any, **kwargs: Any) -> RunResult:
+        key = agent_ref.get("key") if isinstance(agent_ref, dict) else str(agent_ref)
+        if key == "milo":
+            self.milo_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
+            if self.milo_error is not None:
+                return self._run_result(
+                    agent_key="milo",
+                    kwargs=kwargs,
+                    prefix="milo",
+                    status="error",
+                    error=self.milo_error,
+                )
+            return self._run_result(
+                agent_key="milo",
+                kwargs=kwargs,
+                prefix="milo",
+                structured_output=self.milo_decision,
+            )
+        if key == "nova":
+            self.nova_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
+            if self.nova_results:
+                spec = self.nova_results.pop(0)
+                if isinstance(spec, Exception):
+                    raise spec
+                if isinstance(spec, RunResult):
+                    return spec
+                if isinstance(spec, dict):
+                    return self._run_result(
+                        agent_key="nova", kwargs=kwargs, prefix="nova", **spec
+                    )
+            return self._run_result(
+                agent_key="nova",
+                kwargs=kwargs,
+                prefix="nova",
+                content="页面已完成",
+            )
+        raise AssertionError(f"unexpected agent_ref {agent_ref!r}")
+
+    def continue_run(self, agent_ref: Any, **kwargs: Any) -> RunResult:
+        self.continue_calls.append({"agent_ref": agent_ref, **kwargs})
+        if self.continue_results:
+            spec = self.continue_results.pop(0)
+            if isinstance(spec, Exception):
+                raise spec
+            if isinstance(spec, dict):
+                return self._run_result(agent_key="nova", kwargs=kwargs, prefix="nova", **spec)
+            return spec
+        return self._run_result(
+            agent_key="nova",
+            kwargs=kwargs,
+            prefix="nova",
+            content="恢复后完成",
+        )
+
+    def cancel(self, run_id: str, *, session_id: str | None = None) -> dict[str, Any]:
+        self.cancel_calls.append({"run_id": run_id, "session_id": session_id})
+        return {"run_id": run_id, "cancelled": True}
+
+
+@pytest.fixture
+def pipeline_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path):
+    from app.agent_runtime import dispatch
+    from app.core.db import get_session_factory
+    from app.domain.workspace import create_project, ensure_owner
+    from app.worker import tasks
+
+    session = get_session_factory()()
+    try:
+        ensure_owner(session, "owner_hash_test")
+        project = create_project(
+            session,
+            "owner_hash_test",
+            name="S1-04 Test",
+            description="",
+            priority="P1",
+            tags=[],
+        )
+        session.commit()
+        project_id = project.id
+        agents = {
+            row[0]: row[1]
+            for row in session.connection()
+            .exec_driver_sql(
+                "SELECT key, id::text FROM agent_definitions WHERE project_id = %s",
+                (project.id,),
+            )
+            .all()
+        }
+    finally:
+        session.close()
+
+    runtime = FakeRuntime()
+    monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+    queued: list[tuple[str, dict[str, Any]]] = []
+
+    def _record_process(*, inbox_event_id: str) -> int:
+        queued.append(("process_inbox", {"inbox_event_id": inbox_event_id}))
+        return len(queued)
+
+    def _record_attempt(ticket_id: str, assignment_id: str | None = None) -> int:
+        payload: dict[str, Any] = {"ticket_id": ticket_id}
+        if assignment_id is not None:
+            payload["assignment_id"] = assignment_id
+        queued.append(("run_ticket_attempt", payload))
+        return len(queued)
+
+    monkeypatch.setattr(tasks, "enqueue_process_inbox", _record_process)
+    monkeypatch.setattr(tasks, "enqueue_run_ticket_attempt", _record_attempt)
+    return {
+        "project_id": project_id,
+        "owner_hash": "owner_hash_test",
+        "agents": agents,
+        "runtime": runtime,
+        "queued": queued,
+    }
+
+
+def _create_conversation(project_id: uuid.UUID) -> uuid.UUID:
+    from app.core.db import get_session_factory
+    from app.domain.conversations import create_conversation
+    from app.domain.models import Project
+
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        conversation = create_conversation(session, project, title="主聊天")
+        session.commit()
+        return conversation.id
+    finally:
+        session.close()
+
+
+def _send_message(
+    project_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    content: str,
+    *,
+    source: str = "chat",
+) -> tuple[str, str]:
+    from app.core.db import get_session_factory
+    from app.domain.messages import enqueue_message
+    from app.domain.models import Conversation
+
+    session = get_session_factory()()
+    try:
+        conversation = session.get(Conversation, conversation_id)
+        outcome = enqueue_message(
+            session,
+            conversation,
+            content_raw=content,
+            attachment_ids=[],
+            source=source,
+            response_builder=lambda _message, payload: payload,
+        )
+        session.commit()
+        assert outcome.inbox_event_id is not None
+        return outcome.inbox_event_id, str(outcome.message.id)
+    finally:
+        session.close()
+
+
+def _create_inferred_event(
+    project_id: uuid.UUID,
+    *,
+    source: str = "schedule",
+    text: str = "每日巡检",
+    dedupe_key: str | None = None,
+) -> str:
+    from app.core.db import get_session_factory
+    from app.domain.models import InboxEvent
+
+    session = get_session_factory()()
+    try:
+        event = InboxEvent(
+            project_id=project_id,
+            source=source,
+            source_id=dedupe_key or "src-1",
+            dedupe_key=dedupe_key or f"{source}:{uuid.uuid4()}",
+            text=text,
+            payload={},
+            thread_key=f"{source}:{uuid.uuid4()}",
+            status="received",
+        )
+        session.add(event)
+        session.commit()
+        return str(event.id)
+    finally:
+        session.close()
+
+
+def _out(value: Any) -> str:
+    text = str(value)
+    parts = text.split(":", 2)
+    return parts[2] if len(parts) == 3 else text
+
+
+def _rows(sql: str, params: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        conn = session.connection()
+        result = (
+            conn.exec_driver_sql(sql, params)
+            if params
+            else conn.exec_driver_sql(sql)
+        )
+        return [tuple(row) for row in result.all()]
+    finally:
+        session.close()
+
+
+def _scalar(sql: str, params: tuple[Any, ...] = ()) -> Any:
+    rows = _rows(sql, params)
+    return rows[0][0] if rows else None
+
+
+def _events(project_id: uuid.UUID) -> list[tuple[str, dict[str, Any], str | None]]:
+    from sqlalchemy import select
+
+    from app.core.db import get_session_factory
+    from app.domain.models import ProjectEvent
+
+    session = get_session_factory()()
+    try:
+        rows = session.scalars(
+            select(ProjectEvent)
+            .where(ProjectEvent.project_id == project_id)
+            .order_by(ProjectEvent.seq.asc())
+        ).all()
+        return [
+            (
+                row.type,
+                row.payload,
+                str(row.ticket_id) if row.ticket_id else None,
+            )
+            for row in rows
+        ]
+    finally:
+        session.close()
+
+
+def test_chat_accept_to_done_full_pipeline(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(
+        project_id, conversation_id, "做一个待办清单网页"
+    )
+
+    out = tasks.process_inbox(None, event_id)
+    assert _out(out) == "processed:accept"
+    assert len(runtime.milo_calls) == 1
+    decisions = _rows(
+        "SELECT outcome, mode, event_id::text FROM decisions WHERE project_id = %s",
+        (project_id,),
+    )
+    assert decisions == [("accept", "observe", event_id)]
+    ticket_rows = _rows(
+        "SELECT id::text, stage, outcome, thread_key, source_type FROM tickets "
+        "WHERE project_id = %s",
+        (project_id,),
+    )
+    assert len(ticket_rows) == 1
+    ticket_id, stage, outcome, _thread_key, source_type = ticket_rows[0]
+    assert (stage, outcome, source_type) == ("queued", None, "chat")
+    assignment_rows = _rows(
+        "SELECT id::text, worker, attempt, status FROM assignments WHERE ticket_id = %s",
+        (ticket_id,),
+    )
+    assert assignment_rows == [(assignment_rows[0][0], "nova", 1, "queued")]
+    assignment_id = assignment_rows[0][0]
+    assert any(
+        name == "run_ticket_attempt" and data["ticket_id"] == ticket_id
+        for name, data in pipeline_env["queued"]
+    )
+    # Message moved queued -> processing when the ticket was created.
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message_id,))
+        == "processing"
+    )
+
+    out2 = tasks.run_ticket_attempt(None, ticket_id, assignment_id)
+    assert _out(out2) == "completed"
+    assert len(runtime.nova_calls) == 1
+    assert (
+        _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "done"
+    )
+    assert (
+        _scalar("SELECT outcome FROM tickets WHERE id = %s", (ticket_id,))
+        == "delivered"
+    )
+    assert (
+        _scalar("SELECT status FROM assignments WHERE id = %s", (assignment_id,))
+        == "done"
+    )
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message_id,))
+        == "completed"
+    )
+    bot_rows = _rows(
+        "SELECT content, agent_key, reply_to_message_id::text, role, status "
+        "FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        (conversation_id,),
+    )
+    assert bot_rows == [("页面已完成", "nova", message_id, "bot", "completed")]
+
+    events = _events(project_id)
+    types = [event[0] for event in events]
+    for expected in (
+        "inbox.created",
+        "decision.created",
+        "card.created",
+        "ticket.created",
+        "assignment.created",
+        "ticket.updated",
+        "assignment.updated",
+        "run.step",
+        "bot.status",
+        "message.created",
+        "message.updated",
+    ):
+        assert expected in types, types
+    decision_index = types.index("decision.created")
+    ticket_index = types.index("ticket.created")
+    assignment_index = types.index("assignment.created")
+    assert decision_index < ticket_index < assignment_index
+    # seq is strictly increasing in read order and readable by SSE helper.
+    seqs = [
+        int(row[0])
+        for row in _rows(
+            "SELECT seq FROM project_events WHERE project_id = %s ORDER BY seq ASC",
+            (project_id,),
+        )
+    ]
+    assert seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+    ticket_events = [payload for typ, payload, tid in events if typ == "ticket.created"]
+    assert ticket_events[0]["ticket"]["id"] == ticket_id
+    run_steps = [payload for typ, payload, _ in events if typ == "run.step"]
+    assert all(
+        step.get("ticket_id") == ticket_id and step.get("assignment_id") == assignment_id
+        for step in run_steps
+    )
+    bot_statuses = [payload for typ, payload, _ in events if typ == "bot.status"]
+    assert any(
+        status["agent_key"] == "nova" and status["status"] == "done"
+        for status in bot_statuses
+    )
+
+
+def test_noise_ignore_has_no_ticket(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.milo_decision = MiloDecision(
+        outcome="ignore", reason="噪音", confidence=0.9
+    )
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "随便聊聊")
+
+    out = tasks.process_inbox(None, event_id)
+    assert _out(out) == "processed:ignore"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 0
+    assert (
+        _scalar("SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,))
+        == 0
+    )
+    assert _rows(
+        "SELECT outcome FROM decisions WHERE project_id = %s", (project_id,)
+    ) == [("ignore",)]
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message_id,))
+        == "completed"
+    )
+    assert not any(name == "run_ticket_attempt" for name, _ in pipeline_env["queued"])
+    types = [event[0] for event in _events(project_id)]
+    assert "decision.created" in types
+    assert "card.created" in types
+    assert "message.updated" in types
+
+
+def test_observe_inferred_would_accept_and_observe_explicit_accepts(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+
+    inferred_id = _create_inferred_event(project_id, source="schedule")
+    out = tasks.process_inbox(None, inferred_id)
+    assert _out(out) == "processed:would_accept"
+    assert _rows(
+        "SELECT outcome FROM decisions WHERE event_id = %s", (inferred_id,)
+    ) == [("would_accept",)]
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 0
+
+    # Explicit chat in observe mode remains effective; Milo would_accept is promoted.
+    runtime.milo_decision = MiloDecision(
+        outcome="would_accept", reason="explicit owner", confidence=0.8
+    )
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(project_id, conversation_id, "请生成页面")
+    out2 = tasks.process_inbox(None, event_id)
+    assert _out(out2) == "processed:accept"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    ticket_stage = _scalar("SELECT stage FROM tickets WHERE project_id = %s", (project_id,))
+    assert ticket_stage == "queued"
+
+
+def test_auto_inferred_accept_creates_ticket(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    from sqlalchemy import select
+
+    from app.domain.models import Policy
+
+    policy = session.scalar(select(Policy).where(Policy.project_id == project_id))
+    policy.accept_mode = "auto"
+    session.commit()
+    session.close()
+
+    event_id = _create_inferred_event(project_id, source="webhook", text="新订单通知")
+    out = tasks.process_inbox(None, event_id)
+    assert _out(out) == "processed:accept"
+    assert _rows(
+        "SELECT outcome, mode FROM decisions WHERE event_id = %s", (event_id,)
+    ) == [("accept", "auto")]
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+
+
+def test_follow_up_reuses_ticket_no_milo_and_processes_in_queue_order(
+    pipeline_env,
+) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    conversation_id = _create_conversation(project_id)
+    event_id, message1 = _send_message(project_id, conversation_id, "先做主页面")
+    tasks.process_inbox(None, event_id)
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    assert len(runtime.milo_calls) == 1
+
+    total_events = len(_events(project_id))
+    # Simulate an active running attempt.
+    _execute(
+        "UPDATE tickets SET stage = 'working' WHERE id = %s", (ticket_id,)
+    )
+    _execute(
+        "UPDATE assignments SET status = 'running', started_at = now() WHERE id = %s",
+        (assignment_id,),
+    )
+
+    event_b, message2 = _send_message(project_id, conversation_id, "把颜色改成橙色")
+    event_c, message3 = _send_message(project_id, conversation_id, "再加一个页脚")
+    assert _out(tasks.process_inbox(None, event_b)) == "follow_up"
+    assert _out(tasks.process_inbox(None, event_c)) == "follow_up"
+    assert len(runtime.milo_calls) == 1  # never called for follow-ups
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    assert (
+        _scalar("SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,))
+        == 1
+    )
+    from app.core.db import get_session_factory
+    from app.domain.models import Ticket
+
+    session = get_session_factory()()
+    try:
+        ticket = session.get(Ticket, uuid.UUID(ticket_id))
+        follow_ups = ticket.mandate["follow_ups"]
+        assert [entry["message_id"] for entry in follow_ups] == [message2, message3]
+        assert [entry["queue_order"] for entry in follow_ups] == sorted(
+            entry["queue_order"] for entry in follow_ups
+        )
+    finally:
+        session.close()
+
+    # Replays are idempotent (no duplicate ticket/assignment/events).
+    before = len(_events(project_id))
+    assert _out(tasks.process_inbox(None, event_id)) == "idempotent"
+    assert _out(tasks.process_inbox(None, event_b)) == "idempotent"
+    assert len(_events(project_id)) == before
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    assert len(_events(project_id)) >= total_events
+
+    # Running the single assignment processes primary + follow-ups in order.
+    assert _out(tasks.run_ticket_attempt(None, ticket_id, assignment_id)) == "completed"
+    assert len(runtime.nova_calls) == 3
+    third_prompt = runtime.nova_calls[2]["prompt"]
+    assert "再加一个页脚" in third_prompt
+    second_prompt = runtime.nova_calls[1]["prompt"]
+    assert "把颜色改成橙色" in second_prompt
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message1,))
+        == "completed"
+    )
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message2,))
+        == "completed"
+    )
+    assert (
+        _scalar("SELECT status FROM messages WHERE id = %s", (message3,))
+        == "completed"
+    )
+    assert _scalar("SELECT count(*) FROM assignments WHERE ticket_id = %s", (ticket_id,)) == 1
+    assert _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "done"
+
+
+def _execute(sql: str, params: tuple[Any, ...] = ()) -> None:
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        if params:
+            session.connection().exec_driver_sql(sql, params)
+        else:
+            session.connection().exec_driver_sql(sql)
+        session.commit()
+    finally:
+        session.close()
+
+
+def test_queue_order_skips_processing_and_cancelled_messages(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    conversation_id = _create_conversation(project_id)
+    event1, message1 = _send_message(project_id, conversation_id, "第一条")
+    event2, message2 = _send_message(project_id, conversation_id, "第二条")
+    # Process the later event first: the worker must take queue_order 1 first,
+    # then treat message 2 as a follow-up.
+    out = tasks.process_inbox(None, event2)
+    assert _out(out) == "follow_up"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message1,)) == "processing"
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message2,)) == "queued"
+    assert len(pipeline_env["runtime"].milo_calls) == 1
+    # event1 is already processed by the queue scan; replaying is idempotent.
+    assert _out(tasks.process_inbox(None, event1)) == "idempotent"
+
+    # Processing message event is skipped without creating a ticket.
+    conv2 = _create_conversation(project_id)
+    from app.core.db import get_session_factory
+    from app.domain.models import Conversation, InboxEvent, Message
+
+    session = get_session_factory()()
+    try:
+        conversation = session.get(Conversation, conv2)
+        now = datetime.now(UTC)
+        processing_message = Message(
+            project_id=project_id,
+            conversation_id=conversation.id,
+            role="user",
+            status="processing",
+            queue_order=1,
+            content="已经在处理",
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(processing_message)
+        session.flush()
+        event = InboxEvent(
+            project_id=project_id,
+            source="chat",
+            source_id=str(processing_message.id),
+            dedupe_key=f"chat:{processing_message.id}",
+            text="已经在处理",
+            payload={
+                "message_id": str(processing_message.id),
+                "conversation_id": str(conversation.id),
+            },
+            thread_key=conversation.thread_key,
+            status="received",
+        )
+        session.add(event)
+        session.commit()
+        processing_event_id = str(event.id)
+    finally:
+        session.close()
+    assert _out(tasks.process_inbox(None, processing_event_id)) == "ignored"
+    assert (
+        _scalar("SELECT status FROM inbox_events WHERE id = %s", (processing_event_id,))
+        == "ignored"
+    )
+    assert _scalar("SELECT count(*) FROM tickets WHERE conversation_id = %s", (conv2,)) == 0
+
+    # Cancelled message event is ignored.
+    conv3 = _create_conversation(project_id)
+    cancelled_event, cancelled_message = _send_message(project_id, conv3, "取消我")
+    _execute(
+        "UPDATE messages SET status = 'cancelled' WHERE id = %s", (cancelled_message,)
+    )
+    assert _out(tasks.process_inbox(None, cancelled_event)) == "ignored"
+    assert _scalar("SELECT count(*) FROM tickets WHERE conversation_id = %s", (conv3,)) == 0
+
+
+def test_hitl_pause_resume_new_pause_and_idempotent_resume(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.nova_results = [
+        {
+            "status": "paused",
+            "requirements": [
+                RequirementInfo(
+                    requirement_id="req-1",
+                    kind="approval",
+                    pause_type="confirmation",
+                    tool_name="deploy_release",
+                    tool_args={"env": "staging"},
+                    needs_confirmation=True,
+                )
+            ],
+        }
+    ]
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "发布一个页面")
+    tasks.process_inbox(None, event_id)
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    assert _out(tasks.run_ticket_attempt(None, ticket_id, assignment_id)) == "paused"
+    assert _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "awaiting_answer"
+    assert (
+        _scalar("SELECT status FROM assignments WHERE id = %s", (assignment_id,))
+        == "running"
+    )
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "processing"
+    request_rows = _rows(
+        "SELECT id::text, status, kind, card_id::text FROM requests WHERE ticket_id = %s",
+        (ticket_id,),
+    )
+    assert len(request_rows) == 1
+    request_id, status, kind, card_id = request_rows[0]
+    assert (status, kind) == ("pending", "approval")
+    assert (
+        _scalar("SELECT state FROM cards WHERE id = %s", (card_id,)) == "pending"
+    )
+    types = [event[0] for event in _events(project_id)]
+    assert "request.created" in types
+    assert any(
+        payload.get("status") == "waiting"
+        for typ, payload, _ in _events(project_id)
+        if typ == "bot.status"
+    )
+
+    # Owner responds (API path), then worker resumes exactly once.
+    from app.core.db import get_session_factory
+    from app.domain.requests import respond_to_request
+
+    session = get_session_factory()()
+    try:
+        respond_to_request(
+            session, uuid.UUID(request_id), action="approve", value="approved"
+        )
+        session.commit()
+    finally:
+        session.close()
+    assert _out(tasks.resume_requirement(None, request_id)) == "completed"
+    assert len(runtime.continue_calls) == 1
+    assert _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "done"
+    assert _scalar("SELECT outcome FROM tickets WHERE id = %s", (ticket_id,)) == "delivered"
+    assert _scalar("SELECT status FROM assignments WHERE id = %s", (assignment_id,)) == "done"
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "completed"
+    assert _scalar("SELECT status FROM requests WHERE id = %s", (request_id,)) == "answered"
+    assert (
+        _scalar(
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )
+        == 1
+    )
+    # Duplicate resume task never calls continue_run again.
+    assert _out(tasks.resume_requirement(None, request_id)) == "idempotent"
+    assert len(runtime.continue_calls) == 1
+
+
+def test_hitl_new_pause_creates_new_request_and_card(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.requests import respond_to_request
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.nova_results = [
+        {
+            "status": "paused",
+            "requirements": [
+                RequirementInfo(
+                    requirement_id="req-1",
+                    kind="approval",
+                    pause_type="confirmation",
+                    tool_name="tool_a",
+                    needs_confirmation=True,
+                )
+            ],
+        }
+    ]
+    runtime.continue_results = [
+        {
+            "status": "paused",
+            "requirements": [
+                RequirementInfo(
+                    requirement_id="req-2",
+                    kind="question",
+                    pause_type="user_input",
+                    tool_name="ask_color",
+                    needs_user_input=True,
+                    questions=[{"name": "color", "type": "string", "required": True}],
+                )
+            ],
+        }
+    ]
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(project_id, conversation_id, "先问颜色")
+    tasks.process_inbox(None, event_id)
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    tasks.run_ticket_attempt(None, ticket_id, assignment_id)
+    request1 = _scalar("SELECT id::text FROM requests WHERE ticket_id = %s", (ticket_id,))
+
+    session = get_session_factory()()
+    try:
+        respond_to_request(session, uuid.UUID(request1), action="approve", value=None)
+        session.commit()
+    finally:
+        session.close()
+    assert _out(tasks.resume_requirement(None, request1)) == "paused"
+    request_rows = _rows(
+        "SELECT id::text, status, kind FROM requests WHERE ticket_id = %s ORDER BY created_at",
+        (ticket_id,),
+    )
+    assert len(request_rows) == 2
+    request2 = request_rows[1][0]
+    assert request2 != request1
+    assert request_rows[1][1:] == ("pending", "question")
+    assert (
+        _scalar(
+            "SELECT count(*) FROM cards WHERE ticket_id = %s AND kind = 'question'",
+            (ticket_id,),
+        )
+        == 1
+    )
+
+    session = get_session_factory()()
+    try:
+        respond_to_request(
+            session, uuid.UUID(request2), action="answer", value={"color": "orange"}
+        )
+        session.commit()
+    finally:
+        session.close()
+    assert _out(tasks.resume_requirement(None, request2)) == "completed"
+    assert _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "done"
+
+
+def test_stop_cancel_ticket_is_idempotent_and_cancels_requests_cards_messages(
+    pipeline_env,
+) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.nova_results = [
+        {
+            "status": "paused",
+            "requirements": [
+                RequirementInfo(
+                    requirement_id="req-1",
+                    kind="approval",
+                    pause_type="confirmation",
+                    tool_name="tool_a",
+                    needs_confirmation=True,
+                )
+            ],
+        }
+    ]
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "会被停止")
+    tasks.process_inbox(None, event_id)
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    tasks.run_ticket_attempt(None, ticket_id, assignment_id)
+    request_id = _scalar("SELECT id::text FROM requests WHERE ticket_id = %s", (ticket_id,))
+    card_id = _scalar("SELECT card_id::text FROM requests WHERE id = %s", (request_id,))
+    run_id = _scalar("SELECT run_id FROM assignments WHERE id = %s", (assignment_id,))
+    assert run_id
+
+    before_events = len(_events(project_id))
+    assert (
+        _out(tasks.cancel_ticket(None, ticket_id, str(project_id), str(conversation_id)))
+        == "stopped"
+    )
+    assert len(runtime.cancel_calls) == 1
+    assert runtime.cancel_calls[0]["run_id"] == run_id
+    assert _scalar("SELECT stage FROM tickets WHERE id = %s", (ticket_id,)) == "done"
+    assert _scalar("SELECT outcome FROM tickets WHERE id = %s", (ticket_id,)) == "stopped"
+    assert _scalar("SELECT closed_at IS NOT NULL FROM tickets WHERE id = %s", (ticket_id,)) is True
+    assert (
+        _scalar("SELECT status FROM assignments WHERE id = %s", (assignment_id,))
+        == "cancelled"
+    )
+    assert _scalar("SELECT status FROM requests WHERE id = %s", (request_id,)) == "cancelled"
+    assert _scalar("SELECT state FROM cards WHERE id = %s", (card_id,)) == "cancelled"
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "cancelled"
+    after_first = len(_events(project_id))
+    assert after_first > before_events
+    assert (
+        _out(tasks.cancel_ticket(None, ticket_id, str(project_id), str(conversation_id)))
+        == "idempotent"
+    )
+    assert len(runtime.cancel_calls) == 1
+    assert len(_events(project_id)) == after_first
+    # Resume task after stop must not continue the run.
+    assert _out(tasks.resume_requirement(None, request_id)) == "skipped"
+
+
+def test_stop_without_active_run_is_safe(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(project_id, conversation_id, "排队即停止")
+    tasks.process_inbox(None, event_id)
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assert (
+        _out(tasks.cancel_ticket(None, ticket_id, str(project_id), str(conversation_id)))
+        == "stopped"
+    )
+    assert pipeline_env["runtime"].cancel_calls == []
+    assert _scalar("SELECT outcome FROM tickets WHERE id = %s", (ticket_id,)) == "stopped"
+    # A queued run task arriving after stop is an idempotent no-op.
+    assert _out(tasks.run_ticket_attempt(None, ticket_id)) in {"stopped", "idempotent"}
+
+
+def test_milo_structured_failure_and_nova_failure_create_system_problem(
+    pipeline_env,
+) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    conversation_id = _create_conversation(project_id)
+
+    # Milo failure: invalid structured output, must never become accept.
+    runtime.milo_decision = "not-a-milo-decision"
+    event_id, message_id = _send_message(project_id, conversation_id, "会失败")
+    out = tasks.process_inbox(None, event_id)
+    assert _out(out) == "failed"
+    assert _rows("SELECT stage, outcome FROM tickets WHERE project_id = %s", (project_id,)) == [
+        ("failed", "failed")
+    ]
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "failed"
+    assert _scalar("SELECT status FROM inbox_events WHERE id = %s", (event_id,)) == "failed"
+    cards = _rows(
+        "SELECT kind, state, payload FROM cards WHERE project_id = %s AND kind = 'system_problem'",
+        (project_id,),
+    )
+    assert len(cards) == 1
+    assert cards[0][1] == "pending"
+    assert cards[0][2]["retryable"] is True
+    before = len(_events(project_id))
+    # Worker retry is idempotent, no duplicate ticket/card/events.
+    assert _out(tasks.process_inbox(None, event_id)) == "idempotent"
+    assert len(_events(project_id)) == before
+    assert (
+        _scalar(
+            "SELECT count(*) FROM cards WHERE project_id = %s AND kind = 'system_problem'",
+            (project_id,),
+        )
+        == 1
+    )
+
+    # Nova failure with secret-ish text is redacted and produces a system_problem.
+    runtime.milo_decision = MiloDecision(
+        outcome="accept", reason="ok", confidence=0.9
+    )
+    runtime.nova_results = [RuntimeError("upstream boom sk-secret-123456")]
+    event2, message2 = _send_message(project_id, conversation_id, "Nova 会失败")
+    assert _out(tasks.process_inbox(None, event2)) == "processed:accept"
+    ticket2 = _scalar(
+        "SELECT id::text FROM tickets WHERE project_id = %s AND outcome IS NULL", (project_id,)
+    )
+    assignment2 = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket2,)
+    )
+    assert _out(tasks.run_ticket_attempt(None, ticket2, assignment2)) == "failed"
+    assert _rows(
+        "SELECT stage, outcome FROM tickets WHERE id = %s", (ticket2,)
+    ) == [("failed", "failed")]
+    assert (
+        _scalar("SELECT status FROM assignments WHERE id = %s", (assignment2,))
+        == "failed"
+    )
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message2,)) == "failed"
+    error_row = _rows(
+        "SELECT error->>'code', error->>'message' FROM messages WHERE id = %s", (message2,)
+    )
+    assert error_row and error_row[0][0] == "nova_failed"
+    assert "sk-secret" not in str(error_row)
+    system_cards = _rows(
+        "SELECT id::text, payload FROM cards WHERE ticket_id = %s AND kind = 'system_problem'",
+        (ticket2,),
+    )
+    assert len(system_cards) == 1
+    assert "sk-secret" not in str(system_cards)
+    assert system_cards[0][1]["retry_target"] == f"ticket:{ticket2}"
+    before2 = len(_events(project_id))
+    assert _out(tasks.run_ticket_attempt(None, ticket2, assignment2)) == "failed"
+    assert len(_events(project_id)) == before2
+
+    # Retry card action requeues a new assignment (lock-free minimal retry).
+    retry_out = tasks.retry_card_action(
+        None, system_cards[0][0], f"ticket:{ticket2}", str(project_id)
+    )
+    assert _out(retry_out).endswith("requeued")
+    assert (
+        _scalar(
+            "SELECT count(*) FROM assignments WHERE ticket_id = %s AND status = 'queued'",
+            (ticket2,),
+        )
+        == 1
+    )
+
+
+def test_fast_path_guards_pause_source_and_truncation(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.models import Policy
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    conversation_id = _create_conversation(project_id)
+
+    # Pause policy: no ticket, event ignored with reason.
+    session = get_session_factory()()
+    try:
+        policy = session.query(Policy).filter(Policy.project_id == project_id).one()
+        policy.paused = True
+        session.commit()
+    finally:
+        session.close()
+    paused_event, paused_message = _send_message(project_id, conversation_id, "暂停时发送")
+    assert _out(tasks.process_inbox(None, paused_event)) == "ignored"
+    assert _scalar("SELECT status FROM inbox_events WHERE id = %s", (paused_event,)) == "ignored"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 0
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (paused_message,)) == "cancelled"
+    assert (
+        _rows("SELECT payload->>'ignore_reason' FROM inbox_events WHERE id = %s", (paused_event,))
+        == [("policy_paused",)]
+    )
+
+    # Source not in allowed_sources is dropped with audit reason.
+    session = get_session_factory()()
+    try:
+        policy = session.query(Policy).filter(Policy.project_id == project_id).one()
+        policy.paused = False
+        policy.allowed_sources = ["chat", "home"]
+        session.commit()
+    finally:
+        session.close()
+    denied_event = _create_inferred_event(project_id, source="webhook", text="外部事件")
+    assert _out(tasks.process_inbox(None, denied_event)) == "ignored"
+    assert (
+        _rows("SELECT payload->>'ignore_reason' FROM inbox_events WHERE id = %s", (denied_event,))
+        == [("source_not_allowed",)]
+    )
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 0
+
+    # Restore allowed sources, test long text truncation marker.
+    session = get_session_factory()()
+    try:
+        policy = session.query(Policy).filter(Policy.project_id == project_id).one()
+        policy.allowed_sources = [
+            "chat",
+            "home",
+            "schedule",
+            "webhook",
+            "connector",
+            "issue",
+            "dependency",
+            "manual",
+            "watchdog",
+        ]
+        session.commit()
+    finally:
+        session.close()
+    long_text = "长" * 5000
+    long_event, _long_message = _send_message(project_id, conversation_id, long_text)
+    assert _out(tasks.process_inbox(None, long_event)) == "processed:accept"
+    payload = _rows("SELECT payload FROM inbox_events WHERE id = %s", (long_event,))[0][0]
+    assert payload["truncated"] is True
+    assert payload["original_chars"] == 5000
+    assert len(runtime.milo_calls[-1]["prompt"]) < 6000
+
+
+def test_concurrent_process_inbox_same_conversation_is_serialized(pipeline_env) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    conversation_id = _create_conversation(project_id)
+    event1, message1 = _send_message(project_id, conversation_id, "并发第一条")
+    event2, message2 = _send_message(project_id, conversation_id, "并发第二条")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(
+            pool.map(lambda eid: tasks.process_inbox(None, eid), [event2, event1])
+        )
+    assert all(result.startswith("process_inbox:") for result in results)
+    assert len(pipeline_env["runtime"].milo_calls) == 1
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    assert (
+        _scalar("SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,))
+        == 1
+    )
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    from app.core.db import get_session_factory
+    from app.domain.models import Ticket
+
+    session = get_session_factory()()
+    try:
+        ticket = session.get(Ticket, uuid.UUID(ticket_id))
+        message_ids = [entry["message_id"] for entry in ticket.mandate.get("follow_ups", [])]
+        assert message2 in message_ids
+    finally:
+        session.close()
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message1,)) == "processing"
+
+
+def test_explicit_auto_would_accept_is_promoted_and_inbox_retry(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.models import Policy
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    session = get_session_factory()()
+    try:
+        policy = session.query(Policy).filter(Policy.project_id == project_id).one()
+        policy.accept_mode = "auto"
+        session.commit()
+    finally:
+        session.close()
+    runtime.milo_decision = MiloDecision(
+        outcome="would_accept", reason="explicit override", confidence=0.7
+    )
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "自动模式显式请求")
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+
+    # Milo failure on another event can be retried via inbox card action.
+    runtime.milo_decision = "broken-json"
+    conv2 = _create_conversation(project_id)
+    fail_event, fail_message = _send_message(project_id, conv2, "会失败后重试")
+    assert _out(tasks.process_inbox(None, fail_event)) == "failed"
+    card_id = _scalar(
+        "SELECT id::text FROM cards WHERE project_id = %s AND kind = 'system_problem'",
+        (project_id,),
+    )
+    assert card_id is not None
+    runtime.milo_decision = MiloDecision(
+        outcome="accept", reason="retry accepted", confidence=0.9
+    )
+    retry_out = tasks.retry_card_action(
+        None, card_id, f"inbox:{fail_event}", str(project_id)
+    )
+    assert _out(retry_out).endswith("requeued")
+    assert _out(tasks.process_inbox(None, fail_event)) == "processed:accept"
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (fail_message,)) == "processing"
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "processing"
+
+
+def test_dedupe_same_event_replay_and_concurrent_ticket_guard(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(project_id, conversation_id, "只建一个工单")
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+    ticket_count = _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_count = _scalar(
+        "SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,)
+    )
+    decision_count = _scalar(
+        "SELECT count(*) FROM decisions WHERE project_id = %s", (project_id,)
+    )
+    before_events = len(_events(project_id))
+    assert _out(tasks.process_inbox(None, event_id)) == "idempotent"
+    assert (
+        _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,))
+        == ticket_count
+    )
+    assert (
+        _scalar("SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,))
+        == assignment_count
+    )
+    assert (
+        _scalar("SELECT count(*) FROM decisions WHERE project_id = %s", (project_id,))
+        == decision_count
+    )
+    assert len(_events(project_id)) == before_events
+    # Ticket mandate links the inbox event and message for query/dedupe.
+    from app.domain.models import Ticket
+
+    session = get_session_factory()()
+    try:
+        ticket = session.scalar(
+            __import__("sqlalchemy").select(Ticket).where(Ticket.project_id == project_id)
+        )
+        assert ticket.mandate["inbox_event_id"] == event_id
+        assert _message_id == ticket.mandate["message_id"]
+        assert ticket.source_id == event_id
+    finally:
+        session.close()
+
+    # Expired-like / unrelated response: resume skipped when request not answered.
+    assert _out(tasks.resume_requirement(None, str(uuid.uuid4()))) == "not_found"

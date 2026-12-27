@@ -21,6 +21,18 @@ EXPECTED_OPERATIONS = {
     "/api/projects/{project_id}": {"get", "patch"},
     "/api/projects/{project_id}/set-default": {"post"},
     "/api/projects/{project_id}/overview": {"get"},
+    "/api/projects/{project_id}/conversations": {"get", "post"},
+    "/api/conversations/{conversation_id}": {"get", "patch"},
+    "/api/conversations/{conversation_id}/team": {"get", "put"},
+    "/api/conversations/{conversation_id}/messages": {"get", "post"},
+    "/api/conversations/{conversation_id}/stop": {"post"},
+    "/api/messages/{message_id}": {"patch", "delete"},
+    "/api/projects/{project_id}/cards": {"get"},
+    "/api/cards/{card_id}": {"get"},
+    "/api/cards/{card_id}/actions": {"post"},
+    "/api/requests/{request_id}": {"get"},
+    "/api/requests/{request_id}/respond": {"post"},
+    "/api/projects/{project_id}/events": {"get"},
 }
 EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (
@@ -141,8 +153,8 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
             assert f"{fragment}/" not in path, path
-    # AgentOS 3.3.6 get_app() registers 119 paths; S1-01 stays small.
-    assert len(paths) < 20
+    # AgentOS 3.3.6 get_app() registers 119 paths; S1-02 stays well below that.
+    assert len(paths) < 30
     assert schema["info"]["title"] == "Super Atoms API"
 
 

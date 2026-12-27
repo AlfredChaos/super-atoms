@@ -75,6 +75,18 @@ def test_static_disabled_when_frontend_dist_dir_unset(
         "/api/projects/{project_id}",
         "/api/projects/{project_id}/set-default",
         "/api/projects/{project_id}/overview",
+        "/api/projects/{project_id}/conversations",
+        "/api/conversations/{conversation_id}",
+        "/api/conversations/{conversation_id}/team",
+        "/api/conversations/{conversation_id}/messages",
+        "/api/conversations/{conversation_id}/stop",
+        "/api/messages/{message_id}",
+        "/api/projects/{project_id}/cards",
+        "/api/cards/{card_id}",
+        "/api/cards/{card_id}/actions",
+        "/api/requests/{request_id}",
+        "/api/requests/{request_id}/respond",
+        "/api/projects/{project_id}/events",
     }
 
 
@@ -200,6 +212,18 @@ def test_protected_paths_are_not_hijacked_by_static_fallback(
         "/api/projects/{project_id}",
         "/api/projects/{project_id}/set-default",
         "/api/projects/{project_id}/overview",
+        "/api/projects/{project_id}/conversations",
+        "/api/conversations/{conversation_id}",
+        "/api/conversations/{conversation_id}/team",
+        "/api/conversations/{conversation_id}/messages",
+        "/api/conversations/{conversation_id}/stop",
+        "/api/messages/{message_id}",
+        "/api/projects/{project_id}/cards",
+        "/api/cards/{card_id}",
+        "/api/cards/{card_id}/actions",
+        "/api/requests/{request_id}",
+        "/api/requests/{request_id}/respond",
+        "/api/projects/{project_id}/events",
     }
 
         for docs_path in ("/docs", "/redoc"):
@@ -329,6 +353,18 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/projects/{project_id}",
         "/api/projects/{project_id}/set-default",
         "/api/projects/{project_id}/overview",
+        "/api/projects/{project_id}/conversations",
+        "/api/conversations/{conversation_id}",
+        "/api/conversations/{conversation_id}/team",
+        "/api/conversations/{conversation_id}/messages",
+        "/api/conversations/{conversation_id}/stop",
+        "/api/messages/{message_id}",
+        "/api/projects/{project_id}/cards",
+        "/api/cards/{card_id}",
+        "/api/cards/{card_id}/actions",
+        "/api/requests/{request_id}",
+        "/api/requests/{request_id}/respond",
+        "/api/projects/{project_id}/events",
     }
 
     env = os.environ.copy()
@@ -354,4 +390,16 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/projects/{project_id}",
         "/api/projects/{project_id}/set-default",
         "/api/projects/{project_id}/overview",
+        "/api/projects/{project_id}/conversations",
+        "/api/conversations/{conversation_id}",
+        "/api/conversations/{conversation_id}/team",
+        "/api/conversations/{conversation_id}/messages",
+        "/api/conversations/{conversation_id}/stop",
+        "/api/messages/{message_id}",
+        "/api/projects/{project_id}/cards",
+        "/api/cards/{card_id}",
+        "/api/cards/{card_id}/actions",
+        "/api/requests/{request_id}",
+        "/api/requests/{request_id}/respond",
+        "/api/projects/{project_id}/events",
     }

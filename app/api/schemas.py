@@ -302,3 +302,135 @@ class ErrorBody(BaseModel):
 class ErrorEnvelope(BaseModel):
     error: ErrorBody
     request_id: str | None = None
+
+
+class AgentSummary(TeamMember):
+    pass
+
+
+class ConversationTeamMember(BaseModel):
+    agent_id: str
+    key: str
+    name: str
+    role: str
+    avatar: str
+    schedulable: bool = True
+
+
+class ConversationOut(BaseModel):
+    id: str
+    project_id: str
+    title: str
+    thread_key: str
+    status: str
+    current_branch: str
+    current_version_id: str | None
+    team: list[ConversationTeamMember]
+    queued_count: int
+    last_message_at: str | None
+    created_at: str | None
+    updated_at: str | None
+
+
+class ConversationListResponse(BaseModel):
+    items: list[ConversationOut]
+    next_cursor: str | None = None
+
+
+class ConversationCreateRequest(BaseModel):
+    title: str | None = None
+    agent_ids: list[str] | None = None
+
+
+class ConversationPatchRequest(BaseModel):
+    title: str | None = None
+    current_branch: str | None = None
+    current_version_id: str | None = None
+
+
+class TeamResponse(BaseModel):
+    items: list[AgentSummary]
+
+
+class TeamPutRequest(BaseModel):
+    agent_ids: list[str]
+
+
+class MessageListResponse(BaseModel):
+    items: list[MessageOut]
+    next_cursor: str | None = None
+
+
+class MessageCreateRequest(BaseModel):
+    content: str
+    attachment_ids: list[str] = Field(default_factory=list)
+
+
+class MessagePatchRequest(BaseModel):
+    content: str | None = None
+    attachment_ids: list[str] | None = None
+
+
+class MessageDeleteResponse(BaseModel):
+    id: str
+    status: str
+
+
+class StopRequest(BaseModel):
+    cancel_queued: bool = True
+
+
+class StopResponse(BaseModel):
+    stopped: bool
+    ticket_id: str | None = None
+    cancelled_message_ids: list[str] = Field(default_factory=list)
+    preserved_draft_version_id: str | None = None
+
+
+class CardOut(BaseModel):
+    id: str
+    project_id: str
+    conversation_id: str | None = None
+    ticket_id: str | None = None
+    request_id: str | None = None
+    kind: str
+    state: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str | None = None
+    completed_at: str | None = None
+
+
+class CardListResponse(BaseModel):
+    items: list[CardOut]
+    next_cursor: str | None = None
+
+
+class CardActionRequest(BaseModel):
+    action: str
+    payload: dict[str, Any] | None = None
+
+
+class RequestOut(BaseModel):
+    id: str
+    project_id: str
+    ticket_id: str | None = None
+    card_id: str | None = None
+    conversation_id: str | None = None
+    kind: str
+    status: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str | None = None
+    answered_at: str | None = None
+    expires_at: str | None = None
+
+
+class RequestRespondRequest(BaseModel):
+    action: str
+    value: Any = None
+
+
+class RequestRespondResponse(BaseModel):
+    request: RequestOut
+    card: CardOut | None = None
+    accepted: bool
+    idempotent: bool

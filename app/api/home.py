@@ -1,18 +1,14 @@
-"""Home aggregate and home message submission (docs/api/01 §3)."""
+"""Home aggregate and home message submission (docs/api/01 §3, 03 §3)."""
 
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import (
-    get_owner_token_hash,
-    parse_uuid,
-)
+from app.api.deps import get_owner_token_hash, parse_uuid
 from app.api.schemas import (
     ErrorEnvelope,
     HomeMessageRequest,
@@ -21,35 +17,32 @@ from app.api.schemas import (
 )
 from app.core.db import get_db
 from app.core.errors import AppError
+from app.domain.conversations import ensure_main_conversation
+from app.domain.idempotency import (
+    IdempotencyRequest,
+    request_fingerprint,
+    validate_idempotency_key,
+)
+from app.domain.messages import enqueue_message
 from app.domain.models import (
-    AgentDefinition,
-    Asset,
     Conversation,
-    ConversationAgent,
-    InboxEvent,
-    Message,
-    MessageAttachment,
     Project,
-    ProjectEvent,
     Request,
 )
 from app.domain.serialize import (
     iso,
     issue_progress_counts,
-    message_dict,
 )
-from app.domain.templates import HOME_SUGGESTIONS, LIMITS
+from app.domain.templates import HOME_SUGGESTIONS
 from app.domain.workspace import ensure_owner_workspace
 
 router = APIRouter(tags=["home"])
 
-MAX_MESSAGE_CHARS = int(LIMITS["message_chars"])
-MAX_QUEUE = int(LIMITS["conversation_queue"])
-MAX_ATTACHMENTS = int(LIMITS["message_attachments"])
 
+def _enqueue_process_inbox(*, inbox_event_id: str) -> None:
+    from app.worker.tasks import enqueue_process_inbox
 
-def _now() -> datetime:
-    return datetime.now(UTC)
+    enqueue_process_inbox(inbox_event_id=inbox_event_id)
 
 
 @router.get(
@@ -161,89 +154,6 @@ def get_home(
     }
 
 
-def _resolve_attachments(
-    session: Session, project_id: uuid.UUID, raw_ids: list[str]
-) -> list[Asset]:
-    if len(raw_ids) > MAX_ATTACHMENTS:
-        raise AppError(
-            "invalid_attachment",
-            f"At most {MAX_ATTACHMENTS} attachments are allowed",
-            status_code=422,
-        )
-    if not raw_ids:
-        return []
-    parsed_ids: list[uuid.UUID] = []
-    for raw in raw_ids:
-        parsed = parse_uuid(raw)
-        if parsed is None:
-            raise AppError("invalid_attachment", "Invalid attachment id", status_code=422)
-        if parsed in parsed_ids:
-            raise AppError("invalid_attachment", "Duplicate attachment id", status_code=422)
-        parsed_ids.append(parsed)
-    assets = {
-        asset.id: asset
-        for asset in session.scalars(
-            select(Asset).where(Asset.id.in_(parsed_ids), Asset.project_id == project_id)
-        ).all()
-    }
-    ordered: list[Asset] = []
-    for parsed in parsed_ids:
-        asset = assets.get(parsed)
-        if asset is None:
-            raise AppError("asset_not_found", "Asset not found", status_code=404)
-        if asset.status != "ready" or asset.archived_at is not None:
-            raise AppError(
-                "invalid_attachment",
-                "Attachment is not a ready asset",
-                status_code=422,
-            )
-        ordered.append(asset)
-    return ordered
-
-
-def _get_or_create_main_conversation(
-    session: Session, project: Project
-) -> tuple[Conversation, bool]:
-    conversation = session.scalar(
-        select(Conversation)
-        .where(Conversation.project_id == project.id, Conversation.title == "主聊天")
-        .order_by(Conversation.created_at.asc())
-        .limit(1)
-    )
-    if conversation is not None:
-        return conversation, False
-    conversation_id = uuid.uuid4()
-    conversation = Conversation(
-        id=conversation_id,
-        project_id=project.id,
-        title="主聊天",
-        thread_key=str(conversation_id),
-        status="active",
-        current_branch=project.default_branch,
-        current_version_id=None,
-    )
-    session.add(conversation)
-    session.flush()
-    agents = list(
-        session.scalars(
-            select(AgentDefinition)
-            .where(
-                AgentDefinition.project_id == project.id,
-                AgentDefinition.is_template.is_(False),
-            )
-            .order_by(AgentDefinition.created_at.asc())
-        ).all()
-    )
-    for agent in agents:
-        session.add(
-            ConversationAgent(
-                conversation_id=conversation.id,
-                agent_definition_id=agent.id,
-            )
-        )
-    return conversation, True
-
-
 @router.post(
     "/api/home/messages",
     response_model=HomeMessageResponse,
@@ -261,17 +171,8 @@ def post_home_message(
     response: Response,
     owner_token_hash: str = Depends(get_owner_token_hash),
     session: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
-    content = payload.content.strip()
-    if not content:
-        raise AppError("empty_message", "Message content must not be empty", status_code=422)
-    if len(payload.content) > MAX_MESSAGE_CHARS or len(content) > MAX_MESSAGE_CHARS:
-        raise AppError(
-            "message_too_long",
-            f"Message exceeds {MAX_MESSAGE_CHARS} characters",
-            status_code=422,
-        )
-
     default_project = session.scalar(
         select(Project).where(
             Project.owner_token_hash == owner_token_hash,
@@ -280,8 +181,6 @@ def post_home_message(
     )
     if default_project is None:
         default_project = ensure_owner_workspace(session, owner_token_hash)
-
-    assets = _resolve_attachments(session, default_project.id, payload.attachment_ids)
 
     if payload.conversation_id:
         parsed_conversation = parse_uuid(payload.conversation_id)
@@ -295,128 +194,40 @@ def post_home_message(
         )
         if conversation is None:
             raise AppError("conversation_not_found", "Conversation not found", status_code=404)
-        created_conversation = False
-        conversation = session.scalar(
-            select(Conversation)
-            .where(Conversation.id == conversation.id)
-            .with_for_update()
-        )
-        assert conversation is not None
     else:
-        conversation, created_conversation = _get_or_create_main_conversation(
-            session, default_project
-        )
-        conversation = session.scalar(
-            select(Conversation)
-            .where(Conversation.id == conversation.id)
-            .with_for_update()
-        )
-        assert conversation is not None
+        conversation, _created = ensure_main_conversation(session, default_project)
 
-    now = _now()
-    if created_conversation:
-        session.add(
-            ProjectEvent(
-                project_id=default_project.id,
-                type="conversation.created",
-                conversation_id=conversation.id,
-                payload={
-                    "conversation": {
-                        "id": str(conversation.id),
-                        "title": conversation.title,
-                    }
-                },
-            )
+    key = validate_idempotency_key(idempotency_key)
+    idempotency = None
+    if key is not None:
+        idempotency = IdempotencyRequest(
+            owner_token_hash=owner_token_hash,
+            route="POST /api/home/messages",
+            key=key,
+            request_hash=request_fingerprint(
+                {"content": payload.content, "attachment_ids": payload.attachment_ids}
+            ),
         )
 
-    active_count = int(
-        session.scalar(
-            select(func.count())
-            .select_from(Message)
-            .where(
-                Message.conversation_id == conversation.id,
-                Message.role == "user",
-                Message.status.in_(("queued", "processing")),
-            )
-        )
-        or 0
+    project_id_str = str(default_project.id)
+    conversation_id_str = str(conversation.id)
+    outcome = enqueue_message(
+        session,
+        conversation,
+        content_raw=payload.content,
+        attachment_ids=payload.attachment_ids,
+        source="home",
+        response_builder=lambda _message, message_payload: {
+            "project_id": project_id_str,
+            "conversation_id": conversation_id_str,
+            "message": message_payload,
+        },
+        idempotency=idempotency,
     )
-    if active_count >= MAX_QUEUE:
-        raise AppError(
-            "message_queue_full",
-            "Conversation queue is full",
-            status_code=409,
-        )
+    if outcome.replayed:
+        return outcome.response_body
 
-    max_order = session.scalar(
-        select(func.max(Message.queue_order)).where(
-            Message.conversation_id == conversation.id,
-            Message.role == "user",
-        )
-    )
-    queue_order = int(max_order or 0) + 1
-    message_id = uuid.uuid4()
-    message = Message(
-        id=message_id,
-        project_id=default_project.id,
-        conversation_id=conversation.id,
-        role="user",
-        agent_key=None,
-        status="queued",
-        queue_order=queue_order,
-        content=content,
-    )
-    session.add(message)
-    session.flush()
-
-    for position, asset in enumerate(assets):
-        session.add(
-            MessageAttachment(
-                message_id=message.id,
-                asset_id=asset.id,
-                position=position,
-            )
-        )
-
-    session.add(
-        InboxEvent(
-            project_id=default_project.id,
-            source="home",
-            source_id=str(message.id),
-            dedupe_key=f"chat:{message.id}",
-            text=content,
-            payload={
-                "message_id": str(message.id),
-                "conversation_id": str(conversation.id),
-                "attachment_ids": [str(asset.id) for asset in assets],
-            },
-            thread_key=conversation.thread_key,
-            status="received",
-        )
-    )
-
-    session.add(
-        ProjectEvent(
-            project_id=default_project.id,
-            type="message.created",
-            conversation_id=conversation.id,
-            payload={
-                "message": {
-                    "id": str(message.id),
-                    "role": "user",
-                    "status": "queued",
-                    "queue_order": queue_order,
-                }
-            },
-        )
-    )
-    conversation.last_message_at = now
-    conversation.updated_at = now
-    default_project.last_activity_at = now
     session.commit()
-
-    return {
-        "project_id": str(default_project.id),
-        "conversation_id": str(conversation.id),
-        "message": message_dict(session, message),
-    }
+    if outcome.inbox_event_id is not None:
+        _enqueue_process_inbox(inbox_event_id=outcome.inbox_event_id)
+    return outcome.response_body

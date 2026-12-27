@@ -18,10 +18,15 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import ValidationError as PydanticValidationError
 
+from app.api.cards import router as cards_router
+from app.api.conversations import router as conversations_router
+from app.api.events import router as events_router
 from app.api.health import router as health_router
 from app.api.home import router as home_router
+from app.api.messages import router as messages_router
 from app.api.middleware import OriginCheckMiddleware, RequestIdMiddleware
 from app.api.projects import router as projects_router
+from app.api.requests import router as requests_router
 from app.api.session import router as session_router
 from app.api.static import FrontendStaticMiddleware, resolve_frontend_dist
 from app.core.config import get_settings
@@ -81,6 +86,11 @@ def create_app() -> FastAPI:
     application.include_router(session_router)
     application.include_router(home_router)
     application.include_router(projects_router)
+    application.include_router(conversations_router)
+    application.include_router(messages_router)
+    application.include_router(cards_router)
+    application.include_router(requests_router)
+    application.include_router(events_router)
     return application
 
 

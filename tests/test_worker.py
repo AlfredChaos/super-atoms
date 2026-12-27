@@ -106,3 +106,16 @@ def test_worker_options_come_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "queues": ["default", "builds"],
         "shutdown_graceful_timeout": 25.0,
     }
+
+
+def test_s1_02_placeholder_tasks_are_registered(db_url: str) -> None:
+    from app.worker import tasks
+
+    assert {
+        "ping",
+        "process_inbox",
+        "resume_requirement",
+        "cancel_ticket",
+        "retry_card_action",
+    } <= set(tasks.app.tasks)
+

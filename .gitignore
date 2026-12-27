@@ -12,6 +12,13 @@ coverage/
 *.pem
 *.key
 
+# python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+
 # logs / local
 *.log
 .DS_Store

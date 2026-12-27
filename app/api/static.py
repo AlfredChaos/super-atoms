@@ -25,12 +25,15 @@ PROTECTED_PREFIXES = (
     "/health",
     "/internal",
     "/mcp",
-    "/skills",
     "/artifacts",
     "/openapi.json",
     "/docs",
     "/redoc",
 )
+
+# ``/skills`` is a frontend SPA route; only nested ``/skills/...`` paths stay
+# on the FastAPI side (future backend-owned endpoints never take the bare path).
+PROTECTED_SUBTREES = ("/skills",)
 
 _MIME_OVERRIDES = {
     ".html": "text/html",
@@ -60,9 +63,9 @@ _MIME_OVERRIDES = {
 
 def is_protected_path(path: str) -> bool:
     """True for paths that must always reach FastAPI, never the SPA fallback."""
-    return any(
-        path == prefix or path.startswith(prefix + "/") for prefix in PROTECTED_PREFIXES
-    )
+    if any(path == prefix or path.startswith(prefix + "/") for prefix in PROTECTED_PREFIXES):
+        return True
+    return any(path.startswith(subtree + "/") for subtree in PROTECTED_SUBTREES)
 
 
 def has_unsafe_segments(path: str) -> bool:

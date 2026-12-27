@@ -97,8 +97,17 @@ class Settings(BaseSettings):
         # GATE-T0 freeze: telemetry must always stay false.
         return False
 
+    @field_validator("data_dir", mode="before")
+    @classmethod
+    def _validate_data_dir(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                raise ValueError("DATA_DIR must not be empty")
+            return stripped
+        return value
+
     @field_validator(
-        "data_dir",
         "frontend_dist_dir",
         "system_llm_base_url",
         "system_llm_api_key",

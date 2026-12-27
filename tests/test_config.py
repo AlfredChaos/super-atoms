@@ -46,6 +46,22 @@ def test_settings_loads_placeholders_and_normalizes_urls(monkeypatch: pytest.Mon
     assert "sk-unit-test-secret-1234567890" not in repr(settings)
 
 
+def test_data_dir_is_non_empty_and_rejects_blank_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms")
+
+    monkeypatch.delenv("DATA_DIR", raising=False)
+    assert Settings(_env_file=None).data_dir == Path("./data")
+
+    for blank in ("", "   "):
+        monkeypatch.setenv("DATA_DIR", blank)
+        with pytest.raises(ValidationError) as excinfo:
+            Settings(_env_file=None)
+        assert "DATA_DIR must not be empty" in str(excinfo.value)
+
+    monkeypatch.setenv("DATA_DIR", " /tmp/super-atoms-data ")
+    assert Settings(_env_file=None).data_dir == Path("/tmp/super-atoms-data")
+
+
 def test_frontend_dist_dir_empty_string_becomes_none(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms")
     monkeypatch.setenv("FRONTEND_DIST_DIR", "")

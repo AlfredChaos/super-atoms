@@ -137,7 +137,7 @@ def test_spa_history_routes_fall_back_to_index(
 ) -> None:
     application = _make_app(monkeypatch, tmp_path, dist)
     with TestClient(application) as client:
-        for path in ("/projects/123", "/eval", "/projects/123?tab=files"):
+        for path in ("/projects/123", "/eval", "/projects/123?tab=files", "/skills"):
             response = client.get(path)
             assert response.status_code == 200, path
             assert response.headers["content-type"].startswith("text/html")
@@ -273,6 +273,8 @@ def test_static_path_helpers_and_dist_resolution(tmp_path: Path) -> None:
     assert is_protected_path("/apiary") is False
     assert is_protected_path("/openapi.json") is True
     assert is_protected_path("/projects/123") is False
+    assert is_protected_path("/skills") is False
+    assert is_protected_path("/skills/foo") is True
 
     assert resolve_safe_file(root, "/app.js") == ("ok", (root / "app.js").resolve())
     assert resolve_safe_file(root, "/missing.js") == ("missing", None)

@@ -4,7 +4,7 @@
 > **输入**：`docs/proposal.md` v0.5、`docs/architecture/` v1.4、`docs/adr/` ADR-0001–0016、`docs/api/` v1.0、`prototype/` v03。  
 > **完整切片清单与验收**：[`issues.md`](issues.md)（38 个切片，含 Goal / Scope / Acceptance / 依赖 / 并行标记）。  
 > **DAG 与并行波次**：见本文 §6 与本目录 [README](README.md)。  
-> **Linear 状态（2026-12-28）**：工作区免费版 issue 配额已满（275/250），目前仅创建了 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；其余 36 个切片规格已落盘 `issues.md`，待 Linear 升级/清配额或改用其他 tracker 后导入（见 item 的相关 needs-you 决策）。  
+> **Linear 状态（2026-12-28）**：工作区免费版 issue 配额已满（275/250），目前仅创建了 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；其余 36 个切片规格已落盘 `issues.md`，待 Linear 升级/清配额或改用其他 tracker 后导入（Orca item 121，needs-you 待负责人决定）。  
 > **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。
 
 ---

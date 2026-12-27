@@ -3,7 +3,7 @@
 > **状态**：提案草案 v0.1（2026-12-27），等待负责人审阅；细节敲定前不开始实现、不派单。  
 > **本文件是当前阶段的单一事实来源**：背景、岗位 JD、已确认决策、调研结论、产品与技术方案、范围与排期、待确认事项都记在这里。定稿后，后续变更写入 `docs/adr/` 并回链到本文。  
 > **仓库**：<https://github.com/AlfredChaos/super-atoms>（public）  
-> **Linear**：Super Atoms（项目链接待创建后补入）  
+> **Linear**：<https://linear.app/alfred-office/project/super-atoms-b3e18eb79f38>  
 > **笔试原题**：<https://deepwisdom.feishu.cn/wiki/EHf8wgbtbibv8JkOkjNcXTD4nlg>
 
 ---

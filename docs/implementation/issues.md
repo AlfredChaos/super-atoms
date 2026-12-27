@@ -1,7 +1,7 @@
 # Super Atoms — 实施切片清单（Issue Catalogue）
 
 > **状态（2026-12-28）**：Implementation backlog v1.0；共 **38 个切片**（含 5 个门禁）。  
-> **Linear**：`ALF-353`（T0-01）、`ALF-354`（T0-02）已创建；其余 36 个因 Linear 工作区免费版 issue 配额已满（UI：`Used 275 of 250 free issues` / `Workspace issue limit exceeded`）暂未创建。配额解除后按本文件原文导入。  
+> **跟踪（2026-12-28 更新）**：负责人选择 GitHub Issues；其余 36 个切片已导入 [AlfredChaos/super-atoms Issues](https://github.com/AlfredChaos/super-atoms/issues)（#1–#36），并与依赖交叉链接（映射见 [`plan.md`](plan.md#附录-a跟踪映射与状态2026-12-28)）；`ALF-353`（T0-01）、`ALF-354`（T0-02）保留在 Linear。下方汇总表的“Linear”列为此前导入前的原状态。
 > **记法**：`Est` 为预估小时（粗估，用于容量/并行判断，非承诺）；`硬依赖` 是 `blocked-by` 关系；`软依赖` 表示按冻结契约并行开发、联调时才需要的接口。  
 > **与 Linear 字段的对应**：标题前缀 `[ID]`；state 按阶段（T0/S0/S1 为 Todo，W2/W3 为 Backlog）；priority 为 urgent/high/medium/low。
 

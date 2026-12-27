@@ -4,7 +4,7 @@
 > **输入**：`docs/proposal.md` v0.5、`docs/architecture/` v1.4、`docs/adr/` ADR-0001–0016、`docs/api/` v1.0、`prototype/` v03。  
 > **完整切片清单与验收**：[`issues.md`](issues.md)（38 个切片，含 Goal / Scope / Acceptance / 依赖 / 并行标记）。  
 > **DAG 与并行波次**：见本文 §6 与本目录 [README](README.md)。  
-> **Linear 状态（2026-12-28）**：工作区免费版 issue 配额已满（275/250），目前仅创建了 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；其余 36 个切片规格已落盘 `issues.md`，待 Linear 升级/清配额或改用其他 tracker 后导入（Orca item 121，needs-you 待负责人决定）。  
+> **跟踪状态（2026-12-28）**：Linear 工作区免费版 issue 配额已满（275/250），仅创建 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；负责人选择 **GitHub Issues** 作为其余 36 个切片的跟踪方式，已全部导入 [AlfredChaos/super-atoms Issues](https://github.com/AlfredChaos/super-atoms/issues)（#1–#36，映射见附录 A）。  
 > **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。
 
 ---
@@ -495,20 +495,55 @@ flowchart LR
 1. **立即启动 Wave 0（T0）**：优先 T0-01（Agno HITL）、T0-03（builder-sandbox）、T0-04（K8s/TLS）三条关键路径；同时 T0-02、T0-05、T0-06。每个 spike ≤2h，产出 `docs/implementation/spike-report.md`。
 2. **2h 后 GATE-T0**：冻结契约与回退，更新 ADR/契约。
 3. **进入 S0**：4 路并行；GATE-S0 后启动 S1。
-4. **若 Linear 配额在开工前解决**：按 `docs/implementation/issues.md` 一次性创建全部 38 个 issue 并加依赖关系（ALF-353/354 已存在的两个不要重复）；否则先用 `issues.md` + 工作区外 tracker（由负责人决定）跟踪，不因工具阻塞开发。
+4. **跟踪方式已定（2026-12-28）**：GitHub Issues #1–#36 已创建并互相链接依赖（T0-01/T0-02 仍为 Linear ALF-353/354，并在 GitHub 依赖中已引用）；开工时直接领取对应 GitHub/Linear issue。
 5. **每个门禁**：按 §7.2 执行 verify-super-atoms + 集中 Code Review/QA，证据落盘。
 
 > 当前尚未派单、尚未写实现代码（等负责人确认本计划与 T0 启动）。  
-> **2026-12-28 已知阻塞**：Linear 工作区免费版 issue 配额已满（275/250，UI 显示 `Workspace issue limit exceeded`），仅成功创建 ALF-353、ALF-354；其余 issue 规格在 [`issues.md`](issues.md)。
+> **跟踪状态（2026-12-28）**：36 个切片已导入 [GitHub Issues #1–#36](https://github.com/AlfredChaos/super-atoms/issues)并完成依赖交叉链接；T0-01/T0-02 保留在 Linear（ALF-353、ALF-354），并在 GitHub 依赖中引用。原 Linear 免费版配额限制（275/250）不再阻塞。
 
 ---
 
-## 附录 A：Linear 映射与状态（2026-12-28）
+## 附录 A：跟踪映射与状态（2026-12-28）
 
-| 切片 | Linear | 状态 |
-|---|---|---|
-| T0-01 | [ALF-353](https://linear.app/alfred-office/issue/ALF-353) | Todo / urgent / est 2 |
-| T0-02 | [ALF-354](https://linear.app/alfred-office/issue/ALF-354) | Todo / high / est 1 |
-| T0-03 … GATE-FINAL（其余 36 个） | 待创建（Linear 免费版 250 issue 配额已满，275/250） | 规格见 [`issues.md`](issues.md)，待配额解除或改用其他 tracker |
+> GitHub issue 正文的“阻塞于”行已替换为真实 issue 链接（T0-01/T0-02 用 Linear 链接）；工作流见 [GitHub Issues](https://github.com/AlfredChaos/super-atoms/issues)。
 
-> 配额解除后创建顺序：T0 剩余（5）→ S0（5）→ S1（9）→ W2（12）→ W3（5）；随后用 `orca linear relation add <child> --related <parent> --type blocked-by` 写入硬依赖，并按本文 §6 刷新 DAG 图。
+| 切片 | 跟踪 | Issue | 状态 |
+|---|---|---|---|
+| T0-01 | Linear | [ALF-353](https://linear.app/alfred-office/issue/ALF-353) | Todo / urgent |
+| T0-02 | Linear | [ALF-354](https://linear.app/alfred-office/issue/ALF-354) | Todo / high |
+| T0-03 | GitHub | [#1](https://github.com/AlfredChaos/super-atoms/issues/1) | open |
+| T0-04 | GitHub | [#2](https://github.com/AlfredChaos/super-atoms/issues/2) | open |
+| T0-05 | GitHub | [#3](https://github.com/AlfredChaos/super-atoms/issues/3) | open |
+| T0-06 | GitHub | [#4](https://github.com/AlfredChaos/super-atoms/issues/4) | open |
+| GATE-T0 | GitHub | [#5](https://github.com/AlfredChaos/super-atoms/issues/5) | open |
+| S0-01 | GitHub | [#6](https://github.com/AlfredChaos/super-atoms/issues/6) | open |
+| S0-02 | GitHub | [#7](https://github.com/AlfredChaos/super-atoms/issues/7) | open |
+| S0-03 | GitHub | [#8](https://github.com/AlfredChaos/super-atoms/issues/8) | open |
+| S0-04 | GitHub | [#9](https://github.com/AlfredChaos/super-atoms/issues/9) | open |
+| GATE-S0 | GitHub | [#10](https://github.com/AlfredChaos/super-atoms/issues/10) | open |
+| S1-01 | GitHub | [#11](https://github.com/AlfredChaos/super-atoms/issues/11) | open |
+| S1-02 | GitHub | [#12](https://github.com/AlfredChaos/super-atoms/issues/12) | open |
+| S1-03 | GitHub | [#13](https://github.com/AlfredChaos/super-atoms/issues/13) | open |
+| S1-04 | GitHub | [#14](https://github.com/AlfredChaos/super-atoms/issues/14) | open |
+| S1-05 | GitHub | [#15](https://github.com/AlfredChaos/super-atoms/issues/15) | open |
+| S1-06 | GitHub | [#16](https://github.com/AlfredChaos/super-atoms/issues/16) | open |
+| S1-07 | GitHub | [#17](https://github.com/AlfredChaos/super-atoms/issues/17) | open |
+| S1-08 | GitHub | [#18](https://github.com/AlfredChaos/super-atoms/issues/18) | open |
+| GATE-S1 | GitHub | [#19](https://github.com/AlfredChaos/super-atoms/issues/19) | open |
+| W2-01 | GitHub | [#20](https://github.com/AlfredChaos/super-atoms/issues/20) | open |
+| W2-02 | GitHub | [#21](https://github.com/AlfredChaos/super-atoms/issues/21) | open |
+| W2-03 | GitHub | [#22](https://github.com/AlfredChaos/super-atoms/issues/22) | open |
+| W2-04 | GitHub | [#23](https://github.com/AlfredChaos/super-atoms/issues/23) | open |
+| W2-05 | GitHub | [#24](https://github.com/AlfredChaos/super-atoms/issues/24) | open |
+| W2-06 | GitHub | [#25](https://github.com/AlfredChaos/super-atoms/issues/25) | open |
+| W2-F1 | GitHub | [#26](https://github.com/AlfredChaos/super-atoms/issues/26) | open |
+| W2-F2 | GitHub | [#27](https://github.com/AlfredChaos/super-atoms/issues/27) | open |
+| W2-F3 | GitHub | [#28](https://github.com/AlfredChaos/super-atoms/issues/28) | open |
+| W2-F4 | GitHub | [#29](https://github.com/AlfredChaos/super-atoms/issues/29) | open |
+| W2-F5 | GitHub | [#30](https://github.com/AlfredChaos/super-atoms/issues/30) | open |
+| GATE-W2 | GitHub | [#31](https://github.com/AlfredChaos/super-atoms/issues/31) | open |
+| W3-01 | GitHub | [#32](https://github.com/AlfredChaos/super-atoms/issues/32) | open |
+| W3-02 | GitHub | [#33](https://github.com/AlfredChaos/super-atoms/issues/33) | open |
+| W3-03 | GitHub | [#34](https://github.com/AlfredChaos/super-atoms/issues/34) | open |
+| W3-04 | GitHub | [#35](https://github.com/AlfredChaos/super-atoms/issues/35) | open |
+| GATE-FINAL | GitHub | [#36](https://github.com/AlfredChaos/super-atoms/issues/36) | open |

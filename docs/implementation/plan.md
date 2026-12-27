@@ -5,6 +5,7 @@
 > **完整切片清单与验收**：[`issues.md`](issues.md)（38 个切片，含 Goal / Scope / Acceptance / 依赖 / 并行标记）。  
 > **DAG 与并行波次**：见本文 §6 与本目录 [README](README.md)。  
 > **跟踪状态（2026-12-28）**：Linear 工作区免费版 issue 配额已满（275/250），仅创建 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；负责人选择 **GitHub Issues** 作为其余 36 个切片的跟踪方式，已全部导入 [AlfredChaos/super-atoms Issues](https://github.com/AlfredChaos/super-atoms/issues)（#1–#36，映射见附录 A）。  
+> **T0 门禁（2026-12-28）**：GATE-T0 已完成并通过（6/6 PASS，无回退触发），契约冻结清单与汇总见 [`spike-report.md`](spike-report.md)。  
 > **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。
 
 ---

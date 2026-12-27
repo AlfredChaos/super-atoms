@@ -4,7 +4,7 @@
 |---|---|
 | [`plan.md`](plan.md) | 实施计划：24h 阶段（T0→S0→S1→W2→W3）、切片原则、编排与门禁、DAG/并行波次/关键路径、回退矩阵、风险与下一步 |
 | [`issues.md`](issues.md) | 38 个实施切片的完整清单（Goal / Scope / Acceptance / 依赖 / 并行标记），与 Linear Super Atoms 项目对应 |
-| `spike-report.md` | **T0 产出（待创建）**：T0-01..06 spike 结果与回退决策 |
+| [`spike-report.md`](spike-report.md) | **T0 产出（2026-12-28）**：T0-01..06 spike 汇总、关键实测与实施约束、契约冻结清单、回退决策与未验证项 |
 | `deploy.md` | **S0/W3 产出（待创建）**：部署、配置、回滚说明 |
 | `evidence/` | 里程碑门禁证据（`s0/`、`s1/`、`w2/`、`w3/`、`final/`；不含密钥/个人数据） |
 

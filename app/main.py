@@ -9,6 +9,8 @@ fallback while API/health/docs paths remain untouched.
 
 from __future__ import annotations
 
+import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,17 +19,35 @@ from fastapi import FastAPI
 from pydantic import ValidationError as PydanticValidationError
 
 from app.api.health import router as health_router
-from app.api.middleware import RequestIdMiddleware
+from app.api.home import router as home_router
+from app.api.middleware import OriginCheckMiddleware, RequestIdMiddleware
+from app.api.projects import router as projects_router
+from app.api.session import router as session_router
 from app.api.static import FrontendStaticMiddleware, resolve_frontend_dist
 from app.core.config import get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 
+logger = logging.getLogger("super_atoms.main")
+
+
+def _seed_startup_defaults() -> None:
+    """Best-effort idempotent seed; readiness/bootstrap still enforce provider state."""
+    if not os.environ.get("DATABASE_URL"):
+        return
+    try:
+        from app.domain.providers import seed_system_defaults
+
+        seed_system_defaults()
+    except Exception:
+        logger.warning("startup system defaults seed skipped", exc_info=True)
+
 
 @asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     configure_logging()
+    _seed_startup_defaults()
     try:
         yield
     finally:
@@ -47,16 +67,20 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title="Super Atoms API",
         version="0.1.0",
-        description="Super Atoms backend service (S0-01 scaffold).",
+        description="Super Atoms backend service.",
         lifespan=_lifespan,
     )
     dist = resolve_frontend_dist(_configured_frontend_dist())
     if dist is not None:
         root, index = dist
         application.add_middleware(FrontendStaticMiddleware, root=root, index=index)
+    application.add_middleware(OriginCheckMiddleware)
     application.add_middleware(RequestIdMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)
+    application.include_router(session_router)
+    application.include_router(home_router)
+    application.include_router(projects_router)
     return application
 
 

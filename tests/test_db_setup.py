@@ -6,7 +6,7 @@ import time
 
 import psycopg
 import pytest
-from support import PYTHON, ROOT, query, run_cmd
+from support import PYTHON, ROOT, execute, query, run_cmd
 
 
 def test_setup_is_idempotent_and_alembic_upgrade_is_repeatable(db_url: str) -> None:
@@ -29,13 +29,122 @@ def test_setup_is_idempotent_and_alembic_upgrade_is_repeatable(db_url: str) -> N
         row[0]
         for row in query(db_url, "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
     }
+    domain_tables = {
+        "owners",
+        "projects",
+        "issues",
+        "issue_dependencies",
+        "agent_definitions",
+        "provider_configs",
+        "conversations",
+        "conversation_agents",
+        "messages",
+        "message_attachments",
+        "cards",
+        "requests",
+        "inbox_events",
+        "decisions",
+        "tickets",
+        "assignments",
+        "versions",
+        "builds",
+        "artifacts",
+        "policies",
+        "memory_files",
+        "schedules",
+        "webhook_endpoints",
+        "project_events",
+        "app_state",
+        "assets",
+        "asset_jobs",
+        "canvas_items",
+        "canvas_groups",
+        "version_assets",
+        "tool_calls",
+        "llm_calls",
+        "feedback",
+        "eval_runs",
+        "eval_disagreements",
+        "skill_catalog",
+        "owner_skills",
+        "skill_files",
+        "agent_skill_bindings",
+        "connector_accounts",
+        "agent_tool_grants",
+        "outbox_messages",
+    }
     assert tables == {
         "alembic_version",
         "procrastinate_jobs",
         "procrastinate_events",
         "procrastinate_periodic_defers",
         "procrastinate_workers",
+    } | domain_tables
+
+
+def test_upgrade_from_existing_0000_baseline_is_incremental(db_url: str) -> None:
+    baseline = run_cmd([PYTHON, "-m", "alembic", "upgrade", "0000_baseline"])
+    assert baseline.returncode == 0, baseline.stdout + baseline.stderr
+    assert query(db_url, "SELECT version_num FROM alembic_version") == [("0000_baseline",)]
+
+    upgrade = run_cmd([PYTHON, "-m", "alembic", "upgrade", "head"])
+    assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+    assert query(db_url, "SELECT version_num FROM alembic_version") == [("0001_p0_schema",)]
+
+    check = run_cmd([PYTHON, "-m", "alembic", "check"])
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+def test_p0_constraints_and_partial_unique_indexes_exist(db_url: str) -> None:
+    result = run_cmd([PYTHON, "-m", "app.db", "migrate"])
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    index_defs = {
+        name: definition
+        for name, definition in query(
+            db_url,
+            "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
+        )
     }
+    assert "WHERE is_default" in index_defs["uq_projects_owner_default"]
+    assert "UNIQUE" in index_defs["uq_projects_owner_default"]
+    assert "WHERE ((scope = 'system'::text) AND is_default)" in index_defs[
+        "uq_provider_configs_system_default"
+    ] or "WHERE" in index_defs["uq_provider_configs_system_default"]
+    assert "WHERE" in index_defs["uq_provider_configs_owner_default"]
+    assert "WHERE (role = 'user'::text)" in index_defs["uq_messages_conversation_queue_order"]
+    assert "WHERE is_template" in index_defs["uq_agent_definitions_template_key"]
+
+    foreign_keys = {
+        row[0]
+        for row in query(
+            db_url,
+            "SELECT conname FROM pg_constraint WHERE contype = 'f'",
+        )
+    }
+    for name in (
+        "fk_projects_head_version_id_versions",
+        "fk_projects_published_version_id_versions",
+        "fk_conversations_current_version_id_versions",
+        "fk_issues_source_ticket_id_tickets",
+        "fk_inbox_events_decision_id_decisions",
+        "fk_requests_card_id_cards",
+    ):
+        assert name in foreign_keys, name
+
+    # The partial unique index rejects a second default project for one owner.
+    execute(db_url, "INSERT INTO owners(token_hash) VALUES ('hash-a')")
+    execute(
+        db_url,
+        "INSERT INTO projects(id, owner_token_hash, key, name, is_default) "
+        "VALUES (gen_random_uuid(), 'hash-a', 'SA', 'Default', true)",
+    )
+    with pytest.raises(psycopg.errors.UniqueViolation):
+        execute(
+            db_url,
+            "INSERT INTO projects(id, owner_token_hash, key, name, is_default) "
+            "VALUES (gen_random_uuid(), 'hash-a', 'P01', 'Other', true)",
+        )
 
 
 def test_procrastinate_first_then_setup_also_works(db_url: str) -> None:

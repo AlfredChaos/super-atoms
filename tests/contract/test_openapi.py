@@ -10,7 +10,19 @@ from app.main import app
 
 ROOT = Path(__file__).resolve().parents[2]
 
-EXPECTED_PATHS = {"/health/live", "/health/ready"}
+EXPECTED_OPERATIONS = {
+    "/health/live": {"get"},
+    "/health/ready": {"get"},
+    "/api/session/bootstrap": {"post"},
+    "/api/session": {"get"},
+    "/api/home": {"get"},
+    "/api/home/messages": {"post"},
+    "/api/projects": {"get", "post"},
+    "/api/projects/{project_id}": {"get", "patch"},
+    "/api/projects/{project_id}/set-default": {"post"},
+    "/api/projects/{project_id}/overview": {"get"},
+}
+EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (
     "/agents",
     "/databases",
@@ -31,14 +43,95 @@ AGENTOS_ROUTE_FRAGMENTS = (
 )
 
 
-def test_openapi_exports_health_paths_only() -> None:
+def test_openapi_exports_s1_01_paths_and_methods() -> None:
     schema = app.openapi()
     paths = set(schema["paths"])
-    assert paths >= EXPECTED_PATHS
-    # S0-01 has no business API routes; S1-01 extends this contract test.
     assert paths == EXPECTED_PATHS
-    for path in paths:
-        assert "get" in schema["paths"][path]
+    for path, methods in EXPECTED_OPERATIONS.items():
+        assert set(schema["paths"][path]) >= methods, path
+
+
+def test_openapi_contract_fields_for_session_and_projects() -> None:
+    schema = app.openapi()
+    schemas = schema["components"]["schemas"]
+
+    bootstrap = schemas["SessionBootstrapResponse"]
+    assert {
+        "owner_created",
+        "authenticated",
+        "default_project",
+        "projects",
+        "system_provider_ok",
+        "features",
+        "limits",
+    } <= set(bootstrap["properties"])
+    assert {
+        "message_chars",
+        "conversation_queue",
+        "message_attachments",
+        "quota_enforcement",
+    } <= set(schemas["Limits"]["properties"])
+
+    session = schemas["SessionResponse"]
+    assert {
+        "authenticated",
+        "default_project_id",
+        "project_count",
+        "system_provider_ok",
+        "features",
+        "limits",
+    } <= set(session["properties"])
+
+    home = schemas["HomeResponse"]
+    assert {
+        "default_project",
+        "projects",
+        "needs_you_count",
+        "recent_conversations",
+        "suggestions",
+    } <= set(home["properties"])
+
+    project = schemas["ProjectOut"]
+    assert {
+        "id",
+        "key",
+        "name",
+        "description",
+        "status",
+        "priority",
+        "tags",
+        "is_default",
+        "default_branch",
+        "slug",
+        "head_version_id",
+        "published_version_id",
+        "published_entry_route",
+        "published_at",
+        "published_url",
+        "issue_progress",
+        "created_at",
+        "updated_at",
+        "last_activity_at",
+    } <= set(project["properties"])
+
+    overview = schemas["ProjectOverviewResponse"]
+    assert {
+        "project",
+        "head_version",
+        "published",
+        "current",
+        "team",
+        "version_tree",
+        "needs_you",
+        "recent_activity",
+    } <= set(overview["properties"])
+
+    ready_503 = schema["paths"]["/health/ready"]["get"]["responses"]["503"]
+    assert ready_503["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/NotReadyResponse"
+    )
+    assert {"code", "message"} <= set(schemas["ReadyError"]["properties"])
+    assert {"error", "request_id"} <= set(schemas["ErrorEnvelope"]["properties"])
 
 
 def test_openapi_has_no_agentos_default_route_leakage() -> None:
@@ -48,8 +141,8 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
             assert f"{fragment}/" not in path, path
-    # AgentOS 3.3.6 get_app() registers 119 paths; P0 must stay tiny.
-    assert len(paths) < 10
+    # AgentOS 3.3.6 get_app() registers 119 paths; S1-01 stays small.
+    assert len(paths) < 20
     assert schema["info"]["title"] == "Super Atoms API"
 
 

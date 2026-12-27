@@ -1,0 +1,264 @@
+"""Owner workspace bootstrap: owners, default project, policies, skills, projects."""
+
+from __future__ import annotations
+
+import hashlib
+import secrets
+from copy import deepcopy
+from datetime import UTC, datetime
+from pathlib import Path
+
+from sqlalchemy import func, select, update
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.domain.models import (
+    AgentDefinition,
+    ConnectorAccount,
+    Owner,
+    Policy,
+    Project,
+)
+from app.domain.skills import install_builtin_skills
+from app.domain.templates import (
+    AGENT_TEMPLATES,
+    DEFAULT_ACCEPT_MODE,
+    DEFAULT_ALLOWED_SOURCES,
+    DEFAULT_BRANCH,
+    DEFAULT_PROJECT_KEY,
+    DEFAULT_PROJECT_NAME,
+)
+
+OWNER_COOKIE_NAME = "sa_owner"
+DEMO_CONNECTOR_TOOLKITS: tuple[str, ...] = ("gmail", "google_calendar", "slack")
+
+
+def new_owner_token() -> str:
+    """256-bit URL-safe random session token."""
+    return secrets.token_urlsafe(32)
+
+
+def hash_owner_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def lock_owner(session: Session, owner_token_hash: str) -> Owner | None:
+    return session.scalar(
+        select(Owner).where(Owner.token_hash == owner_token_hash).with_for_update()
+    )
+
+
+def ensure_owner(session: Session, owner_token_hash: str) -> tuple[Owner, bool]:
+    existing = session.get(Owner, owner_token_hash)
+    created = existing is None
+    if existing is None:
+        session.add(Owner(token_hash=owner_token_hash))
+        session.flush()
+    owner = lock_owner(session, owner_token_hash)
+    assert owner is not None
+    return owner, created
+
+
+def create_default_policy(session: Session, project: Project) -> Policy:
+    policy = session.scalar(select(Policy).where(Policy.project_id == project.id))
+    if policy is not None:
+        return policy
+    policy = Policy(
+        project_id=project.id,
+        accept_mode=DEFAULT_ACCEPT_MODE,
+        allowed_sources=list(DEFAULT_ALLOWED_SOURCES),
+        paused=False,
+        rules=[],
+        daily_token_budget=None,
+        quota_enforcement="placeholder",
+    )
+    session.add(policy)
+    session.flush()
+    return policy
+
+
+def clone_project_agents(session: Session, project: Project) -> list[AgentDefinition]:
+    agents: list[AgentDefinition] = []
+    for tpl in AGENT_TEMPLATES:
+        agent = AgentDefinition(
+            owner_token_hash=project.owner_token_hash,
+            project_id=project.id,
+            is_template=False,
+            template_key=tpl["key"],
+            key=tpl["key"],
+            name=tpl["name"],
+            role=tpl["role"],
+            description=tpl["description"],
+            avatar=tpl["avatar"],
+            instructions=tpl["instructions"],
+            model_config=deepcopy(tpl["model_config"]),
+            tools_whitelist=list(tpl["tools_whitelist"]),
+            triggers=list(tpl["triggers"]),
+            revision=int(tpl["revision"]),
+        )
+        session.add(agent)
+        agents.append(agent)
+    session.flush()
+    return agents
+
+
+def _next_project_key(session: Session, owner_token_hash: str) -> str:
+    existing = set(
+        session.scalars(
+            select(Project.key).where(Project.owner_token_hash == owner_token_hash)
+        ).all()
+    )
+    for number in range(1, 10000):
+        candidate = f"P{number:02d}" if number < 100 else f"P{number}"
+        if candidate not in existing:
+            return candidate
+    while True:
+        candidate = f"P{secrets.token_hex(2).upper()}"
+        if candidate not in existing:
+            return candidate
+
+
+def ensure_default_project(session: Session, owner_token_hash: str) -> Project:
+    project = session.scalar(
+        select(Project).where(
+            Project.owner_token_hash == owner_token_hash,
+            Project.is_default.is_(True),
+        )
+    )
+    if project is None:
+        # Repair path: reuse an existing SA project before creating a new default.
+        project = session.scalar(
+            select(Project).where(
+                Project.owner_token_hash == owner_token_hash,
+                Project.key == DEFAULT_PROJECT_KEY,
+            )
+        )
+        if project is None:
+            project = Project(
+                owner_token_hash=owner_token_hash,
+                key=DEFAULT_PROJECT_KEY,
+                name=DEFAULT_PROJECT_NAME,
+                description="",
+                status="in_progress",
+                priority="P1",
+                tags=[],
+                is_default=True,
+                default_branch=DEFAULT_BRANCH,
+                slug=None,
+            )
+            session.add(project)
+            session.flush()
+        else:
+            project.is_default = True
+            session.flush()
+    create_default_policy(session, project)
+    return project
+
+
+def ensure_demo_connectors(session: Session, owner_token_hash: str) -> list[ConnectorAccount]:
+    accounts: list[ConnectorAccount] = []
+    labels = {
+        "gmail": "mock.gmail@example.com",
+        "google_calendar": "mock.calendar@example.com",
+        "slack": "mock.slack@example.com",
+    }
+    for toolkit in DEMO_CONNECTOR_TOOLKITS:
+        existing = session.scalar(
+            select(ConnectorAccount).where(
+                ConnectorAccount.owner_token_hash == owner_token_hash,
+                ConnectorAccount.toolkit == toolkit,
+                ConnectorAccount.is_mock.is_(True),
+            )
+        )
+        if existing is not None:
+            accounts.append(existing)
+            continue
+        account = ConnectorAccount(
+            owner_token_hash=owner_token_hash,
+            toolkit=toolkit,
+            external_account_id=f"mock_{toolkit}",
+            display_name=f"{labels.get(toolkit, toolkit)} (mock)",
+            status="connected",
+            scopes=[],
+            metadata_json={},
+            is_mock=True,
+        )
+        session.add(account)
+        accounts.append(account)
+    session.flush()
+    return accounts
+
+
+def ensure_owner_workspace(
+    session: Session,
+    owner_token_hash: str,
+    *,
+    settings: Settings | None = None,
+    builtin_dir: Path | None = None,
+) -> Project:
+    """Idempotent ``ensure_owner_workspace`` (ADR-0016)."""
+    lock_owner(session, owner_token_hash)
+    project = ensure_default_project(session, owner_token_hash)
+    create_default_policy(session, project)
+    install_builtin_skills(session, owner_token_hash, root=builtin_dir)
+    if settings is not None and settings.demo_tools_enabled:
+        ensure_demo_connectors(session, owner_token_hash)
+    session.flush()
+    return project
+
+
+def create_project(
+    session: Session,
+    owner_token_hash: str,
+    *,
+    name: str | None,
+    description: str,
+    priority: str,
+    tags: list[str],
+) -> Project:
+    lock_owner(session, owner_token_hash)
+    project_name = (name or "").strip()
+    if not project_name:
+        count = session.scalar(
+            select(func.count()).select_from(Project).where(
+                Project.owner_token_hash == owner_token_hash
+            )
+        )
+        project_name = f"{DEFAULT_PROJECT_NAME} {(count or 0) + 1}"
+    project = Project(
+        owner_token_hash=owner_token_hash,
+        key=_next_project_key(session, owner_token_hash),
+        name=project_name,
+        description=description,
+        status="in_progress",
+        priority=priority,
+        tags=list(tags),
+        is_default=False,
+        default_branch=DEFAULT_BRANCH,
+        slug=None,
+    )
+    session.add(project)
+    session.flush()
+    create_default_policy(session, project)
+    clone_project_agents(session, project)
+    session.flush()
+    return project
+
+
+def set_default_project(session: Session, owner_token_hash: str, project: Project) -> Project:
+    lock_owner(session, owner_token_hash)
+    if project.is_default:
+        return project
+    session.execute(
+        update(Project)
+        .where(
+            Project.owner_token_hash == owner_token_hash,
+            Project.is_default.is_(True),
+            Project.id != project.id,
+        )
+        .values(is_default=False, updated_at=func.now())
+    )
+    project.is_default = True
+    project.updated_at = datetime.now(UTC)
+    session.flush()
+    return project

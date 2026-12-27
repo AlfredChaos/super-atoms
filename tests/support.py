@@ -22,6 +22,15 @@ def query(url: str, sql: str, params: tuple | list | None = None) -> list[tuple[
         return conn.execute(sql, params).fetchall()
 
 
+def execute(url: str, sql: str, params: tuple | list | None = None) -> None:
+    """Run a write statement that does not return rows."""
+    with psycopg.connect(url, autocommit=True) as conn:
+        if params is None:
+            conn.execute(sql)
+        else:
+            conn.execute(sql, params)
+
+
 def run_cmd(
     args: list[str],
     *,

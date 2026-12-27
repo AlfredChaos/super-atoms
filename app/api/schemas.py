@@ -1,0 +1,304 @@
+"""Pydantic request/response models for S1-01 endpoints (docs/api/01, 02, 12)."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+ProjectStatus = Literal["in_progress", "awaiting_confirm", "completed", "draft"]
+ProjectPriority = Literal["P0", "P1", "P2", "P3"]
+
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
+DescriptionText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+TagText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
+
+
+class Features(BaseModel):
+    demo_tools: bool
+    aigc: str = "mock"
+    custom_agents: bool = False
+
+
+class Limits(BaseModel):
+    message_chars: int = 16000
+    conversation_queue: int = 20
+    message_attachments: int = 4
+    quota_enforcement: str = "placeholder"
+
+
+class DefaultProjectBrief(BaseModel):
+    id: str
+    key: str
+    name: str
+    is_default: bool
+    default_branch: str
+    status: str
+    priority: str
+
+
+class ProjectBrief(BaseModel):
+    id: str
+    key: str
+    name: str
+    is_default: bool
+    status: str
+    priority: str
+
+
+class SessionBootstrapResponse(BaseModel):
+    owner_created: bool
+    authenticated: bool = True
+    default_project: DefaultProjectBrief
+    projects: list[ProjectBrief]
+    system_provider_ok: bool = True
+    features: Features
+    limits: Limits
+
+
+class SessionResponse(BaseModel):
+    authenticated: bool = True
+    default_project_id: str
+    project_count: int
+    system_provider_ok: bool
+    features: Features
+    limits: Limits
+
+
+class HomeIssueProgress(BaseModel):
+    done: int
+    total: int
+
+
+class HomeDefaultProject(BaseModel):
+    id: str
+    key: str
+    name: str
+    is_default: bool
+
+
+class HomeProject(BaseModel):
+    id: str
+    key: str
+    name: str
+    is_default: bool
+    status: str
+    priority: str
+    issue_progress: HomeIssueProgress
+
+
+class Suggestion(BaseModel):
+    id: str
+    title: str
+    prompt: str
+
+
+class RecentConversation(BaseModel):
+    id: str
+    project_id: str
+    title: str
+    status: str
+    last_message_at: str | None = None
+    created_at: str | None = None
+
+
+class HomeResponse(BaseModel):
+    default_project: HomeDefaultProject
+    projects: list[HomeProject]
+    needs_you_count: int
+    recent_conversations: list[RecentConversation]
+    suggestions: list[Suggestion]
+
+
+class HomeMessageRequest(BaseModel):
+    content: str
+    attachment_ids: list[str] = Field(default_factory=list)
+    conversation_id: str | None = None
+
+
+class MessageAttachmentOut(BaseModel):
+    asset_id: str
+    position: int
+    kind: str
+    mime: str | None = None
+    filename: str | None = None
+    width: int | None = None
+    height: int | None = None
+    thumbnail_url: str | None = None
+
+
+class MessageOut(BaseModel):
+    id: str
+    project_id: str
+    conversation_id: str
+    role: str
+    agent_key: str | None = None
+    status: str
+    queue_order: int
+    reply_to_message_id: str | None = None
+    content: str
+    attachments: list[MessageAttachmentOut] = Field(default_factory=list)
+    card_id: str | None = None
+    error: dict[str, Any] | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
+
+
+class HomeMessageResponse(BaseModel):
+    project_id: str
+    conversation_id: str
+    message: MessageOut
+
+
+class IssueProgressOut(BaseModel):
+    total: int
+    done: int
+    todo: int
+    in_progress: int
+    in_review: int
+
+
+class ProjectOut(BaseModel):
+    id: str
+    key: str
+    name: str
+    description: str
+    status: str
+    priority: str
+    tags: list[str]
+    is_default: bool
+    default_branch: str
+    slug: str | None
+    head_version_id: str | None
+    published_version_id: str | None
+    published_entry_route: str | None
+    published_at: str | None
+    published_url: str | None
+    issue_progress: IssueProgressOut
+    created_at: str | None
+    updated_at: str | None
+    last_activity_at: str | None
+
+
+class ProjectListResponse(BaseModel):
+    items: list[ProjectOut]
+    next_cursor: str | None = None
+
+
+class ProjectCreateRequest(BaseModel):
+    name: ShortText | None = None
+    description: DescriptionText | None = None
+    priority: ProjectPriority | None = None
+    tags: list[TagText] | None = Field(default=None, max_length=20)
+
+
+class ProjectPatchRequest(BaseModel):
+    name: ShortText | None = None
+    description: DescriptionText | None = None
+    status: ProjectStatus | None = None
+    priority: ProjectPriority | None = None
+    tags: list[TagText] | None = Field(default=None, max_length=20)
+    slug: str | None = None
+    # Read-only fields are declared so we can return 422 readonly_field explicitly.
+    key: Any = None
+    is_default: Any = None
+    head_version_id: Any = None
+    published_version_id: Any = None
+
+
+class OverviewProject(BaseModel):
+    id: str
+    name: str
+    status: str
+    priority: str
+    slug: str | None
+
+
+class OverviewVersion(BaseModel):
+    id: str
+    number: int
+    status: str
+    branch: str
+    summary: str | None = None
+    eval_score: str | None = None
+
+
+class OverviewPublished(BaseModel):
+    version_id: str | None
+    url: str | None
+    published_at: str | None
+
+
+class OverviewCurrent(BaseModel):
+    branch: str | None
+    version_id: str | None
+    conversation_id: str | None
+
+
+class TeamMember(BaseModel):
+    id: str
+    key: str
+    name: str
+    role: str
+    avatar: str
+    status: str = "idle"
+    schedulable: bool = True
+
+
+class VersionTreeNode(BaseModel):
+    id: str
+    number: int
+    status: str
+    branch: str
+    summary: str | None = None
+    parent_version_id: str | None = None
+
+
+class VersionTreeEdge(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    to: str
+    edge_type: str = "parent"
+
+
+class VersionTree(BaseModel):
+    nodes: list[VersionTreeNode]
+    edges: list[VersionTreeEdge]
+
+
+class NeedsYouItem(BaseModel):
+    request_id: str
+    card_id: str | None
+    kind: str
+    title: str
+    created_at: str | None
+
+
+class ActivityItem(BaseModel):
+    seq: int
+    type: str
+    created_at: str | None
+    summary: str
+
+
+class ProjectOverviewResponse(BaseModel):
+    project: OverviewProject
+    head_version: OverviewVersion | None
+    published: OverviewPublished
+    current: OverviewCurrent
+    team: list[TeamMember]
+    version_tree: VersionTree
+    needs_you: list[NeedsYouItem]
+    recent_activity: list[ActivityItem]
+
+
+class ErrorBody(BaseModel):
+    code: str
+    message: str
+    details: dict[str, Any] | None = None
+
+
+class ErrorEnvelope(BaseModel):
+    error: ErrorBody
+    request_id: str | None = None

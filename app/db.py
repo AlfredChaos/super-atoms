@@ -54,7 +54,11 @@ def ensure_procrastinate_schema() -> str:
 
 def setup() -> str:
     run_alembic_upgrade("head")
-    return ensure_procrastinate_schema()
+    status = ensure_procrastinate_schema()
+    from app.domain.providers import seed_system_defaults
+
+    seed_system_defaults()
+    return status
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -64,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "command",
-        choices=["setup", "migrate", "ensure-procrastinate"],
+        choices=["setup", "migrate", "ensure-procrastinate", "seed"],
         nargs="?",
         default="setup",
     )
@@ -77,6 +81,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "migrate":
             run_alembic_upgrade("head")
             print("alembic: head", flush=True)
+        elif args.command == "seed":
+            from app.domain.providers import seed_system_defaults
+
+            result = seed_system_defaults()
+            provider_state = "configured" if result["system_provider"] else "not_configured"
+            print(
+                f"system_provider: {provider_state}; "
+                f"agent_templates: {result['agent_templates']}",
+                flush=True,
+            )
         else:
             status = ensure_procrastinate_schema()
             print(f"procrastinate: {status}", flush=True)

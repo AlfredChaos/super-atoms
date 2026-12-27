@@ -132,3 +132,26 @@ def db_url(
     yield pg_url
     dispose_engine()
     reset_settings_cache()
+
+
+@pytest.fixture
+def migrated_db(db_url: str) -> Iterator[str]:
+    """Database upgraded to Alembic head (no system provider key configured)."""
+    from app.db import run_alembic_upgrade
+
+    run_alembic_upgrade("head")
+    yield db_url
+
+
+@pytest.fixture
+def provider_configured(migrated_db: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Database at head plus an idempotently seeded system default LLM provider."""
+    monkeypatch.setenv("SYSTEM_LLM_API_KEY", "sk-test-provider-secret-1234567890")
+    monkeypatch.setenv("SYSTEM_LLM_API_KEY_REF", "SYSTEM_LLM_API_KEY")
+    from app.core.config import reset_settings_cache
+
+    reset_settings_cache()
+    from app.domain.providers import seed_system_defaults
+
+    seed_system_defaults()
+    yield migrated_db

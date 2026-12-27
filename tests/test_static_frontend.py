@@ -64,7 +64,18 @@ def test_static_disabled_when_frontend_dist_dir_unset(
         assert client.get("/").status_code == 404
         assert client.get("/projects/123").status_code == 404
         assert client.get("/health/live").status_code == 200
-    assert set(application.openapi()["paths"]) == {"/health/live", "/health/ready"}
+    assert set(application.openapi()["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/session/bootstrap",
+        "/api/session",
+        "/api/home",
+        "/api/home/messages",
+        "/api/projects",
+        "/api/projects/{project_id}",
+        "/api/projects/{project_id}/set-default",
+        "/api/projects/{project_id}/overview",
+    }
 
 
 def test_static_disabled_when_directory_missing(
@@ -178,7 +189,18 @@ def test_protected_paths_are_not_hijacked_by_static_fallback(
         openapi = client.get("/openapi.json")
         assert openapi.status_code == 200
         assert openapi.headers["content-type"].startswith("application/json")
-        assert set(openapi.json()["paths"]) == {"/health/live", "/health/ready"}
+        assert set(openapi.json()["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/session/bootstrap",
+        "/api/session",
+        "/api/home",
+        "/api/home/messages",
+        "/api/projects",
+        "/api/projects/{project_id}",
+        "/api/projects/{project_id}/set-default",
+        "/api/projects/{project_id}/overview",
+    }
 
         for docs_path in ("/docs", "/redoc"):
             docs = client.get(docs_path)
@@ -296,7 +318,18 @@ def test_openapi_export_still_works_with_static_enabled(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, dist: Path
 ) -> None:
     application = _make_app(monkeypatch, tmp_path, dist)
-    assert set(application.openapi()["paths"]) == {"/health/live", "/health/ready"}
+    assert set(application.openapi()["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/session/bootstrap",
+        "/api/session",
+        "/api/home",
+        "/api/home/messages",
+        "/api/projects",
+        "/api/projects/{project_id}",
+        "/api/projects/{project_id}/set-default",
+        "/api/projects/{project_id}/overview",
+    }
 
     env = os.environ.copy()
     env["FRONTEND_DIST_DIR"] = str(dist)
@@ -310,4 +343,15 @@ def test_openapi_export_still_works_with_static_enabled(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     exported = json.loads(result.stdout)
-    assert set(exported["paths"]) == {"/health/live", "/health/ready"}
+    assert set(exported["paths"]) == {
+        "/health/live",
+        "/health/ready",
+        "/api/session/bootstrap",
+        "/api/session",
+        "/api/home",
+        "/api/home/messages",
+        "/api/projects",
+        "/api/projects/{project_id}",
+        "/api/projects/{project_id}/set-default",
+        "/api/projects/{project_id}/overview",
+    }

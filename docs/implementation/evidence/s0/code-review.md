@@ -13,6 +13,8 @@
 | **should-fix** | **9** | 不阻塞（登记 owner，后续切片或 W3 处理） |
 | **nit** | **6** | 不阻塞 |
 
+> **本分支修复状态**：S-1、S-5、N-3 已由本分支 commit `b3e52fe` 修复（见 §2–§3 对应条目与 §4 矩阵）；B-1..B-3 仍打开，线上部署仍 `[待部署]`，GATE-S0 结论不变。
+>
 > 并行分支 `gate-s0-deploy` 在评审期间提交 `3c67708 fix(ci): warm sandbox offline npm cache and registry metadata`（仅修改 `.github/workflows/ci.yml`，未合入 `main`）。该提交让 CI 的 sandbox 测试通过（63/63），但未修 `warm-cache.mjs` 本地路径，也未覆盖随后暴露的 sandbox Dockerfile 构建失败。
 
 ## 1. Blockers（阻塞 GATE-S0）
@@ -27,11 +29,11 @@
 
 | ID | 文件 / 位置 | 问题 | 影响 | 建议 | Owner |
 |---|---|---|---|---|---|
-| **S-1** | `app/api/static.py:23-29`（`PROTECTED_PREFIXES` 含 `"/skills"`，第 28 行）；`tests/test_static_frontend.py:169` | 静态托管保护前缀包含 `/skills`，但前端有 `/skills` 路由（`frontend/src/App.tsx`）。`is_protected_path()` 对精确路径 `/skills` 也返回 True，直达或刷新 `/skills` 返回 FastAPI 404 JSON，而不是 SPA。 | 用户直接打开/刷新“技能”页面得到 404；客户端内导航正常，故不易在手工点测中发现。测试仅锁了 `/skills/foo`，未覆盖精确 `/skills`。 | 移除 `/skills` 保护（后端当前没有 `/skills` 路由；未来 API 走 `/api/skills`），或仅保护 `/skills/` 子路径并放行精确 `/skills`；补一条 `/skills` 返回 SPA 的测试。评估为 S0 遗留小缺陷，S1-07 接线前修复。 | S0-01 / S1-07 |
+| **S-1** | `app/api/static.py:23-29`（`PROTECTED_PREFIXES` 含 `"/skills"`，第 28 行）；`tests/test_static_frontend.py:169` | 静态托管保护前缀包含 `/skills`，但前端有 `/skills` 路由（`frontend/src/App.tsx`）。`is_protected_path()` 对精确路径 `/skills` 也返回 True，直达或刷新 `/skills` 返回 FastAPI 404 JSON，而不是 SPA。 | 用户直接打开/刷新“技能”页面得到 404；客户端内导航正常，故不易在手工点测中发现。测试仅锁了 `/skills/foo`，未覆盖精确 `/skills`。 | 移除 `/skills` 保护（后端当前没有 `/skills` 路由；未来 API 走 `/api/skills`），或仅保护 `/skills/` 子路径并放行精确 `/skills`；补一条 `/skills` 返回 SPA 的测试。评估为 S0 遗留小缺陷，S1-07 接线前修复。**已修复（本分支 commit `b3e52fe`）**：`app/api/static.py` 将 `/skills` 移入 `PROTECTED_SUBTREES`（仅保护 `/skills/...` 子路径，放行精确 `/skills`），`tests/test_static_frontend.py` 覆盖 `/skills` SPA 回退与 `/skills`、`/skills/foo` 分类。 | S0-01 / S1-07 |
 | **S-2** | `builder_sandbox/lib/validate.js:307-326`；`builder_sandbox/lib/verify.js` MIME 表 | `assets[]` 只校验 `mime` 形如 `type/subtype`，未做 MIME/扩展名白名单；路径只要求 `public/assets/…`。请求可把 `public/assets/evil.html`（`text/html`）或 SVG 烘焙进 dist，`verify.js` 的静态服务会按 `.html` 返回 `text/html`。 | 防御纵深缺口：上游 T0-05 `LocalDirAssetStore` 会拒绝 SVG/HTML/脚本，但 sandbox 作为独立服务不应依赖调用方已过滤；被烘焙的 HTML/SVG 在预览/发布子域可执行脚本（虽子域隔离，仍违背“二进制资产”语义）。 | 对 `assets[]` 增加 MIME 与扩展名白名单（图片/视频/音频/字体等），拒绝 `text/html`、`image/svg+xml`、JS/CSS 等可执行类型或 `.html/.svg/.js` 扩展；补 2 条拒绝用例。 | S0-03 / S1-05 |
 | **S-3** | `deploy/k8s/configmap.yaml:12,21`；`app/core/config.py` | ConfigMap 注入 `PUBLIC_WILDCARD_BASE` 与 `BUILDER_SANDBOX_URL`，但 `Settings` 没有这两个字段，`extra="ignore"` 会静默忽略；`deploy.md` 已把它们标为假设项。 | 当前 S0 无代码消费，不报错；S1-05（worker 调沙箱）与 S1-06（子域路由）实现时若照抄部署文档而不加字段，会出现“配置了却不生效”。 | 在 S1-05/S1-06 落地时把字段加入 `Settings`（并加入 `.env.example`、测试），同步删除 configmap 的 ASSUMPTION 注释与 `deploy.md` 假设行。 | S1-05 / S1-06 |
 | **S-4** | `docs/implementation/deploy.md:102,120,349-366`；`docs/implementation/README.md:5-10`；`builder_sandbox/README.md` 本机运行/缓存说明 | 文档过时：`deploy.md §4.2` 写 frontend/sandbox 尚未合入、各 job 会显式报错；§10/§11 写“本机 Docker daemon 未运行 / 镜像未验证 / 待 S0-02、S0-03 合并后”；`docs/implementation/README.md` 仍写 `deploy.md`“待创建”、“尚未开始运行时实现”；`builder_sandbox/README.md` 称离线缓存约 275 MB / 40 s、63 项全过，而本次干净预热实测 40 MB / 7.4 s、61/63（B-2 修复后需重测更新）。 | 误导后续 worker 与门禁复评；S0 完成后读者无法判断哪些假设已关闭。 | S0 收尾时更新 `deploy.md` 的状态/验证记录、`docs/implementation/README.md` 文件表，并随 B-2 修复同步 sandbox README 的缓存数据；(本次门禁未改历史文档正文，按任务边界只登记)。 | Conductor / 文档 owner |
-| **S-5** | `.gitignore:1-18` | `.gitignore` 未包含 Python 产物（`__pycache__/`、`*.py[cod]`、`.venv/`）；运行任意 Python 命令后 `git status` 出现大量未跟踪 `__pycache__`。`.dockerignore` 已包含这些模式，但本地开发会持续产生噪声。 | 容易误提交 `.pyc`；与 `.dockerignore` 不一致。 | 在 `.gitignore` 增加 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`（可根据需要保留现有规则）。 | S0-01 / Conductor |
+| **S-5** | `.gitignore:1-18` | `.gitignore` 未包含 Python 产物（`__pycache__/`、`*.py[cod]`、`.venv/`）；运行任意 Python 命令后 `git status` 出现大量未跟踪 `__pycache__`。`.dockerignore` 已包含这些模式，但本地开发会持续产生噪声。 | 容易误提交 `.pyc`；与 `.dockerignore` 不一致。 | 在 `.gitignore` 增加 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`（可根据需要保留现有规则）。**已修复（本分支 commit `b3e52fe`）**：`.gitignore` 已新增 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`，未改变既有规则语义。 | S0-01 / Conductor |
 | **S-6** | `.github/workflows/ci.yml:95-105`（frontend job） | CI frontend job 只跑 `pnpm build` 与 `pnpm test`，未跑 `pnpm lint`；`tsc -b` 已由 build 覆盖类型检查，但 oxlint 不在 CI 门禁内。 | lint 回归只能在本地发现；S0-02 验收要求 lint 通过但 CI 不校验。 | 在 `pnpm test` 后增加 `pnpm lint`（当前 exit 0，仅 5 条 warning）。 | S0-04 |
 | **S-7** | `deploy/k8s/sandbox.yaml:69-75`；`deploy/k8s/web.yaml:34-44`；`deploy/k8s/worker.yaml:34-44` | 沙箱容器未设置 `readOnlyRootFilesystem: true` 与可写 `emptyDir` `/tmp`（`builder_sandbox/README.md` 明确推荐）；web/worker 的 root `initContainer`（`runAsUser: 0` 做 `chown`）未设置 `allowPrivilegeEscalation: false` / `capabilities.drop`。 | 偏离最小权限基线：容器内应用文件可写、root init 容器权限过大（虽仅在启动时执行 `mkdir/chown`）。 | 给 sandbox 加 `readOnlyRootFilesystem: true` + `emptyDir` 挂 `/tmp`（`/tmp/build` 与 `/tmp` 需与 Dockerfile `TMPDIR` 对齐）；给 initContainer 补 `allowPrivilegeEscalation: false` 与 `capabilities.drop: ["ALL"]`（或改用 `fsGroup`/独立工具镜像）。 | S0-04 |
 | **S-8** | `Dockerfile:26` | `COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/` 使用 `latest` 标签。 | 构建不可复现且带供应链漂移风险；`uv.lock` 已被 `--frozen` 锁定，但 uv 自身版本未锁。 | pin 具体 uv 版本（例如 `ghcr.io/astral-sh/uv:0.12.x`，与本地/CI 验证版本对齐）；若 CI 中 uv 版本变化需记录。 | S0-04 |
@@ -43,7 +45,7 @@
 |---|---|---|---|---|
 | **N-1** | `Dockerfile:62`；`app/core/config.py`（`port` 字段） | 容器 `ENTRYPOINT` 硬编码 `--port 8000`，忽略 `PORT` 环境变量；`Settings.port` 在 web 启动路径未被使用。当前 `web.yaml`/Dockerfile 都固定 8000，暂无功能影响。 | 入口改为读取 `PORT`（如 `--port ${PORT:-8000}` 需要 shell 形式或启动脚本），或在文档注明容器端口固定为 8000。 | S0-04 |
 | **N-2** | `deploy/k8s/migrate-job.yaml:38-39` | migrate Job 挂载 `llm-credentials`，迁移代码不需要 LLM key；扩大了 Secret 暴露面（`deploy.md §3.2` 也这样写）。 | migrate 只挂 `db-credentials`（和必要的非敏感 ConfigMap 项）；同步更新 `deploy.md`。 | S0-04 |
-| **N-3** | `app/core/config.py:99-106` | `_empty_string_to_none` 校验器列表包含非可选的 `data_dir`（`Path`）；若环境设置 `DATA_DIR=` 为空串，会返回 `None` 导致 `Settings` 校验失败，而不是回退默认值或明确报错。 | 把 `data_dir` 移出该列表，或对空串给出明确校验消息（`.env.example` 默认非空，暂未触发）。 | S0-01 |
+| **N-3** | `app/core/config.py:99-106` | `_empty_string_to_none` 校验器列表包含非可选的 `data_dir`（`Path`）；若环境设置 `DATA_DIR=` 为空串，会返回 `None` 导致 `Settings` 校验失败，而不是回退默认值或明确报错。 | 把 `data_dir` 移出该列表，或对空串给出明确校验消息（`.env.example` 默认非空，暂未触发）。**已修复（本分支 commit `b3e52fe`）**：`data_dir` 已移出 `_empty_string_to_none`，新增 `_validate_data_dir` 对空串/纯空白抛出 `DATA_DIR must not be empty`（同时去首尾空白）；`tests/test_config.py` 新增默认值、空白报错、去空白测试。 | S0-01 |
 | **N-4** | `docs/implementation/deploy.md:349` | 假设“若 S0-03 镜像未加 `--disable-dev-shm-usage` 需处理 `/dev/shm`”；实际 `builder_sandbox/lib/verify.js` 的 Chromium 参数已包含 `--disable-dev-shm-usage`。 | 更新该假设为已满足，避免重复排查。 | 文档 owner |
 | **N-5** | `.github/workflows/ci.yml` 各 job | GitHub Actions 警告：`actions/checkout@v4`、`actions/setup-node@v4`、`actions/setup-uv@v5`、`docker/*` 仍指向 Node 20，运行器强制迁移到 Node 24。 | 在 S0 后统一升级 action 版本；当前不影响执行。 | S0-04 |
 | **N-6** | `.github/workflows/ci.yml:163-178`（images job guard） | guard 检查了 `pyproject.toml`、`uv.lock`、`app/`、`alembic/`、`frontend/*`、`builder_sandbox/Dockerfile`，未检查根 `Dockerfile` 第 33 行 `COPY skills/ ./skills/` 所需目录。 | 在 guard 中加入 `[ -d skills ]`（当前存在 `skills/builtin/.gitkeep`）。 | S0-04 |
@@ -55,7 +57,7 @@
 | 配置 | `Settings` | `.env.example` | `configmap.yaml` | `Dockerfile` / Pod env | 消费方 | 结论 |
 |---|---|---|---|---|---|---|
 | `DATABASE_URL` | ✓ `database_url`（必填） | ✓ 占位符 | 由 Secret `db-credentials` 提供 | web/worker/migrate `secretRef` | `app/core/db.py`、`app/db.py`、health、worker | 一致 |
-| `DATA_DIR` | ✓ `data_dir` 默认 `./data` | ✓ `./data` | ✓ `/data` | Dockerfile `DATA_DIR=/data`；web/worker 挂 PVC `/data` | health readiness、资产存储（后续） | 一致 |
+| `DATA_DIR` | ✓ `data_dir` 默认 `./data`；空串/空白显式报错（N-3 已修复） | ✓ `./data` | ✓ `/data` | Dockerfile `DATA_DIR=/data`；web/worker 挂 PVC `/data` | health readiness、资产存储（后续） | 一致 |
 | `ASSET_STORE` | ✓ `Literal["local","s3"]` | ✓ `local` | ✓ `local` | ConfigMap 注入 | health readiness | 一致 |
 | `FRONTEND_DIST_DIR` | ✓ `Path | None` | ✓ 空 | 未设 | Dockerfile `=/app/frontend-dist`；`web.yaml` 显式设置为 `/app/frontend-dist` | `app/api/static.py` | 三处一致 |
 | `PUBLIC_BASE_URL` | ✓ | ✓ `http://localhost:8000` | ✓ `https://super-atoms.alfred-develop.online` | ConfigMap | 配置字段（后续链接生成） | 一致 |
@@ -95,8 +97,8 @@
 | 检查点 | 结论 | 证据 |
 |---|---|---|
 | 无密钥入库 | PASS | `git grep` 未发现真实 key/token/私钥；仅 `.env.example` 占位符、测试假值、CI 本地 `postgres:postgres`；`SYSTEM_LLM_API_KEY` 为 `SecretStr` |
-| `.gitignore` / `.dockerignore` | 部分通过 | `.dockerignore` 排除 `.env*`、`node_modules`、缓存、`dist`、`tests`、`scripts`、`deploy`、`builder_sandbox`、`spikes`、`prototype`；`.gitignore` 未排除 `__pycache__`（S-5）；`builder_sandbox/.gitignore`、`frontend/.gitignore` 覆盖 `node_modules`/`dist`/`.cache`/`.tmp` |
-| 静态托管路径穿越 / 前缀保护 | 部分通过 | `has_unsafe_segments` 拒绝 `..`、NUL、反斜杠；`resolve_safe_file` 用 `resolve()` + `is_relative_to` 拒绝符号链接逃逸；`/api/nope`、`/health/nope`、缺失 `/assets/*.js`、`POST /api/nope` 均 404；实测穿越请求 404；**但 `/skills` 被误保护（S-1）** |
+| `.gitignore` / `.dockerignore` | 通过 | `.dockerignore` 排除 `.env*`、`node_modules`、缓存、`dist`、`tests`、`scripts`、`deploy`、`builder_sandbox`、`spikes`、`prototype`；`.gitignore` 已补 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`（S-5 已修复）；`builder_sandbox/.gitignore`、`frontend/.gitignore` 覆盖 `node_modules`/`dist`/`.cache`/`.tmp` |
+| 静态托管路径穿越 / 前缀保护 | 部分通过 | `has_unsafe_segments` 拒绝 `..`、NUL、反斜杠；`resolve_safe_file` 用 `resolve()` + `is_relative_to` 拒绝符号链接逃逸；`/api/nope`、`/health/nope`、缺失 `/assets/*.js`、`POST /api/nope` 均 404；实测穿越请求 404；**`/skills` 误保护已修复（S-1，本分支 commit `b3e52fe`）**：精确 `/skills` 走 SPA，`/skills/foo` 仍 404 |
 | 日志脱敏 | PASS | `SecretRedactionFilter` + `JsonFormatter` 双重脱敏；环境变量名单、Authorization/Bearer、`sk-`、JWT、数据库连接串等规则；`tests/test_logging_redaction.py` 通过 |
 | sandbox 路径 / 依赖白名单 / 请求体 / 超时 / 清理 | 通过（有 2 个缺口） | `validate.js` 拒绝绝对路径、`.`/`..`、反斜杠、控制字符、隐藏段、`node_modules/`、`dist/`，资产限 `public/assets/…`；依赖白名单 14 个包 + 简单 semver + 忽略并重写 `scripts`；裸 import 扫描；body 40 MB 上限、limits 取 `min(request, server_default)`；进程组 SIGKILL + 每请求 `mkdtemp` + `finally cleanup`；日志/栈路径脱敏；`verify.js` 拦截非本机请求；**缺口：资产 MIME/扩展名无白名单（S-2）；镜像构建失败（B-3）** |
 | sandbox 隔离（K8s） | 通过（待加固） | 无 Secret/PVC/DB 挂载；ClusterIP 无 Ingress；NetworkPolicy 默认拒绝全部 Ingress/Egress，仅放通 `component=worker` → 8080；exec 探针避开 HTTP 探针拦截；`sandbox.yaml` 未设只读根文件系统（S-7） |
@@ -117,4 +119,4 @@
 
 - 后端与前端脚手架实现质量良好：测试、lint、迁移幂等、健康检查、worker 优雅退出、静态托管与导入边界均实测通过；`.env.example`、ConfigMap、Dockerfile、manifests 的配置名与启动命令总体一致，无真实密钥入库。
 - **3 个 blocker 均集中在 sandbox 的“可复现构建/CI”链路**：main CI 红（B-1）、本地干净缓存只有 61/63（B-2）、sandbox 镜像构建失败（B-3）。三者都可小范围修复，但截至本评审未关闭，按 GATE-S0 验收标准判定为**阻塞**；S1 应等待修复合并并复跑 CI（含 `images`）后再放行。
-- 非 blocker 共 15 项（9 should-fix + 6 nit），已登记 owner 与建议修复；其中 S-1（`/skills` SPA 路由）建议在 S1-07 之前顺手修掉，S-2（sandbox 资产白名单）建议随 sandbox 修复一并处理。
+- 非 blocker 共 15 项（9 should-fix + 6 nit），已登记 owner 与建议修复；其中 S-1（`/skills` SPA 路由）、S-5（`.gitignore` Python 产物）与 N-3（`DATA_DIR` 空串校验）已在本分支 commit `b3e52fe` 修复并补测试（`ruff` 通过，`pytest` 60 passed）；其余非 blocker 仍打开，S-2（sandbox 资产白名单）建议随 sandbox 修复一并处理。

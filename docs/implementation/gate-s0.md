@@ -4,6 +4,7 @@
 > **验证对象**：`AlfredChaos/super-atoms` 的 `main@9779cb5`（含 S0-01 后端、S0-02 前端、S0-03 builder-sandbox、S0-04 CI/K8s 及 follow-ups）。
 > **证据**：[`evidence/s0/gate-s0-verification.md`](evidence/s0/gate-s0-verification.md) · [`evidence/s0/code-review.md`](evidence/s0/code-review.md)
 > **结论**：**FAIL（暂缓放行 S1）**。后端、前端、配置契约与安全边界主体通过；**3 个 blocker 未关闭**，集中在 sandbox 的可复现测试与镜像构建链路；线上部署冒烟仍 `[待部署]`（线上仍是 T0-04 `hello`）。修复后复评预计只需重跑 sandbox/CI `images` 与线上 curl，无需重做其余验证。
+> **分支进展（不改变门禁结论）**：本分支 commit `b3e52fe` 已修复 3 个非阻塞项 S-1（`/skills` SPA 路由）、S-5（`.gitignore` Python 产物）、N-3（`DATA_DIR` 空串校验）并补测试（`ruff` 通过，`pytest` 60 passed）；B-1..B-3 仍打开，线上 `[待部署]`，门禁结论仍为 **FAIL**，待 blocker 复核。
 
 ## 0. 门禁摘要
 
@@ -40,21 +41,23 @@
 
 | 验收项 | 结果 | 证据 |
 |---|---|---|
-| 后端（`uv sync`/ruff/pytest ≥59 + 干净 PG 启动/setup/health/worker/OpenAPI/静态托管冒烟） | **PASS（1 个 should-fix）** | 59 passed；setup 两次幂等；live/ready 200 + 空库 503；worker SIGTERM 1.03 s 退出 0；OpenAPI 仅 health；静态托管通过，`/skills` 404 记为 S-1 |
+| 后端（`uv sync`/ruff/pytest ≥59 + 干净 PG 启动/setup/health/worker/OpenAPI/静态托管冒烟） | **PASS（S-1/S-5/N-3 已修复）** | 原验证 59 passed；setup 两次幂等；live/ready 200 + 空库 503；worker SIGTERM 1.03 s 退出 0；OpenAPI 仅 health；静态托管通过；`/skills` 404（S-1）与 N-3 已由本分支 commit `b3e52fe` 修复，修复后 `ruff` 通过、`pytest` 60 passed |
 | 前端（frozen install/build/test/typecheck/lint + 大小与依赖检查） | **PASS** | 35 passed；lint exit 0；build 产物与大小已记录；锁文件无 `next`/`ai`/`@ai-sdk/*`；preview 渲染通过 |
 | sandbox（`npm ci`/test 63 + healthz） | **FAIL** | `npm ci`、`/healthz` 200 通过；`npm test` 61/63，失败用例与根因见 B-2；镜像构建失败见 B-3 |
 | 契约一致性审查覆盖 env/命令/COPY 路径/安全边界/文档，blocker 为 0 或有明确修复/报告；非 blocker 登记 | **PASS（带 blocker 登记）** | 3 blocker 有根因、证据与修复建议；9 should-fix + 6 nit 已登记 owner |
-| 三份文档写入 `docs/implementation/evidence/s0/` + `docs/implementation/gate-s0.md`；提交在分支，无密钥，无代码越界修改 | **PASS** | `gate-s0-verification.md`、`code-review.md`、`gate-s0.md`；分支 `gate-s0-verify`（基于 `main@9779cb5`），仅新增文档 |
+| 三份文档写入 `docs/implementation/evidence/s0/` + `docs/implementation/gate-s0.md`；提交在分支，无密钥，无代码越界修改 | **PASS** | `gate-s0-verification.md`、`code-review.md`、`gate-s0.md`；验证提交基于 `main@9779cb5`，仅新增文档；后续修复 commit `b3e52fe` 只改 S-1/S-5/N-3 相关代码/测试与 `.gitignore`，本提交只更新证据 docs |
 
 ## 3. 非阻塞 findings 登记（摘要）
 
 完整表见 [`evidence/s0/code-review.md`](evidence/s0/code-review.md) §2–§3。应在后续切片处理的重点：
 
-- **S-1** `app/api/static.py:28` 把 `/skills` 列为受保护前缀，直达/刷新 `/skills` 返回 404 JSON，而前端有该路由。建议 S1-07 前修掉（可随静态托管 owner 修）。
+- **S-1** `app/api/static.py:28` 把 `/skills` 列为受保护前缀，直达/刷新 `/skills` 返回 404 JSON，而前端有该路由。**已修复（本分支 commit `b3e52fe`）**：`/skills` 改为仅保护 `/skills/...` 子路径，精确 `/skills` 走 SPA；`tests/test_static_frontend.py` 已覆盖。
 - **S-2** sandbox `validate.js` 对烘焙资产只校验 MIME 语法、无 MIME/扩展名白名单，可烘焙 `public/assets/*.html`/SVG；建议随 B-2/B-3 修复一并收紧。
 - **S-3** ConfigMap 的 `BUILDER_SANDBOX_URL`、`PUBLIC_WILDCARD_BASE` 尚未进入 `Settings`（`extra="ignore"` 静默忽略），S1-05/S1-06 落地时接线。
 - **S-4** `deploy.md`、`docs/implementation/README.md`、`builder_sandbox/README.md` 有 S0 合入前的过时陈述，S0 收尾时更新。
-- **S-5**–**S-9**：`.gitignore` 缺 Python 产物模式；CI 未跑 `pnpm lint`；sandbox/web/worker K8s 安全上下文加固；`uv:latest` 未 pin；前端入口与 `FilesTab` 包体偏大。
+- **S-5** `.gitignore` 缺 Python 产物模式。**已修复（本分支 commit `b3e52fe`）**：新增 `__pycache__/`、`*.py[cod]`、`.venv/`、`.pytest_cache/`、`.ruff_cache/`。
+- **S-6**–**S-9**：CI 未跑 `pnpm lint`；sandbox/web/worker K8s 安全上下文加固；`uv:latest` 未 pin；前端入口与 `FilesTab` 包体偏大（均仍打开）。
+- **N-3** `app/core/config.py` 的 `_empty_string_to_none` 含非可选 `data_dir`，空串会转为 `None` 导致校验失败。**已修复（本分支 commit `b3e52fe`）**：`data_dir` 移出该 validator，新增 `_validate_data_dir` 对空串/纯空白抛出 `DATA_DIR must not be empty`；`tests/test_config.py` 已覆盖默认值、空白报错与去空白。
 
 ## 4. 未验证项
 
@@ -71,5 +74,5 @@
 1. **S0-03 owner**：修 `warm-cache.mjs`（B-2）与 `builder_sandbox/Dockerfile`（B-3），本地干净缓存验证 `npm test` 63/63 与 `docker build`；同步收紧资产 MIME/扩展名白名单（S-2）。
 2. **S0-04 owner / Conductor**：合入 `ci.yml` 缓存修复（`3c67708` 或等价）与 B-2/B-3 修复；在 `main` 重跑 CI，确认 backend/frontend/sandbox/images 全绿并产出 `<sha>` 镜像；顺手补 `pnpm lint`（S-6）。
 3. **部署 worker**：用新 SHA 镜像按 `deploy.md §8 → §5.2 → §5.3` 完成 `hello-*` 替换、migrate Job、web/worker/sandbox rollout 与线上冒烟；输出 curl 证据。
-4. **Conductor**：复核后把本门禁结论更新为 **PASS**，放行 S1-01/S1-03/S1-07；S-1 排入 S1-07 或静态托管 follow-up，S-3 排入 S1-05/S1-06，S-4/S-5 由文档/后端 owner 在 S0 收尾处理。
+4. **Conductor**：复核后把本门禁结论更新为 **PASS**，放行 S1-01/S1-03/S1-07；S-1、S-5、N-3 已由本分支 commit `b3e52fe` 修复，S-3 排入 S1-05/S1-06，S-4 由文档 owner 在 S0 收尾处理。
 5. **在阻断关闭前，不进入 S1 纵向主链**；如需并行准备 S1-07 前端，可在不依赖 sandbox 镜像的范围内先行，但不得宣称 GATE-S0 通过。

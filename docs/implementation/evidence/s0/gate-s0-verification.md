@@ -7,7 +7,7 @@
 
 ## 0. 结论摘要
 
-- **后端全部通过**：`uv sync --locked`、`ruff` 通过；`pytest` 59 passed；干净 PostgreSQL 16 临时集群上 `app.db setup` 连续两次幂等、`alembic check` 无漂移；`/health/live` 200、迁移后 `/health/ready` 200、未迁移空库 `/health/ready` 503；worker 消费 `ping` 任务并在 SIGTERM 后 1.03 s 优雅退出（exit 0）；OpenAPI 仅含 2 条 health 路由；静态托管 `/`、`/assets/*`、`/projects/123` 回退、`/api/nope` 404 均符合要求。**但 `/skills` 直接访问返回 404 JSON（SPA 路由被保护前缀劫持）。**
+- **后端全部通过**：`uv sync --locked`、`ruff` 通过；`pytest` 59 passed；干净 PostgreSQL 16 临时集群上 `app.db setup` 连续两次幂等、`alembic check` 无漂移；`/health/live` 200、迁移后 `/health/ready` 200、未迁移空库 `/health/ready` 503；worker 消费 `ping` 任务并在 SIGTERM 后 1.03 s 优雅退出（exit 0）；OpenAPI 仅含 2 条 health 路由；静态托管 `/`、`/assets/*`、`/projects/123` 回退、`/api/nope` 404 均符合要求。**但 `/skills` 直接访问返回 404 JSON（SPA 路由被保护前缀劫持；此项 S-1 已于本分支 commit `b3e52fe` 修复）。**
 - **前端全部通过**：frozen 安装、build、35 个 Vitest 用例、typecheck、lint（5 条 Fast Refresh warning）通过；lockfile 无 `next`/`ai`/`@ai-sdk/*`；headless Chrome 渲染首页正常。
 - **sandbox 部分失败**：`npm ci` 成功、服务 `/healthz` 200、SIGTERM 退出 0；但 `npm run warm-cache` 后的 `npm test` 是 **61 passed / 2 failed**（锁文件缺 packument 元数据），未达到 63 passed。**CI 在 `main@9779cb5` 为失败**（sandbox 测试缺离线缓存，images job 跳过）；旁路分支 `gate-s0-deploy` 的 CI 修好了测试缓存（63/63），但仍卡在 **sandbox Dockerfile 构建失败**（`TMPDIR=/tmp/build` 指向尚未创建的目录）。
 - **线上冒烟 `[待部署]`**：只读 `curl` 仍命中 T0-04 的 `hello` 响应，业务 web/worker/sandbox 尚未上线。
@@ -64,7 +64,7 @@ uvicorn 启动参数：`DATABASE_URL=…/super_atoms`、`DATA_DIR=<worktree>/.tm
 | `GET /..%2f..%2fetc/passwd` | 404 | 路径穿越被拒绝（`--path-as-is`） | PASS |
 | `GET /assets/../../pyproject.toml` | 404 | 路径穿越被拒绝 | PASS |
 | `GET /agents`、`/schedules`、`/connectors`、`/eval`、`/projects`、`/provider-error` | 200 | `text/html`（SPA 回退） | PASS |
-| `GET /skills` | **404** | `application/json` `{"error":{"code":"not_found",…}}` | **FAIL**：前端有 `/skills` 路由，但 `app/api/static.py:28` 把 `/skills` 列为受保护前缀，直达/刷新 `/skills` 被 FastAPI 404 劫持（见 `code-review.md` S-1） |
+| `GET /skills` | **404** | `application/json` `{"error":{"code":"not_found",…}}` | **FAIL（已修复）**：前端有 `/skills` 路由，但 `app/api/static.py:28` 把 `/skills` 列为受保护前缀，直达/刷新 `/skills` 被 FastAPI 404 劫持（见 `code-review.md` S-1）；本分支 commit `b3e52fe` 已改为放行精确 `/skills`、仅保护 `/skills/...` |
 | `GET /docs` | 200 | `text/html`（FastAPI Swagger） | PASS |
 | `GET /openapi.json` | 200 | `application/json` | PASS |
 

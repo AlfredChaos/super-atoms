@@ -41,7 +41,9 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright \
     TMPDIR=/tmp/build \
     LANG=C.UTF-8
 COPY --from=deps /app/node_modules ./node_modules
-RUN DEBIAN_FRONTEND=noninteractive \
+# TMPDIR points at /tmp/build; it must exist before Playwright mkdtemps there.
+RUN mkdir -p /tmp/build \
+    && DEBIAN_FRONTEND=noninteractive \
         node node_modules/playwright-core/cli.js install --with-deps --no-progress chromium-headless-shell \
     && rm -rf /var/lib/apt/lists/* /root/.npm /tmp/* /ms-playwright/ffmpeg-* \
     && chmod -R a+rX /ms-playwright

@@ -60,3 +60,19 @@ Agent loop 是本项目的核心能力（目标 150 分），必须真实具备�
 - 不使用 CompanyOS 意味着任务调度、routine、任务状态机要自建（规模小于 CompanyOS 的 2.7 万行），这是有意的取舍。
 
 **风险与验证**：T0 spike 决定 AgentOS 是否全量启用；若 HITL 跨进程恢复失败，按 `agent_runtime` 契约退回 SDK-only。参考文献：`docs/proposal.md` 6.8、6.3；Agno 文档 <https://docs.agno.com/>。
+
+## T0 验证补充（2026-12-28）
+
+GATE-T0（GitHub #5）依据 T0-01 spike（[`docs/implementation/spikes/T0-01.md`](../implementation/spikes/T0-01.md)）实测确认以下边界；Status 保持 Accepted 不变。
+
+- **执行层范围（SDK-only）**：P0 只采用 Agno SDK 执行层（`Agent`、tools、`Skills + LocalSkills`、`output_schema`、sessions/runs、HITL `continue_run`），所有调用经 `app/agent_runtime` 收口；**不公网暴露 AgentOS REST 路由**。AgentOS 3.3.6 默认 `authorization=False`，一次 `get_app()` 会注册 119 条 OpenAPI 路径，含 `/agents/{id}/runs`、`/databases/{db_id}/migrate`、`/approvals` 等写/迁移端点，且自带 `/health` 会与自定义 `/health` 冲突。
+- **AgentOS 共存**：调试期确需挂载 AgentOS 路由时，应只在内网或鉴权之后，使用 `base_app` 时必须设置 `on_route_conflict="preserve_base_app"`（默认会覆盖自定义 `/health`）；`docs_enabled=False` 会同时移除共享 `base_app` 的 `/docs`、`/redoc`、`/openapi.json`，不应与需要 OpenAPI 导出的主应用共用。
+- **HITL 跨重启（run_id 路径）**：恢复统一调用 `continue_run(run_id=..., session_id=..., user_id=..., requirements=[req])`；不应传入从 DB 加载的 `run_response` + `requirements`（实测工具被判 rejected、`tool_calls=0`）。`user_id` 绑定 owner 并复用。领域 `requests` 用原子 claim 保证重复回答幂等：同 action 返回 200 `idempotent:true` 且不重复 `continue_run`，不同 action 返回 409 `request_already_answered`，过期 410 `request_expired`。`requires_confirmation` 暂停态在 PostgreSQL 持久化，杀进程重启后可恢复同一 run 且事件完整。
+- **`output_schema` 外层强校验**：DeepSeek 应设置 `use_json_mode=True`（`DeepSeek.supports_native_structured_outputs=False`）。Agno 3.3.6 对 `output_schema` 解析失败会静默返回 `RunStatus.completed` + 原始 `str`；`agent_runtime` 外层必须重新校验并抛出 `StructuredOutputError`（写 `system_problem` 卡并置消息失败），不把原始字符串交给领域层。
+- **Skills scripts 双层禁用**：Agno 默认允许 `get_skill_script(execute=True)` 执行 `scripts/` 脚本；物化阶段必须剔除 `scripts/`，并用 `SafeSkills` 子类对 `execute=True` 一律拒绝。系统提示只注入技能元数据，正文经 `get_skill_instructions` 按需加载。
+- **PostgresDb schema=`agno`**：Agno `PostgresDb` 应显式设置 `db_schema="agno"`（不传时默认 `ai` schema）；Alembic 过滤 `agno_*` 表；先执行领域 Alembic 迁移，再启动 Web/Worker 让 Agno 惰性建表；升级 `agno` 单独核对 `agno_schema_versions`。
+- **缓存键与运行池隔离**：动态 Agent 缓存键 = `agent_id + revision + canonical_json(model_config) + sorted(tools_whitelist) + skills_hash`，并纳入 owner/project 隔离维度；`revision` 递增使旧缓存失效；白名单外工具直接拒绝。
+- **遥测与关闭项**：`AGNO_TELEMETRY=false`（import agno 前）与 `AgentOS(telemetry=False)`；不启用 `a2a_interface`、Agno scheduler/job queue、CompanyOS、Super Agent。
+- **回退（SDK-only 自管 requirement）**：若 HITL 跨重启失败、requirement 行为变化或事件不完整，保留 `app/agent_runtime` 门面与全部领域表/API 契约；扩展 `requests` 保存暂停时 tool call id、工具名、参数与 run/session 映射，由 worker 重建工具调用继续执行；对外 `requests.respond` 幂等语义与卡片状态机不变。若 AgentOS 路由不兼容，仅关闭路由（本轮已不启用）。
+
+完整汇总与未验证项见 [`docs/implementation/spike-report.md`](../implementation/spike-report.md)。

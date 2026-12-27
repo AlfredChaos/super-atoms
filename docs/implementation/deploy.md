@@ -6,11 +6,11 @@
 
 ## 0. 背景与范围
 
-Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 PostgreSQL 和 `local-path` 存储（T0-04 验证）。S0-04 把「每次合入可检查、可构建镜像、可部署」的骨架落进仓库：
+Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 PostgreSQL 和 `local-path` 存储（T0-04 验证）。S0-04 把「每次合入可检查、可部署」的骨架落进仓库；镜像改为按需发布，不随 merge 自动构建（见 §4.1/§4.4）：
 
 | 交付物 | 路径 | 说明 |
 |---|---|---|
-| CI workflow | `.github/workflows/ci.yml` | backend / frontend / sandbox 检查 + GHCR 镜像构建推送 |
+| CI workflow | `.github/workflows/ci.yml` | backend / frontend / sandbox 检查；GHCR 镜像按需构建推送（§4.4） |
 | Web/Worker 镜像 | `Dockerfile`、`.dockerignore` | Python 3.13 + uv，非 root；web/worker/migrate 共用同一镜像不同 command |
 | K8s manifests | `deploy/k8s/` | Kustomize 资源集：namespace、ConfigMap、PVC、web/worker/sandbox、migrate Job、Ingress、NetworkPolicy |
 | 部署文档 | `docs/implementation/deploy.md` | 本文 |
@@ -86,7 +86,9 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 
 ### 4.1 `ci.yml` 触发与权限
 
-- 触发：`push` 到 `main`、`pull_request`、`workflow_dispatch`。
+- 触发：`push` 到 `main`、`pull_request`、`workflow_dispatch`（带 boolean input `publish_images`，默认 `false`）。
+- **普通 `push` main / PR 不运行 `images` job、不产出镜像**：只跑 `backend`、`frontend`、`sandbox` 测试；其中 `sandbox` job 保留 `builder_sandbox/Dockerfile` 的无推送构建作为 Dockerfile 校验（普通 CI 只构建这一次）。
+- **只有显式按需发布才构建/推送镜像**：`workflow_dispatch` 且 `publish_images=true` 且 ref 为 `refs/heads/main` 时，`images` job 才运行、登录 `ghcr.io` 并推送镜像；其它 dispatch（`publish_images=false`、非 main 分支）只跑测试，`images` job 被跳过且不报错。
 - 顶层权限 `contents: read`；仅 `images` job 追加 `packages: write`（推送 GHCR 用 `GITHUB_TOKEN`，无需额外 PAT）。
 - 并发组按 workflow + ref 自动取消旧运行。
 
@@ -97,15 +99,15 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 | `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`（迁移 smoke 用）、`TEST_DATABASE_URL`（pytest 的 `pg_url` fixture 用，S0-01 `tests/conftest.py` 约定）、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/`（**S0-01**，已合入 `main`） |
 | `frontend` | `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm test`（Node 22，pnpm 10.11.0） | `frontend/package.json`、`frontend/pnpm-lock.yaml`（**S0-02**） |
 | `sandbox` | `npm ci` → `npm test` → 构建 `builder_sandbox/Dockerfile`（不推送） | `builder_sandbox/package.json`、`package-lock.json`、`Dockerfile`（**S0-03**） |
-| `images` | `needs: [backend, frontend, sandbox]`；PR 上只构建校验；`push main` 时登录 `ghcr.io` 并推送 `super-atoms-web:<sha>`、`super-atoms-web:latest`、`super-atoms-sandbox:<sha>`、`super-atoms-sandbox:latest`（`linux/amd64`，`cache-from/to: type=gha`） | 根 `Dockerfile` + 上面全部 |
+| `images` | **仅按需运行**（`workflow_dispatch` + `publish_images=true` + `refs/heads/main`）；`needs: [backend, frontend, sandbox]`；登录 `ghcr.io` 并推送 `super-atoms-web:<sha>`、`super-atoms-sandbox:<sha>`（`linux/amd64`，`cache-from/to: type=gha`）；**不推 `latest`**；其它事件该 job 被跳过（不报错） | 根 `Dockerfile` + 上面全部 |
 
-**诚实失败**：S0-01 已合入 `main`（`app/`、`pyproject.toml`、`uv.lock`、`alembic/`），`backend` job 可运行；`frontend/`（S0-02）与 `builder_sandbox/`（S0-03）尚未合入，对应 job 与 `images` job 的第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。合并顺序不需要固定，但 `images` job 需三者全部存在。
+**诚实失败**：S0-01 已合入 `main`（`app/`、`pyproject.toml`、`uv.lock`、`alembic/`），`backend` job 可运行；`frontend/`（S0-02）与 `builder_sandbox/`（S0-03）尚未合入，对应 job（以及显式触发时的 `images` job）的第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。合并顺序不需要固定，但显式发布镜像时 `images` job 需三者全部存在。
 
 ### 4.3 镜像约定
 
 | 组件 | 镜像 | tag |
 |---|---|---|
-| web / worker / migrate | `ghcr.io/alfredchaos/super-atoms-web:<sha>`（同一镜像，不同 `command`） | 完整 commit SHA；另推 `latest` 仅作便利，**部署/回滚一律用 SHA** |
+| web / worker / migrate | `ghcr.io/alfredchaos/super-atoms-web:<sha>`（同一镜像，不同 `command`） | 完整 commit SHA；**只推 SHA tag，不再推送 `latest`**；部署/回滚一律用 SHA |
 | builder-sandbox | `ghcr.io/alfredchaos/super-atoms-sandbox:<sha>`（Dockerfile 由 S0-03 提供，构建上下文 `builder_sandbox/`） | 同上 |
 | worker 覆盖 | `command: ["python", "-m", "app.worker"]` | — |
 | migrate 覆盖 | `command: ["python", "-m", "app.db", "setup"]` | — |
@@ -119,9 +121,48 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 
 > **假设（前端内置）**：web 镜像内置 `frontend/dist`，路径 `/app/frontend-dist`，环境变量 `FRONTEND_DIST_DIR`。FastAPI 需按 `FRONTEND_DIST_DIR` 托管 SPA（工作台 Host）；S0-01/S0-02 合并后需核对实际静态目录/变量名并调整（见 §10）。若前端尚未合并，根 `Dockerfile` 的 `COPY frontend/` 会直接构建失败——这是有意的显式失败。
 
+### 4.4 按需发布镜像（不随 merge 自动构建）
+
+普通 merge / `push main` / PR 不再产生任何 GHCR 镜像；`:latest` 也不再更新。镜像只推 `:<sha>`（不可变），因此部署前必须明确选定一个 `main` 上已通过 CI 的 commit SHA `<SHA>`，再按需发布它。
+
+**触发方式（二选一）**
+
+```bash
+# 命令行：在仓库任意 clone 执行，gh 已登录且有 Actions 权限
+SHA=$(git rev-parse origin/main)          # 记录本次要发布的 main SHA
+gh workflow run ci.yml --ref main -f publish_images=true
+sleep 2
+gh run list --workflow ci.yml --event workflow_dispatch --limit 5
+gh run watch <RUN_ID>                     # 等待 backend/frontend/sandbox/images 全绿
+```
+
+GitHub UI：Actions → `CI` → Run workflow → Branch 选 `main` → 勾选 `publish_images` → Run workflow。
+
+- `workflow_dispatch` 的 `github.sha` 是触发时 `main` 的 HEAD，所以 `gh workflow run ... --ref main` 发布的正是当时最新 `main` 提交；若 `main` 在触发前又前进，以 run 详情里的 SHA 为准并重新对齐 `SHA`。需要发布**更早**的 SHA 时，该 SHA 当时若已按需发布过可直接复用；否则只能在对应提交上本地 `docker build`/`push`（不要把旧提交假定为已发布）。
+- 发布完成后确认两个包都能**匿名**拉取（`super-atoms-web`、`super-atoms-sandbox` 均为 public）：
+
+```bash
+for repo in super-atoms-web super-atoms-sandbox; do
+  token=$(curl -sS "https://ghcr.io/token?scope=repository:alfredchaos/${repo}:pull&service=ghcr.io" | jq -r .token)
+  curl -sS -o /dev/null -w "${repo}: %{http_code}\n" \
+    -H "Authorization: Bearer ${token}" \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    "https://ghcr.io/v2/alfredchaos/${repo}/manifests/${SHA}"   # 期望 200
+done
+```
+
+**部署流程（SHA 一致）**
+
+1. 选一个 `main` 上的 `<SHA>`（已合入、CI 测试通过）；
+2. 按上面方式按需发布镜像，并确认 GHCR 上 `super-atoms-web:<SHA>` 与 `super-atoms-sandbox:<SHA>` 存在且可匿名拉取；
+3. 在 `bangkok` 上跑 migrate Job（§5.2）；
+4. 用**同一个 `<SHA>`** 更新 `web`、`worker`、`builder-sandbox` Deployment 并冒烟（§5.3）。
+
+> 历史事实：GATE-S0 部署使用的是 `23bab5c` 与 `a92b532`（对应 SHA 镜像已在 GHCR）；其后 `0f63f80`、`8b55a03` 等 merge 未按需发布、也未部署镜像，无需引用，后续可按需清理其（如有）残余 tag。
+
 ## 5. 发布流程（GATE-S0 已执行；后续发布复用）
 
-> GATE-S0（2026-12-28）已按本节完成首次发布，结果见 §12；后续发布复用同一流程。
+> GATE-S0（2026-12-28）已按本节完成首次发布，结果见 §12；后续发布复用同一流程：**先按 §4.4 选定 main SHA 并按需发布镜像**，再执行本节迁移与 rollout。
 
 ### 5.1 一次性前置（SRE，见 §7）
 
@@ -134,6 +175,7 @@ Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停�
 
 `python -m app.db setup` = Alembic `upgrade head` + Procrastinate schema 存在性检查与安装（advisory lock 防并发，重复执行安全）。规则：
 
+- **发布顺序**：选定 `main` SHA → 按 §4.4 按需 publish images → 迁移 Job → 用同 SHA 更新 web/worker/builder-sandbox。
 - **每次发布先跑迁移，再更新 web/worker/sandbox 镜像**；迁移只前进、向后兼容（不跑破坏性回滚）。
 - 全局同时只跑一个迁移 Job；`app.db setup` 自身有 advisory lock 兜底。
 - Job 名 `migrate` 不可变：重跑前先删除旧 Job。
@@ -321,7 +363,7 @@ curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.onl
 kubectl -n super-atoms get pods -o wide
 ```
 
-- 镜像 tag 保留历史 SHA（GHCR 上不删除旧 tag）；`latest` 不作为回滚依据。
+- 镜像 tag 保留历史 SHA（GHCR 上不删除旧 tag）；镜像只推 SHA tag，不再推送 `latest`，历史上遗留的 `latest` 可能停在旧 SHA，**不作为部署/回滚依据**。
 - 若迁移引入不兼容 schema：前向修复优先（补迁移 + 新镜像），不要手工回退 Alembic；`alembic downgrade` 未纳入发布流程。
 - 若 Ingress/TLS 故障（通配子域不可用）：按 ADR-0004/T0-04 §8 回退为 `super-atoms.alfred-develop.online/s/<slug>`，需应用层同步修改（S1-06），本文不自动执行。
 - 若 PVC 损坏：`local-path` 无快照，只能从 §6 的外部备份恢复。
@@ -336,7 +378,7 @@ kubectl -n super-atoms get pods -o wide
 - **无存储配额/限流**：无 ResourceQuota/LimitRange；沙箱单 Pod limit 1.5 GiB，需关注节点内存（已用 3.6 GiB / 7.5 GiB）。
 - **TLS 单级通配**：`*.alfred-develop.online` 只覆盖一级子域；两级子域不可用（`a.b.alfred-develop.online` TLS 握手失败）。
 - **Cloudflare**：回源 TLS 按 Full(strict) 使用 Origin CA 为 `[推断]`（未读 CF 配置）；边缘证书自动续期未验证。
-- **真实部署已验证（GATE-S0，2026-12-28）**：镜像由 main CI `images` job 构建推送，业务资源已 apply 并通过线上冒烟；见 §12。首次发布前本机未运行 Docker 的局限已由 CI 弥补。
+- **真实部署已验证（GATE-S0，2026-12-28）**：镜像当时由 main CI `images` job 构建推送（2026-12-28 起改为按需 `workflow_dispatch` 发布，见 §4.4），业务资源已 apply 并通过线上冒烟；见 §12。首次发布前本机未运行 Docker 的局限已由 CI 弥补。
 - **迁移并发**：`app.db setup` 依赖 S0-01 实现 advisory lock；Job 自身单次运行，需按 §5.2 顺序执行，禁止并发跑多个迁移。
 
 ### 假设与 S0 合并后待办
@@ -350,7 +392,7 @@ kubectl -n super-atoms get pods -o wide
 | `builder_sandbox/Dockerfile` 由 S0-03 提供并以非 root 运行 | CI `sandbox`/`images` job 与 `sandbox.yaml`（`runAsNonRoot: true`）依赖此点；若镜像默认 root，需 S0-03 修复 Dockerfile（本 issue 不改 `builder_sandbox/`） |
 | 沙箱 Chromium 在容器 `/dev/shm`（默认 64 MiB）下可运行 | 若 S0-03 镜像未加 `--disable-dev-shm-usage`，部署后按需给 `sandbox.yaml` 加 `emptyDir` `/dev/shm` 并处理非 root 权限 |
 | S0-01 提供 `/health/ready` | S0-01 已实现（system_provider 为占位）；`web` readiness 暂用 `/health/live`，S1-01 补全 provider 校验后可切换 `/health/ready` |
-| S0-02/S0-03 合并后主分支 CI 需全绿 | 三目录未齐前各 job 的显式 guard 会失败（有意）；全部合并后在 `main` 验证 CI 并产出一版 SHA 镜像，再执行 §8 替换与 §5 部署 |
+| S0-02/S0-03 合并后主分支 CI 需全绿 | 三目录未齐前各 job 的显式 guard 会失败（有意）；全部合并后在 `main` 验证 CI，并按 §4.4 按需发布一版 SHA 镜像，再执行 §8 替换与 §5 部署 |
 
 ## 11. 验证记录（2026-12-28；S0-01 合入后已复核）
 

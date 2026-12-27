@@ -1,0 +1,132 @@
+"""Application settings loaded from environment variables and ``.env``.
+
+No real secrets live in the repository. ``SYSTEM_LLM_API_KEY`` is a
+``SecretStr`` and is only meant to be referenced by name (S1-01 seeds the
+provider registry from it); values are never logged or returned by the API.
+"""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Must run before any module imports agno. GATE-T0 freezes telemetry to false.
+os.environ["AGNO_TELEMETRY"] = "false"
+
+
+def sqlalchemy_database_url(url: str) -> str:
+    """Return a SQLAlchemy URL that always uses the psycopg 3 driver."""
+    value = url.strip()
+    if value.startswith("postgres://"):
+        return "postgresql+psycopg://" + value[len("postgres://") :]
+    if value.startswith("postgresql+psycopg://"):
+        return value
+    if value.startswith("postgresql+psycopg2://"):
+        return "postgresql+psycopg://" + value[len("postgresql+psycopg2://") :]
+    if value.startswith("postgresql://"):
+        return "postgresql+psycopg://" + value[len("postgresql://") :]
+    return value
+
+
+def psycopg_conninfo(url: str) -> str:
+    """Return a libpq/psycopg connection string (no SQLAlchemy driver suffix)."""
+    value = url.strip()
+    if value.startswith("postgresql+psycopg://"):
+        return "postgresql://" + value[len("postgresql+psycopg://") :]
+    if value.startswith("postgresql+psycopg2://"):
+        return "postgresql://" + value[len("postgresql+psycopg2://") :]
+    if value.startswith("postgres+psycopg://"):
+        return "postgresql://" + value[len("postgres+psycopg://") :]
+    if value.startswith("postgres://"):
+        return "postgresql://" + value[len("postgres://") :]
+    return value
+
+
+class Settings(BaseSettings):
+    """Runtime configuration. Environment names mirror the field names."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    # Required: no default so a missing DATABASE_URL fails fast on first use.
+    database_url: str = Field(min_length=1, description="PostgreSQL connection string")
+
+    data_dir: Path = Path("./data")
+    asset_store: Literal["local", "s3"] = "local"
+    public_base_url: str = "http://localhost:8000"
+    demo_tools_enabled: bool = False
+    # Forced false: the module sets AGNO_TELEMETRY=false at import time.
+    agno_telemetry: bool = False
+
+    system_llm_adapter: str = "deepseek"
+    system_llm_model: str = "deepseek-chat"
+    system_llm_base_url: str | None = None
+    system_llm_api_key: SecretStr | None = None
+    system_llm_api_key_ref: str = "SYSTEM_LLM_API_KEY"
+
+    port: int = Field(default=8000, ge=1, le=65535)
+    log_level: str = "INFO"
+    environment: str = "development"
+
+    worker_concurrency: int = Field(default=2, ge=1, le=64)
+    worker_queues: str = ""
+    worker_shutdown_grace_seconds: float | None = Field(default=None, gt=0)
+    worker_poll_interval: float = Field(default=1.0, gt=0)
+
+    @field_validator("database_url")
+    @classmethod
+    def _strip_database_url(cls, value: str) -> str:
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("DATABASE_URL must not be empty")
+        return stripped
+
+    @field_validator("agno_telemetry")
+    @classmethod
+    def _force_agno_telemetry_off(cls, _value: bool) -> bool:
+        # GATE-T0 freeze: telemetry must always stay false.
+        return False
+
+    @field_validator(
+        "data_dir",
+        "system_llm_base_url",
+        "system_llm_api_key",
+        "worker_shutdown_grace_seconds",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        return sqlalchemy_database_url(self.database_url)
+
+    @property
+    def psycopg_conninfo(self) -> str:
+        return psycopg_conninfo(self.database_url)
+
+    @property
+    def worker_queue_list(self) -> list[str]:
+        return [queue.strip() for queue in self.worker_queues.split(",") if queue.strip()]
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return Settings()
+
+
+def reset_settings_cache() -> None:
+    """Clear the cached settings; used by tests and CLI bootstrap."""
+    get_settings.cache_clear()

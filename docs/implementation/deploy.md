@@ -1,0 +1,364 @@
+# Super Atoms 部署手册（Bangkok k3s）
+
+> **状态**：S0-04 产出（2026-12-28）。仅包含部署骨架、manifest 与流程；**尚未实际部署业务资源**（T0-04 的 `hello-*` 演示资源仍在服务，见 §8）。
+> **对应 issue**：GitHub #2（T0-04 事实来源）、#9（S0-04）。
+> **安全声明**：本文只记录资源名称、键名与命令模板，**不含任何 Secret 值、kubeconfig 或连接串明文**。
+
+## 0. 背景与范围
+
+Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 PostgreSQL 和 `local-path` 存储（T0-04 验证）。S0-04 把「每次合入可检查、可构建镜像、可部署」的骨架落进仓库：
+
+| 交付物 | 路径 | 说明 |
+|---|---|---|
+| CI workflow | `.github/workflows/ci.yml` | backend / frontend / sandbox 检查 + GHCR 镜像构建推送 |
+| Web/Worker 镜像 | `Dockerfile`、`.dockerignore` | Python 3.13 + uv，非 root；web/worker/migrate 共用同一镜像不同 command |
+| K8s manifests | `deploy/k8s/` | Kustomize 资源集：namespace、ConfigMap、PVC、web/worker/sandbox、migrate Job、Ingress、NetworkPolicy |
+| 部署文档 | `docs/implementation/deploy.md` | 本文 |
+
+设计约束来自 T0-04 与契约冻结（`docs/implementation/spike-report.md` §1.4/§2）：无 Helm，全部 `kubectl apply`/Kustomize；镜像 `ghcr.io/alfredchaos/super-atoms-web:<sha>` 与 `ghcr.io/alfredchaos/super-atoms-sandbox:<sha>`；工作台/发布/预览走单级通配子域。
+
+## 1. 环境事实（来自 T0-04，2026-12-28 复核）
+
+| 项 | 值 |
+|---|---|
+| 访问方式 | SSH 主机 `bangkok`，`kubectl` 使用节点上的 `~/.kube/config`；**kubeconfig 不复制到仓库或本机** |
+| 集群 | k3s `v1.35.5+k3s1`，单节点 `vm-0-4-ubuntu`（amd64，4 核，7.5 GiB 内存，约 41 GiB 可用磁盘） |
+| Namespace | `super-atoms`（T0-04 已创建；`namespace.yaml` 幂等 apply） |
+| IngressClass | `nginx`（`ingress-nginx-controller` v1.12.1，hostPort 80/443） |
+| 域名 / DNS | `alfred-develop.online` 由 Cloudflare 托管；`super-atoms.alfred-develop.online`、`*.alfred-develop.online`（**仅一级子域**）解析到本集群 |
+| TLS Secret | `super-atoms/cloudflare-origin-tls`（已从 `infra` 复制，SAN `*.alfred-develop.online, alfred-develop.online`，到期 2041-05-22） |
+| 数据库 | `postgres.infra.svc.cluster.local:5432`，PostgreSQL 16.14（`infra/postgres-0`，`pgvector/pgvector:pg16`，单实例无 HA）；**尚无 `super_atoms` 库** |
+| 存储 | `local-path`（`WaitForFirstConsumer`、RWO、回收策略 `Delete`、无快照、单节点本地目录 `/var/lib/rancher/k3s/storage/`） |
+| Helm | 未安装；使用 `kubectl apply -k`（kubectl 自带 kustomize） |
+| T0-04 残留 | `hello-web` Deployment/Service/Ingress、`hello-worker-sim` Deployment、`hello-web-conf` ConfigMap、`hello-data` PVC、`cloudflare-origin-tls` Secret（**保留未动**） |
+
+## 2. 资源清单与命名
+
+所有资源都在 namespace `super-atoms`，统一标签 `app.kubernetes.io/part-of: super-atoms`、`app.kubernetes.io/component: <web|worker|builder-sandbox|migrate|storage|web>`。
+
+| 文件 | 资源 | 说明 |
+|---|---|---|
+| `deploy/k8s/namespace.yaml` | Namespace `super-atoms` | 已存在，apply 只对账标签 |
+| `deploy/k8s/configmap.yaml` | ConfigMap `web-config` | 非敏感配置，web/worker/migrate 共享 |
+| `deploy/k8s/pvc.yaml` | PVC `data` | 5Gi，`local-path`，RWO；web/worker/migrate 不挂 migrate；web 与 worker 同挂 `/data` |
+| `deploy/k8s/web.yaml` | Deployment `web` + Service `web`（ClusterIP 80→8000） | 镜像 `super-atoms-web:<sha>`；默认 entrypoint `uvicorn app.main:app`；挂 PVC `/data` |
+| `deploy/k8s/worker.yaml` | Deployment `worker` | 同镜像，`command: ["python", "-m", "app.worker"]`；无 Service/Ingress/ports；挂 PVC `/data` |
+| `deploy/k8s/sandbox.yaml` | Deployment `builder-sandbox` + Service `builder-sandbox`（ClusterIP 8080→8080） | 镜像 `super-atoms-sandbox:<sha>`；**无 Secret/DB/PVC**；仅集群内可达 |
+| `deploy/k8s/migrate-job.yaml` | Job `migrate` | 同 web 镜像，`command: ["python", "-m", "app.db", "setup"]`；一次性 |
+| `deploy/k8s/ingress.yaml` | Ingress `super-atoms` | `className: nginx`；host `super-atoms.alfred-develop.online` + `*.alfred-develop.online`；TLS `cloudflare-origin-tls` |
+| `deploy/k8s/networkpolicy.yaml` | NetworkPolicy `builder-sandbox-deny-all` + `builder-sandbox-allow-worker` | 沙箱默认拒绝全部 Ingress/Egress，仅放通 worker Pod → TCP 8080 |
+| `deploy/k8s/kustomization.yaml` | Kustomization | 汇总以上资源 |
+
+镜像 tag 使用 `__IMAGE_TAG__` 占位符，部署时以 commit SHA 替换（见 §4.3）。`imagePullPolicy: IfNotPresent`，因为 tag 是 commit SHA，不可变。
+
+## 3. 配置、环境变量与 Secret
+
+### 3.1 ConfigMap `super-atoms/web-config`（键值，非敏感）
+
+| 键 | 值 | 说明 |
+|---|---|---|
+| `PUBLIC_BASE_URL` | `https://super-atoms.alfred-develop.online` | 工作台/API 公网地址 |
+| `PUBLIC_WILDCARD_BASE` | `alfred-develop.online` | 发布/预览子域基域（字段名以 S0-01 为准） |
+| `DATA_DIR` | `/data` | 共享 PVC 挂载点 |
+| `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
+| `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
+| `DEMO_TOOLS_ENABLED` | `false` | 生产关闭 mock 连接器/工具 |
+| `SYSTEM_LLM_ADAPTER` | `deepseek` | 系统默认 LLM adapter |
+| `SYSTEM_LLM_MODEL` | `deepseek-chat` | 系统默认模型 |
+| `SYSTEM_LLM_BASE_URL` | `https://api.deepseek.com` | 可选；DeepSeek 官方地址 |
+| `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | **假设项**：S0-01/S0-03 落地时核对实际环境变量名 |
+| `WORKER_SHUTDOWN_GRACE_SECONDS` | `150` | 必须小于 worker `terminationGracePeriodSeconds: 180` |
+
+### 3.2 Secret（只引用，不含值）
+
+| Secret（namespace `super-atoms`） | 键 | 挂载到 | 说明 |
+|---|---|---|---|
+| `db-credentials` | `DATABASE_URL` | web、worker、migrate | 形态 `postgresql://<user>:<pass>@postgres.infra.svc.cluster.local:5432/super_atoms`；只给业务 Pod，不挂 `infra/postgres-credentials` |
+| `llm-credentials` | `SYSTEM_LLM_API_KEY` | web、worker、migrate | 系统默认 LLM key；真实 key 不入镜像/ConfigMap/日志 |
+| `cloudflare-origin-tls` | `tls.crt`、`tls.key` | Ingress | 已存在（T0-04），不要提交值 |
+| `ghcr-pull`（可选） | — | 若 GHCR 包私有 | `kubernetes.io/dockerconfigjson`，见 §7 SRE 待办 |
+
+Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停在 `CreateContainerConfigError`（不会带着空配置启动）。因此首次部署前必须先由 SRE 创建 `db-credentials` 与 `llm-credentials`。
+
+`builder-sandbox` 不挂载任何 Secret/ConfigMap。
+
+## 4. CI 与镜像
+
+### 4.1 `ci.yml` 触发与权限
+
+- 触发：`push` 到 `main`、`pull_request`、`workflow_dispatch`。
+- 顶层权限 `contents: read`；仅 `images` job 追加 `packages: write`（推送 GHCR 用 `GITHUB_TOKEN`，无需额外 PAT）。
+- 并发组按 workflow + ref 自动取消旧运行。
+
+### 4.2 Jobs
+
+| Job | 内容 | 依赖的目录 |
+|---|---|---|
+| `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/`（**S0-01**） |
+| `frontend` | `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm test`（Node 22，pnpm 10.11.0） | `frontend/package.json`、`frontend/pnpm-lock.yaml`（**S0-02**） |
+| `sandbox` | `npm ci` → `npm test` → 构建 `builder_sandbox/Dockerfile`（不推送） | `builder_sandbox/package.json`、`package-lock.json`、`Dockerfile`（**S0-03**） |
+| `images` | `needs: [backend, frontend, sandbox]`；PR 上只构建校验；`push main` 时登录 `ghcr.io` 并推送 `super-atoms-web:<sha>`、`super-atoms-web:latest`、`super-atoms-sandbox:<sha>`、`super-atoms-sandbox:latest`（`linux/amd64`，`cache-from/to: type=gha`） | 根 `Dockerfile` + 上面全部 |
+
+**诚实失败**：本分支（S0-04）尚无 `app/`、`frontend/`、`builder_sandbox/`，各 job 第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。等 S0-01/S0-02/S0-03 合入 `main` 后 CI 才会真正跑通；合并顺序不需要固定，但 `images` job 需三者全部存在。
+
+### 4.3 镜像约定
+
+| 组件 | 镜像 | tag |
+|---|---|---|
+| web / worker / migrate | `ghcr.io/alfredchaos/super-atoms-web:<sha>`（同一镜像，不同 `command`） | 完整 commit SHA；另推 `latest` 仅作便利，**部署/回滚一律用 SHA** |
+| builder-sandbox | `ghcr.io/alfredchaos/super-atoms-sandbox:<sha>`（Dockerfile 由 S0-03 提供，构建上下文 `builder_sandbox/`） | 同上 |
+| worker 覆盖 | `command: ["python", "-m", "app.worker"]` | — |
+| migrate 覆盖 | `command: ["python", "-m", "app.db", "setup"]` | — |
+
+根 `Dockerfile` 三阶段：
+1. `frontend-builder`（`node:22-bookworm-slim` + pnpm 10.11.0）：`pnpm install --frozen-lockfile` + `pnpm build`；
+2. `python-builder`（`python:3.13-slim-bookworm` + `ghcr.io/astral-sh/uv:latest`）：`uv sync --frozen --no-dev --no-install-project`，再复制 `app/`、`alembic/`、`alembic.ini` 并 `uv sync --frozen --no-dev`；
+3. `runtime`：复制 `/opt/venv`、`/app` 与前端 `dist` 到 `/app/frontend-dist`；创建 uid/gid `10001` 的 `app` 用户，`USER app`；`EXPOSE 8000`；`ENTRYPOINT ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]`；不写任何密钥。
+
+`.dockerignore` 排除 `.git`、`.github`、`.env*`、`node_modules`、`spikes/`、`docs/`、`prototype/`、`deploy/`、`builder_sandbox/`、缓存与本地构建输出。
+
+> **假设（前端内置）**：web 镜像内置 `frontend/dist`，路径 `/app/frontend-dist`，环境变量 `FRONTEND_DIST_DIR`。FastAPI 需按 `FRONTEND_DIST_DIR` 托管 SPA（工作台 Host）；S0-01/S0-02 合并后需核对实际静态目录/变量名并调整（见 §10）。若前端尚未合并，根 `Dockerfile` 的 `COPY frontend/` 会直接构建失败——这是有意的显式失败。
+
+## 5. 发布流程（GATE-S0 后执行）
+
+> 当前不要执行；先看 §8 关于 T0-04 `hello-*` 资源的替换说明。
+
+### 5.1 一次性前置（SRE，见 §7）
+
+1. 建库 `super_atoms` 与专用角色；
+2. 创建 `super-atoms/db-credentials`、`super-atoms/llm-credentials`；
+3. 若 GHCR 包私有，创建 `super-atoms/ghcr-pull` 并在 Deployment 加 `imagePullSecrets`；
+4. 首次部署前备份现有 `hello-data`（若需要保留 T0-04 演示文件）并安排 PG/`DATA_DIR` 日常备份。
+
+### 5.2 迁移（先于滚动发布）
+
+`python -m app.db setup` = Alembic `upgrade head` + Procrastinate schema 存在性检查与安装（advisory lock 防并发，重复执行安全）。规则：
+
+- **每次发布先跑迁移，再更新 web/worker/sandbox 镜像**；迁移只前进、向后兼容（不跑破坏性回滚）。
+- 全局同时只跑一个迁移 Job；`app.db setup` 自身有 advisory lock 兜底。
+- Job 名 `migrate` 不可变：重跑前先删除旧 Job。
+
+```bash
+# 在 bangkok 上执行；SHA 为目标 commit
+# 1) 生成替换好 tag 的完整清单
+kubectl kustomize deploy/k8s | sed "s/__IMAGE_TAG__/${SHA}/g" > /tmp/super-atoms.yaml
+
+# 2) 先单独执行迁移 Job（重跑前先删旧 Job；等待其完成）
+kubectl -n super-atoms delete job migrate --ignore-not-found
+awk 'BEGIN{RS="---"} /kind: Job/' /tmp/super-atoms.yaml | kubectl apply -f -
+kubectl -n super-atoms wait --for=condition=complete job/migrate --timeout=600s
+kubectl -n super-atoms logs job/migrate
+
+# 3) 迁移成功后再 apply 全量资源（web/worker/sandbox/ingress 等）
+kubectl apply -f /tmp/super-atoms.yaml
+```
+
+> 若一次 `kubectl apply -f /tmp/super-atoms.yaml` 把所有资源同时提交，新 Pod 可能先于迁移完成启动；因此**首次发布和含 schema 变更的发布必须按上面的先迁移、后部署顺序**。后续把这一步固化为发布脚本。
+
+### 5.3 部署与冒烟
+
+```bash
+# 在 bangkok 上（仓库已更新到目标提交；migrate Job 已按 §5.2 先跑完）
+kubectl kustomize deploy/k8s | sed "s/__IMAGE_TAG__/${SHA}/g" | kubectl apply -f -
+kubectl -n super-atoms rollout status deploy/web --timeout=180s
+kubectl -n super-atoms rollout status deploy/worker --timeout=180s
+kubectl -n super-atoms rollout status deploy/builder-sandbox --timeout=180s
+kubectl -n super-atoms get pods,pvc,svc,ingress -o wide
+
+# 公网冒烟（本机或任意有网环境）
+curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/live   # 期望 200
+curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/ready  # S1-01 后启用；缺 LLM key 时 503
+
+# 集群内检查
+kubectl -n super-atoms logs deploy/web --tail=100
+kubectl -n super-atoms logs deploy/worker --tail=100
+kubectl -n super-atoms exec deploy/worker -- python -c "import os;print(os.environ.get('DATA_DIR'))"
+# 沙箱内网可达（从 worker 容器内）
+kubectl -n super-atoms exec deploy/worker -- python -c "import urllib.request;print(urllib.request.urlopen('http://builder-sandbox.super-atoms.svc.cluster.local:8080/healthz', timeout=5).status)"
+```
+
+### 5.4 探针与 Host 头
+
+T0-04 实测：`ingress-nginx` 对未知 `Host` 返回 `default_server` 404，Pod 探针默认 Host 是 Pod IP。因此 `web` 的 readiness/liveness 都带：
+
+```yaml
+httpHeaders:
+  - name: Host
+    value: super-atoms.alfred-develop.online
+```
+
+当前两者都访问 `/health/live`；S1-01 落地 `/health/ready`（校验 provider 配置，缺 key 返回 503）后，可把 readiness 切到 `/health/ready`。
+`builder-sandbox` 的探针使用 `exec` 调用容器内 `node` 访问 `http://127.0.0.1:8080/healthz`，避免 NetworkPolicy 拦截 kubelet 的 HTTP 探针流量。`worker` 不暴露 HTTP 端口，未配置 HTTP 探针。
+
+### 5.5 Worker 优雅退出
+
+- `worker`：`terminationGracePeriodSeconds: 180`，`WORKER_SHUTDOWN_GRACE_SECONDS: 150`（小于 180，留 30 s 余量）。
+- 收到 SIGTERM 后 Procrastinate 停止领取新任务并等待在途任务完成；超过 150 s 放弃等待，K8s 在 180 s 发 SIGKILL。任务至少一次投递，重启后重试，**任务副作用必须幂等**（见 T0-02 冻结约束）。
+- 超长任务应拆分为可 checkpoint 的短任务。
+
+## 6. 备份与恢复注意事项
+
+P0 数据分布在两处，**必须同时备份**：
+
+| 数据 | 位置 | 备份方式 | 现状 |
+|---|---|---|---|
+| PostgreSQL | `infra/postgres-0`（单实例，`pgvector/pgvector:pg16`） | SRE 定时 `pg_dump` 到节点外/对象存储 | **无 CronJob**（T0-04 实测） |
+| `DATA_DIR` 媒体文件 | PVC `data` → 节点目录 `/var/lib/rancher/k3s/storage/pvc-<...>_super-atoms_data` | 定时 `tar`/`rsync` 到节点外；容量/清理策略 | **无自动备份**；`local-path` 无快照 |
+
+```bash
+# pg_dump 示例（在 bangkok 上，凭据从 Secret 读取，不落盘明文）
+kubectl -n infra exec statefulset/postgres-0 -- sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U "$POSTGRES_USER" -Fc -d super_atoms' \
+  > /backup/super-atoms-$(date -u +%Y%m%dT%H%M%SZ).dump
+
+# DATA_DIR 示例（确认当前 PV 路径后打包；不要在 Pod 写入时直接复制 SQLite 类文件，本应用只有静态文件）
+PV_PATH=$(kubectl -n super-atoms get pv -o jsonpath='{range .items[*]}{.spec.claimRef.namespace}/{.spec.claimRef.name} {.spec.hostPath.path}{.spec.local.path}{"\n"}{end}' | awk '$1=="super-atoms/data"{print $2}')
+sudo tar -C "$PV_PATH" -czf /backup/super-atoms-data-$(date -u +%Y%m%dT%H%M%SZ).tar.gz .
+```
+
+注意：
+- `local-path` 回收策略是 `Delete`：**删除 PVC 即删除卷内数据**，不要用「删 PVC 重建」做常规运维。
+- PVC 是节点本地 RWO，**跨节点不可共享**；当前单节点成立，加节点后需调度到同节点或改共享存储。
+- 恢复顺序：先恢复数据库（`pg_restore` 或重建后恢复）→ 恢复 PVC 目录 → 启动 migrate Job 确认 schema 一致 → 再启动 web/worker。
+- 单节点故障 = PostgreSQL 与 `/data` 同时不可用；RTO/RPO 目标由 SRE 在 W3 前确定。
+
+## 7. SRE 待办清单（只有名称与命令模板，不含值）
+
+| # | 事项 | 命令/要点 |
+|---|---|---|
+| 1 | 建专用库 `super_atoms` 与专用角色 | 见下方模板；在 `postgres-0` 内用现有管理员执行；给应用角色建表/类型/函数/触发器权限（迁移需要）；建议 SRE 预先 `CREATE EXTENSION IF NOT EXISTS pgcrypto; uuid-ossp; vector;`（`vector` 可能需管理员） |
+| 2 | 创建 Secret `super-atoms/db-credentials` | 键 `DATABASE_URL`，值指向 `postgres.infra.svc.cluster.local:5432/super_atoms` |
+| 3 | 创建 Secret `super-atoms/llm-credentials` | 键 `SYSTEM_LLM_API_KEY`；**当前未创建、本次也不创建**，真实值由 SRE 注入 |
+| 4 | 确认 TLS Secret | `super-atoms/cloudflare-origin-tls` 已存在；不要提交值；证书到期前确认 Cloudflare Origin CA 轮换 |
+| 5 | GHCR 包可见性与拉取凭据 | 公开包可免；私有包建 `super-atoms/ghcr-pull`（`kubectl create secret docker-registry ...`）并在 `web`/`worker`/`builder-sandbox`/`migrate` Pod spec 加 `imagePullSecrets: [{name: ghcr-pull}]`（当前 manifest 未默认加，避免缺 Secret 导致无法调度） |
+| 6 | PostgreSQL 定时备份 | 增加 `pg_dump` CronJob（到节点外/对象存储）；当前无 CronJob |
+| 7 | `DATA_DIR` 备份与清理策略 | 备份节点目录；监控磁盘（单文件 25 MB 上限由应用层限制）；当前节点约 41 GiB 可用 |
+| 8 | 资源配额 | 目前无 ResourceQuota/LimitRange；按节点 4C/7.5 GiB 评估后补 |
+| 9 | 替换 T0-04 `hello-*` 资源 | 见 §8（GATE-S0 后执行） |
+| 10 | NodePort `31522` 防火墙策略 | 业务只用集群内 DNS；确认外部端口风险 |
+
+建库/角色模板（在 `bangkok` 上执行；密码用变量传入，勿写进仓库/logs）：
+
+```bash
+# 1) 在 postgres-0 内创建角色与库（替换 <DB_USER> / <DB_PASS>）
+kubectl -n infra exec -i statefulset/postgres-0 -- sh -c '
+  psql -U "$POSTGRES_USER" -d postgres -v ON_ERROR_STOP=1 <<SQL
+CREATE ROLE <DB_USER> LOGIN PASSWORD '\''<DB_PASS>'\'';
+CREATE DATABASE super_atoms OWNER <DB_USER>;
+SQL
+'
+# 2) 预建扩展（需要管理员权限的扩展由 SRE 用管理员账号执行）
+kubectl -n infra exec -i statefulset/postgres-0 -- sh -c '
+  psql -U "$POSTGRES_USER" -d super_atoms -v ON_ERROR_STOP=1 <<SQL
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
+CREATE EXTENSION IF NOT EXISTS vector;
+SQL
+'
+
+# 3) 创建两个业务 Secret（值从环境变量读，不落盘）
+kubectl -n super-atoms create secret generic db-credentials \
+  --from-literal=DATABASE_URL="$DATABASE_URL"
+kubectl -n super-atoms create secret generic llm-credentials \
+  --from-literal=SYSTEM_LLM_API_KEY="$SYSTEM_LLM_API_KEY"
+
+# 4) 可选：GHCR 私有包拉取凭据
+kubectl -n super-atoms create secret docker-registry ghcr-pull \
+  --docker-server=ghcr.io \
+  --docker-username="$GHCR_USER" \
+  --docker-password="$GHCR_TOKEN"
+```
+
+## 8. T0-04 `hello-*` 资源替换与清理（**GATE-S0 后执行；当前未执行**）
+
+S0-04 只做 `kubectl apply --dry-run=server`，**没有 apply/删除任何线上资源**，所以现有 `https://super-atoms.alfred-develop.online/health/live` 仍是 T0-04 hello 的 200 响应。`hello-web` Ingress 当前占用了 `super-atoms.alfred-develop.online` 与 `*.alfred-develop.online`，与新的 Ingress `super-atoms` 冲突（admission webhook 会拒绝同时存在相同 host/path 的两个 Ingress）。因此在正式部署业务资源前需要按以下顺序替换：
+
+```bash
+# 0) 记录现状 & 备份 hello-data（如需保留 T0-04 的共享探测文件）
+kubectl -n super-atoms get deploy,svc,ingress,pvc -o wide
+# 1) 先删除旧 Ingress（停止 hello 流量入口）
+kubectl -n super-atoms delete ingress hello-web --ignore-not-found
+# 2) 删除旧工作负载与 ConfigMap
+kubectl -n super-atoms delete deployment hello-web hello-worker-sim --ignore-not-found
+kubectl -n super-atoms delete service hello-web --ignore-not-found
+kubectl -n super-atoms delete configmap hello-web-conf --ignore-not-found
+# 3) 删除旧 PVC（会删除卷内数据，确认已不需要后再执行）
+kubectl -n super-atoms delete pvc hello-data --ignore-not-found
+# 保留：namespace super-atoms、secret/cloudflare-origin-tls
+# 4) 再按 §5 部署业务资源（migrate → web/worker/sandbox）
+```
+
+- **保留说明**：若 GATE-S0 前还想保留 hello 演示，不要删除 `hello-web`/`hello-web-conf`；但**不要**在 `hello-web` 存在时 apply 新 Ingress（会被 admission 拒绝，或同 host 路由不确定）。
+- 清理 `hello-data` 是破坏性操作；执行前确认 T0-04 演示数据无需保留。
+- 若需要回滚到 T0-04 hello：按 T0-04 §10 附录重新 apply `hello-*` 清单（`nginx:alpine` 已缓存在节点），并删除新 Ingress `super-atoms`（避免 host 冲突）。
+
+## 9. 回滚
+
+原则：**先回滚镜像，不做破坏性迁移回滚**；schema 迁移只前进且向后兼容。
+
+```bash
+# 1) 镜像回滚到上一个已知良好 SHA（在 bangkok 上）
+kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:<PREV_SHA>
+kubectl -n super-atoms set image deploy/worker worker=ghcr.io/alfredchaos/super-atoms-web:<PREV_SHA>
+kubectl -n super-atoms set image deploy/builder-sandbox builder-sandbox=ghcr.io/alfredchaos/super-atoms-sandbox:<PREV_SHA>
+kubectl -n super-atoms rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=180s
+
+# 2) 或回滚到上一个 Deployment revision
+kubectl -n super-atoms rollout history deploy/web
+kubectl -n super-atoms rollout undo deploy/web
+kubectl -n super-atoms rollout undo deploy/worker
+kubectl -n super-atoms rollout undo deploy/builder-sandbox
+
+# 3) 若 ConfigMap 改动导致故障：回退 ConfigMap 并重启 Pod
+kubectl -n super-atoms get configmap web-config -o yaml > /tmp/web-config.bak.yaml
+# 修改后 apply，然后：
+kubectl -n super-atoms rollout restart deploy/web deploy/worker
+
+# 4) 冒烟
+curl -sS -o /dev/null -w '%{http_code}\n' https://super-atoms.alfred-develop.online/health/live
+kubectl -n super-atoms get pods -o wide
+```
+
+- 镜像 tag 保留历史 SHA（GHCR 上不删除旧 tag）；`latest` 不作为回滚依据。
+- 若迁移引入不兼容 schema：前向修复优先（补迁移 + 新镜像），不要手工回退 Alembic；`alembic downgrade` 未纳入发布流程。
+- 若 Ingress/TLS 故障（通配子域不可用）：按 ADR-0004/T0-04 §8 回退为 `super-atoms.alfred-develop.online/s/<slug>`，需应用层同步修改（S1-06），本文不自动执行。
+- 若 PVC 损坏：`local-path` 无快照，只能从 §6 的外部备份恢复。
+
+## 10. 当前限制与已知假设
+
+### 限制
+
+- **单节点**：k3s 仅 1 个节点（4 核 / 7.5 GiB）；无多节点调度与高可用；PostgreSQL 是单实例（与其他项目共用，limit 1 CPU/1 GiB）。
+- **共享卷**：`local-path` RWO，Web/Worker 同节点可共享（已验证）；跨节点不可共享；回收策略 `Delete`；无快照/自动备份。
+- **副本数**：`web`、`worker`、`builder-sandbox` 均默认 1 副本；worker 可水平扩（Procrastinate 多副本安全），但 PVC 限制同节点；web 扩副本需注意 PVC 同节点。
+- **无存储配额/限流**：无 ResourceQuota/LimitRange；沙箱单 Pod limit 1.5 GiB，需关注节点内存（已用 3.6 GiB / 7.5 GiB）。
+- **TLS 单级通配**：`*.alfred-develop.online` 只覆盖一级子域；两级子域不可用（`a.b.alfred-develop.online` TLS 握手失败）。
+- **Cloudflare**：回源 TLS 按 Full(strict) 使用 Origin CA 为 `[推断]`（未读 CF 配置）；边缘证书自动续期未验证。
+- **无真实部署验证**：本次未构建 Docker 镜像（本机 Docker daemon 未运行），未 apply 业务资源；构建与部署在 CI 绿 + GATE-S0 后执行。
+- **迁移并发**：`app.db setup` 依赖 S0-01 实现 advisory lock；Job 自身单次运行，需按 §5.2 顺序执行，禁止并发跑多个迁移。
+
+### 假设与 S0 合并后待办
+
+| 假设 | 现状 / 待办 |
+|---|---|
+| Web 镜像内置前端 `dist` 到 `/app/frontend-dist`（`FRONTEND_DIST_DIR`） | S0-02 提供 `frontend/` + `pnpm build` 输出 `dist/`；S0-01 FastAPI 需按该目录/变量托管 SPA，若变量名不同改 `Dockerfile` 与 `web.yaml` |
+| 后端入口 `app.main:app`、worker `python -m app.worker`、迁移 `python -m app.db setup` | 来自契约冻结（T0-02）；S0-01 合并后核对 `alembic.ini`/`alembic/` 路径与 `uv sync` 是否包含全部运行时依赖 |
+| 沙箱端口 8080、健康检查 `/healthz`、Node ≥18 | 来自 T0-03；以 `builder_sandbox/README.md` 与 S0-03 `Dockerfile` 为准；若端口/健康路径不同改 `sandbox.yaml`、`configmap.yaml` 中 `BUILDER_SANDBOX_URL` 与 NetworkPolicy 端口 |
+| worker 调用沙箱的环境变量名 `BUILDER_SANDBOX_URL` | S0-01/S0-03 合并后核对；如不同改 `configmap.yaml` |
+| `builder_sandbox/Dockerfile` 由 S0-03 提供并以非 root 运行 | CI `sandbox`/`images` job 与 `sandbox.yaml`（`runAsNonRoot: true`）依赖此点；若镜像默认 root，需 S0-03 修复 Dockerfile（本 issue 不改 `builder_sandbox/`） |
+| 沙箱 Chromium 在容器 `/dev/shm`（默认 64 MiB）下可运行 | 若 S0-03 镜像未加 `--disable-dev-shm-usage`，部署后按需给 `sandbox.yaml` 加 `emptyDir` `/dev/shm` 并处理非 root 权限 |
+| S0-01 提供 `/health/ready` | `web` readiness 暂用 `/health/live`；S1-01 实现 `/health/ready` 后切换 |
+| S0-02/S0-03 合并后主分支 CI 需全绿 | 三目录未齐前各 job 的显式 guard 会失败（有意）；全部合并后在 `main` 验证 CI 并产出一版 SHA 镜像，再执行 §8 替换与 §5 部署 |
+
+## 11. 本次验证记录（2026-12-28）
+
+| 验证 | 命令 | 结果 |
+|---|---|---|
+| YAML 解析（workflow + `deploy/k8s/*.yaml`） | `python3` + `yaml.safe_load_all` | 11 个文件全部解析成功（`networkpolicy.yaml`、`sandbox.yaml`、`web.yaml` 为多文档） |
+| 工作流静态检查 | `actionlint 1.7.12 .github/workflows/ci.yml` | 通过（无输出，退出码 0） |
+| API Server dry-run（非 Ingress） | 经 SSH `bangkok` 在临时目录替换 `__IMAGE_TAG__` 为 40 位 SHA 后 `kubectl apply --dry-run=server -k .` | namespace/configmap/pvc/service(2)/deployment(3)/job/networkpolicy(2) 共 11 个资源全部 `created (server dry run)` 或 `configured (server dry run)`；**唯一失败**为 `Ingress super-atoms` 被 nginx admission webhook 拒绝：`host "super-atoms.alfred-develop.online" and path "/" is already defined in ingress super-atoms/hello-web`（预期：按要求不替换 T0-04 `hello-web`） |
+| Ingress 结构验证（替代） | 临时目录中把 host 改为不冲突的 `s040-dryrun.alfred-develop.online` / `*.s040-dryrun.alfred-develop.online` 后 `kubectl apply --dry-run=server -f ingress.yaml` | `ingress.networking.k8s.io/super-atoms created (server dry run)`，退出码 0 |
+| T0-04 线上未破坏 | `curl -sS -o /dev/null -w '%{http_code}' https://super-atoms.alfred-develop.online/health/live` | `http_code=200`，body `{"status":"ok","service":"super-atoms-web","probe":"live"}` |
+| 集群现状（dry-run 后） | `ssh bangkok 'kubectl get ingress,deploy,pvc -n super-atoms -o wide'` | 仅 T0-04 资源：`ingress/hello-web`、`deployment/hello-web`(1/1)、`deployment/hello-worker-sim`(1/1)、`pvc/hello-data`(Bound 1Gi)；未创建任何新资源 |
+| Docker 镜像构建 | — | **未执行**：本机 Docker daemon 未运行，且当前分支缺少 `app/`、`frontend/`、`builder_sandbox/`；由 CI `images` job 在 S0 目录合并后执行 |
+| 实际 apply | — | **未执行**（按任务要求只做 dry-run；真实替换在 GATE-S0 后按 §8/§5 执行） |

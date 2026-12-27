@@ -1,0 +1,48 @@
+# Single Ingress: dashboard host + single-level wildcard for published/preview
+# subdomains (ADR-0004). TLS uses the pre-existing Cloudflare Origin secret;
+# no secret values live in the repo.
+# NOTE: until T0-04 `hello-web` Ingress is removed, both Ingresses own the same
+# hosts; replace at GATE-S0 (see docs/implementation/deploy.md).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: super-atoms
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: web
+  annotations:
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts:
+        - super-atoms.alfred-develop.online
+        - "*.alfred-develop.online"
+      secretName: cloudflare-origin-tls
+  rules:
+    - host: super-atoms.alfred-develop.online
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80
+    - host: "*.alfred-develop.online"
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80

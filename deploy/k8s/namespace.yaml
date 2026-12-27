@@ -1,0 +1,8 @@
+# Namespace already exists on Bangkok (created by T0-04). Applying this manifest
+# is idempotent and only reconciles labels.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms

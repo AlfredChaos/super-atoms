@@ -1,0 +1,208 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.13"
+  NODE_VERSION: "22"
+
+jobs:
+  backend:
+    name: backend (ruff + pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: super_atoms_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/super_atoms_ci
+      AGNO_TELEMETRY: "false"
+      DEMO_TOOLS_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require S0-01 backend files
+        run: |
+          if [ ! -f pyproject.toml ] || [ ! -f uv.lock ] || [ ! -d app ]; then
+            echo "::error::S0-01 backend not present (pyproject.toml / uv.lock / app/). Merge S0-01 before backend CI can pass."
+            exit 1
+          fi
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: uv run --frozen ruff check .
+
+      - name: Migration + queue schema smoke (python -m app.db setup)
+        run: uv run --frozen python -m app.db setup
+
+      - name: Test (pytest)
+        run: uv run --frozen pytest -q
+
+  frontend:
+    name: frontend (build + test)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require S0-02 frontend files
+        run: |
+          if [ ! -f package.json ] || [ ! -f pnpm-lock.yaml ]; then
+            echo "::error::S0-02 frontend not present (frontend/package.json / frontend/pnpm-lock.yaml). Merge S0-02 before frontend CI can pass."
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.11.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Test (vitest)
+        run: pnpm test
+
+  sandbox:
+    name: sandbox (npm ci + test + docker build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: builder_sandbox
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require S0-03 sandbox files
+        run: |
+          if [ ! -f package.json ] || [ ! -f package-lock.json ] || [ ! -f Dockerfile ]; then
+            echo "::error::S0-03 builder_sandbox not present (builder_sandbox/package.json / package-lock.json / Dockerfile). Merge S0-03 before sandbox CI can pass."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: builder_sandbox/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build sandbox image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: builder_sandbox
+          file: builder_sandbox/Dockerfile
+          push: false
+          tags: ghcr.io/alfredchaos/super-atoms-sandbox:ci
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,mode=max,scope=sandbox
+
+  images:
+    name: images (GHCR)
+    needs: [backend, frontend, sandbox]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Require image build inputs
+        run: |
+          missing=""
+          [ -f pyproject.toml ] || missing="$missing pyproject.toml"
+          [ -f uv.lock ] || missing="$missing uv.lock"
+          [ -d app ] || missing="$missing app/"
+          [ -f alembic.ini ] || missing="$missing alembic.ini"
+          [ -d alembic ] || missing="$missing alembic/"
+          [ -f frontend/package.json ] || missing="$missing frontend/package.json"
+          [ -f frontend/pnpm-lock.yaml ] || missing="$missing frontend/pnpm-lock.yaml"
+          [ -f builder_sandbox/Dockerfile ] || missing="$missing builder_sandbox/Dockerfile"
+          if [ -n "$missing" ]; then
+            echo "::error::Image build inputs missing:$missing. Merge S0-01/S0-02/S0-03 before images can build."
+            exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push web/worker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/alfredchaos/super-atoms-web:${{ github.sha }}
+            ghcr.io/alfredchaos/super-atoms-web:latest
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web
+
+      - name: Build and push builder-sandbox image
+        uses: docker/build-push-action@v6
+        with:
+          context: builder_sandbox
+          file: builder_sandbox/Dockerfile
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          tags: |
+            ghcr.io/alfredchaos/super-atoms-sandbox:${{ github.sha }}
+            ghcr.io/alfredchaos/super-atoms-sandbox:latest
+          cache-from: type=gha,scope=sandbox
+          cache-to: type=gha,mode=max,scope=sandbox

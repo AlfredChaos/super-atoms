@@ -1,0 +1,42 @@
+# Git / CI / local env
+.git
+.gitignore
+.github
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+
+# Python / tooling caches
+.venv
+venv
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.ruff_cache
+.mypy_cache
+.coverage
+htmlcov
+coverage
+
+# Node / frontend prebuilt output (rebuilt inside the image)
+node_modules
+**/node_modules
+frontend/dist
+frontend/node_modules
+
+# Not needed inside the web/worker image
+spikes
+docs
+prototype
+deploy
+builder_sandbox
+tests
+scripts
+
+# Local build output
+dist
+build
+.tmp

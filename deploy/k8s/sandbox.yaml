@@ -1,0 +1,95 @@
+# builder-sandbox: independent stateless HTTP service (S0-03).
+# Internal only (ClusterIP), NetworkPolicy permits worker -> 8080 only,
+# no DB / no Secret mounts, no public ingress.
+# Port 8080 and /healthz follow T0-03 defaults; reconcile with builder_sandbox/README.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: builder-sandbox
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: builder-sandbox
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: super-atoms
+      app.kubernetes.io/component: builder-sandbox
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: super-atoms
+        app.kubernetes.io/component: builder-sandbox
+    spec:
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: builder-sandbox
+          image: ghcr.io/alfredchaos/super-atoms-sandbox:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          env:
+            - name: PORT
+              value: "8080"
+            - name: NODE_ENV
+              value: production
+          # Exec probes (not HTTP) so NetworkPolicy ingress rules cannot block
+          # kubelet probes. Requires Node >= 18 (global fetch) in the image.
+          readinessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            initialDelaySeconds: 3
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8080/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1536Mi
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      # No imagePullSecrets: packages are expected to be public or use a
+      # namespace default; see deploy.md if GHCR packages stay private.
+      # No volumes: no DB, no DATA_DIR, no secrets.
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: builder-sandbox
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: builder-sandbox
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: builder-sandbox
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

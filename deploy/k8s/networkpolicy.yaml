@@ -1,0 +1,45 @@
+# Sandbox isolation: deny all ingress/egress by default, then allow only
+# worker pods -> sandbox TCP/8080. k3s ships a NetworkPolicy controller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: builder-sandbox-deny-all
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: builder-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: super-atoms
+      app.kubernetes.io/component: builder-sandbox
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress: []
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: builder-sandbox-allow-worker
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: builder-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: super-atoms
+      app.kubernetes.io/component: builder-sandbox
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: super-atoms
+              app.kubernetes.io/component: worker
+      ports:
+        - protocol: TCP
+          port: 8080

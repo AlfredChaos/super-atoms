@@ -1,0 +1,89 @@
+import { lazy, Suspense, useState } from "react";
+import { Maximize2Icon } from "lucide-react";
+import { cn } from "cn";
+
+import { RouteLoading } from "@/components/states";
+
+const OverviewTab = lazy(() => import("@/components/workspace/OverviewTab"));
+const PreviewTab = lazy(() => import("@/components/workspace/PreviewTab"));
+const CanvasTab = lazy(() => import("@/components/workspace/CanvasTab"));
+const FilesTab = lazy(() => import("@/components/workspace/FilesTab"));
+const EventsBadge = lazy(() => import("@/components/workspace/EventsBadge"));
+
+type WorkspaceTabId = "overview" | "preview" | "canvas" | "files";
+
+const WORKSPACE_TABS: ReadonlyArray<{ id: WorkspaceTabId; label: string }> = [
+  { id: "overview", label: "概要" },
+  { id: "preview", label: "预览" },
+  { id: "canvas", label: "画布" },
+  { id: "files", label: "文件" },
+];
+
+/**
+ * Right project workspace pane (ADR-0007): four peer tabs — 概要 / 预览 / 画布 / 文件.
+ * No standalone timeline tab. Canvas (React Flow), files (CodeMirror) and the
+ * SSE store live in their own lazy chunks so they never enter the entry bundle.
+ */
+export function WorkspacePane({ projectId }: { projectId: string }) {
+  const [activeTab, setActiveTab] = useState<WorkspaceTabId>("overview");
+
+  return (
+    <section
+      aria-label="项目工作区"
+      data-testid="workspace-pane"
+      className="flex h-full min-h-0 w-[44%] min-w-[460px] max-w-[620px] shrink-0 flex-col border-l border-border bg-background"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+        <div role="tablist" aria-label="项目工作区" className="flex items-center gap-1" data-testid="workspace-tabs">
+          {WORKSPACE_TABS.map((tab) => {
+            const active = tab.id === activeTab;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                aria-controls={`workspace-panel-${tab.id}`}
+                data-tab={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={cn(
+                  "relative px-2.5 py-2 text-[13px] transition-colors",
+                  active
+                    ? "font-medium text-foreground after:absolute after:inset-x-2 after:-bottom-[9px] after:h-0.5 after:rounded-full after:bg-primary"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="ml-auto flex items-center gap-1">
+          <Suspense fallback={null}>
+            <EventsBadge />
+          </Suspense>
+          <button
+            type="button"
+            aria-label="最大化工作区（占位）"
+            className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Maximize2Icon className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <div
+        id={`workspace-panel-${activeTab}`}
+        role="tabpanel"
+        className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4"
+      >
+        <Suspense fallback={<RouteLoading label="加载分区…" />}>
+          {activeTab === "overview" && <OverviewTab projectId={projectId} />}
+          {activeTab === "preview" && <PreviewTab />}
+          {activeTab === "canvas" && <CanvasTab />}
+          {activeTab === "files" && <FilesTab />}
+        </Suspense>
+      </div>
+    </section>
+  );
+}

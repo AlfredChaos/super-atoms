@@ -1,0 +1,19 @@
+# 架构决策记录（ADR）
+
+每份 ADR 记录一个已定的架构判断：背景、决定、后果。新的重大取舍在此之前先写 ADR；若推翻旧判断，新 ADR 的 Status 标注 `Supersedes ADR-XXXX`，旧文件状态改为 `Superseded by ADR-XXXX`。完整背景与方案见 [`../proposal.md`](../proposal.md)。
+
+| ADR | 标题 | 状态 |
+|---|---|---|
+| [ADR-0001](0001-python-single-service.md) | 后端采用 Python 单服务 | Accepted — 2026-12-27 |
+| [ADR-0002](0002-agno-adoption-boundary.md) | Agno 采用 SDK + AgentOS 机制，不引入 CompanyOS / Super Agent | Accepted — 2026-12-27 |
+| [ADR-0003](0003-multifile-builder-pipeline.md) | Builder 交付多文件工程 + 沙箱构建 + 页面验证 | Accepted — 2026-12-27 |
+| [ADR-0004](0004-publish-url-subdomains.md) | 已发布应用使用单级短子域，不使用主域 path | Accepted — 2026-12-27 |
+| [ADR-0005](0005-open-source-stack.md) | 开源栈与复用边界（前端 / 后端 / 沙箱） | Accepted — 2026-12-27；MinIO 行由 ADR-0007 修订 |
+| [ADR-0006](0006-provider-registry.md) | 模型供应商走 Agno 原生适配 + Provider Registry，不引入 Pi | Accepted — 2026-12-28 |
+| [ADR-0007](0007-world-canvas-assets.md) | World Canvas 保留为唯一画布；资产节点并入；文件与画布同级，聊天独立窗口 | Accepted — 2026-12-28 |
+| [ADR-0008](0008-connector-grants.md) | 连接器归 owner 账号，按 Agent 授权；Scout 保留为调研 Bot（移除 Connector Bot 身份） | Accepted — 2026-12-28 |
+| [ADR-0009](0009-a2a-boundary.md) | 内部 Agent 通信走领域事件，不经过 A2A；Agno A2A 仅作跨边界可选接口 | Proposed — 2026-12-28 |
+| [ADR-0010](0010-p0-asset-storage.md) | P0 资产存储本地优先（本地目录/共享 PVC），对象存储延后 P1 | Accepted — 2026-12-28；修订 ADR-0007 存储实现 |
+| [ADR-0011](0011-project-issues.md) | 项目与 Issues 用自建领域模型；**Issue 是项目工作项，Ticket 保留为任意触发事件的执行订单**；复用 dnd-kit + dagre + @xyflow/react，不引完整 tracker | Proposed — 2026-12-28 |
+| [ADR-0012](0012-skills-marketplace.md) | 技能市场只存 GitHub 链接；安装时快照技能目录入 DB；Agno Skills + LocalSkills 负责渐进加载 | Accepted — 2026-12-28 |
+| [ADR-0013](0013-preview-files-open-source.md) | 预览用 iframe + 纯 CSS 手机框；文件用 CodeMirror 6 只读 + merge diff，不引 Monaco | Accepted — 2026-12-28 |

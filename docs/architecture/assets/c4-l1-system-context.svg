@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 640" width="100%" role="img" aria-labelledby="c4l1-title c4l1-desc">
+  <title id="c4l1-title">Super Atoms 系统上下文（C4 Level 1）</title>
+  <desc id="c4l1-desc">Owner 与应用访客通过浏览器使用 Super Atoms；系统依赖 LLM 供应商与 Composio 工具代理。</desc>
+  <defs>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1.5" cy="1.5" r="1" fill="#e7e2d8"/>
+    </pattern>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#6b7280"/>
+    </marker>
+    <marker id="arrow-accent" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 9 5 L 0 9 z" fill="#d95d39"/>
+    </marker>
+  </defs>
+
+  <rect width="1240" height="640" fill="#f8f6f1"/>
+  <rect width="1240" height="640" fill="url(#dots)" opacity="0.55"/>
+
+  <text x="48" y="46" font-family="Georgia, 'Noto Serif SC', serif" font-size="26" font-weight="700" fill="#1f2937">Super Atoms · 系统上下文</text>
+  <text x="48" y="70" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#6b7280">C4 Level 1 · 谁使用系统、系统依赖哪些外部系统（内部容器见 L2）</text>
+
+  <!-- System boundary -->
+  <rect x="300" y="95" width="620" height="450" rx="18" fill="#ffffff" fill-opacity="0.50" stroke="#c9c3b7" stroke-width="1.5" stroke-dasharray="8 6"/>
+  <text x="322" y="124" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="13" font-weight="700" fill="#4b5563" letter-spacing="0.3">Super Atoms（软件系统）</text>
+  <text x="898" y="124" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#9ca3af">C4 L1</text>
+
+  <!-- System card -->
+  <rect x="380" y="150" width="460" height="310" rx="14" fill="#eaf5f0" stroke="#2f7d6d" stroke-width="1.8"/>
+  <rect x="404" y="170" width="142" height="24" rx="12" fill="#fdeee7" stroke="#d95d39" stroke-width="1"/>
+  <text x="475" y="186" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="700" fill="#b84a28" letter-spacing="0.4">ALWAYS-ON APP STUDIO</text>
+  <text x="610" y="234" text-anchor="middle" font-family="Georgia, 'Noto Serif SC', serif" font-size="29" font-weight="700" fill="#1f2937">Super Atoms</text>
+  <text x="610" y="258" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#6b7280">Super-agent 架构 × Atoms 式体验</text>
+  <line x1="408" y1="278" x2="812" y2="278" stroke="#cfe3da" stroke-width="1"/>
+
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="12.5" fill="#374151">
+    <circle cx="420" cy="305" r="3.5" fill="#2f7d6d"/>
+    <text x="434" y="309">一句话 → 多文件应用 → 预览 / 版本 / 发布</text>
+    <circle cx="420" cy="332" r="3.5" fill="#2f7d6d"/>
+    <text x="434" y="336">常驻事件 · Bot 团队 · 卡片审批 · 连接器</text>
+    <circle cx="420" cy="359" r="3.5" fill="#2f7d6d"/>
+    <text x="434" y="363">产物 Eval + 平台 Agent Eval（Eval 2.0）</text>
+  </g>
+
+  <!-- Pillars chips -->
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" font-weight="600" fill="#374151">
+    <rect x="404" y="392" width="80" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
+    <text x="444" y="411" text-anchor="middle">Build</text>
+    <rect x="492" y="392" width="80" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
+    <text x="532" y="411" text-anchor="middle">Alive</text>
+    <rect x="580" y="392" width="80" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
+    <text x="620" y="411" text-anchor="middle">Team</text>
+    <rect x="668" y="392" width="80" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
+    <text x="708" y="411" text-anchor="middle">Trust</text>
+    <rect x="756" y="392" width="60" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
+    <text x="786" y="411" text-anchor="middle">Connect</text>
+  </g>
+  <text x="610" y="444" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#8a938c">主域 super-atoms.alfred-develop.online · 预览 / 发布走单级子域</text>
+
+  <!-- Actors -->
+  <rect x="25" y="190" width="210" height="130" rx="12" fill="#edf4f8" stroke="#3c6e91" stroke-width="1.5"/>
+  <text x="44" y="220" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#1f2937">Owner（匿名主理人）</text>
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#4b5563">
+    <text x="44" y="246">浏览器访问 · 无需注册</text>
+    <text x="44" y="268">拥有自己的项目与 Agent</text>
+    <text x="44" y="290">连接器 / 定时器 / 设置仅本人可见</text>
+  </g>
+
+  <rect x="25" y="385" width="210" height="115" rx="12" fill="#f1f4f7" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="44" y="414" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700" fill="#1f2937">应用访客</text>
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#4b5563">
+    <text x="44" y="440">访问已发布的公网页面</text>
+    <text x="44" y="462">可交互、读写应用数据</text>
+    <text x="44" y="484">不可使用连接器 / 定时器</text>
+  </g>
+
+  <!-- Owner arrows -->
+  <line x1="235" y1="238" x2="376" y2="238" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="252" y="224" width="108" height="19" rx="4" fill="#f8f6f1"/>
+  <text x="306" y="238" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#4b5563">消息 · 审批 · 素材</text>
+  <line x1="376" y1="292" x2="235" y2="292" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <rect x="252" y="278" width="108" height="19" rx="4" fill="#f8f6f1"/>
+  <text x="306" y="292" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#4b5563">卡片 · 预览 · 版本</text>
+
+  <!-- Visitor arrow -->
+  <line x1="235" y1="442" x2="376" y2="442" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+  <rect x="254" y="428" width="118" height="19" rx="4" fill="#f8f6f1"/>
+  <text x="313" y="442" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#4b5563">HTTPS 访问发布页</text>
+
+  <!-- External systems -->
+  <rect x="985" y="125" width="225" height="118" rx="12" fill="#f1f4f7" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="1004" y="154" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="14.5" font-weight="700" fill="#1f2937">LLM / AIGC 供应商</text>
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#4b5563">
+    <text x="1004" y="181">Provider Registry</text>
+    <text x="1004" y="203">Agno 原生 / OpenAI 兼容</text>
+    <text x="1004" y="225">AIGC（开发期 mock）</text>
+  </g>
+
+  <rect x="985" y="285" width="225" height="132" rx="12" fill="#f1f4f7" stroke="#6b7280" stroke-width="1.5"/>
+  <text x="1004" y="314" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="14.5" font-weight="700" fill="#1f2937">Composio</text>
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#4b5563">
+    <text x="1004" y="341">Session MCP · OAuth</text>
+    <text x="1004" y="363">工具路由与白名单</text>
+    <text x="1004" y="385">审计 / 连接账号</text>
+  </g>
+
+  <rect x="985" y="462" width="225" height="98" rx="12" fill="#f8fafc" stroke="#9ca3af" stroke-width="1.3" stroke-dasharray="5 4"/>
+  <text x="1004" y="490" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="13.5" font-weight="700" fill="#374151">外部应用（经 Composio）</text>
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="11.5" fill="#4b5563">
+    <text x="1004" y="514">Gmail · Google Calendar</text>
+    <text x="1004" y="536">Slack</text>
+  </g>
+
+  <!-- External arrows -->
+  <path d="M 840 225 L 905 225 L 905 184 L 981 184" fill="none" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="902" y="202" width="72" height="18" rx="4" fill="#f8f6f1"/>
+  <text x="938" y="215" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#4b5563">模型调用</text>
+
+  <path d="M 840 351 L 981 351" fill="none" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <rect x="846" y="337" width="116" height="18" rx="4" fill="#f8f6f1"/>
+  <text x="904" y="350" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#4b5563">Session MCP 工具</text>
+
+  <path d="M 1098 417 L 1098 458" fill="none" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+  <text x="1108" y="442" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10" fill="#6b7280">OAuth 代理</text>
+
+  <!-- Legend -->
+  <g font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#6b7280">
+    <rect x="48" y="582" width="12" height="12" rx="3" fill="#eaf5f0" stroke="#2f7d6d"/>
+    <text x="66" y="592">软件系统（Super Atoms 边界）</text>
+    <rect x="240" y="582" width="12" height="12" rx="3" fill="#f1f4f7" stroke="#6b7280"/>
+    <text x="258" y="592">外部系统 / 外部角色</text>
+    <line x1="420" y1="588" x2="456" y2="588" stroke="#6b7280" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <text x="464" y="592">请求 / 依赖</text>
+    <line x1="556" y1="588" x2="592" y2="588" stroke="#6b7280" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <text x="600" y="592">返回 / 异步</text>
+  </g>
+  <text x="1190" y="592" text-anchor="end" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" fill="#9ca3af">Super Atoms · 2026-12-27</text>
+</svg>

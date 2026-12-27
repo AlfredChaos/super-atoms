@@ -32,6 +32,17 @@ def reset_database(url: str) -> None:
         conn.execute("CREATE SCHEMA public")
 
 
+@pytest.fixture(autouse=True)
+def _isolate_frontend_dist(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep host FRONTEND_DIST_DIR out of tests unless a test opts in."""
+    from app.core.config import reset_settings_cache
+
+    monkeypatch.delenv("FRONTEND_DIST_DIR", raising=False)
+    reset_settings_cache()
+    yield
+    reset_settings_cache()
+
+
 @pytest.fixture(scope="session")
 def pg_url() -> Iterator[str]:
     """Disposable PostgreSQL URL.

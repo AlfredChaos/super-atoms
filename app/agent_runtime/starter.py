@@ -69,6 +69,7 @@ INDEX_HTML = """<!doctype html>
   </head>
   <body>
     <div id="root"></div>
+    <script src="/sdk.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

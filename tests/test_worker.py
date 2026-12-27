@@ -117,5 +117,6 @@ def test_s1_02_placeholder_tasks_are_registered(db_url: str) -> None:
         "resume_requirement",
         "cancel_ticket",
         "retry_card_action",
+        "build_version",
     } <= set(tasks.app.tasks)
 

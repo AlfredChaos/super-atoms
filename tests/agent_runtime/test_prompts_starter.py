@@ -151,6 +151,7 @@ def test_starter_files_dependency_whitelist_and_safety(tmp_path: Path) -> None:
     }
     assert required <= set(files)
     assert not any(path.startswith("scripts/") for path in files)
+    assert '<script src="/sdk.js"></script>' in files["index.html"]
     for content in files.values():
         assert "http://" not in content and "https://" not in content
 

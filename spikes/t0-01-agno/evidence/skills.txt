@@ -1,0 +1,10 @@
+fixture files=['SKILL.md', 'references/atomsdb.md', 'scripts/probe.sh']
+FINDING: default agno Skills._get_skill_script(execute=True) DID execute scripts/probe.sh (returncode=0, marker_exists=True)
+PASS: SafeSkills blocked execute=True; marker_exists=False; error=script execution disabled by spike policy (remote scripts are read-only/omitted)
+PASS: materialized files=['react-vite-starter/SKILL.md', 'react-vite-starter/references/atomsdb.md'] (scripts/ stripped)
+PASS: system prompt snippet contains skill name+description only (no body/reference markers)
+PASS: get_skill_instructions returned body (245 chars, marker present)
+PASS: get_skill_script(execute=True) blocked on materialized skill: script execution disabled by spike policy (remote scripts are read-only/omitted)
+PASS: agent run session=skills_61f33dc5 tool_called=True; system_prompt_has_metadata=True system_prompt_has_body=False; tool_message_has_body=True; reply='SKILL_BODY_MARKER_7F3A9C'
+PASS: run-level temp dir cleaned up (/var/folders/2q/4x1bv31140zbr2173qmyn32w0000gn/T/sa_skills_run_a371rer7 exists=False)
+SKILLS_ACCEPTANCE=PASS

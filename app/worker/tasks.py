@@ -1,23 +1,17 @@
 """Worker task registry.
 
-S0-01 registers ``ping`` to prove startup, queue consumption and graceful
-shutdown. S1-02 adds a minimal set of placeholder tasks and enqueue helpers
-used by the API so writes can be queued before the real workers land in
-S1-04/S1-05:
-
-- ``process_inbox(inbox_event_id)`` — real Inbox → Milo → Ticket pipeline (S1-04)
-- ``resume_requirement(request_id)`` — Agno ``continue_run`` resume (S1-04/05)
-- ``cancel_ticket(ticket_id, project_id, conversation_id)`` — dispatch.cancel (S1-04)
-- ``retry_card_action(card_id, retry_target, project_id)`` — card retry (S1-04/05)
-
-The placeholders log and return immediately; S1-04/S1-05 replace their bodies
-(keeping names/params) without changing the API layer.
+- ``process_inbox(inbox_event_id)`` — Fast Path / direct pass / Milo decision
+- ``run_ticket_attempt(ticket_id, assignment_id=None)`` — Nova attempt
+- ``resume_requirement(request_id)`` — claim + HITL ``continue_run``
+- ``cancel_ticket(ticket_id, project_id, conversation_id)`` — STOP finalize
+- ``retry_card_action(card_id, retry_target, project_id)`` — retry dispatch
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from procrastinate import JobContext
 
@@ -26,6 +20,11 @@ from app.worker.app import get_worker_app
 logger = logging.getLogger("super_atoms.worker.tasks")
 
 app = get_worker_app()
+
+
+def _job_id(context: JobContext | None) -> int | None:
+    job = getattr(context, "job", None)
+    return getattr(job, "id", None)
 
 
 @app.task(name="ping", pass_context=True)
@@ -42,32 +41,61 @@ async def ping(context: JobContext, message: str = "pong", delay: float = 0.0) -
 
 @app.task(name="process_inbox", pass_context=True)
 def process_inbox(context: JobContext, inbox_event_id: str) -> str:
-    """Placeholder: S1-04 replaces with the real Inbox processing pipeline."""
+    from app.worker.inbox_processor import process_inbox_event
+
+    outcome = process_inbox_event(inbox_event_id)
     logger.info(
-        "process_inbox placeholder completed",
+        "process_inbox completed",
         extra={
-            "action": "process_inbox_placeholder",
+            "action": "process_inbox_completed",
             "task": "process_inbox",
-            "job_id": context.job.id,
+            "job_id": _job_id(context),
             "inbox_event_id": inbox_event_id,
+            "outcome": outcome,
         },
     )
-    return f"process_inbox:{inbox_event_id}"
+    return f"process_inbox:{inbox_event_id}:{outcome}"
+
+
+@app.task(name="run_ticket_attempt", pass_context=True)
+def run_ticket_attempt(
+    context: JobContext,
+    ticket_id: str,
+    assignment_id: str | None = None,
+) -> str:
+    from app.worker.attempt import run_ticket_attempt as run_attempt
+
+    outcome = run_attempt(ticket_id, assignment_id)
+    logger.info(
+        "run_ticket_attempt completed",
+        extra={
+            "action": "run_ticket_attempt_completed",
+            "task": "run_ticket_attempt",
+            "job_id": _job_id(context),
+            "ticket_id": ticket_id,
+            "assignment_id": assignment_id,
+            "outcome": outcome,
+        },
+    )
+    return f"run_ticket_attempt:{ticket_id}:{outcome}"
 
 
 @app.task(name="resume_requirement", pass_context=True)
 def resume_requirement(context: JobContext, request_id: str) -> str:
-    """Placeholder: S1-04/05 replaces with Agno continue_run."""
+    from app.worker.attempt import resume_requirement as resume
+
+    outcome = resume(request_id)
     logger.info(
-        "resume_requirement placeholder completed",
+        "resume_requirement completed",
         extra={
-            "action": "resume_requirement_placeholder",
+            "action": "resume_requirement_completed",
             "task": "resume_requirement",
-            "job_id": context.job.id,
+            "job_id": _job_id(context),
             "request_id": request_id,
+            "outcome": outcome,
         },
     )
-    return f"resume_requirement:{request_id}"
+    return f"resume_requirement:{request_id}:{outcome}"
 
 
 @app.task(name="cancel_ticket", pass_context=True)
@@ -77,19 +105,20 @@ def cancel_ticket(
     project_id: str,
     conversation_id: str,
 ) -> str:
-    """Placeholder: S1-04 replaces with dispatch.cancel."""
+    from app.worker.attempt import cancel_ticket as cancel
+
+    outcome = cancel(ticket_id, project_id, conversation_id)
     logger.info(
-        "cancel_ticket placeholder completed",
+        "cancel_ticket completed",
         extra={
-            "action": "cancel_ticket_placeholder",
+            "action": "cancel_ticket_completed",
             "task": "cancel_ticket",
-            "job_id": context.job.id,
+            "job_id": _job_id(context),
             "ticket_id": ticket_id,
-            "project_id": project_id,
-            "conversation_id": conversation_id,
+            "outcome": outcome,
         },
     )
-    return f"cancel_ticket:{ticket_id}"
+    return f"cancel_ticket:{ticket_id}:{outcome}"
 
 
 @app.task(name="retry_card_action", pass_context=True)
@@ -99,22 +128,24 @@ def retry_card_action(
     retry_target: str,
     project_id: str,
 ) -> str:
-    """Placeholder: S1-04/05 replaces with the concrete retry dispatch."""
+    from app.worker.attempt import retry_card_action as retry
+
+    outcome = retry(card_id, retry_target, project_id)
     logger.info(
-        "retry_card_action placeholder completed",
+        "retry_card_action completed",
         extra={
-            "action": "retry_card_action_placeholder",
+            "action": "retry_card_action_completed",
             "task": "retry_card_action",
-            "job_id": context.job.id,
+            "job_id": _job_id(context),
             "card_id": card_id,
             "retry_target": retry_target,
-            "project_id": project_id,
+            "outcome": outcome,
         },
     )
-    return f"retry_card_action:{card_id}:{retry_target}"
+    return f"retry_card_action:{card_id}:{retry_target}:{outcome}"
 
 
-def _defer(task, task_name: str, **kwargs: str) -> int | None:
+def _defer(task: Any, task_name: str, **kwargs: Any) -> int | None:
     """Best-effort defer; logs and returns None if the queue schema is absent."""
     try:
         with app.open():
@@ -127,6 +158,15 @@ def _defer(task, task_name: str, **kwargs: str) -> int | None:
 
 def enqueue_process_inbox(inbox_event_id: str) -> int | None:
     return _defer(process_inbox, "process_inbox", inbox_event_id=inbox_event_id)
+
+
+def enqueue_run_ticket_attempt(
+    ticket_id: str, assignment_id: str | None = None
+) -> int | None:
+    kwargs: dict[str, Any] = {"ticket_id": ticket_id}
+    if assignment_id is not None:
+        kwargs["assignment_id"] = assignment_id
+    return _defer(run_ticket_attempt, "run_ticket_attempt", **kwargs)
 
 
 def enqueue_resume_requirement(request_id: str) -> int | None:

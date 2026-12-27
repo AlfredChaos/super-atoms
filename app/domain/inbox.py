@@ -1,0 +1,766 @@
+# ruff: noqa: RUF001 - Chinese UI copy keeps its native punctuation.
+"""Inbox Fast Path helpers and Milo decision persistence (S1-04).
+
+Domain state only: no LLM calls here. The worker calls Milo and then commits the
+result through ``finalize_decision`` / ``fail_inbox_event`` inside a short
+conversation/project locked transaction.
+"""
+
+from __future__ import annotations
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session
+
+from app.domain.events import append_event
+from app.domain.models import (
+    SOURCES,
+    AgentDefinition,
+    Assignment,
+    Card,
+    Conversation,
+    Decision,
+    InboxEvent,
+    Message,
+    Policy,
+    Project,
+    Ticket,
+)
+from app.domain.serialize import (
+    card_dict,
+    iso,
+    message_dict,
+    ticket_summary,
+)
+from app.domain.tickets import (
+    ACTIVE_TICKET_STAGES,
+    assignment_summary,
+    create_system_problem_card,
+    mandate_of,
+)
+
+EXPLICIT_SOURCES = ("chat", "home")
+INFERRED_SOURCES = tuple(source for source in SOURCES if source not in EXPLICIT_SOURCES)
+TERMINAL_EVENT_STATUSES = ("processed", "ignored", "failed")
+PENDING_EVENT_STATUSES = ("received", "processing")
+MAX_DECISION_TEXT = 4000
+
+
+@dataclass
+class DecisionOutcome:
+    decision: Decision
+    card: Card
+    ticket: Ticket | None = None
+    assignment: Assignment | None = None
+
+
+def decision_dict(decision: Decision) -> dict[str, Any]:
+    return {
+        "id": str(decision.id),
+        "project_id": str(decision.project_id),
+        "event_id": str(decision.event_id) if decision.event_id else None,
+        "mode": decision.mode,
+        "model": decision.model,
+        "outcome": decision.outcome,
+        "reason": decision.reason,
+        "matched_rule": decision.matched_rule,
+        "confidence": decision.confidence,
+        "needs_approval": bool(decision.needs_approval),
+        "latency_ms": decision.latency_ms,
+        "tokens": decision.tokens if isinstance(decision.tokens, dict) else {},
+        "created_at": iso(decision.created_at),
+    }
+
+
+def inbox_event_summary(event: InboxEvent) -> dict[str, Any]:
+    return {
+        "id": str(event.id),
+        "project_id": str(event.project_id),
+        "source": event.source,
+        "source_id": event.source_id,
+        "status": event.status,
+        "thread_key": event.thread_key,
+    }
+
+
+def truncate_text(text: str | None, limit: int = MAX_DECISION_TEXT) -> tuple[str, bool, int]:
+    raw = text or ""
+    if len(raw) <= limit:
+        return raw, False, len(raw)
+    return raw[:limit], True, len(raw)
+
+
+def ensure_inbox_created_event(session: Session, event: InboxEvent) -> bool:
+    from app.domain.models import ProjectEvent
+
+    existing = session.scalar(
+        select(ProjectEvent.seq)
+        .where(
+            ProjectEvent.project_id == event.project_id,
+            ProjectEvent.type == "inbox.created",
+            ProjectEvent.payload["inbox_event"]["id"].astext == str(event.id),
+        )
+        .limit(1)
+    )
+    if existing is not None:
+        return False
+    append_event(
+        session,
+        event.project_id,
+        "inbox.created",
+        conversation_id=_conversation_id_of(event),
+        data={"inbox_event": inbox_event_summary(event), "summary": "事件进入 Inbox"},
+    )
+    return True
+
+
+def _conversation_id_of(event: InboxEvent) -> uuid.UUID | None:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    raw = payload.get("conversation_id")
+    if not raw:
+        return None
+    try:
+        return uuid.UUID(str(raw))
+    except (ValueError, TypeError):
+        return None
+
+
+def message_for_event(session: Session, event: InboxEvent) -> Message | None:
+    payload = event.payload if isinstance(event.payload, dict) else {}
+    raw = payload.get("message_id")
+    if raw is None and event.source in EXPLICIT_SOURCES:
+        raw = event.source_id
+    if raw is None:
+        return None
+    try:
+        message_id = uuid.UUID(str(raw))
+    except (ValueError, TypeError):
+        return None
+    message = session.get(Message, message_id)
+    if message is None or message.project_id != event.project_id:
+        return None
+    return message
+
+
+def conversation_for_event(
+    session: Session,
+    event: InboxEvent,
+    message: Message | None = None,
+) -> Conversation | None:
+    conversation_id = message.conversation_id if message is not None else None
+    if conversation_id is None:
+        conversation_id = _conversation_id_of(event)
+    if conversation_id is not None:
+        conversation = session.get(Conversation, conversation_id)
+        if conversation is not None and conversation.project_id == event.project_id:
+            return conversation
+    if event.thread_key:
+        return session.scalar(
+            select(Conversation)
+            .where(
+                Conversation.project_id == event.project_id,
+                Conversation.thread_key == event.thread_key,
+            )
+            .order_by(Conversation.created_at.asc())
+            .limit(1)
+        )
+    return None
+
+
+def ensure_policy(session: Session, project: Project) -> Policy:
+    policy = session.scalar(select(Policy).where(Policy.project_id == project.id))
+    if policy is not None:
+        return policy
+    from app.domain.workspace import create_default_policy
+
+    return create_default_policy(session, project)
+
+
+def existing_decision_for_event(session: Session, event: InboxEvent) -> Decision | None:
+    return session.scalar(
+        select(Decision)
+        .where(Decision.event_id == event.id)
+        .order_by(Decision.created_at.desc())
+        .limit(1)
+    )
+
+
+def existing_ticket_for_event(session: Session, event: InboxEvent) -> Ticket | None:
+    return session.scalar(
+        select(Ticket)
+        .where(
+            Ticket.project_id == event.project_id,
+            or_(
+                Ticket.mandate["inbox_event_id"].astext == str(event.id),
+                and_(
+                    Ticket.source_type == event.source,
+                    Ticket.source_id == str(event.id),
+                ),
+            ),
+        )
+        .order_by(Ticket.created_at.asc())
+        .limit(1)
+    )
+
+
+def find_active_ticket(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    thread_key: str | None,
+) -> Ticket | None:
+    if not thread_key:
+        return None
+    return session.scalar(
+        select(Ticket)
+        .where(
+            Ticket.project_id == project_id,
+            Ticket.thread_key == thread_key,
+            Ticket.stage.in_(ACTIVE_TICKET_STAGES),
+        )
+        .order_by(Ticket.created_at.desc())
+        .limit(1)
+    )
+
+
+def mark_ignored(
+    session: Session,
+    event: InboxEvent,
+    *,
+    reason: str,
+    message: Message | None = None,
+    cancel_message: bool = True,
+) -> None:
+    now = datetime.now(UTC)
+    ensure_inbox_created_event(session, event)
+    payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+    payload["ignore_reason"] = reason
+    payload["ignored_at"] = iso(now)
+    event.payload = payload
+    event.status = "ignored"
+    event.processed_at = now
+    if message is not None and cancel_message and message.status in ("queued", "processing"):
+        message.status = "cancelled"
+        message.error = {"code": reason, "message": f"事件已忽略：{reason}"}
+        message.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "message.updated",
+            conversation_id=message.conversation_id,
+            data={"message": message_dict(session, message), "summary": "消息已跳过"},
+        )
+
+
+def _ticket_title(message: Message | None, event: InboxEvent) -> str:
+    text = (message.content if message is not None else event.text) or ""
+    first_line = text.strip().splitlines()[0] if text.strip() else ""
+    if first_line:
+        return first_line[:80]
+    return f"{event.source} 请求"
+
+
+def _decision_card_payload(decision: Decision) -> dict[str, Any]:
+    return {
+        "decision_id": str(decision.id),
+        "outcome": decision.outcome,
+        "mode": decision.mode,
+        "reason": decision.reason,
+        "matched_rule": decision.matched_rule,
+        "confidence": decision.confidence,
+        "needs_approval": bool(decision.needs_approval),
+    }
+
+
+def _create_decision_card(
+    session: Session,
+    *,
+    decision: Decision,
+    conversation_id: uuid.UUID | None,
+    ticket_id: uuid.UUID | None,
+) -> Card:
+    now = datetime.now(UTC)
+    card = Card(
+        project_id=decision.project_id,
+        conversation_id=conversation_id,
+        ticket_id=ticket_id,
+        kind="decision",
+        state="completed",
+        payload=_decision_card_payload(decision),
+        completed_at=now,
+    )
+    session.add(card)
+    session.flush()
+    append_event(
+        session,
+        decision.project_id,
+        "card.created",
+        conversation_id=conversation_id,
+        ticket_id=ticket_id,
+        data={"card": card_dict(card), "summary": "Milo 决策卡片"},
+    )
+    return card
+
+
+def _new_decision(
+    session: Session,
+    *,
+    event: InboxEvent,
+    mode: str,
+    outcome: str,
+    reason: str,
+    matched_rule: str | None,
+    confidence: float | None,
+    needs_approval: bool,
+    model: str | None,
+    latency_ms: int | None,
+    tokens: dict[str, Any] | None,
+) -> Decision:
+    now = datetime.now(UTC)
+    decision = Decision(
+        project_id=event.project_id,
+        event_id=event.id,
+        mode=mode,
+        model=model,
+        outcome=outcome,
+        reason=reason[:2000],
+        matched_rule=matched_rule[:200] if matched_rule else None,
+        confidence=confidence,
+        needs_approval=bool(needs_approval),
+        latency_ms=latency_ms,
+        tokens=tokens or {"in": 0, "out": 0},
+        created_at=now,
+    )
+    session.add(decision)
+    session.flush()
+    append_event(
+        session,
+        event.project_id,
+        "decision.created",
+        conversation_id=_conversation_id_of(event),
+        data={"decision": decision_dict(decision), "summary": f"Milo 决策：{outcome}"},
+    )
+    return decision
+
+
+def finalize_decision(
+    session: Session,
+    *,
+    event: InboxEvent,
+    message: Message | None,
+    conversation: Conversation | None,
+    mode: str,
+    outcome: str,
+    reason: str,
+    matched_rule: str | None,
+    confidence: float | None,
+    needs_approval: bool,
+    model: str | None,
+    latency_ms: int | None,
+    tokens: dict[str, Any] | None,
+) -> DecisionOutcome:
+    """Persist one Milo decision and its domain effects (caller holds lock)."""
+    existing_decision = existing_decision_for_event(session, event)
+    if existing_decision is not None:
+        existing_ticket = existing_ticket_for_event(session, event)
+        existing_assignment = None
+        if existing_ticket is not None:
+            existing_assignment = session.scalar(
+                select(Assignment)
+                .where(Assignment.ticket_id == existing_ticket.id)
+                .order_by(Assignment.attempt.asc())
+                .limit(1)
+            )
+        card = session.scalar(
+            select(Card)
+            .where(
+                Card.project_id == event.project_id,
+                Card.kind == "decision",
+                Card.payload["decision_id"].astext == str(existing_decision.id),
+            )
+            .limit(1)
+        )
+        if card is not None:
+            return DecisionOutcome(
+                decision=existing_decision,
+                card=card,
+                ticket=existing_ticket,
+                assignment=existing_assignment,
+            )
+
+    now = datetime.now(UTC)
+    ensure_inbox_created_event(session, event)
+    conversation_id = conversation.id if conversation is not None else _conversation_id_of(event)
+    decision = _new_decision(
+        session,
+        event=event,
+        mode=mode,
+        outcome=outcome,
+        reason=reason,
+        matched_rule=matched_rule,
+        confidence=confidence,
+        needs_approval=needs_approval,
+        model=model,
+        latency_ms=latency_ms,
+        tokens=tokens,
+    )
+
+    if outcome == "accept":
+        ticket = existing_ticket_for_event(session, event)
+        assignment: Assignment | None = None
+        if ticket is not None:
+            ticket.decision_id = decision.id
+            ticket.stage = "queued"
+            ticket.outcome = None
+            ticket.closed_at = None
+            ticket.cancel_requested_at = None
+            ticket.updated_at = now
+            mandate_existing = mandate_of(ticket)
+            mandate_existing["decision"] = {
+                "id": str(decision.id),
+                "outcome": outcome,
+                "reason": decision.reason,
+                "matched_rule": decision.matched_rule,
+                "confidence": decision.confidence,
+                "needs_approval": bool(decision.needs_approval),
+            }
+            mandate_existing.pop("error", None)
+            ticket.mandate = mandate_existing
+            session.flush()
+            append_event(
+                session,
+                event.project_id,
+                "ticket.updated",
+                conversation_id=conversation_id,
+                ticket_id=ticket.id,
+                data={"ticket": ticket_summary(ticket), "summary": "工单重试已决策"},
+            )
+        if ticket is None:
+            thread_key = (
+                event.thread_key
+                or (conversation.thread_key if conversation is not None else None)
+            )
+            mandate = {
+                "inbox_event_id": str(event.id),
+                "message_id": str(message.id) if message is not None else None,
+                "conversation_id": str(conversation_id) if conversation_id else None,
+                "goal": (message.content if message is not None else event.text) or "",
+                "source": event.source,
+                "source_id": event.source_id,
+                "thread_key": thread_key,
+                "decision": {
+                    "id": str(decision.id),
+                    "outcome": outcome,
+                    "reason": decision.reason,
+                    "matched_rule": decision.matched_rule,
+                    "confidence": decision.confidence,
+                    "needs_approval": bool(decision.needs_approval),
+                },
+                "follow_ups": [],
+                "runtime": {},
+            }
+            ticket = Ticket(
+                project_id=event.project_id,
+                source_type=event.source,
+                source_id=str(event.id),
+                conversation_id=conversation_id,
+                decision_id=decision.id,
+                title=_ticket_title(message, event),
+                mandate=mandate,
+                stage="queued",
+                outcome=None,
+                thread_key=thread_key,
+            )
+            session.add(ticket)
+            session.flush()
+            append_event(
+                session,
+                event.project_id,
+                "ticket.created",
+                conversation_id=conversation_id,
+                ticket_id=ticket.id,
+                data={"ticket": ticket_summary(ticket), "summary": "创建工单"},
+            )
+        nova = session.scalar(
+            select(AgentDefinition).where(
+                AgentDefinition.project_id == event.project_id,
+                AgentDefinition.key == "nova",
+                AgentDefinition.is_template.is_(False),
+            )
+        )
+        assignment = session.scalar(
+            select(Assignment)
+            .where(Assignment.ticket_id == ticket.id)
+            .order_by(Assignment.attempt.asc())
+            .limit(1)
+        )
+        if assignment is None:
+            assignment = Assignment(
+                project_id=event.project_id,
+                ticket_id=ticket.id,
+                agent_definition_id=nova.id if nova is not None else None,
+                worker="nova",
+                status="queued",
+                attempt=1,
+            )
+            session.add(assignment)
+            session.flush()
+            append_event(
+                session,
+                event.project_id,
+                "assignment.created",
+                conversation_id=conversation_id,
+                ticket_id=ticket.id,
+                data={"assignment": assignment_summary(assignment), "summary": "派发给 Nova"},
+            )
+        card = _create_decision_card(
+            session,
+            decision=decision,
+            conversation_id=conversation_id,
+            ticket_id=ticket.id,
+        )
+        if message is not None and message.status == "queued":
+            message.status = "processing"
+            message.error = None
+            message.updated_at = now
+            session.flush()
+            append_event(
+                session,
+                event.project_id,
+                "message.updated",
+                conversation_id=message.conversation_id,
+                ticket_id=ticket.id,
+                data={"message": message_dict(session, message), "summary": "消息开始处理"},
+            )
+        event.decision_id = decision.id
+        event.status = "processed"
+        event.processed_at = now
+        session.flush()
+        return DecisionOutcome(
+            decision=decision,
+            card=card,
+            ticket=ticket,
+            assignment=assignment,
+        )
+
+    orphan_ticket = existing_ticket_for_event(session, event)
+    if orphan_ticket is not None and orphan_ticket.stage not in ("done", "failed"):
+        orphan_ticket.stage = "failed"
+        orphan_ticket.outcome = "failed"
+        orphan_ticket.closed_at = now
+        orphan_ticket.updated_at = now
+        orphan_mandate = mandate_of(orphan_ticket)
+        orphan_mandate["error"] = {
+            "code": f"decision_{outcome}",
+            "message": reason[:500],
+        }
+        orphan_ticket.mandate = orphan_mandate
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "ticket.updated",
+            conversation_id=conversation_id,
+            ticket_id=orphan_ticket.id,
+            data={"ticket": ticket_summary(orphan_ticket), "summary": "重试决策未接受"},
+        )
+    card = _create_decision_card(
+        session,
+        decision=decision,
+        conversation_id=conversation_id,
+        ticket_id=None,
+    )
+    if message is not None and message.status in ("queued", "processing"):
+        if outcome == "stop":
+            message.status = "cancelled"
+            message.error = {"code": "decision_stop", "message": "Milo 判定停止处理"}
+            event_summary = "消息按决策停止"
+        else:
+            message.status = "completed"
+            message.error = None
+            event_summary = "消息处理完成"
+        message.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "message.updated",
+            conversation_id=message.conversation_id,
+            data={"message": message_dict(session, message), "summary": event_summary},
+        )
+    event.decision_id = decision.id
+    event.status = "processed"
+    event.processed_at = now
+    session.flush()
+    return DecisionOutcome(decision=decision, card=card)
+
+
+def record_follow_up(
+    session: Session,
+    *,
+    event: InboxEvent,
+    ticket: Ticket,
+    message: Message,
+) -> bool:
+    now = datetime.now(UTC)
+    ensure_inbox_created_event(session, event)
+    mandate = mandate_of(ticket)
+    follow_ups = list(mandate.get("follow_ups") or [])
+    message_key = str(message.id)
+    event_key = str(event.id)
+    exists = any(
+        isinstance(item, dict)
+        and (item.get("message_id") == message_key or item.get("inbox_event_id") == event_key)
+        for item in follow_ups
+    )
+    if not exists:
+        follow_ups.append(
+            {
+                "message_id": message_key,
+                "inbox_event_id": event_key,
+                "content": message.content,
+                "queue_order": int(message.queue_order),
+                "created_at": iso(now),
+                "status": "queued",
+            }
+        )
+        follow_ups.sort(
+            key=lambda item: (
+                int(item.get("queue_order") or 0),
+                str(item.get("created_at") or ""),
+            )
+        )
+    mandate["follow_ups"] = follow_ups
+    ticket.mandate = mandate
+    ticket.updated_at = now
+    payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+    payload["handled_as_follow_up_of"] = str(ticket.id)
+    event.payload = payload
+    event.status = "processed"
+    event.processed_at = now
+    session.flush()
+    if not exists:
+        append_event(
+            session,
+            event.project_id,
+            "ticket.updated",
+            conversation_id=ticket.conversation_id,
+            ticket_id=ticket.id,
+            data={"ticket": ticket_summary(ticket), "summary": "追加同线程追问"},
+        )
+    return not exists
+
+
+def pending_follow_ups(ticket: Ticket) -> list[dict[str, Any]]:
+    mandate = mandate_of(ticket)
+    entries = [
+        dict(item)
+        for item in (mandate.get("follow_ups") or [])
+        if isinstance(item, dict) and item.get("status") == "queued"
+    ]
+    entries.sort(
+        key=lambda item: (
+            int(item.get("queue_order") or 0),
+            str(item.get("created_at") or ""),
+        )
+    )
+    return entries
+
+
+def mark_follow_up_status(ticket: Ticket, message_id: Any, status: str) -> None:
+    mandate = mandate_of(ticket)
+    follow_ups = list(mandate.get("follow_ups") or [])
+    key = str(message_id)
+    for item in follow_ups:
+        if isinstance(item, dict) and item.get("message_id") == key:
+            item["status"] = status
+    mandate["follow_ups"] = follow_ups
+    ticket.mandate = mandate
+
+
+def fail_inbox_event(
+    session: Session,
+    *,
+    event: InboxEvent,
+    message: Message | None,
+    conversation: Conversation | None,
+    error_code: str,
+    error_message: str,
+) -> Ticket:
+    """Record a Milo/structured-output failure without accepting the event."""
+    now = datetime.now(UTC)
+    ensure_inbox_created_event(session, event)
+    conversation_id = conversation.id if conversation is not None else _conversation_id_of(event)
+    ticket = existing_ticket_for_event(session, event)
+    if ticket is None:
+        thread_key = event.thread_key or (
+            conversation.thread_key if conversation is not None else None
+        )
+        ticket = Ticket(
+            project_id=event.project_id,
+            source_type=event.source,
+            source_id=str(event.id),
+            conversation_id=conversation_id,
+            decision_id=None,
+            title=_ticket_title(message, event),
+            mandate={
+                "inbox_event_id": str(event.id),
+                "message_id": str(message.id) if message is not None else None,
+                "conversation_id": str(conversation_id) if conversation_id else None,
+                "goal": (message.content if message is not None else event.text) or "",
+                "source": event.source,
+                "thread_key": thread_key,
+                "follow_ups": [],
+                "error": {"code": error_code, "message": error_message},
+                "runtime": {"state": "failed"},
+            },
+            stage="failed",
+            outcome="failed",
+            thread_key=thread_key,
+            closed_at=now,
+        )
+        session.add(ticket)
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "ticket.created",
+            conversation_id=conversation_id,
+            ticket_id=ticket.id,
+            data={"ticket": ticket_summary(ticket), "summary": "事件处理失败"},
+        )
+    payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+    payload["error"] = {"code": error_code, "message": error_message}
+    event.payload = payload
+    event.status = "failed"
+    event.processed_at = now
+    if message is not None and message.status != "failed":
+        message.status = "failed"
+        message.error = {"code": error_code, "message": error_message}
+        message.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "message.updated",
+            conversation_id=message.conversation_id,
+            ticket_id=ticket.id,
+            data={"message": message_dict(session, message), "summary": "消息处理失败"},
+        )
+    create_system_problem_card(
+        session,
+        project_id=event.project_id,
+        conversation_id=conversation_id,
+        ticket_id=ticket.id,
+        title="消息处理失败",
+        detail=error_message,
+        retryable=True,
+        retry_target=f"inbox:{event.id}",
+    )
+    session.flush()
+    return ticket

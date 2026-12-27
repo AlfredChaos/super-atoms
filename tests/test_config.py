@@ -46,6 +46,15 @@ def test_settings_loads_placeholders_and_normalizes_urls(monkeypatch: pytest.Mon
     assert "sk-unit-test-secret-1234567890" not in repr(settings)
 
 
+def test_frontend_dist_dir_empty_string_becomes_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms")
+    monkeypatch.setenv("FRONTEND_DIST_DIR", "")
+    assert Settings(_env_file=None).frontend_dist_dir is None
+
+    monkeypatch.setenv("FRONTEND_DIST_DIR", "/app/frontend-dist")
+    assert Settings(_env_file=None).frontend_dist_dir == Path("/app/frontend-dist")
+
+
 def test_url_normalization_helpers() -> None:
     assert sqlalchemy_database_url("postgres://u@h/db") == "postgresql+psycopg://u@h/db"
     assert sqlalchemy_database_url("postgresql://u@h/db") == "postgresql+psycopg://u@h/db"

@@ -42,6 +42,7 @@ def test_env_example_contains_only_placeholders_and_required_keys() -> None:
         "DATABASE_URL",
         "DATA_DIR",
         "ASSET_STORE",
+        "FRONTEND_DIST_DIR",
         "PORT",
         "LOG_LEVEL",
         "SYSTEM_LLM_ADAPTER",
@@ -57,6 +58,7 @@ def test_env_example_contains_only_placeholders_and_required_keys() -> None:
         assert key in entries, key
 
     assert entries["SYSTEM_LLM_API_KEY"] == ""
+    assert entries["FRONTEND_DIST_DIR"] == ""
     assert entries["AGNO_TELEMETRY"] == "false"
     assert entries["DATABASE_URL"] == (
         "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms"

@@ -61,6 +61,7 @@ class Settings(BaseSettings):
     database_url: str = Field(min_length=1, description="PostgreSQL connection string")
 
     data_dir: Path = Path("./data")
+    frontend_dist_dir: Path | None = None
     asset_store: Literal["local", "s3"] = "local"
     public_base_url: str = "http://localhost:8000"
     demo_tools_enabled: bool = False
@@ -98,6 +99,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "data_dir",
+        "frontend_dist_dir",
         "system_llm_base_url",
         "system_llm_api_key",
         "worker_shutdown_grace_seconds",

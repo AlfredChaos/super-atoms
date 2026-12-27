@@ -2,7 +2,7 @@
 
 **Always-on Super-agent App Studio** — an AI Coding take-home project for DeepWisdom's full-stack engineer role.
 
-> **Status: architecture + prototype baseline (pre-implementation).** The static prototype and the complete design/API baseline are in the repository. No runtime implementation has started; T0 spikes are still pending.
+> **Status: architecture + prototype + implementation plan baseline (pre-implementation).** The static prototype, the complete design/API baseline and the implementation plan are in the repository. No runtime implementation has started; T0 spikes are still pending.
 
 ## What it is
 
@@ -23,6 +23,8 @@ Super Atoms is an Atoms-style app-building studio organized as an always-on Supe
 | [`docs/adr/README.md`](docs/adr/README.md) | ADR-0001–0016: Python single service, Agno boundary, multi-file Builder, subdomains, open-source stack, provider registry, World Canvas/assets, connector grants, A2A boundary, P0 asset storage, Issues model, skills marketplace, preview/files, conversation queue/stop/attachments, version/restore/publish, anonymous owner bootstrap |
 | [`docs/api/README.md`](docs/api/README.md) | Complete API contract: auth/bootstrap, projects/issues, conversations/messages/queue/attachments, agents/skills/providers, versions/preview/publish, assets/canvas, automations/connectors, eval/feedback, public app runtime/atomsdb, SSE events, errors and internal sandbox contract |
 | [`prototype/`](prototype/) | Static high-fidelity prototype (`direction-g.html`, `index.html`) and design notes (`CONCEPT.md`) plus screenshots |
+| [`docs/implementation/plan.md`](docs/implementation/plan.md) | Implementation plan: 24h phases (T0→S0→S1→W2→W3), slices/acceptance, DAG, verification skill (`verify-super-atoms`) and milestone gates |
+| [`docs/implementation/issues.md`](docs/implementation/issues.md) | Full catalogue of 38 implementation slices with Goal / Scope / Acceptance / dependencies / parallel markers |
 
 ## Prototype
 

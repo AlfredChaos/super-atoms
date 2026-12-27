@@ -106,7 +106,10 @@ export class SseClient {
 
   constructor(opts: SseClientOptions) {
     this.opts = opts;
-    this.fetchImpl = opts.fetchImpl ?? fetch;
+    // Call through globalThis: storing bare `fetch` and invoking it as
+    // `this.fetchImpl(...)` would bind `this` to the client and throw
+    // "Illegal invocation" in browsers.
+    this.fetchImpl = opts.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
     this.sleep = opts.sleep ?? defaultSleep;
     this.retry = { ...DEFAULT_RETRY, ...opts.retry };
     this.lastEventId = opts.initialLastEventId ?? null;

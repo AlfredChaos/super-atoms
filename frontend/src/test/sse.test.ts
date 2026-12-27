@@ -179,6 +179,38 @@ describe("SseClient", () => {
     expect(transport.requests[0].headers["last-event-id"]).toBeUndefined();
   });
 
+  it("invokes the global fetch with globalThis as receiver when no fetchImpl is provided", async () => {
+    const hello = helloFrame(1);
+    const fetchMock = vi.fn(async function (this: unknown) {
+      if (this !== globalThis) throw new TypeError("Illegal invocation");
+      const encoder = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(hello));
+          controller.close();
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    let client: SseClient;
+    client = new SseClient({
+      url: `/api/projects/${PROJECT}/events`,
+      projectId: PROJECT,
+      sleep: fastSleep,
+      retry: { maxAttempts: 0 },
+      onHello: () => client.stop(),
+      onEvent: vi.fn(),
+      onResync: vi.fn(),
+    });
+    await client.start();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(client.getStatus()).toBe("closed");
+    vi.unstubAllGlobals();
+  });
+
   it("stops retrying after maxAttempts when every connection ends", async () => {
     const transport = createMockSseFetch([{ frames: [] }]);
     const errors: unknown[] = [];

@@ -1,0 +1,412 @@
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+
+import {
+  compareMessages,
+  patchCardInCaches,
+  patchProjectInCache,
+  updateVersionPreviewInCache,
+  upsertCardInCache,
+  upsertConversationInCache,
+  upsertMessageInCache,
+  upsertRequestInCache,
+} from "@/lib/cache-updates";
+import {
+  createConversation,
+  createPreviewLink,
+  createProject,
+  deleteMessage,
+  getCards,
+  getConversations,
+  getHome,
+  getMessages,
+  getProject,
+  getProjectOverview,
+  getProjects,
+  getPublishState,
+  getSession,
+  getVersion,
+  getVersions,
+  newIdempotencyKey,
+  patchConversation,
+  patchMessage,
+  postCardAction,
+  postHomeMessage,
+  postMessage,
+  publishProject,
+  respondRequest,
+  stopConversation,
+  unpublishProject,
+} from "@/lib/contract";
+import { qk } from "@/lib/query-keys";
+import type {
+  Card,
+  Conversation,
+  CreateProjectBody,
+  HomeData,
+  HomeMessageResponse,
+  Message,
+  MessageStatus,
+  PostMessageBody,
+  PreviewLinkResponse,
+  Project,
+  ProjectOverview,
+  PublishRequestBody,
+  PublishState,
+  RequestSummary,
+  RespondResponse,
+  SessionResponse,
+  StopResponse,
+  VersionDetail,
+  VersionSummary,
+} from "@/lib/types";
+
+export { qk };
+
+async function fetchAllMessages(conversationId: string): Promise<Message[]> {
+  const seen = new Map<string, Message>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 5; page += 1) {
+    const response = await getMessages(conversationId, { limit: 200, cursor });
+    for (const message of response.items) seen.set(message.id, message);
+    if (!response.next_cursor) break;
+    cursor = response.next_cursor;
+  }
+  return [...seen.values()].sort(compareMessages);
+}
+
+/* ------------------------------------------------------------------ */
+/* Queries                                                              */
+/* ------------------------------------------------------------------ */
+
+export function useSession() {
+  return useQuery<SessionResponse>({
+    queryKey: qk.session,
+    queryFn: getSession,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+export function useHome() {
+  return useQuery<HomeData>({
+    queryKey: qk.home,
+    queryFn: getHome,
+  });
+}
+
+export function useProjects() {
+  return useQuery<Project[]>({
+    queryKey: qk.projects,
+    queryFn: async () => (await getProjects()).items,
+  });
+}
+
+export function useProject(projectId: string | undefined) {
+  return useQuery<Project>({
+    queryKey: qk.projectDetail(projectId ?? ""),
+    queryFn: () => getProject(projectId as string),
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useOverview(projectId: string | undefined, conversationId?: string | null) {
+  return useQuery<ProjectOverview>({
+    queryKey: qk.overview(projectId ?? "", conversationId ?? null),
+    queryFn: () => getProjectOverview(projectId as string, conversationId),
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useConversations(projectId: string | undefined) {
+  return useQuery<Conversation[]>({
+    queryKey: qk.conversations(projectId ?? ""),
+    queryFn: async () => (await getConversations(projectId as string)).items,
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useMessages(conversationId: string | null | undefined) {
+  return useQuery<Message[]>({
+    queryKey: qk.messages(conversationId ?? ""),
+    queryFn: () => fetchAllMessages(conversationId as string),
+    enabled: Boolean(conversationId),
+  });
+}
+
+export function useCards(projectId: string | undefined, conversationId?: string | null) {
+  return useQuery<Card[]>({
+    queryKey: qk.cards(projectId ?? "", conversationId ?? null),
+    queryFn: async () =>
+      (
+        await getCards(projectId as string, {
+          conversation_id: conversationId ?? undefined,
+          limit: 200,
+        })
+      ).items,
+    enabled: Boolean(projectId),
+  });
+}
+
+/** Request state map is seeded from SSE `request.*` and respond responses. */
+export function useProjectRequests(projectId: string | undefined) {
+  return useQuery<Record<string, RequestSummary>>({
+    queryKey: qk.requests(projectId ?? ""),
+    queryFn: () => ({}),
+    initialData: {},
+    enabled: Boolean(projectId),
+    staleTime: Infinity,
+  });
+}
+
+export function useVersions(projectId: string | undefined) {
+  return useQuery<VersionSummary[]>({
+    queryKey: qk.versions(projectId ?? ""),
+    queryFn: async () => (await getVersions(projectId as string, { limit: 200 })).items,
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useVersion(versionId: string | null | undefined, enabled = true) {
+  return useQuery<VersionDetail>({
+    queryKey: qk.version(versionId ?? ""),
+    queryFn: () => getVersion(versionId as string),
+    enabled: Boolean(versionId) && enabled,
+  });
+}
+
+export function usePublishState(projectId: string | undefined) {
+  return useQuery<PublishState>({
+    queryKey: qk.publish(projectId ?? ""),
+    queryFn: () => getPublishState(projectId as string),
+    enabled: Boolean(projectId),
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Mutations                                                            */
+/* ------------------------------------------------------------------ */
+
+export function useSendHomeMessage() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    HomeMessageResponse,
+    Error,
+    { content: string; attachment_ids?: string[]; conversation_id?: string | null; idempotencyKey?: string }
+  >({
+    mutationFn: ({ idempotencyKey, ...body }) => postHomeMessage(body, idempotencyKey),
+    onSuccess: (response, variables) => {
+      upsertMessageInCache(queryClient, response.conversation_id, response.message);
+      void queryClient.invalidateQueries({ queryKey: qk.home });
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(response.project_id) });
+      if (variables.conversation_id) {
+        void queryClient.invalidateQueries({ queryKey: qk.conversations(response.project_id) });
+      }
+    },
+  });
+}
+
+export function useCreateProject() {
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, CreateProjectBody & { idempotencyKey?: string }>({
+    mutationFn: ({ idempotencyKey, ...body }) => createProject(body, idempotencyKey),
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project[]>(qk.projects, (previous) =>
+        previous ? [...previous.filter((item) => item.id !== project.id), project] : previous,
+      );
+      void queryClient.invalidateQueries({ queryKey: qk.projects });
+      void queryClient.invalidateQueries({ queryKey: qk.home });
+    },
+  });
+}
+
+export function useCreateConversation(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Conversation, Error, { title?: string; agent_ids?: string[]; idempotencyKey?: string }>({
+    mutationFn: ({ idempotencyKey, ...body }) => createConversation(projectId, body, idempotencyKey),
+    onSuccess: (conversation) => {
+      upsertConversationInCache(queryClient, projectId, conversation);
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+    },
+  });
+}
+
+export function useSendMessage(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    Message,
+    Error,
+    PostMessageBody & { conversationId: string; idempotencyKey?: string }
+  >({
+    mutationFn: ({ conversationId, idempotencyKey, ...body }) =>
+      postMessage(conversationId, body, idempotencyKey),
+    onSuccess: (message, variables) => {
+      const conversationId = message.conversation_id ?? variables.conversationId;
+      if (queryClient.getQueryData<Message[]>(qk.messages(conversationId))) {
+        upsertMessageInCache(queryClient, conversationId, message);
+      } else {
+        queryClient.setQueryData<Message[]>(qk.messages(conversationId), [message]);
+        void queryClient.invalidateQueries({ queryKey: qk.messages(conversationId) });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    },
+  });
+}
+
+export function useEditMessage(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Message, Error, { conversationId: string; messageId: string; content: string }>({
+    mutationFn: ({ messageId, content }) => patchMessage(messageId, { content }),
+    onSuccess: (message, variables) => {
+      upsertMessageInCache(queryClient, message.conversation_id ?? variables.conversationId, message);
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+    },
+  });
+}
+
+export function useDeleteMessage(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<{ id: string; status: string }, Error, { conversationId: string; messageId: string }>({
+    mutationFn: ({ messageId }) => deleteMessage(messageId),
+    onSuccess: (response, variables) => {
+      upsertMessageInCache(queryClient, variables.conversationId, {
+        id: response.id,
+        status: response.status as MessageStatus,
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+    },
+  });
+}
+
+export function useStopConversation(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<StopResponse, Error, { conversationId: string; cancel_queued?: boolean }>({
+    mutationFn: ({ conversationId, cancel_queued }) =>
+      stopConversation(conversationId, { cancel_queued: cancel_queued ?? true }),
+    onSuccess: (response, variables) => {
+      for (const messageId of response.cancelled_message_ids ?? []) {
+        upsertMessageInCache(queryClient, variables.conversationId, {
+          id: messageId,
+          status: "cancelled",
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      if (response.preserved_draft_version_id) {
+        void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      }
+    },
+  });
+}
+
+export function useCardAction(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Card, Error, { cardId: string; action: string; payload?: Record<string, unknown> }>({
+    mutationFn: ({ cardId, action, payload }) => postCardAction(cardId, { action, payload }),
+    onSuccess: (card) => {
+      upsertCardInCache(queryClient, projectId, card);
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    },
+  });
+}
+
+export function useRespondRequest(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    RespondResponse,
+    Error,
+    { requestId: string; action: string; value?: unknown; idempotencyKey?: string }
+  >({
+    mutationFn: ({ requestId, action, value, idempotencyKey }) =>
+      respondRequest(requestId, { action, value }, idempotencyKey ?? newIdempotencyKey()),
+    onSuccess: (response) => {
+      const request = response.request as Partial<RequestSummary> & { id: string };
+      upsertRequestInCache(queryClient, projectId, request);
+      if (response.card?.id) {
+        patchCardInCaches(queryClient, projectId, response.card.id, {
+          state: (response.card.state as Card["state"]) ?? "answered",
+        });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    },
+  });
+}
+
+export function usePatchConversation(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    Conversation,
+    Error,
+    { conversationId: string; body: { title?: string; current_branch?: string; current_version_id?: string | null } }
+  >({
+    mutationFn: ({ conversationId, body }) => patchConversation(conversationId, body),
+    onSuccess: (conversation) => {
+      upsertConversationInCache(queryClient, projectId, conversation);
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    },
+  });
+}
+
+export function useCreatePreviewLink(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PreviewLinkResponse, Error, { versionId: string; rotate?: boolean }>({
+    mutationFn: ({ versionId, rotate }) => createPreviewLink(projectId, versionId, { rotate: rotate ?? false }),
+    onSuccess: (response, variables) => {
+      updateVersionPreviewInCache(queryClient, projectId, variables.versionId, {
+        preview_url: response.preview_url,
+        preview_enabled: response.preview_enabled,
+        preview_slug: response.preview_slug ?? null,
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+    },
+  });
+}
+
+function applyPublishResult(queryClient: QueryClient, projectId: string, state: PublishState) {
+  queryClient.setQueryData<PublishState>(qk.publish(projectId), state);
+  patchProjectInCache(queryClient, projectId, {
+    slug: state.slug,
+    published_version_id: state.published_version_id,
+    published_url: state.published_url,
+    published_entry_route: state.published_entry_route ?? null,
+    published_at: state.published_at,
+    head_version_id: state.head_version_id,
+  });
+  void queryClient.invalidateQueries({ queryKey: qk.projectDetail(projectId) });
+  void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+  void queryClient.invalidateQueries({ queryKey: qk.projects });
+  void queryClient.invalidateQueries({ queryKey: qk.home });
+}
+
+export function usePublishProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PublishState, Error, PublishRequestBody & { idempotencyKey?: string }>({
+    mutationFn: ({ idempotencyKey, ...body }) => publishProject(projectId, body, idempotencyKey),
+    onSuccess: (state) => applyPublishResult(queryClient, projectId, state),
+  });
+}
+
+export function useUnpublishProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PublishState, Error, { idempotencyKey?: string } | void>({
+    mutationFn: (variables) => unpublishProject(projectId, variables?.idempotencyKey),
+    onSuccess: (state) => applyPublishResult(queryClient, projectId, state),
+  });
+}
+
+/* Re-export types used by callers that only import from queries. */
+export type {
+  Card,
+  Conversation,
+  HomeData,
+  Message,
+  Project,
+  ProjectOverview,
+  PublishState,
+  RequestSummary,
+  SessionResponse,
+  StopResponse,
+  VersionDetail,
+  VersionSummary,
+};

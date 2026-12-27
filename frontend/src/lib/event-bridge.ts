@@ -1,0 +1,198 @@
+import type { QueryClient } from "@tanstack/react-query";
+
+import {
+  applyPublishStateToCache,
+  invalidateProjectSnapshots,
+  patchProjectInCache,
+  updateVersionPreviewInCache,
+  upsertCardInCache,
+  upsertConversationInCache,
+  upsertMessageInCache,
+  upsertRequestInCache,
+  upsertVersionInCache,
+} from "@/lib/cache-updates";
+import { qk } from "@/lib/query-keys";
+import type { ProjectEventEnvelope } from "@/lib/sse";
+import type {
+  Card,
+  Conversation,
+  Message,
+  PreviewLinkResponse,
+  Project,
+  PublishState,
+  RequestSummary,
+  VersionDetail,
+  VersionSummary,
+} from "@/lib/types";
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+/**
+ * Map one SSE project event (docs/api/10-events-sse.md §3) to TanStack Query
+ * cache updates / invalidations. Events are projections, not commands: writes
+ * always go through REST; this only reflects server-confirmed state.
+ */
+export function applyProjectEventToCache(
+  queryClient: QueryClient,
+  event: ProjectEventEnvelope,
+): void {
+  const projectId = event.project_id;
+  const data = asRecord(event.data);
+
+  switch (event.type) {
+    case "message.created":
+    case "message.updated": {
+      const message = data.message as (Partial<Message> & { id?: string }) | undefined;
+      if (!message?.id) return;
+      const conversationId = message.conversation_id ?? event.conversation_id;
+      if (conversationId) upsertMessageInCache(queryClient, conversationId, { ...message, id: message.id });
+      return;
+    }
+    case "card.created":
+    case "card.updated": {
+      const card = data.card as (Partial<Card> & { id?: string }) | undefined;
+      if (card?.id) {
+        upsertCardInCache(queryClient, projectId, {
+          ...card,
+          id: card.id,
+          conversation_id: card.conversation_id ?? event.conversation_id ?? undefined,
+        });
+      }
+      return;
+    }
+    case "request.created":
+    case "request.updated": {
+      const request = data.request as (Partial<RequestSummary> & { id?: string }) | undefined;
+      if (!request?.id) return;
+      upsertRequestInCache(queryClient, projectId, { ...request, id: request.id });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      return;
+    }
+    case "conversation.created":
+    case "conversation.updated": {
+      const conversation = data.conversation as (Partial<Conversation> & { id?: string }) | undefined;
+      if (conversation?.id) upsertConversationInCache(queryClient, projectId, { ...conversation, id: conversation.id });
+      if (event.type === "conversation.created") {
+        void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      }
+      return;
+    }
+    case "conversation.team.updated": {
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      return;
+    }
+    case "version.created":
+    case "version.updated":
+    case "version.restored": {
+      const version = data.version as (Partial<VersionSummary> & { id?: string }) | undefined;
+      if (version?.id) {
+        upsertVersionInCache(queryClient, projectId, { ...version, id: version.id });
+        const detail = queryClient.getQueryData<VersionDetail>(qk.version(version.id));
+        if (detail) {
+          queryClient.setQueryData<VersionDetail>(qk.version(version.id), { ...detail, ...version });
+        }
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      return;
+    }
+    case "preview.updated": {
+      const versionId = typeof data.version_id === "string" ? data.version_id : null;
+      if (versionId) {
+        const link = data as unknown as Partial<PreviewLinkResponse>;
+        updateVersionPreviewInCache(queryClient, projectId, versionId, {
+          preview_url: link.preview_url ?? null,
+          preview_enabled: link.preview_enabled ?? false,
+          preview_slug: link.preview_slug ?? null,
+        });
+        void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      } else {
+        void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      }
+      return;
+    }
+    case "build.updated": {
+      const versionId = typeof data.version_id === "string" ? data.version_id : null;
+      if (versionId) {
+        const detail = queryClient.getQueryData<VersionDetail>(qk.version(versionId));
+        if (detail) {
+          queryClient.setQueryData<VersionDetail>(qk.version(versionId), {
+            ...detail,
+            build: {
+              id: typeof data.build_id === "string" ? data.build_id : detail.build?.id,
+              status: typeof data.status === "string" ? data.status : detail.build?.status,
+              error: typeof data.error === "string" ? data.error : null,
+            },
+          });
+        }
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      return;
+    }
+    case "publish.updated": {
+      // The payload mirrors the publish state; merge it immediately, then let
+      // active publish/project/overview queries refetch the authoritative copy.
+      const patch: Partial<PublishState> = {
+        project_id: projectId,
+        slug: typeof data.slug === "string" ? data.slug : undefined,
+        published_version_id:
+          data.published_version_id === null || typeof data.published_version_id === "string"
+            ? data.published_version_id
+            : undefined,
+        published_url:
+          data.published_url === null || typeof data.published_url === "string"
+            ? data.published_url
+            : undefined,
+        published_entry_route:
+          typeof data.published_entry_route === "string" ? data.published_entry_route : undefined,
+        published_at:
+          data.published_at === null || typeof data.published_at === "string"
+            ? data.published_at
+            : undefined,
+      };
+      applyPublishStateToCache(queryClient, projectId, patch);
+      patchProjectInCache(queryClient, projectId, {
+        slug: patch.slug,
+        published_version_id: patch.published_version_id,
+        published_url: patch.published_url,
+        published_at: patch.published_at,
+      });
+      void queryClient.invalidateQueries({ queryKey: qk.publish(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.projectDetail(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.projects });
+      return;
+    }
+    case "project.updated": {
+      const patch: Partial<Project> = {};
+      if (typeof data.name === "string") patch.name = data.name;
+      if (typeof data.status === "string") patch.status = data.status as Project["status"];
+      if (typeof data.priority === "string") patch.priority = data.priority as Project["priority"];
+      if (data.slug === null || typeof data.slug === "string") patch.slug = data.slug;
+      if (data.head_version_id === null || typeof data.head_version_id === "string") {
+        patch.head_version_id = data.head_version_id;
+      }
+      if (data.published_version_id === null || typeof data.published_version_id === "string") {
+        patch.published_version_id = data.published_version_id;
+      }
+      patchProjectInCache(queryClient, projectId, patch);
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.projects });
+      void queryClient.invalidateQueries({ queryKey: qk.home });
+      return;
+    }
+    default:
+      return;
+  }
+}
+
+/** Resync helper shared by the SSE hook and gap recovery. */
+export async function resyncProjectSnapshots(
+  queryClient: QueryClient,
+  projectId: string,
+): Promise<void> {
+  await invalidateProjectSnapshots(queryClient, projectId);
+}

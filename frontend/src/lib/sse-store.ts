@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { AvatarState } from "open-bot-avatar";
 import { avatarState } from "@/lib/avatar-state";
+import { avatarStateForRunStep, avatarStateForTicketStage } from "@/lib/bot-status";
 import type {
   HelloPayload,
   ProjectEventEnvelope,
@@ -22,6 +23,37 @@ export interface CardSummary {
   kind: string;
   state: string;
   payload?: unknown;
+}
+
+export interface RunStepSummary {
+  key: string;
+  ticket_id: string | null;
+  conversation_id: string | null;
+  assignment_id: string | null;
+  agent_key: string;
+  step_index: number;
+  title: string;
+  status: string;
+  detail: string | null;
+  started_at: number;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+export interface TicketSummary {
+  id: string;
+  stage: string | null;
+  outcome: string | null;
+  agent_key: string | null;
+}
+
+export interface RequestSummary {
+  id: string;
+  kind: string | null;
+  status: string;
+  card_id: string | null;
+  ticket_id: string | null;
+  conversation_id: string | null;
 }
 
 export interface ProjectSnapshot {
@@ -53,6 +85,9 @@ export interface ProjectEventState {
   messages: Record<string, MessageSummary>;
   cards: Record<string, CardSummary>;
   bots: Record<string, AvatarState>;
+  runSteps: Record<string, RunStepSummary>;
+  tickets: Record<string, TicketSummary>;
+  requests: Record<string, RequestSummary>;
   canvas: { revision: number; pendingReload: boolean };
   needsResync: boolean;
   resyncCount: number;
@@ -65,13 +100,48 @@ export interface ProjectEventState {
   applyHello: (hello: HelloPayload) => void;
   applyEvent: (event: ProjectEventEnvelope) => ApplyResult;
   requestResync: (resync: ResyncPayload) => void;
+  markResynced: (lastSeq: number) => void;
   setConnection: (connection: SseStatus) => void;
 }
 
 const EMPTY_MESSAGES: Record<string, MessageSummary> = {};
 const EMPTY_CARDS: Record<string, CardSummary> = {};
 const EMPTY_BOTS: Record<string, AvatarState> = {};
+const EMPTY_RUN_STEPS: Record<string, RunStepSummary> = {};
+const EMPTY_TICKETS: Record<string, TicketSummary> = {};
+const EMPTY_REQUESTS: Record<string, RequestSummary> = {};
 const INITIAL_CANVAS = { revision: 0, pendingReload: false };
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function agentForTicket(
+  ticketId: string | null | undefined,
+  tickets: Record<string, TicketSummary>,
+  runSteps: Record<string, RunStepSummary>,
+): string | null {
+  if (!ticketId) return null;
+  const ticket = tickets[ticketId];
+  if (ticket?.agent_key) return ticket.agent_key;
+  const steps = Object.values(runSteps).filter((step) => step.ticket_id === ticketId);
+  if (steps.length === 0) return null;
+  return steps.sort((a, b) => b.updated_at - a.updated_at)[0].agent_key;
+}
+
+function deriveStateFromSteps(
+  agentKey: string,
+  runSteps: Record<string, RunStepSummary>,
+): AvatarState | null {
+  const steps = Object.values(runSteps).filter((step) => step.agent_key === agentKey);
+  if (steps.length === 0) return null;
+  const states = steps.map((step) => avatarStateForRunStep(step.status)).filter(Boolean) as AvatarState[];
+  if (states.includes("working")) return "working";
+  if (states.includes("thinking")) return "thinking";
+  if (states.includes("blocked")) return "blocked";
+  if (states.includes("done")) return "done";
+  return null;
+}
 
 /** Project-scoped SSE projection store; reset on project switch, never shared across projects. */
 export const useProjectEvents = create<ProjectEventState>((set, get) => ({
@@ -81,6 +151,9 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
   messages: EMPTY_MESSAGES,
   cards: EMPTY_CARDS,
   bots: EMPTY_BOTS,
+  runSteps: EMPTY_RUN_STEPS,
+  tickets: EMPTY_TICKETS,
+  requests: EMPTY_REQUESTS,
   canvas: INITIAL_CANVAS,
   needsResync: false,
   resyncCount: 0,
@@ -97,6 +170,9 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       messages: EMPTY_MESSAGES,
       cards: EMPTY_CARDS,
       bots: EMPTY_BOTS,
+      runSteps: EMPTY_RUN_STEPS,
+      tickets: EMPTY_TICKETS,
+      requests: EMPTY_REQUESTS,
       canvas: INITIAL_CANVAS,
       needsResync: false,
       resyncCount: 0,
@@ -124,6 +200,9 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       messages: toRecord(snapshot.messages),
       cards: toRecord(snapshot.cards),
       bots: { ...(snapshot.bots ?? {}) },
+      runSteps: EMPTY_RUN_STEPS,
+      tickets: EMPTY_TICKETS,
+      requests: EMPTY_REQUESTS,
       canvas: { revision: snapshot.canvasRevision ?? 0, pendingReload: false },
       needsResync: false,
       connection: get().connection === "resyncing" ? "connecting" : get().connection,
@@ -155,7 +234,7 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       ].slice(0, 50),
     };
 
-    const data = (event.data ?? {}) as Record<string, unknown>;
+    const data = asRecord(event.data);
     if (event.type === "message.created" || event.type === "message.updated") {
       const incoming = data.message as Partial<MessageSummary> | undefined;
       if (incoming?.id) {
@@ -191,6 +270,107 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       if (typeof agentKey === "string" && agentKey.length > 0) {
         patch.bots = { ...state.bots, [agentKey]: avatarState(String(data.status ?? "idle")) };
       }
+    } else if (event.type === "run.step") {
+      const agentKey = typeof data.agent_key === "string" ? data.agent_key : null;
+      if (agentKey) {
+        const now = Date.now();
+        const ticketId =
+          typeof data.ticket_id === "string"
+            ? data.ticket_id
+            : event.ticket_id ?? null;
+        const assignmentId = typeof data.assignment_id === "string" ? data.assignment_id : null;
+        const stepIndex = typeof data.step_index === "number" ? data.step_index : 0;
+        const key = `${ticketId ?? "ticket"}:${assignmentId ?? "assignment"}:${stepIndex}`;
+        const previous = state.runSteps[key];
+        const status = typeof data.status === "string" ? data.status : "working";
+        const finished = status === "done" || status === "failed" || status === "completed";
+        const step: RunStepSummary = {
+          key,
+          ticket_id: ticketId,
+          conversation_id: event.conversation_id ?? previous?.conversation_id ?? null,
+          assignment_id: assignmentId,
+          agent_key: agentKey,
+          step_index: stepIndex,
+          title: typeof data.title === "string" ? data.title : previous?.title ?? "执行步骤",
+          status,
+          detail: typeof data.detail === "string" ? data.detail : previous?.detail ?? null,
+          started_at: previous?.started_at ?? now,
+          updated_at: now,
+          finished_at: finished ? previous?.finished_at ?? now : null,
+        };
+        const runSteps = { ...state.runSteps, [key]: step };
+        patch.runSteps = runSteps;
+        const nextState = deriveStateFromSteps(agentKey, runSteps);
+        if (nextState) patch.bots = { ...state.bots, [agentKey]: nextState };
+      }
+    } else if (event.type === "ticket.updated") {
+      const ticket = asRecord(data.ticket);
+      const ticketId = typeof ticket.id === "string" ? ticket.id : event.ticket_id;
+      if (ticketId) {
+        const previous = state.tickets[ticketId];
+        const stage = typeof ticket.stage === "string" ? ticket.stage : previous?.stage ?? null;
+        const outcome = typeof ticket.outcome === "string" ? ticket.outcome : previous?.outcome ?? null;
+        const explicitAgent = typeof ticket.agent_key === "string" ? ticket.agent_key : null;
+        const agentKey =
+          explicitAgent ?? agentForTicket(ticketId, state.tickets, state.runSteps);
+        const tickets = {
+          ...state.tickets,
+          [ticketId]: { id: ticketId, stage, outcome, agent_key: agentKey ?? null },
+        };
+        patch.tickets = tickets;
+        const nextState = avatarStateForTicketStage(outcome === "stopped" ? "stopped" : stage);
+        if (agentKey && nextState) {
+          patch.bots = { ...state.bots, [agentKey]: nextState };
+        }
+      }
+    } else if (event.type === "request.created" || event.type === "request.updated") {
+      const request = asRecord(data.request);
+      const requestId = typeof request.id === "string" ? request.id : null;
+      if (requestId) {
+        const previous = state.requests[requestId];
+        const ticketId =
+          typeof request.ticket_id === "string" ? request.ticket_id : previous?.ticket_id ?? null;
+        const summary: RequestSummary = {
+          id: requestId,
+          kind: typeof request.kind === "string" ? request.kind : previous?.kind ?? null,
+          status: typeof request.status === "string" ? request.status : previous?.status ?? "pending",
+          card_id: typeof request.card_id === "string" ? request.card_id : previous?.card_id ?? null,
+          ticket_id: ticketId,
+          conversation_id:
+            (typeof request.conversation_id === "string" ? request.conversation_id : null) ??
+            previous?.conversation_id ??
+            event.conversation_id ??
+            null,
+        };
+        patch.requests = { ...state.requests, [requestId]: summary };
+        const agentKey = agentForTicket(ticketId, state.tickets, state.runSteps);
+        if (agentKey) {
+          if (summary.status === "pending") {
+            patch.bots = { ...state.bots, [agentKey]: "waiting" };
+          } else if (summary.status === "answered" && state.bots[agentKey] === "waiting") {
+            patch.bots = { ...state.bots, [agentKey]: "working" };
+          } else if (
+            (summary.status === "expired" || summary.status === "cancelled") &&
+            state.bots[agentKey] === "waiting"
+          ) {
+            patch.bots = { ...state.bots, [agentKey]: "idle" };
+          }
+        }
+        if (summary.card_id) {
+          const card = state.cards[summary.card_id];
+          if (card && summary.status !== "pending") {
+            const cardState =
+              summary.status === "answered"
+                ? "answered"
+                : summary.status === "expired"
+                  ? "expired"
+                  : summary.status === "cancelled"
+                    ? "cancelled"
+                    : card.state;
+            patch.cards = { ...state.cards, [card.id]: { ...card, state: cardState } };
+          }
+        }
+      }
     } else if (event.type === "canvas.updated") {
       const revision = typeof data.revision === "number" ? data.revision : state.canvas.revision;
       patch.canvas = {
@@ -209,6 +389,15 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       needsResync: true,
       resyncCount: get().resyncCount + 1,
       connection: "resyncing",
+    });
+  },
+
+  markResynced: (lastSeq) => {
+    const state = get();
+    set({
+      lastSeq: Math.max(state.lastSeq, lastSeq),
+      needsResync: false,
+      connection: state.connection === "resyncing" ? "connecting" : state.connection,
     });
   },
 

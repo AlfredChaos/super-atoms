@@ -1,0 +1,333 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import PreviewTab, { type PreviewTabProps } from "@/components/workspace/PreviewTab";
+import { createQueryClient } from "@/lib/query-client";
+import { previewSandboxFor } from "@/lib/preview";
+import type { PublishState, VersionSummary } from "@/lib/types";
+import {
+  PROJECT,
+  PROJECT_ID,
+  PUBLISHED_STATE,
+  PUBLISH_STATE,
+  VERSION,
+} from "./fixtures";
+import { apiError, fetchCalls, installFetch, jsonResponse } from "./mock-api";
+
+const V2: VersionSummary = {
+  ...VERSION,
+  id: "v_2",
+  number: 2,
+  summary: "新增菜单区块",
+  preview_url: null,
+  preview_enabled: false,
+};
+
+const V3: VersionSummary = {
+  ...VERSION,
+  id: "v_3",
+  number: 3,
+  status: "draft",
+  summary: "草稿版本",
+  preview_url: null,
+};
+
+interface PreviewMockState {
+  project?: typeof PROJECT;
+  versions: VersionSummary[];
+  publish: PublishState;
+  publishError?: () => Response | undefined;
+  unpublishError?: () => Response | undefined;
+}
+
+function parsePublishBody(value: unknown): { version_id?: string; entry_route?: string; slug?: string } {
+  if (!value || typeof value !== "object") return {};
+  const result: { version_id?: string; entry_route?: string; slug?: string } = {};
+  if ("version_id" in value && typeof value.version_id === "string") result.version_id = value.version_id;
+  if ("entry_route" in value && typeof value.entry_route === "string") result.entry_route = value.entry_route;
+  if ("slug" in value && typeof value.slug === "string") result.slug = value.slug;
+  return result;
+}
+
+function installPreviewApi(state: PreviewMockState) {
+  return installFetch((request) => {
+    const { method, path } = request;
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}`) {
+      return jsonResponse(state.project ?? PROJECT);
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/versions`) {
+      return jsonResponse({ items: state.versions, next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/publish`) {
+      return jsonResponse(state.publish);
+    }
+    if (method === "POST" && /^\/api\/projects\/[^/]+\/versions\/[^/]+\/preview-link$/.test(path)) {
+      const versionId = decodeURIComponent(path.split("/")[5] ?? "");
+      const target = state.versions.find((version) => version.id === versionId);
+      const previewUrl = `https://pv-${versionId}abcdef.alfred-develop.online`;
+      if (target) {
+        target.preview_url = previewUrl;
+        target.preview_enabled = true;
+        target.preview_slug = `${versionId}abcdef`;
+      }
+      return jsonResponse({
+        version_id: versionId,
+        preview_slug: `${versionId}abcdef`,
+        preview_url: previewUrl,
+        preview_enabled: true,
+      });
+    }
+    if (method === "POST" && path === `/api/projects/${PROJECT_ID}/publish`) {
+      const error = state.publishError?.();
+      if (error) return error;
+      const body = parsePublishBody(request.body);
+      const versionId = body.version_id ?? state.versions[0]?.id ?? "v_1";
+      state.publish = {
+        ...state.publish,
+        slug: body.slug ?? state.publish.slug ?? "shanye-coffee",
+        published_version_id: versionId,
+        published_url: `https://${body.slug ?? state.publish.slug ?? "shanye-coffee"}.alfred-develop.online`,
+        published_entry_route: body.entry_route ?? "/",
+        published_at: "2026-12-28T04:30:00Z",
+        update_available: false,
+      };
+      return jsonResponse(state.publish);
+    }
+    if (method === "POST" && path === `/api/projects/${PROJECT_ID}/unpublish`) {
+      const error = state.unpublishError?.();
+      if (error) return error;
+      state.publish = {
+        ...state.publish,
+        published_version_id: null,
+        published_url: null,
+        published_entry_route: null,
+      };
+      return jsonResponse(state.publish);
+    }
+    return undefined;
+  });
+}
+
+function renderPreview(props: Partial<PreviewTabProps> = {}, state?: PreviewMockState) {
+  const mockState: PreviewMockState = state ?? {
+    versions: [VERSION, V2, V3],
+    publish: PUBLISH_STATE,
+  };
+  const fetchMock = installPreviewApi(mockState);
+  const queryClient = createQueryClient();
+  const onSelectVersion = props.onSelectVersion ?? vi.fn();
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <PreviewTab projectId={PROJECT_ID} conversationId="c_1" {...props} onSelectVersion={onSelectVersion} />
+    </QueryClientProvider>,
+  );
+  return { queryClient, fetchMock, onSelectVersion, state: mockState, ...view };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("PreviewTab", () => {
+  it("selects versions, renders a sandboxed iframe, supports refresh/new-tab/copy and preview-link generation", async () => {
+    const { fetchMock, onSelectVersion } = renderPreview();
+    expect(await screen.findByTestId("preview-tab")).toBeInTheDocument();
+
+    const selector = (await screen.findByTestId("version-selector")) as HTMLSelectElement;
+    await waitFor(() => expect(selector.value).toBe("v_1"));
+    expect(within(selector).getAllByRole("option")).toHaveLength(3);
+    expect(screen.getByTestId("selected-eval-score")).toHaveTextContent("自检 5/5");
+
+    const iframe = screen.getByTestId("preview-iframe");
+    expect(iframe).toHaveAttribute("src", VERSION.preview_url);
+    expect(iframe).toHaveAttribute("title", "应用预览");
+    const sandbox = iframe.getAttribute("sandbox") ?? "";
+    expect(sandbox).toContain("allow-scripts");
+    expect(sandbox).toContain("allow-forms");
+    expect(sandbox).toContain("allow-same-origin");
+    expect(sandbox).not.toContain("allow-top-navigation");
+    expect(sandbox).not.toContain("allow-popups");
+
+    const newTab = screen.getByTestId("open-preview-new-tab");
+    expect(newTab).toHaveAttribute("href", VERSION.preview_url);
+    expect(newTab).toHaveAttribute("target", "_blank");
+    expect(newTab).toHaveAttribute("rel", "noopener noreferrer");
+
+    fireEvent.click(screen.getByTestId("refresh-preview"));
+    await waitFor(() =>
+      expect(fetchCalls(fetchMock).some(([url]) => url.endsWith("/v_1/preview-link"))).toBe(true),
+    );
+    const linkCall = fetchCalls(fetchMock).find(([url]) => url.endsWith("/v_1/preview-link"))!;
+    expect(JSON.parse(linkCall[1].body as string)).toEqual({ rotate: false });
+
+    fireEvent.click(screen.getByTestId("copy-preview-link"));
+    await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith(VERSION.preview_url));
+    expect(await screen.findByText("已复制")).toBeInTheDocument();
+
+    // Draft version: not previewable.
+    fireEvent.change(selector, { target: { value: "v_3" } });
+    expect(await screen.findByTestId("preview-not-verified")).toHaveTextContent("该版本尚未通过验证");
+    expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
+    expect(onSelectVersion).toHaveBeenCalledWith("v_3");
+
+    // Verified version without preview_url: generate preview link first.
+    fireEvent.change(selector, { target: { value: "v_2" } });
+    expect(await screen.findByTestId("preview-placeholder")).toHaveTextContent("预览链接尚未生成");
+    fireEvent.click(screen.getByTestId("generate-preview-link"));
+    const generated = await screen.findByTestId("preview-iframe");
+    expect(generated).toHaveAttribute("src", "https://pv-v_2abcdef.alfred-develop.online");
+    const generateCall = fetchCalls(fetchMock).find(([url]) => url.endsWith("/v_2/preview-link"))!;
+    expect(JSON.parse(generateCall[1].body as string)).toEqual({ rotate: false });
+  });
+
+  it("never grants allow-same-origin to same-origin fallback preview URLs", () => {
+    expect(previewSandboxFor("/s/shanye", "https://super-atoms.alfred-develop.online")).toBe(
+      "allow-scripts allow-forms",
+    );
+    expect(
+      previewSandboxFor("https://pv-abc.alfred-develop.online", "https://super-atoms.alfred-develop.online"),
+    ).toBe("allow-scripts allow-forms allow-same-origin");
+    expect(previewSandboxFor("/s/shanye")).toBe("allow-scripts allow-forms");
+  });
+
+  it("publishes with version/entry_route/slug, shows the public link and supports copy", async () => {
+    const { fetchMock } = renderPreview();
+    await screen.findByTestId("preview-tab");
+    await waitFor(() => expect(screen.getByTestId("published-state")).toHaveTextContent("未发布"));
+
+    const slugInput = screen.getByTestId("slug-input");
+    fireEvent.change(slugInput, { target: { value: "shanye-coffee" } });
+    const entry = screen.getByTestId("entry-route-select");
+    expect(entry).toHaveValue("/");
+
+    fireEvent.click(screen.getByTestId("publish-submit"));
+    const link = await screen.findByTestId("published-link");
+    expect(link).toHaveAttribute("href", PUBLISHED_STATE.published_url);
+    expect(screen.getByTestId("published-state")).toHaveTextContent("已发布");
+    expect(screen.getByText(/发布成功/)).toBeInTheDocument();
+    expect(screen.getByText(/线上版本：V1/)).toBeInTheDocument();
+    expect(slugInput).toHaveAttribute("readonly");
+
+    const call = fetchCalls(fetchMock).find(
+      ([url, init]) => url === `/api/projects/${PROJECT_ID}/publish` && init.method === "POST",
+    )!;
+    expect(JSON.parse(call[1].body as string)).toEqual({
+      version_id: "v_1",
+      entry_route: "/",
+      slug: "shanye-coffee",
+    });
+
+    fireEvent.click(screen.getByTestId("copy-published-link"));
+    await waitFor(() =>
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(PUBLISHED_STATE.published_url),
+    );
+  });
+
+  it("updates an already published app with a newer verified version without sending locked slug", async () => {
+    const state: PreviewMockState = {
+      project: { ...PROJECT, head_version_id: "v_2", slug: "shanye-coffee", published_version_id: "v_1" },
+      versions: [VERSION, { ...V2, preview_url: "https://pv-v_2.alfred-develop.online", preview_enabled: true }, V3],
+      publish: UPDATE_AVAILABLE_STATE,
+    };
+    const { fetchMock } = renderPreview({ selectedVersionId: "v_2" }, state);
+    await screen.findByTestId("preview-tab");
+    await screen.findByTestId("published-link");
+    expect(screen.getByText("有可更新的已验证版本")).toBeInTheDocument();
+
+    const submit = screen.getByTestId("publish-submit");
+    await waitFor(() => expect(submit).toHaveTextContent("更新线上"));
+    fireEvent.click(submit);
+
+    await waitFor(() =>
+      expect(
+        fetchCalls(fetchMock).some(
+          ([url, init]) => url.endsWith("/publish") && init.method === "POST",
+        ),
+      ).toBe(true),
+    );
+    const call = fetchCalls(fetchMock).find(
+      ([url, init]) => url.endsWith("/publish") && init.method === "POST",
+    )!;
+    expect(JSON.parse(call[1].body as string)).toEqual({
+      version_id: "v_2",
+      entry_route: "/",
+    });
+    await waitFor(() => expect(screen.queryByText("有可更新的已验证版本")).not.toBeInTheDocument());
+  });
+
+  it("asks for confirmation before unpublishing and restores state on error", async () => {
+    const { fetchMock } = renderPreview(
+      {},
+      { versions: [VERSION], publish: PUBLISHED_STATE },
+    );
+    await screen.findByTestId("preview-tab");
+    const unpublish = await screen.findByTestId("unpublish-button");
+    fireEvent.click(unpublish);
+    expect(screen.getByRole("alertdialog", { name: "确认下线" })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("cancel-unpublish"));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(fetchCalls(fetchMock).some(([url]) => url.endsWith("/unpublish"))).toBe(false);
+
+    fireEvent.click(screen.getByTestId("unpublish-button"));
+    fireEvent.click(screen.getByTestId("confirm-unpublish"));
+    await waitFor(() => expect(screen.getByTestId("published-state")).toHaveTextContent("未发布"));
+    expect(screen.queryByTestId("published-link")).not.toBeInTheDocument();
+    expect(screen.getByText(/已下线/)).toBeInTheDocument();
+    expect(screen.getByTestId("slug-input")).toHaveValue("shanye-coffee");
+    expect(screen.getByTestId("slug-input")).toHaveAttribute("readonly");
+  });
+
+  it("keeps the published state when unpublish fails (no optimistic rollback drift)", async () => {
+    renderPreview(
+      {},
+      {
+        versions: [VERSION],
+        publish: PUBLISHED_STATE,
+        unpublishError: () => apiError(500, "internal_error", "unpublish failed", "req_unpub"),
+      },
+    );
+    await screen.findByTestId("preview-tab");
+    fireEvent.click(await screen.findByTestId("unpublish-button"));
+    fireEvent.click(screen.getByTestId("confirm-unpublish"));
+    expect(await screen.findByTestId("publish-error")).toHaveTextContent("unpublish failed");
+    expect(screen.getByTestId("published-state")).toHaveTextContent("已发布");
+    expect(screen.getByTestId("published-link")).toHaveAttribute("href", PUBLISHED_STATE.published_url);
+  });
+
+  it.each([
+    [409, "version_not_verified", "该版本尚未通过验证，不能预览或发布。"],
+    [409, "slug_locked", "首次发布后 slug 已锁定，不能再修改。"],
+    [409, "slug_taken", "该 slug 已被占用，请换一个。"],
+    [422, "invalid_slug", "slug 格式不合法：需为 3–24 位小写字母、数字或连字符，且首尾不能是连字符。"],
+    [422, "slug_reserved", "该 slug 是保留词，请换一个。"],
+    [409, "entry_route_not_found", "入口路由不在该版本的页面列表中。"],
+  ])("surfaces publish error %s %s from the envelope and keeps the form usable", async (status, code, expected) => {
+    renderPreview(
+      {},
+      {
+        versions: [VERSION],
+        publish: PUBLISH_STATE,
+        publishError: () => apiError(status, code, `server says ${code}`, "req_pub"),
+      },
+    );
+    await screen.findByTestId("preview-tab");
+    const submit = screen.getByTestId("publish-submit");
+    await waitFor(() => expect(submit).toBeEnabled());
+    fireEvent.click(submit);
+
+    const error = await screen.findByTestId("publish-error");
+    expect(error).toHaveTextContent(expected);
+    expect(screen.getByTestId("published-state")).toHaveTextContent("未发布");
+    expect(submit).toBeEnabled();
+  });
+});
+
+const UPDATE_AVAILABLE_STATE: PublishState = {
+  ...PUBLISHED_STATE,
+  head_version_id: "v_2",
+  latest_verified_version_id: "v_2",
+  update_available: true,
+};

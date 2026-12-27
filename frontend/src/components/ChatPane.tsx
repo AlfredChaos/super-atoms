@@ -1,32 +1,595 @@
-import { useState } from "react";
-import { PlusIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SubmitEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowUpIcon,
+  CheckIcon,
+  PaperclipIcon,
+  PencilIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SquareIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { cn } from "cn";
 
-import { MessageTurn, type ChatTurn } from "@/components/ai-elements/message";
-import { PromptInput } from "@/components/ai-elements/prompt-input";
-import { Badge } from "@/components/ui/badge";
+import { BotAvatar } from "@/components/BotAvatar";
+import { CardView } from "@/components/cards/CardView";
+import { RunStepRow } from "@/components/cards/RunStepCard";
+import type { CardActions } from "@/components/cards/types";
+import { Button } from "@/components/ui/button";
+import { botProfileFor } from "@/lib/agent";
+import { ApiError } from "@/lib/api";
+import { getVersion, newIdempotencyKey } from "@/lib/contract";
+import { describeError } from "@/lib/error-text";
+import { formatTime, MESSAGE_STATUS_LABELS } from "@/lib/format";
+import { qk } from "@/lib/query-keys";
+import {
+  useCardAction,
+  useCards,
+  useConversations,
+  useCreateConversation,
+  useDeleteMessage,
+  useEditMessage,
+  useMessages,
+  useOverview,
+  usePatchConversation,
+  useProjectRequests,
+  usePublishProject,
+  useRespondRequest,
+  useSendMessage,
+  useSession,
+  useStopConversation,
+  useVersions,
+} from "@/lib/queries";
+import { useProjectEvents } from "@/lib/sse-store";
+import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
-const CONVERSATION_TABS = ["主聊天", "菜单改版", "上线前检查"] as const;
+export interface ChatPaneProps {
+  projectId: string;
+  conversationId: string | null;
+  onSelectConversation: (conversationId: string) => void;
+  onOpenPreview: (versionId?: string | null) => void;
+}
 
-const PLACEHOLDER_TURNS: ChatTurn[] = [
-  {
-    id: "placeholder-user",
-    role: "user",
-    text: "把主色换成陶土橙，预约按钮文字改成「预约到店」。",
-  },
-  {
-    id: "placeholder-assistant",
-    role: "assistant",
-    text: "沿用上一版接着改，不重新拆。消息流、流式输出与卡片将在 S1-07 接入，这里只是布局占位。",
-  },
-];
+type TimelineEntry =
+  | { kind: "message"; key: string; at: string; order: number; message: Message; linkedCard?: Card }
+  | { kind: "card"; key: string; at: string; order: number; card: Card };
 
-/**
- * Center chat window placeholder (ADR-0007): conversation tabs + message flow +
- * prompt input. No message sending / SSE wiring yet.
- */
-export function ChatPane({ projectId }: { projectId?: string }) {
-  const [activeTab, setActiveTab] = useState<string>(CONVERSATION_TABS[0]);
+const USER_STATUS_TONES: Record<string, string> = {
+  queued: "bg-warning-soft text-warning",
+  processing: "bg-warning-soft text-warning",
+  completed: "bg-success-soft text-success",
+  failed: "bg-destructive/10 text-destructive",
+  cancelled: "bg-secondary text-muted-foreground",
+};
+
+const EMPTY_CONVERSATIONS: Conversation[] = [];
+const EMPTY_MESSAGES: Message[] = [];
+const EMPTY_CARDS: Card[] = [];
+const EMPTY_VERSIONS: VersionSummary[] = [];
+
+function messageAt(message: Message): string {
+  return message.created_at ?? message.updated_at ?? "";
+}
+
+/** Center chat column: conversation tabs, message flow, cards, run progress and composer. */
+export function ChatPane({ projectId, conversationId, onSelectConversation, onOpenPreview }: ChatPaneProps) {
+  const queryClient = useQueryClient();
+  const conversationsQuery = useConversations(projectId);
+  const messagesQuery = useMessages(conversationId);
+  const cardsQuery = useCards(projectId, conversationId);
+  const versionsQuery = useVersions(projectId);
+  const requests = useProjectRequests(projectId).data ?? {};
+  const overview = useOverview(projectId, conversationId).data;
+  const session = useSession().data;
+
+  const bots = useProjectEvents((state) => state.bots);
+  const runStepsMap = useProjectEvents((state) => state.runSteps);
+
+  const sendMessageMutation = useSendMessage(projectId);
+  const editMessageMutation = useEditMessage(projectId);
+  const deleteMessageMutation = useDeleteMessage(projectId);
+  const stopMutation = useStopConversation(projectId);
+  const cardActionMutation = useCardAction(projectId);
+  const respondMutation = useRespondRequest(projectId);
+  const createConversationMutation = useCreateConversation(projectId);
+  const patchConversationMutation = usePatchConversation(projectId);
+  const publishMutation = usePublishProject(projectId);
+
+  const conversations = conversationsQuery.data ?? EMPTY_CONVERSATIONS;
+  const messages = messagesQuery.data ?? EMPTY_MESSAGES;
+  const cards = cardsQuery.data ?? EMPTY_CARDS;
+  const versions = versionsQuery.data ?? EMPTY_VERSIONS;
+
+  const [draft, setDraft] = useState("");
+  const [composerError, setComposerError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editText, setEditText] = useState("");
+  const [messageError, setMessageError] = useState<{ id: string; text: string } | null>(null);
+  const [busyMessageId, setBusyMessageId] = useState<string | null>(null);
+  const submitKeyRef = useRef<string | null>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const maxChars = session?.limits?.message_chars ?? 16000;
+  const queueLimit = session?.limits?.conversation_queue ?? 20;
+
+  const conversationSteps = useMemo(
+    () =>
+      Object.values(runStepsMap)
+        .filter((step) => !conversationId || step.conversation_id === conversationId)
+        .sort(
+          (a, b) =>
+            (a.ticket_id ?? "").localeCompare(b.ticket_id ?? "") ||
+            a.step_index - b.step_index ||
+            a.started_at - b.started_at,
+        ),
+    [runStepsMap, conversationId],
+  );
+
+  const timeline = useMemo<TimelineEntry[]>(() => {
+    const conversationCards = cards.filter(
+      (card) => !conversationId || !card.conversation_id || card.conversation_id === conversationId,
+    );
+    const cardsByMessage = new Map<string, Card>();
+    for (const card of conversationCards) {
+      const owner = messages.find((message) => message.card_id === card.id);
+      if (owner) cardsByMessage.set(owner.id, card);
+    }
+    const linkedCardIds = new Set([...cardsByMessage.values()].map((card) => card.id));
+    const entries: TimelineEntry[] = [];
+    for (const message of messages) {
+      entries.push({
+        kind: "message",
+        key: `m:${message.id}`,
+        at: messageAt(message),
+        order: message.queue_order ?? 0,
+        message,
+        linkedCard: cardsByMessage.get(message.id),
+      });
+    }
+    for (const card of conversationCards) {
+      if (linkedCardIds.has(card.id)) continue;
+      entries.push({
+        kind: "card",
+        key: `c:${card.id}`,
+        at: card.created_at ?? "",
+        order: 0,
+        card,
+      });
+    }
+    return entries.sort((a, b) => {
+      const byTime = a.at.localeCompare(b.at);
+      if (byTime !== 0) return byTime;
+      const kindOrder = a.kind === b.kind ? 0 : a.kind === "message" ? -1 : 1;
+      if (kindOrder !== 0) return kindOrder;
+      if (a.kind === "message" && b.kind === "message") {
+        const byQueue = (a.message.queue_order ?? 0) - (b.message.queue_order ?? 0);
+        if (byQueue !== 0) return byQueue;
+      }
+      return a.key.localeCompare(b.key);
+    });
+  }, [cards, messages, conversationId]);
+
+  const runtimeRunning =
+    messages.some(
+      (message) =>
+        message.role === "user" && (message.status === "queued" || message.status === "processing"),
+    ) ||
+    conversationSteps.some((step) => step.status === "working" || step.status === "running");
+  const queuedCount = messages.filter(
+    (message) =>
+      message.role === "user" && (message.status === "queued" || message.status === "processing"),
+  ).length;
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end" });
+  }, [messages.length, cards.length, conversationSteps.length, conversationId]);
+
+  async function sendMessage(content: string, idempotencyKey?: string) {
+    const trimmed = content.trim();
+    if (!trimmed) throw new Error("消息内容不能为空");
+    let cid = conversationId;
+    if (!cid) {
+      const created = await createConversationMutation.mutateAsync({ title: "主聊天" });
+      cid = created.id;
+      onSelectConversation(created.id);
+    }
+    await sendMessageMutation.mutateAsync({
+      conversationId: cid,
+      content: trimmed,
+      idempotencyKey: idempotencyKey ?? newIdempotencyKey(),
+    });
+  }
+
+  async function submitDraft() {
+    if (sending) return;
+    const content = draft.trim();
+    if (!content) return;
+    setSending(true);
+    setComposerError(null);
+    setNotice(null);
+    submitKeyRef.current ??= newIdempotencyKey();
+    try {
+      await sendMessage(content, submitKeyRef.current);
+      setDraft("");
+      submitKeyRef.current = null;
+    } catch (cause) {
+      setComposerError(describeError(cause));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  function handleComposerKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submitDraft();
+    }
+  }
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void submitDraft();
+  }
+
+  async function stopRun() {
+    if (!conversationId) return;
+    setComposerError(null);
+    setNotice(null);
+    try {
+      const response = await stopMutation.mutateAsync({ conversationId, cancel_queued: true });
+      if (!response.stopped) {
+        setNotice({ tone: "success", text: "当前没有运行中的任务。" });
+      } else if (response.cancelled_message_ids.length > 0) {
+        setNotice({
+          tone: "success",
+          text: `已请求停止，并取消 ${response.cancelled_message_ids.length} 条排队消息。`,
+        });
+      } else {
+        setNotice({ tone: "success", text: "已请求停止，正在收尾并保留已生成内容…" });
+      }
+    } catch (cause) {
+      setComposerError(describeError(cause));
+    }
+  }
+
+  async function beginEdit(message: Message) {
+    setEditingId(message.id);
+    setEditText(message.content);
+    setMessageError(null);
+  }
+
+  async function saveEdit(message: Message) {
+    if (!conversationId) return;
+    const content = editText.trim();
+    if (!content) {
+      setMessageError({ id: message.id, text: "消息内容不能为空。" });
+      return;
+    }
+    setBusyMessageId(message.id);
+    setMessageError(null);
+    try {
+      await editMessageMutation.mutateAsync({
+        conversationId,
+        messageId: message.id,
+        content,
+      });
+      setEditingId(null);
+      setEditText("");
+    } catch (cause) {
+      setMessageError({ id: message.id, text: describeError(cause) });
+    } finally {
+      setBusyMessageId(null);
+    }
+  }
+
+  async function cancelQueued(message: Message) {
+    if (!conversationId) return;
+    setBusyMessageId(message.id);
+    setMessageError(null);
+    try {
+      await deleteMessageMutation.mutateAsync({
+        conversationId,
+        messageId: message.id,
+      });
+    } catch (cause) {
+      setMessageError({ id: message.id, text: describeError(cause) });
+    } finally {
+      setBusyMessageId(null);
+    }
+  }
+
+  async function retryMessage(message: Message) {
+    setSending(true);
+    setComposerError(null);
+    setNotice(null);
+    try {
+      await sendMessage(message.content);
+      setNotice({ tone: "success", text: "已重新发送该消息。" });
+    } catch (cause) {
+      setComposerError(describeError(cause));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function createNewConversation() {
+    setNotice(null);
+    try {
+      const created = await createConversationMutation.mutateAsync({
+        title: `新会话 ${conversations.length + 1}`,
+      });
+      onSelectConversation(created.id);
+    } catch (cause) {
+      setNotice({ tone: "error", text: describeError(cause) });
+    }
+  }
+
+  const cardActions: CardActions = {
+    respond: (requestId, action, value) =>
+      respondMutation.mutateAsync({
+        requestId,
+        action,
+        value,
+        idempotencyKey: newIdempotencyKey(),
+      }),
+    cardAction: (cardId, action, payload) =>
+      cardActionMutation.mutateAsync({ cardId, action, payload }),
+    sendMessage: async (content) => {
+      await sendMessage(content);
+    },
+    openPreview: (versionId) => onOpenPreview(versionId),
+    setCurrentVersion: conversationId
+      ? async (versionId) => {
+          await patchConversationMutation.mutateAsync({
+            conversationId,
+            body: { current_version_id: versionId },
+          });
+        }
+      : undefined,
+    publishVersion: async (versionId) =>
+      publishMutation.mutateAsync({ version_id: versionId, idempotencyKey: newIdempotencyKey() }),
+    fetchVersion: (versionId) =>
+      queryClient.fetchQuery({ queryKey: qk.version(versionId), queryFn: () => getVersion(versionId) }),
+  };
+
+  const versionById = useMemo(() => {
+    const map = new Map<string, VersionSummary>();
+    for (const version of versions) map.set(version.id, version);
+    return map;
+  }, [versions]);
+
+  const pendingByConversation = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of overview?.needs_you ?? []) {
+      if (item.conversation_id) {
+        counts.set(item.conversation_id, (counts.get(item.conversation_id) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [overview]);
+
+  const tabConversations = useMemo<Conversation[]>(() => {
+    if (conversations.length === 0) {
+      return [
+        {
+          id: conversationId ?? "__pending__",
+          title: "主聊天",
+          status: "active",
+        },
+      ];
+    }
+    if (conversationId && !conversations.some((conversation) => conversation.id === conversationId)) {
+      return [
+        { id: conversationId, title: "主聊天", status: "active" },
+        ...conversations,
+      ];
+    }
+    return conversations;
+  }, [conversations, conversationId]);
+
+  function renderMessage(message: Message) {
+    const isUser = message.role === "user";
+    const isSystem = message.role === "system";
+    const statusLabel = MESSAGE_STATUS_LABELS[message.status] ?? message.status;
+    const statusTone = USER_STATUS_TONES[message.status] ?? "bg-secondary text-muted-foreground";
+    const canEdit = isUser && message.status === "queued";
+    const editing = editingId === message.id;
+    const rowError = messageError?.id === message.id ? messageError.text : null;
+    const profile = botProfileFor(message.agent_key);
+
+    if (isSystem) {
+      return (
+        <div key={message.id} data-testid={`message-${message.id}`} data-message-role="system" className="min-w-0">
+          <div className="rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs leading-relaxed text-body">
+            <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+              <span>系统</span>
+              <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusTone)}>
+                {statusLabel}
+              </span>
+              <span className="ml-auto tabular-nums">{formatTime(message.created_at)}</span>
+            </div>
+            <p className="whitespace-pre-wrap break-words">{message.content}</p>
+            {message.error && (
+              <p className="mt-1.5 text-[11px] text-destructive">
+                {message.error.message}（{message.error.code}）
+              </p>
+            )}
+          </div>
+          {rowError && <p role="alert" className="mt-1 text-[11px] text-destructive">{rowError}</p>}
+        </div>
+      );
+    }
+
+    if (isUser) {
+      return (
+        <div
+          key={message.id}
+          data-testid={`message-${message.id}`}
+          data-message-role="user"
+          data-message-status={message.status}
+          className="flex min-w-0 flex-col items-end gap-1"
+        >
+          <div className="flex max-w-[88%] flex-col items-end gap-1">
+            {editing ? (
+              <div className="w-full min-w-[260px] rounded-2xl border border-border bg-background p-2">
+                <textarea
+                  aria-label="编辑排队消息"
+                  value={editText}
+                  onChange={(event) => setEditText(event.target.value)}
+                  rows={2}
+                  maxLength={maxChars}
+                  className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none"
+                />
+                <div className="mt-1 flex items-center justify-end gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingId(null);
+                      setEditText("");
+                    }}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    size="xs"
+                    disabled={busyMessageId === message.id}
+                    onClick={() => void saveEdit(message)}
+                  >
+                    <CheckIcon className="size-3" aria-hidden="true" />
+                    保存
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="max-w-full rounded-2xl bg-secondary px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
+                <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                {(message.attachments ?? []).length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {(message.attachments ?? []).map((attachment, index) => (
+                      <span
+                        key={`${attachment.asset_id}-${index}`}
+                        className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] text-body"
+                      >
+                        {attachment.filename ?? attachment.kind ?? "附件"}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
+              {message.status === "queued" && message.queue_order !== undefined && message.queue_order !== null && (
+                <span data-testid="queue-order" className="tabular-nums">
+                  队列 #{message.queue_order}
+                </span>
+              )}
+              <span
+                data-testid="message-status"
+                className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusTone)}
+              >
+                {statusLabel}
+              </span>
+              <span className="tabular-nums">{formatTime(message.created_at)}</span>
+              {canEdit && !editing && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="编辑消息"
+                    title="编辑排队消息"
+                    disabled={busyMessageId === message.id}
+                    onClick={() => void beginEdit(message)}
+                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-body hover:bg-muted disabled:opacity-50"
+                  >
+                    <PencilIcon className="size-3" aria-hidden="true" />
+                    编辑
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="删除排队消息"
+                    title="取消该排队消息"
+                    disabled={busyMessageId === message.id}
+                    onClick={() => void cancelQueued(message)}
+                    className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    <Trash2Icon className="size-3" aria-hidden="true" />
+                    删除
+                  </button>
+                </>
+              )}
+            </div>
+            {message.status === "failed" && (
+              <div className="flex max-w-full flex-wrap items-center justify-end gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive">
+                <span className="break-words">
+                  {message.error?.message ?? "消息处理失败"}
+                  {message.error?.code ? `（${message.error.code}）` : ""}
+                </span>
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => void retryMessage(message)}
+                  className="inline-flex items-center gap-1 rounded-full border border-destructive/30 px-2 py-0.5 font-medium hover:bg-destructive/10 disabled:opacity-50"
+                >
+                  <RefreshCwIcon className="size-3" aria-hidden="true" />
+                  重试
+                </button>
+              </div>
+            )}
+            {rowError && <p role="alert" className="text-[11px] text-destructive">{rowError}</p>}
+          </div>
+        </div>
+      );
+    }
+
+    // Bot / assistant message
+    return (
+      <div
+        key={message.id}
+        data-testid={`message-${message.id}`}
+        data-message-role="bot"
+        data-message-status={message.status}
+        className="flex min-w-0 items-start gap-2.5"
+      >
+        <BotAvatar
+          exampleId={profile.exampleId}
+          color={profile.color}
+          state={bots[profile.id] ?? "idle"}
+          size={28}
+          label={`${profile.name} avatar`}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+            <span className="font-medium text-foreground">{profile.name}</span>
+            {message.status !== "completed" && (
+              <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusTone)}>
+                {statusLabel}
+              </span>
+            )}
+            <span className="ml-auto tabular-nums">{formatTime(message.created_at)}</span>
+          </div>
+          <div
+            className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"
+            aria-busy={message.status === "processing" || undefined}
+          >
+            {message.content}
+          </div>
+          {message.error && (
+            <p className="mt-1 text-[11px] text-destructive">
+              {message.error.message}（{message.error.code}）
+            </p>
+          )}
+          {rowError && <p role="alert" className="mt-1 text-[11px] text-destructive">{rowError}</p>}
+        </div>
+      </div>
+    );
+  }
+
+  const messagesLoading = Boolean(conversationId) && messagesQuery.isLoading;
+  const hasContent = messages.length > 0 || cards.length > 0 || conversationSteps.length > 0;
 
   return (
     <section
@@ -35,16 +598,30 @@ export function ChatPane({ projectId }: { projectId?: string }) {
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
-        <div role="tablist" aria-label="会话标签" className="flex min-w-0 items-center gap-1">
-          {CONVERSATION_TABS.map((tab) => {
-            const active = tab === activeTab;
+        <div
+          role="tablist"
+          aria-label="会话标签"
+          className="scrollbar-thin flex min-w-0 items-center gap-1 overflow-x-auto"
+          data-testid="conversation-tabs"
+        >
+          {tabConversations.map((conversation) => {
+            const active =
+              conversation.id === "__pending__"
+                ? conversationId === null
+                : conversation.id === conversationId;
+            const pendingCount = pendingByConversation.get(conversation.id) ?? 0;
             return (
               <button
-                key={tab}
+                key={conversation.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                onClick={() => setActiveTab(tab)}
+                data-conversation-id={conversation.id}
+                onClick={() => {
+                  if (conversation.id !== "__pending__" && conversation.id !== conversationId) {
+                    onSelectConversation(conversation.id);
+                  }
+                }}
                 className={cn(
                   "flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] transition-colors",
                   active
@@ -52,11 +629,12 @@ export function ChatPane({ projectId }: { projectId?: string }) {
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span className="max-w-[140px] truncate">{tab}</span>
-                {tab === "主聊天" && (
+                <span className="max-w-[140px] truncate">{conversation.title || "主聊天"}</span>
+                {pendingCount > 0 && (
                   <span
                     className="flex size-4 items-center justify-center rounded-full bg-warning-soft text-[10px] font-semibold text-warning"
-                    title="有待确认请求（占位）"
+                    title={`${pendingCount} 个待处理请求`}
+                    aria-label={`${pendingCount} 个待处理请求`}
                   >
                     ?
                   </span>
@@ -67,60 +645,201 @@ export function ChatPane({ projectId }: { projectId?: string }) {
         </div>
         <button
           type="button"
-          aria-label="新建会话（占位）"
-          className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="新建会话"
+          title="新建会话"
+          disabled={createConversationMutation.isPending}
+          onClick={() => void createNewConversation()}
+          className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
           <PlusIcon className="size-4" aria-hidden="true" />
         </button>
-        <Badge variant="outline" className="ml-auto hidden shrink-0 xl:inline-flex">
-          {projectId ? `项目 ${projectId}` : "会话占位"}
-        </Badge>
+        {runtimeRunning && (
+          <span className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex">
+            <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden="true" />
+            运行中
+          </span>
+        )}
       </header>
 
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-5">
-        <div className="mx-auto flex max-w-[640px] flex-col gap-5">
-          {PLACEHOLDER_TURNS.map((turn) => (
-            <MessageTurn key={turn.id} turn={turn} />
-          ))}
+        <div className="mx-auto flex max-w-[640px] flex-col gap-4">
+          {messagesQuery.error && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
+            >
+              <span className="break-words">
+                消息加载失败：{describeError(messagesQuery.error)}
+                {messagesQuery.error instanceof ApiError && messagesQuery.error.requestId
+                  ? ` · ${messagesQuery.error.requestId}`
+                  : ""}
+              </span>
+              <Button size="xs" variant="outline" onClick={() => void messagesQuery.refetch()}>
+                重试
+              </Button>
+            </div>
+          )}
+          {cardsQuery.error && (
+            <div role="alert" className="rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+              卡片加载失败：{describeError(cardsQuery.error)}
+            </div>
+          )}
+          {messagesLoading && !hasContent && (
+            <p role="status" className="py-8 text-center text-xs text-muted-foreground">
+              正在加载消息…
+            </p>
+          )}
+          {!messagesLoading && !messagesQuery.error && !hasContent && (
+            <div
+              data-testid="chat-empty"
+              className="rounded-2xl border border-dashed border-border bg-background px-5 py-8 text-center"
+            >
+              <p className="text-sm font-medium text-foreground">
+                {conversationId ? "这个会话还没有消息" : "描述你想做的产品，Milo 会开始接待"}
+              </p>
+              <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                输入需求后，这里会显示 Milo 的准入决策、Nova / Pip 的执行步骤、版本卡片与验收报告。
+              </p>
+            </div>
+          )}
 
-          <div className="rounded-xl border border-border bg-background p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-medium">
-                <span className="size-2 rounded-full bg-warning" aria-hidden="true" />
-                Nova 正在工作 · 占位
+          {timeline.map((entry) => {
+            if (entry.kind === "message") {
+              return (
+                <div key={entry.key} className="flex min-w-0 flex-col gap-2">
+                  {renderMessage(entry.message)}
+                  {entry.linkedCard && (
+                    <CardView
+                      card={entry.linkedCard}
+                      actions={cardActions}
+                      projectId={projectId}
+                      conversationId={conversationId}
+                      request={entry.linkedCard.request_id ? requests[entry.linkedCard.request_id] : null}
+                      version={entry.linkedCard.payload?.version_id ? versionById.get(String(entry.linkedCard.payload.version_id)) : null}
+                    />
+                  )}
+                </div>
+              );
+            }
+            return (
+              <CardView
+                key={entry.key}
+                card={entry.card}
+                actions={cardActions}
+                projectId={projectId}
+                conversationId={conversationId}
+                request={entry.card.request_id ? requests[entry.card.request_id] : null}
+                version={entry.card.payload?.version_id ? versionById.get(String(entry.card.payload.version_id)) : null}
+              />
+            );
+          })}
+
+          {conversationSteps.length > 0 && (
+            <div
+              data-testid="run-steps"
+              className="rounded-xl border border-border bg-background/70 px-3.5 py-2.5"
+            >
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">执行进度</span>
+                <span className="text-[11px] text-muted-foreground">实时步骤（SSE run.step）</span>
               </div>
-              <span className="text-xs text-muted-foreground">步骤列表与工具轨迹将在 W2-F5 接入</span>
+              <ul>
+                {conversationSteps.map((step) => (
+                  <RunStepRow
+                    key={step.key}
+                    agentKey={step.agent_key}
+                    title={step.title}
+                    status={step.status}
+                    detail={step.detail}
+                    stepIndex={step.step_index + 1}
+                    durationMs={
+                      step.finished_at !== null ? step.finished_at - step.started_at : null
+                    }
+                  />
+                ))}
+              </ul>
             </div>
-            <div className="mt-3 space-y-1.5">
-              <div className="h-2.5 w-3/4 rounded-full bg-muted" />
-              <div className="h-2.5 w-1/2 rounded-full bg-muted" />
-              <div className="h-2.5 w-2/3 rounded-full bg-muted" />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-2">
-            {["加一个「营业时间」区块", "做一个英文版", "菜单改横向滚动"].map((chip) => (
-              <button
-                key={chip}
-                type="button"
-                className="rounded-full border border-border bg-card px-3 py-1.5 text-xs text-body transition-colors hover:bg-muted"
-              >
-                {chip}
-              </button>
-            ))}
-          </div>
+          )}
+          <div ref={endRef} />
         </div>
       </div>
 
       <footer className="shrink-0 border-t border-border p-4">
         <div className="mx-auto max-w-[640px]">
-          <PromptInput
-            onSend={() => undefined}
-            placeholder="继续和 Milo 说…（输入占位，S1-07 接入）"
-          />
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            队列 / 停止 / 附件仅保留输入组件形态，尚未连接后端。
-          </p>
+          {notice && (
+            <p
+              role="status"
+              className={cn(
+                "mb-2 rounded-lg px-3 py-2 text-xs",
+                notice.tone === "success"
+                  ? "bg-success-soft text-success"
+                  : "bg-destructive/8 text-destructive",
+              )}
+            >
+              {notice.text}
+            </p>
+          )}
+          {composerError && (
+            <p role="alert" className="mb-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive">
+              {composerError}
+            </p>
+          )}
+          <form onSubmit={handleSubmit}>
+            <div className="rounded-2xl border border-border bg-card p-2 transition-colors focus-within:border-ring">
+              <label htmlFor="chat-composer" className="sr-only">
+                继续和 Milo 说
+              </label>
+              <textarea
+                id="chat-composer"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={handleComposerKeyDown}
+                rows={2}
+                maxLength={maxChars}
+                placeholder="继续和 Milo 说…（Enter 发送，Shift+Enter 换行）"
+                className="w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+              />
+              <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+                <button
+                  type="button"
+                  disabled
+                  aria-label="添加附件（暂未开放）"
+                  title="附件上传不在 S1 前端范围（attachment_ids 预留）"
+                  className="flex size-7 items-center justify-center rounded-full text-muted-foreground opacity-50"
+                >
+                  <PaperclipIcon className="size-4" aria-hidden="true" />
+                </button>
+                {runtimeRunning && (
+                  <>
+                    <span className="text-[11px] text-muted-foreground">运行中 · 新消息会排队</span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      aria-label="停止当前运行"
+                      disabled={!conversationId || stopMutation.isPending}
+                      onClick={() => void stopRun()}
+                      className="gap-1"
+                    >
+                      <SquareIcon className="size-3" aria-hidden="true" />
+                      {stopMutation.isPending ? "停止中…" : "STOP"}
+                    </Button>
+                  </>
+                )}
+                <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
+                  {queuedCount}/{queueLimit} 排队 · {draft.length}/{maxChars}
+                </span>
+                <Button
+                  type="submit"
+                  size="icon-sm"
+                  aria-label="发送消息"
+                  disabled={!draft.trim() || sending}
+                >
+                  <ArrowUpIcon className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          </form>
         </div>
       </footer>
     </section>

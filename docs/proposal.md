@@ -4,7 +4,7 @@
 > **本文件是当前阶段的单一事实来源**：背景、岗位 JD、已确认决策、调研结论、产品与技术方案、范围与排期、待确认事项都记在这里。定稿后，后续变更写入 `docs/adr/` 并回链到本文。  
 > **仓库**：<https://github.com/AlfredChaos/super-atoms>（public）  
 > **Linear**：<https://linear.app/alfred-office/project/super-atoms-b3e18eb79f38>  
-> **笔试原题**：<https://deepwisdom.feishu.cn/wiki/EHf8wgbtbibv8JkOkjNcXTD4nlg>
+> **笔试文档（负责人副本）**：<https://my.feishu.cn/wiki/LBwawTFJqivJSykJm4LccT5sneg?from=from_copylink>
 
 ---
 
@@ -24,7 +24,7 @@
 
 ### 1.1 笔试背景
 
-**来源**：DeepWisdom AI Coding 笔试飞书文档 — <https://deepwisdom.feishu.cn/wiki/EHf8wgbtbibv8JkOkjNcXTD4nlg>
+**来源**：DeepWisdom AI Coding 笔试飞书文档（负责人副本）— <https://my.feishu.cn/wiki/LBwawTFJqivJSykJm4LccT5sneg?from=from_copylink>
 
 以下为要点摘录（完整描述以飞书原文为准）：
 
@@ -663,7 +663,7 @@ type AgentModelConfig struct {
 
 ## 13. 参考来源
 
-- 笔试原题（飞书）：<https://deepwisdom.feishu.cn/wiki/EHf8wgbtbibv8JkOkjNcXTD4nlg>
+- 笔试文档（飞书，负责人副本）：<https://my.feishu.cn/wiki/LBwawTFJqivJSykJm4LccT5sneg?from=from_copylink>
 - DeepWisdom / Foundation Agents：<https://foundationagents.org/>
 - Atoms 帮助中心（中文）：<https://help.atoms.dev/zh/articles/12129550-project-chat>、<https://help.atoms.dev/zh/articles/12129553-design-and-preview>、<https://help.atoms.dev/zh/articles/12129554-app-viewer>、<https://help.atoms.dev/zh/articles/12129555-overview>、<https://help.atoms.dev/zh/articles/12129556-message-timeline>、<https://help.atoms.dev/zh/articles/12129557-project-history>、<https://help.atoms.dev/zh/articles/12129551-prompting-guide>、<https://help.atoms.dev/zh/articles/12129552-input-chat>、<https://help.atoms.dev/zh/articles/12129561-atoms-cloud>、<https://help.atoms.dev/zh/articles/12129562-database>、<https://help.atoms.dev/zh/articles/12129568-integrations>、<https://help.atoms.dev/zh/articles/12129619-jobs>、<https://help.atoms.dev/zh/articles/12129577-publish-your-project>、<https://help.atoms.dev/zh/articles/12129614-changelog>
 - Anthropic — *Building always-on agents*（2026-11-13，William Hu）：<https://claude.com/resources/articles/building-always-on-agents>

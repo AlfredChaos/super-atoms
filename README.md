@@ -21,6 +21,6 @@ Super Atoms is an Atoms-style app-building studio organized as an always-on Supe
 ## Documents
 
 - **[Project proposal (Chinese)](docs/proposal.md)** — background, job description, confirmed decisions, research notes, product & architecture design, scope, timeline, risks and open questions.
-- Brief: <https://deepwisdom.feishu.cn/wiki/EHf8wgbtbibv8JkOkjNcXTD4nlg>
+- Brief (owner's copy): <https://my.feishu.cn/wiki/LBwawTFJqivJSykJm4LccT5sneg?from=from_copylink>
 - Planned live demo: `https://super-atoms.alfred-develop.online` (not deployed yet)
 - Linear project: [Super Atoms](https://linear.app/alfred-office/project/super-atoms-b3e18eb79f38)

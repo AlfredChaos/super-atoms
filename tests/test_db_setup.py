@@ -72,6 +72,7 @@ def test_setup_is_idempotent_and_alembic_upgrade_is_repeatable(db_url: str) -> N
         "connector_accounts",
         "agent_tool_grants",
         "outbox_messages",
+        "idempotency_keys",
     }
     assert tables == {
         "alembic_version",
@@ -89,7 +90,9 @@ def test_upgrade_from_existing_0000_baseline_is_incremental(db_url: str) -> None
 
     upgrade = run_cmd([PYTHON, "-m", "alembic", "upgrade", "head"])
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
-    assert query(db_url, "SELECT version_num FROM alembic_version") == [("0001_p0_schema",)]
+    assert query(db_url, "SELECT version_num FROM alembic_version") == [
+        ("0002_idempotency_keys",)
+    ]
 
     check = run_cmd([PYTHON, "-m", "alembic", "check"])
     assert check.returncode == 0, check.stdout + check.stderr

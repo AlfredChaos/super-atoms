@@ -10,7 +10,19 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.domain.models import Asset, Issue, Message, MessageAttachment, Project
+from app.domain.models import (
+    AgentDefinition,
+    Asset,
+    Card,
+    ConversationAgent,
+    Issue,
+    Message,
+    MessageAttachment,
+    Project,
+    Request,
+    Ticket,
+)
+from app.domain.templates import AGENT_KEYS
 
 
 def iso(value: datetime | None) -> str | None:
@@ -116,6 +128,41 @@ def default_project_brief(project: Project) -> dict[str, Any]:
     }
 
 
+def _attachment_out(attachment: MessageAttachment, asset: Asset) -> dict[str, Any]:
+    thumbnail_url = (
+        f"/api/assets/{asset.id}/thumbnail"
+        if asset.kind in {"image", "video"} and asset.status != "failed"
+        else None
+    )
+    return {
+        "asset_id": str(asset.id),
+        "position": attachment.position,
+        "kind": asset.kind,
+        "mime": asset.mime,
+        "filename": asset.original_filename,
+        "width": asset.width,
+        "height": asset.height,
+        "thumbnail_url": thumbnail_url,
+    }
+
+
+def attachments_by_message(
+    session: Session, message_ids: list[Any]
+) -> dict[Any, list[dict[str, Any]]]:
+    grouped: dict[Any, list[dict[str, Any]]] = {message_id: [] for message_id in message_ids}
+    if not message_ids:
+        return grouped
+    rows = session.execute(
+        select(MessageAttachment, Asset)
+        .join(Asset, Asset.id == MessageAttachment.asset_id)
+        .where(MessageAttachment.message_id.in_(message_ids))
+        .order_by(MessageAttachment.message_id.asc(), MessageAttachment.position.asc())
+    ).all()
+    for attachment, asset in rows:
+        grouped.setdefault(attachment.message_id, []).append(_attachment_out(attachment, asset))
+    return grouped
+
+
 def message_attachments(session: Session, message_id: Any) -> list[dict[str, Any]]:
     rows = session.execute(
         select(MessageAttachment, Asset)
@@ -123,29 +170,15 @@ def message_attachments(session: Session, message_id: Any) -> list[dict[str, Any
         .where(MessageAttachment.message_id == message_id)
         .order_by(MessageAttachment.position.asc())
     ).all()
-    result: list[dict[str, Any]] = []
-    for attachment, asset in rows:
-        thumbnail_url = (
-            f"/api/assets/{asset.id}/thumbnail"
-            if asset.kind in {"image", "video"} and asset.status != "failed"
-            else None
-        )
-        result.append(
-            {
-                "asset_id": str(asset.id),
-                "position": attachment.position,
-                "kind": asset.kind,
-                "mime": asset.mime,
-                "filename": asset.original_filename,
-                "width": asset.width,
-                "height": asset.height,
-                "thumbnail_url": thumbnail_url,
-            }
-        )
-    return result
+    return [_attachment_out(attachment, asset) for attachment, asset in rows]
 
 
-def message_dict(session: Session, message: Message) -> dict[str, Any]:
+def message_dict(
+    session: Session,
+    message: Message,
+    *,
+    attachments: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     return {
         "id": str(message.id),
         "project_id": str(message.project_id),
@@ -158,9 +191,176 @@ def message_dict(session: Session, message: Message) -> dict[str, Any]:
             str(message.reply_to_message_id) if message.reply_to_message_id else None
         ),
         "content": message.content,
-        "attachments": message_attachments(session, message.id),
+        "attachments": (
+            attachments if attachments is not None else message_attachments(session, message.id)
+        ),
         "card_id": str(message.card_id) if message.card_id else None,
         "error": message.error,
         "created_at": iso(message.created_at),
         "updated_at": iso(message.updated_at),
+    }
+
+
+def _agent_sort_key(agent: AgentDefinition) -> tuple[int, int, str]:
+    if agent.key == "milo":
+        return (-1, 0, agent.name)
+    try:
+        index = AGENT_KEYS.index(agent.key)
+    except ValueError:
+        index = len(AGENT_KEYS)
+    return (0, index, agent.name)
+
+
+def sort_team_agents(agents: list[AgentDefinition]) -> list[AgentDefinition]:
+    return sorted(agents, key=_agent_sort_key)
+
+
+def conversation_team_agents(session: Session, conversation_id: Any) -> list[AgentDefinition]:
+    rows = list(
+        session.scalars(
+            select(AgentDefinition)
+            .join(
+                ConversationAgent,
+                ConversationAgent.agent_definition_id == AgentDefinition.id,
+            )
+            .where(ConversationAgent.conversation_id == conversation_id)
+        ).all()
+    )
+    return sort_team_agents(rows)
+
+
+def batch_conversation_teams(
+    session: Session, conversation_ids: list[Any]
+) -> dict[Any, list[AgentDefinition]]:
+    grouped: dict[Any, list[AgentDefinition]] = {
+        conversation_id: [] for conversation_id in conversation_ids
+    }
+    if not conversation_ids:
+        return grouped
+    rows = session.execute(
+        select(ConversationAgent.conversation_id, AgentDefinition)
+        .join(AgentDefinition, AgentDefinition.id == ConversationAgent.agent_definition_id)
+        .where(ConversationAgent.conversation_id.in_(conversation_ids))
+    ).all()
+    for conversation_id, agent in rows:
+        grouped.setdefault(conversation_id, []).append(agent)
+    return {key: sort_team_agents(value) for key, value in grouped.items()}
+
+
+def queued_counts(session: Session, conversation_ids: list[Any]) -> dict[Any, int]:
+    counts: dict[Any, int] = {conversation_id: 0 for conversation_id in conversation_ids}
+    if not conversation_ids:
+        return counts
+    rows = session.execute(
+        select(Message.conversation_id, func.count())
+        .where(
+            Message.conversation_id.in_(conversation_ids),
+            Message.role == "user",
+            Message.status.in_(("queued", "processing")),
+        )
+        .group_by(Message.conversation_id)
+    ).all()
+    for conversation_id, count in rows:
+        counts[conversation_id] = int(count)
+    return counts
+
+
+def agent_summary_dict(agent: AgentDefinition) -> dict[str, Any]:
+    return {
+        "id": str(agent.id),
+        "key": agent.key,
+        "name": agent.name,
+        "role": agent.role,
+        "avatar": agent.avatar,
+        "status": "idle",
+        "schedulable": True,
+    }
+
+
+def conversation_team_member_dict(agent: AgentDefinition) -> dict[str, Any]:
+    return {
+        "agent_id": str(agent.id),
+        "key": agent.key,
+        "name": agent.name,
+        "role": agent.role,
+        "avatar": agent.avatar,
+        "schedulable": True,
+    }
+
+
+def conversation_dict(
+    session: Session,
+    conversation: Any,
+    *,
+    team_agents: list[AgentDefinition] | None = None,
+    queued_count: int | None = None,
+) -> dict[str, Any]:
+    if team_agents is None:
+        team_agents = conversation_team_agents(session, conversation.id)
+    if queued_count is None:
+        queued_count = queued_counts(session, [conversation.id]).get(conversation.id, 0)
+    return {
+        "id": str(conversation.id),
+        "project_id": str(conversation.project_id),
+        "title": conversation.title,
+        "thread_key": conversation.thread_key,
+        "status": conversation.status,
+        "current_branch": conversation.current_branch,
+        "current_version_id": (
+            str(conversation.current_version_id) if conversation.current_version_id else None
+        ),
+        "team": [conversation_team_member_dict(agent) for agent in team_agents],
+        "queued_count": queued_count,
+        "last_message_at": iso(conversation.last_message_at),
+        "created_at": iso(conversation.created_at),
+        "updated_at": iso(conversation.updated_at),
+    }
+
+
+def card_dict(card: Card) -> dict[str, Any]:
+    return {
+        "id": str(card.id),
+        "project_id": str(card.project_id),
+        "conversation_id": str(card.conversation_id) if card.conversation_id else None,
+        "ticket_id": str(card.ticket_id) if card.ticket_id else None,
+        "request_id": str(card.request_id) if card.request_id else None,
+        "kind": card.kind,
+        "state": card.state,
+        "payload": card.payload if isinstance(card.payload, dict) else {},
+        "created_at": iso(card.created_at),
+        "completed_at": iso(card.completed_at),
+    }
+
+
+def request_dict(request: Request) -> dict[str, Any]:
+    return {
+        "id": str(request.id),
+        "project_id": str(request.project_id),
+        "ticket_id": str(request.ticket_id) if request.ticket_id else None,
+        "card_id": str(request.card_id) if request.card_id else None,
+        "conversation_id": str(request.conversation_id) if request.conversation_id else None,
+        "kind": request.kind,
+        "status": request.status,
+        "payload": request.payload if isinstance(request.payload, dict) else {},
+        "created_at": iso(request.created_at),
+        "answered_at": iso(request.answered_at),
+        "expires_at": iso(request.expires_at),
+    }
+
+
+def ticket_summary(ticket: Ticket) -> dict[str, Any]:
+    return {
+        "id": str(ticket.id),
+        "project_id": str(ticket.project_id),
+        "issue_id": str(ticket.issue_id) if ticket.issue_id else None,
+        "conversation_id": str(ticket.conversation_id) if ticket.conversation_id else None,
+        "kind": ticket.kind,
+        "source_type": ticket.source_type,
+        "source_id": ticket.source_id,
+        "title": ticket.title,
+        "stage": ticket.stage,
+        "outcome": ticket.outcome,
+        "cancel_requested_at": iso(ticket.cancel_requested_at),
+        "created_at": iso(ticket.created_at),
+        "updated_at": iso(ticket.updated_at),
     }

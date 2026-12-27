@@ -1560,6 +1560,23 @@ class OutboxMessage(Base):
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class IdempotencyKey(Base):
+    """Persisted idempotent response for side-effect POST requests (docs/api/12)."""
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (Index("ix_idempotency_keys_created_at", "created_at"),)
+
+    owner_token_hash: Mapped[str] = mapped_column(
+        Text, ForeignKey("owners.token_hash", ondelete="CASCADE"), primary_key=True
+    )
+    route: Mapped[str] = mapped_column(Text, primary_key=True)
+    key: Mapped[str] = mapped_column(Text, primary_key=True)
+    request_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    status_code: Mapped[int] = mapped_column(Integer, nullable=False)
+    response_body: Mapped[Any] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = _created_at()
+
+
 # Convenience export used by seeding/services.
 ALL_MODELS = [
     Owner,
@@ -1604,4 +1621,5 @@ ALL_MODELS = [
     Schedule,
     WebhookEndpoint,
     OutboxMessage,
+    IdempotencyKey,
 ]

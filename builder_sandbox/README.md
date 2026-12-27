@@ -1,0 +1,117 @@
+# builder-sandbox (S0-03)
+
+实现 [`docs/api/11-internal-sandbox.md`](../docs/api/11-internal-sandbox.md)（含 §4 T0-03 冻结补充）的**无状态内部 HTTP 服务**：接收多文件 Vite + React + TypeScript 工程与烘焙资产，离线安装/构建，headless Chromium 打开产物首页做页面验证，返回结构化 `build` / `dist` / `verify`。
+
+- 无数据库连接、无业务密钥、无外网（页面验证拦截所有非本地请求）。
+- 每个请求新建临时目录（`SANDBOX_TMP_ROOT`，默认 `/tmp/build`），响应后/超时在 `finally` 清理。
+- 只允许 Worker 在集群内访问，不挂 Ingress、不暴露公网。
+
+## 目录
+
+| 路径 | 作用 |
+|---|---|
+| `lib/validate.js` | 请求校验：字段/limits 夹紧、路径规则、必填文件、`package.json` 白名单与 specifier、裸 import 扫描、assets base64/路径/字节 |
+| `lib/builder.js` | 每请求临时目录 → `npm install --offline --ignore-scripts` → `npm run build` → dist 收集（拒绝 symlink、文件数/字节上限）；超时杀进程组；日志路径脱敏 |
+| `lib/verify.js` | 本地静态服务 + Playwright headless Chromium：console/pageerror/失败请求/DOM 摘要/可选截图；阻止外网；固定 30s 验证预算 |
+| `lib/sandbox.js` | 按 §4 错误落点组装 HTTP 响应 |
+| `lib/server.js` | 零依赖 `node:http`：`GET /healthz`、`POST /internal/build-and-verify`、请求体上限、SIGTERM 优雅退出 |
+| `lib/chromium.js` | 解析 `SANDBOX_CHROMIUM_PATH` / Playwright 缓存（`chromium-*`、`chromium_headless_shell-*`）/ 系统 Chromium |
+| `lib/config.js` | 冻结默认值、白名单、canonical scripts、verify 常量、环境变量解析 |
+| `scripts/warm-cache.mjs` | 联网一次性预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖），回写 `fixtures/warm/package-lock.json` |
+| `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理） |
+| `fixtures/starter/` | 测试用官方 Vite `react-ts` 模板源文件（15 文件含 lockfile） |
+| `fixtures/warm/` | 预热缓存的完整白名单 `package.json` + 锁定版本 `package-lock.json` |
+| `Dockerfile` | 多阶段镜像：离线缓存全白名单 + Chromium headless shell + 非 root |
+
+## 本地运行与验收
+
+需要 Node >= 22.12（实测 v26.8.1 / npm 11.19.0）、一个 Chromium（默认自动查找 Playwright 缓存或系统 Chrome，也可用 `SANDBOX_CHROMIUM_PATH` 指定）。
+
+```bash
+cd builder_sandbox
+npm ci --ignore-scripts --no-audit --no-fund   # 安装 playwright-core@1.63.0
+npm run warm-cache                             # 一次性联网：预热 .cache/npm-cache（实测约 40s / 275 MB）
+npm run start                                  # 启动服务，默认 0.0.0.0:8080
+curl -s http://127.0.0.1:8080/healthz
+npm test                                       # 离线验收（约 40s，全部用例）
+```
+
+`npm test` 把原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。
+
+## 环境变量（均非密钥）
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `HOST` | — | 不使用；监听地址读 `SANDBOX_HOST` |
+| `SANDBOX_HOST` | `0.0.0.0` | 监听地址（本地可设 `127.0.0.1`） |
+| `PORT` | `8080` | 监听端口 |
+| `SANDBOX_NPM_CACHE` | `<repo>/builder_sandbox/.cache/npm-cache` | 离线 npm 缓存目录（镜像内 `/opt/npm-cache`） |
+| `SANDBOX_TMP_ROOT` | `/tmp/build` | 每请求临时目录根（镜像内 `/tmp/build`，需可写） |
+| `SANDBOX_CHROMIUM_PATH` | 自动发现 | 显式 Chromium/headless shell 可执行文件 |
+| `PLAYWRIGHT_BROWSERS_PATH` | 自动发现还会检查 `/ms-playwright` | Playwright 浏览器缓存根（镜像内 `/ms-playwright`） |
+| `SANDBOX_MAX_BODY_BYTES` | `41943040`（40 MB） | HTTP 请求体上限 |
+| `SANDBOX_NPM_BIN` | `npm` | npm 可执行文件路径 |
+
+服务只读取上表变量；构建子进程环境由 `builder.js` 白名单构造（`PATH`/`HOME`/`TMPDIR`/`LANG`/`CI`/`NO_COLOR`/`FORCE_COLOR`/`NODE_ENV`/`npm_config_*`），不传递宿主业务环境变量；`npm_config_userconfig` 指向临时空 `.npmrc`，不受宿主 npm 配置影响。
+
+## API 摘要
+
+- `GET /healthz` → 200 `{"status":"ok","runtime":"node","chromium":"ok"}`；Chromium 不可用时 503 `chromium:"unavailable"`。
+- `POST /internal/build-and-verify`：`content-type: application/json`，默认请求体上限 40 MB；`limits` 取 `min(request, server_default)`。
+  - 预检错误：400 `bad_request`、413 `limits_exceeded`、422 `path_invalid` / `dependency_not_allowed`，body `{"error":{code,message,details?},"request_id":string|null}`。
+  - 构建阶段失败（`build_failed` / `timeout` / 构建后 dist 超限 `limits_exceeded`）：HTTP 200、`status:"failed"`、`build.error`、`dist:null`、`verify:null`、`error:null`。
+  - 页面验证硬错误：HTTP 200、`status:"failed"`、`build.status:"passed"`、完整 `verify`、顶层 `error.code:"verify_failed"` + 计数 details。
+  - 沙箱内部错误：HTTP 500 `internal_error`（不返回内部路径/环境/浏览器路径）。
+- `timeout_ms` 覆盖 `npm install --offline --ignore-scripts` + `npm run build`；页面验证固定独立 30s 预算；`dist/index.html` 必须存在；截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回，PNG > 1 MB 置 `null`（不判失败）。
+
+实现细节与 T0-03 冻结契约的差异：`package.json` JSON 解析失败/字段类型错误（如 `dependencies` 非对象）按 §4.1 归类为 **400 `bad_request`**（字段类型错误），白名单/specifier/`workspaces`/`overrides` 归类为 422 `dependency_not_allowed`。
+
+## Docker 镜像
+
+```bash
+cd builder_sandbox
+docker build -t super-atoms-sandbox:local .
+docker run --rm -p 127.0.0.1:8080:8080 --network=none super-atoms-sandbox:local &
+curl -s http://127.0.0.1:8080/healthz
+docker exec <container> id   # 期望 uid=10001(sandbox) gid=10001(sandbox)
+# 容器内跑验收（需要挂载/包含 fixtures；镜像已内置 fixtures 与缓存，Chromium 在 /ms-playwright）：
+docker exec <container> node scripts/run-tests.mjs
+```
+
+镜像要点：
+
+- 多阶段：`deps`（`npm ci` 仅装 `playwright-core@1.63.0`）→ `warm`（`warm-cache.mjs` 联网预热白名单全部 14 个依赖到 `/opt/npm-cache`）→ `runtime`（安装 Playwright `chromium-headless-shell` + 系统依赖，复制缓存/代码）。
+- 非 root：`USER 10001:10001`（`sandbox`），应用文件 root 只读，`/tmp/build` 与 `/opt/npm-cache` 归 `sandbox` 写入。
+- 无 DB 驱动、无 Secret、无业务环境变量；`EXPOSE 8080` 仅声明内部端口。
+- 缓存预热可重复：`npm run warm-cache` 或 `docker build` 中 `node scripts/warm-cache.mjs` 每次重建缓存并更新 `fixtures/warm/package-lock.json`。
+- 体积预估（未实构建）：Node slim 基础 ~80 MB + 热缓存 ~275 MB + headless shell 及其依赖 ~300 MB，合计约 600–700 MB；实际值需在 Docker 构建后记录（见下）。
+
+### 本机 Docker 状态
+
+**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）与全部 63 项验收。
+
+## 资源限制与 NetworkPolicy 假设（S0-04 部署输入）
+
+| 项 | 建议 / 说明 |
+|---|---|
+| 网络 | 无外网 egress；NetworkPolicy 只允许 `worker` Pod → sandbox `8080/tcp`；不创建 Ingress、不暴露公网。`npm install --offline` 与页面请求拦截均不依赖外网；容器内可用 `--network=none` 复跑验收。 |
+| 凭据 | 不挂载任何 Secret / ConfigMap 敏感项；无 DB 连接串；只挂非敏感 env（上表）。 |
+| 资源 | 建议 requests `250m` / `512Mi`，limits `1` / `1.5Gi`（单请求构建峰值约 `node_modules` 83 MB + Chromium ~250 MB；并发时磁盘/内存线性增长）。`ephemeral-storage` 建议 ≥ 1Gi（每请求临时目录 + 缓存）。 |
+| 临时目录 | `SANDBOX_TMP_ROOT=/tmp/build`（可写）；建议挂 `emptyDir` 或 `emptyDir{medium: Memory, sizeLimit}` 并对 Pod 设置 `readOnlyRootFilesystem: true`（`/tmp` 挂 emptyDir）。 |
+| 并发 | 服务无共享状态，可水平扩展；单 Pod 建议并发构建 ≤ 2（Chromium 每个验证额外占内存）。未做并发压测（见下）。 |
+| 超时 | 单请求构建 `timeout_ms` 默认/上限 120s + 验证固定 30s；Service/网关读超时建议 ≥ 180s，worker 侧整体超时留余量。 |
+| 探针 | `GET /healthz`（200/503）；`initialDelaySeconds: 5`、`periodSeconds: 15`。Chromium 缺失时 readiness 会失败。 |
+| 安全上下文 | `runAsNonRoot: true`、`runAsUser: 10001`、`allowPrivilegeEscalation: false`、`readOnlyRootFilesystem: true`、`capabilities.drop: ["ALL"]`；`seccompProfile: RuntimeDefault`。浏览器以 `--no-sandbox` 运行（容器内无 user namespace），隔离由非 root + 无网络 + 无密钥 + 容器边界提供。 |
+
+## 已知限制与未验证项
+
+- **Docker/Linux 构建**：本机无 Docker daemon，`docker build`、容器内 `/healthz`/验收、非 root 与 `--network=none` 均 `[未验证]`；Linux 上 `vite@8`/`typescript@7` 含平台原生二进制，需在镜像构建时由 `warm-cache` 缓存 linux-x64/arm64 版本，同一镜像内自动匹配架构。
+- **Chromium 版本**：本地验收用缓存 Chrome for Testing 159.0.8154.6；镜像用 Playwright `chromium-headless-shell`（1.63.0 对应 153.0.8010.12 rev 1243）。两者均通过同一 `chromium.js` 发现与同一 Playwright 接口，但镜像内实际启动 `[未验证]`。
+- **Chromium 体积**：镜像采用 headless shell（非完整 Chrome for Testing）；实际镜像大小未测量。
+- **并发/慢构建**：已验证构建阶段（`vite` 插件忙等）超时与 install 阶段超时；未做 2–4 并发压测与 cgroup OOM/CPU 限额演练。
+- **验证 30s 上限**：实现以剩余预算约束 launch/goto/wait/evaluate/screenshot；未用挂死页面实测到 30s。
+- **截图压缩**：> 1 MB 直接置 `null`；复杂页面缩略图压缩/裁剪留待后续。
+- **裸 import 扫描**：正则尽力而为；离线安装与 Vite 构建为第二道防线。
+- **日志长度**：`build.log` 截断到 256 KiB（与 T0 校准一致）。
+- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 若要求缓存中不存在的版本，`npm install --offline` 失败并返回 200 `build_failed`（`details.stage:"install"`）。
+- **白名单范围**：冻结 14 个包，不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后同步 `ALLOWED_DEPENDENCIES` 与 warm fixture。

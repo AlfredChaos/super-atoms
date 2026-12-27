@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from app.core.config import Settings, psycopg_conninfo, sqlalchemy_database_url
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_database_url_is_required(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(_env_file=None)
+    assert "database_url" in str(excinfo.value).lower()
+
+
+def test_settings_loads_placeholders_and_normalizes_urls(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms")
+    monkeypatch.setenv("SYSTEM_LLM_API_KEY", "sk-unit-test-secret-1234567890")
+    monkeypatch.setenv("SYSTEM_LLM_BASE_URL", "")
+    monkeypatch.setenv("WORKER_QUEUES", "default, builds ,,")
+    monkeypatch.setenv("WORKER_SHUTDOWN_GRACE_SECONDS", "")
+    monkeypatch.setenv("DATA_DIR", "/tmp/super-atoms-data")
+    monkeypatch.setenv("AGNO_TELEMETRY", "true")
+
+    settings = Settings(_env_file=None)
+
+    assert settings.database_url == "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms"
+    assert (
+        settings.sqlalchemy_database_url
+        == "postgresql+psycopg://USER:PASSWORD@127.0.0.1:5432/super_atoms"
+    )
+    assert settings.psycopg_conninfo == "postgresql://USER:PASSWORD@127.0.0.1:5432/super_atoms"
+    assert settings.agno_telemetry is False
+    assert settings.worker_queue_list == ["default", "builds"]
+    assert settings.worker_shutdown_grace_seconds is None
+    assert settings.system_llm_base_url is None
+    assert settings.system_llm_api_key is not None
+    assert settings.system_llm_api_key.get_secret_value() == "sk-unit-test-secret-1234567890"
+    assert "sk-unit-test-secret-1234567890" not in repr(settings)
+
+
+def test_url_normalization_helpers() -> None:
+    assert sqlalchemy_database_url("postgres://u@h/db") == "postgresql+psycopg://u@h/db"
+    assert sqlalchemy_database_url("postgresql://u@h/db") == "postgresql+psycopg://u@h/db"
+    assert (
+        sqlalchemy_database_url("postgresql+psycopg://u@h/db")
+        == "postgresql+psycopg://u@h/db"
+    )
+    assert psycopg_conninfo("postgresql+psycopg://u@h/db") == "postgresql://u@h/db"
+    assert psycopg_conninfo("postgresql://u@h/db") == "postgresql://u@h/db"
+
+
+def test_agno_telemetry_is_forced_false_before_agno_import() -> None:
+    script = """
+import os, types
+os.environ["AGNO_TELEMETRY"] = "true"
+import app
+assert os.environ["AGNO_TELEMETRY"] == "false"
+os.environ["AGNO_TELEMETRY"] = "true"
+import app.core.config
+assert os.environ["AGNO_TELEMETRY"] == "false"
+from agno.agent._init import set_telemetry
+agent = types.SimpleNamespace(telemetry=True)
+set_telemetry(agent)
+assert agent.telemetry is False
+print("ok")
+"""
+    env = os.environ.copy()
+    env["AGNO_TELEMETRY"] = "true"
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.strip().endswith("ok")

@@ -10,14 +10,14 @@
 
 | 路径 | 作用 |
 |---|---|
-| `lib/validate.js` | 请求校验：字段/limits 夹紧、路径规则、必填文件、`package.json` 白名单与 specifier、裸 import 扫描、assets base64/路径/字节 |
+| `lib/validate.js` | 请求校验：字段/limits 夹紧、路径规则、必填文件、`package.json` 白名单与 specifier、裸 import 扫描、assets base64/路径/字节/MIME+扩展名白名单 |
 | `lib/builder.js` | 每请求临时目录 → `npm install --offline --ignore-scripts` → `npm run build` → dist 收集（拒绝 symlink、文件数/字节上限）；超时杀进程组；日志路径脱敏 |
 | `lib/verify.js` | 本地静态服务 + Playwright headless Chromium：console/pageerror/失败请求/DOM 摘要/可选截图；阻止外网；固定 30s 验证预算 |
 | `lib/sandbox.js` | 按 §4 错误落点组装 HTTP 响应 |
 | `lib/server.js` | 零依赖 `node:http`：`GET /healthz`、`POST /internal/build-and-verify`、请求体上限、SIGTERM 优雅退出 |
 | `lib/chromium.js` | 解析 `SANDBOX_CHROMIUM_PATH` / Playwright 缓存（`chromium-*`、`chromium_headless_shell-*`）/ 系统 Chromium |
 | `lib/config.js` | 冻结默认值、白名单、canonical scripts、verify 常量、环境变量解析 |
-| `scripts/warm-cache.mjs` | 联网一次性预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖），回写 `fixtures/warm/package-lock.json` |
+| `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json` |
 | `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理） |
 | `fixtures/starter/` | 测试用官方 Vite `react-ts` 模板源文件（15 文件含 lockfile） |
 | `fixtures/warm/` | 预热缓存的完整白名单 `package.json` + 锁定版本 `package-lock.json` |
@@ -30,10 +30,10 @@
 ```bash
 cd builder_sandbox
 npm ci --ignore-scripts --no-audit --no-fund   # 安装 playwright-core@1.63.0
-npm run warm-cache                             # 一次性联网：预热 .cache/npm-cache（实测约 40s / 275 MB）
+npm run warm-cache                             # 一次性联网：预热 .cache/npm-cache（实测约 52s / 275 MB；148 packument + 55 tarball）
 npm run start                                  # 启动服务，默认 0.0.0.0:8080
 curl -s http://127.0.0.1:8080/healthz
-npm test                                       # 离线验收（约 40s，全部用例）
+npm test                                       # 离线验收（约 57s，69 项用例）
 ```
 
 `npm test` 把原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。
@@ -59,6 +59,7 @@ npm test                                       # 离线验收（约 40s，全部
 - `GET /healthz` → 200 `{"status":"ok","runtime":"node","chromium":"ok"}`；Chromium 不可用时 503 `chromium:"unavailable"`。
 - `POST /internal/build-and-verify`：`content-type: application/json`，默认请求体上限 40 MB；`limits` 取 `min(request, server_default)`。
   - 预检错误：400 `bad_request`、413 `limits_exceeded`、422 `path_invalid` / `dependency_not_allowed`，body `{"error":{code,message,details?},"request_id":string|null}`。
+  - `assets[]` 仅允许二进制白名单扩展名 `png/jpg/jpeg/gif/webp/avif/ico/woff/woff2/ttf/otf/mp4/webm/mp3/wav`，且 `mime` 必须与扩展名一致（与 `verify.js` 的 MIME 表一致）；`text/html`、`image/svg+xml`、JS/CSS、脚本/HTML/SVG 内容与不匹配组合返回 400 `bad_request`。
   - 构建阶段失败（`build_failed` / `timeout` / 构建后 dist 超限 `limits_exceeded`）：HTTP 200、`status:"failed"`、`build.error`、`dist:null`、`verify:null`、`error:null`。
   - 页面验证硬错误：HTTP 200、`status:"failed"`、`build.status:"passed"`、完整 `verify`、顶层 `error.code:"verify_failed"` + 计数 details。
   - 沙箱内部错误：HTTP 500 `internal_error`（不返回内部路径/环境/浏览器路径）。
@@ -83,12 +84,12 @@ docker exec <container> node scripts/run-tests.mjs
 - 多阶段：`deps`（`npm ci` 仅装 `playwright-core@1.63.0`）→ `warm`（`warm-cache.mjs` 联网预热白名单全部 14 个依赖到 `/opt/npm-cache`）→ `runtime`（安装 Playwright `chromium-headless-shell` + 系统依赖，复制缓存/代码）。
 - 非 root：`USER 10001:10001`（`sandbox`），应用文件 root 只读，`/tmp/build` 与 `/opt/npm-cache` 归 `sandbox` 写入。
 - 无 DB 驱动、无 Secret、无业务环境变量；`EXPOSE 8080` 仅声明内部端口。
-- 缓存预热可重复：`npm run warm-cache` 或 `docker build` 中 `node scripts/warm-cache.mjs` 每次重建缓存并更新 `fixtures/warm/package-lock.json`。
+- 缓存预热幂等：`npm run warm-cache` 或 `docker build` 中 `node scripts/warm-cache.mjs` 重复执行刷新同一缓存（干净缓存实测 51.7s，重复 7.3s，缓存 275 MB / `du` 267 MB），同输入下 `fixtures/warm/package-lock.json` 哈希不变；临时目录自动清理。
 - 体积预估（未实构建）：Node slim 基础 ~80 MB + 热缓存 ~275 MB + headless shell 及其依赖 ~300 MB，合计约 600–700 MB；实际值需在 Docker 构建后记录（见下）。
 
 ### 本机 Docker 状态
 
-**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）与全部 63 项验收。
+**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）与全部 69 项验收（干净缓存 `warm-cache` → `npm test`：69 passed / 0 failed）。
 
 ## 资源限制与 NetworkPolicy 假设（S0-04 部署输入）
 
@@ -114,4 +115,5 @@ docker exec <container> node scripts/run-tests.mjs
 - **裸 import 扫描**：正则尽力而为；离线安装与 Vite 构建为第二道防线。
 - **日志长度**：`build.log` 截断到 256 KiB（与 T0 校准一致）。
 - **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 若要求缓存中不存在的版本，`npm install --offline` 失败并返回 200 `build_failed`（`details.stage:"install"`）。
+- **资产类型**：白名单仅覆盖上述二进制扩展名与对应 MIME；注入脚本/HTML/SVG 或 MIME 与扩展名不匹配的请求在预检阶段返回 400 `bad_request`，不进入构建。
 - **白名单范围**：冻结 14 个包，不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后同步 `ALLOWED_DEPENDENCIES` 与 warm fixture。

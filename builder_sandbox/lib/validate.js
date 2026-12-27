@@ -22,6 +22,27 @@ const CSS_EXTENSIONS = new Set(['.css', '.scss', '.sass', '.less']);
 // git/file/http URLs and dist-tags are rejected (they could pull unvetted code).
 const SIMPLE_SEMVER = /^\s*(?:\^|~|>=|<=|>|<)?\s*\d+(?:\.(?:\d+|[xX*])){0,2}(?:-[0-9A-Za-z.-]+)?\s*$/;
 const BASE64_STRICT = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+// Baked assets are binary-only: MIME must match the extension exactly, and the
+// extension must be on this frozen whitelist. verify.js serves the same MIME
+// per extension. HTML/SVG/JS/CSS and other executable types are rejected.
+const ASSET_MIME_BY_EXT = Object.freeze({
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.avif': 'image/avif',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.otf': 'font/otf',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+});
+const SCRIPT_CONTENT_PREFIXES = ['<!doctype html', '<html', '<svg', '<script', '<?php', '<%', '#!'];
 
 class ValidationError extends Error {
   constructor(httpStatus, code, message, details) {
@@ -164,6 +185,16 @@ function validatePackageJson(content) {
     devDependencies: accepted.devDependencies,
   };
   return sanitized;
+}
+
+function looksLikeHtmlOrScript(buffer) {
+  const head = buffer
+    .subarray(0, 512)
+    .toString('utf8')
+    .replace(/^\uFEFF/, '')
+    .trimStart()
+    .toLowerCase();
+  return SCRIPT_CONTENT_PREFIXES.some((prefix) => head.startsWith(prefix));
 }
 
 function validateBase64(value, label) {
@@ -311,11 +342,35 @@ export function validateRequest(payload) {
       if (pathError) {
         fail(422, 'path_invalid', `invalid asset path "${String(asset.path)}": ${pathError}`, { path: asset.path, reason: pathError });
       }
+      const ext = path.posix.extname(asset.path).toLowerCase();
+      const expectedMime = ASSET_MIME_BY_EXT[ext];
+      if (!expectedMime) {
+        fail(
+          400,
+          'bad_request',
+          `assets[${i}].path has an extension that is not allowed for binary assets: "${ext || '(none)'}"`,
+          { path: asset.path, extension: ext || null, allowed_extensions: Object.keys(ASSET_MIME_BY_EXT) },
+        );
+      }
+      if (asset.mime.toLowerCase() !== expectedMime) {
+        fail(
+          400,
+          'bad_request',
+          `assets[${i}].mime "${asset.mime}" does not match extension "${ext}" (expected "${expectedMime}")`,
+          { path: asset.path, mime: asset.mime, extension: ext, expected_mime: expectedMime },
+        );
+      }
       if (seenAssetPaths.has(asset.path)) {
         fail(422, 'path_invalid', `duplicate path "${asset.path}"`, { path: asset.path });
       }
       seenAssetPaths.add(asset.path);
       const buffer = validateBase64(asset.content_base64, `assets[${i}].content_base64`);
+      if (looksLikeHtmlOrScript(buffer)) {
+        fail(400, 'bad_request', `assets[${i}] content looks like HTML/SVG/script markup, which is not allowed`, {
+          path: asset.path,
+          mime: asset.mime,
+        });
+      }
       assetBytes += buffer.length;
       if (assetBytes > limits.max_assets_bytes) {
         fail(413, 'limits_exceeded', `asset bytes exceed limit: > ${limits.max_assets_bytes}`, {

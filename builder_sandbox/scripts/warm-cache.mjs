@@ -2,6 +2,9 @@
 // Online build-time step: populate the offline npm cache with every package on
 // the frozen whitelist (plus transitive deps) so the sandbox can later run
 // `npm install --offline --ignore-scripts` without network access.
+// Two passes are required: a locked install caches the pinned tarballs, and a
+// lockless install caches the registry packuments so requests without a
+// lockfile can resolve caret/tilde ranges offline.
 // Repeatable: re-running refreshes the cache and rewrites fixtures/warm/package-lock.json.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -33,6 +36,39 @@ function dirSize(dir) {
   return total;
 }
 
+function npmEnv(workDir) {
+  // Minimal environment: never inherit the caller's npm_config_* (e.g. an
+  // outer `npm run` exports allow-scripts/userconfig that breaks installs).
+  return {
+    PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
+    HOME: workDir,
+    TMPDIR: workDir,
+    LANG: 'C.UTF-8',
+    CI: '1',
+    NO_COLOR: '1',
+    npm_config_cache: cacheDir,
+    npm_config_update_notifier: 'false',
+    npm_config_userconfig: path.join(workDir, '.npmrc-empty'),
+    npm_config_audit: 'false',
+    npm_config_fund: 'false',
+  };
+}
+
+function runNpm(args, cwd, env) {
+  console.log(`warming offline npm cache: npm ${args.join(' ')}`);
+  const result = spawnSync(config.npmCommand, args, {
+    cwd,
+    env,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  if (result.status !== 0) {
+    process.stderr.write(result.stdout || '');
+    process.stderr.write(result.stderr || '');
+    throw new Error(`npm ${args[0]} failed with exit code ${result.status}`);
+  }
+}
+
 async function main() {
   await fsp.mkdir(cacheDir, { recursive: true });
   await fsp.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
@@ -44,38 +80,43 @@ async function main() {
     if (fs.existsSync(fixtureLock)) {
       await fsp.copyFile(fixtureLock, path.join(workDir, 'package-lock.json'));
     }
-    const args = ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-progress', '--cache', cacheDir];
-    console.log(`warming offline npm cache: npm ${args.join(' ')}`);
+    const env = npmEnv(workDir);
     const started = Date.now();
-    const result = spawnSync(config.npmCommand, args, {
-      cwd: workDir,
-      // Minimal environment: never inherit the caller's npm_config_* (e.g. an
-      // outer `npm run` exports allow-scripts/userconfig that breaks installs).
-      env: {
-        PATH: process.env.PATH || '/usr/local/bin:/usr/bin:/bin',
-        HOME: workDir,
-        TMPDIR: workDir,
-        LANG: 'C.UTF-8',
-        CI: '1',
-        NO_COLOR: '1',
-        npm_config_cache: cacheDir,
-        npm_config_update_notifier: 'false',
-        npm_config_userconfig: path.join(workDir, '.npmrc-empty'),
-        npm_config_audit: 'false',
-        npm_config_fund: 'false',
-      },
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    if (result.status !== 0) {
-      process.stderr.write(result.stdout || '');
-      process.stderr.write(result.stderr || '');
-      throw new Error(`npm install failed with exit code ${result.status}`);
-    }
+
+    // Pass 1 (locked): cache tarballs for the pinned dependency graph and keep
+    // the fixture lockfile in sync with the fixture package.json.
+    runNpm(
+      ['install', '--ignore-scripts', '--no-audit', '--no-fund', '--no-progress', '--cache', cacheDir],
+      workDir,
+      env,
+    );
     const lockPath = path.join(workDir, 'package-lock.json');
     if (fs.existsSync(lockPath)) {
       await fsp.copyFile(lockPath, fixtureLock);
     }
+
+    // Pass 2 (lockless): resolve the same package.json without a lockfile so
+    // npm caches registry packuments (metadata) plus the tarballs that
+    // caret/tilde specifiers resolve to. `--package-lock=false` keeps the
+    // fixture lockfile unaffected.
+    const metaDir = path.join(workDir, 'meta');
+    await fsp.mkdir(metaDir);
+    await fsp.copyFile(path.join(WARM_FIXTURE_DIR, 'package.json'), path.join(metaDir, 'package.json'));
+    runNpm(
+      [
+        'install',
+        '--ignore-scripts',
+        '--no-audit',
+        '--no-fund',
+        '--no-progress',
+        '--package-lock=false',
+        '--cache',
+        cacheDir,
+      ],
+      metaDir,
+      env,
+    );
+
     const lock = JSON.parse(await fsp.readFile(fixtureLock, 'utf8'));
     const top = lock.packages?.[''] || {};
     const npmVersion = spawnSync(config.npmCommand, ['--version'], { encoding: 'utf8' }).stdout.trim();

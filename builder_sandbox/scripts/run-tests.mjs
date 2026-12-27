@@ -612,6 +612,109 @@ async function main() {
       return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
     });
 
+    await runCase('asset_types_allowed_whitelist', async () => {
+      const allowed = [
+        ['png', 'image/png'],
+        ['jpg', 'image/jpeg'],
+        ['jpeg', 'image/jpeg'],
+        ['gif', 'image/gif'],
+        ['webp', 'image/webp'],
+        ['avif', 'image/avif'],
+        ['ico', 'image/x-icon'],
+        ['woff', 'font/woff'],
+        ['woff2', 'font/woff2'],
+        ['ttf', 'font/ttf'],
+        ['otf', 'font/otf'],
+        ['mp4', 'video/mp4'],
+        ['webm', 'video/webm'],
+        ['mp3', 'audio/mpeg'],
+        ['wav', 'audio/wav'],
+      ];
+      for (const [ext, mime] of allowed) {
+        const req = makeSuccessRequest();
+        req.assets[0] = {
+          path: `public/assets/asset.${ext}`,
+          asset_id: 'as_test_type',
+          mime,
+          content_base64: Buffer.from('binary-asset-bytes').toString('base64'),
+        };
+        const pre = validateRequest(req);
+        assert(pre.ok, `expected allowed asset ${ext}/${mime} to pass validation`, pre.body);
+      }
+      return { summary: `all ${allowed.length} binary asset extensions accepted with matching MIME` };
+    });
+
+    await runCase('asset_mime_html_rejected', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0] = {
+        path: 'public/assets/evil.html',
+        asset_id: 'as_test_html',
+        mime: 'text/html',
+        content_base64: Buffer.from('<!doctype html><script>alert(1)</script>').toString('base64'),
+      };
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      assert(res.body.error.details?.extension === '.html', 'expected extension detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('asset_mime_svg_rejected', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0] = {
+        path: 'public/assets/evil.svg',
+        asset_id: 'as_test_svg',
+        mime: 'image/svg+xml',
+        content_base64: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>').toString('base64'),
+      };
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      assert(res.body.error.details?.extension === '.svg', 'expected extension detail', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('asset_mime_javascript_rejected', async () => {
+      for (const [file, mime] of [
+        ['public/assets/evil.js', 'application/javascript'],
+        ['public/assets/evil.mjs', 'text/javascript'],
+      ]) {
+        const req = makeSuccessRequest();
+        req.assets[0] = {
+          path: file,
+          asset_id: 'as_test_js',
+          mime,
+          content_base64: Buffer.from('alert(1)').toString('base64'),
+        };
+        const res = await postJson(baseUrl, { request: req });
+        assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      }
+      return { summary: 'application/javascript and text/javascript assets rejected with 400 bad_request' };
+    });
+
+    await runCase('asset_mime_extension_mismatch_rejected', async () => {
+      const req = makeSuccessRequest();
+      req.assets[0].mime = 'image/jpeg';
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      assert(res.body.error.details?.expected_mime === 'image/png', 'expected_mime detail missing', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('asset_script_content_rejected', async () => {
+      for (const payload of [
+        '<!doctype html><html></html>',
+        '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        '<script>alert(1)</script>',
+        '#!/bin/sh\necho pwned\n',
+      ]) {
+        const req = makeSuccessRequest();
+        req.assets[0].mime = 'image/png';
+        req.assets[0].content_base64 = Buffer.from(payload).toString('base64');
+        const res = await postJson(baseUrl, { request: req });
+        assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: req.request_id });
+      }
+      return { summary: 'HTML/SVG/script/shebang content rejected even with image/png + .png' };
+    });
+
     await runCase('missing_required_index_html', async () => {
       const req = makeBaseRequest();
       delete req.files['index.html'];

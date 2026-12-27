@@ -1,0 +1,21 @@
+[project]
+name = "t0-02-procrastinate-spike"
+version = "0.0.1"
+description = "T0-02 spike: Procrastinate + Alembic coexistence, retry, locks, periodic scan"
+requires-python = ">=3.12"
+dependencies = [
+    "alembic==1.20.1",
+    "procrastinate==3.12.0",
+    "psycopg[binary]==3.3.11",
+    "sqlalchemy==2.1.10",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-p no:cacheprovider"

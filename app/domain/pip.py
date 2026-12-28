@@ -94,11 +94,18 @@ _SEMVER_RE = re.compile(r"^[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 _SDK_SCRIPT_RE = re.compile(
     r"<script\b[^>]*\bsrc\s*=\s*[\"'](?:\.?/)?sdk\.js[\"'][^>]*>", re.IGNORECASE
 )
+_ATOMSDB_METHODS = ("get", "set", "remove", "list", "batch")
+_ATOMSDB_TARGET = r"(?:window\s*(?:\?\.|\.)\s*)?atomsdb"
 _ATOMSDB_CALL_RE = re.compile(
-    r"(?:window\s*\.\s*)?atomsdb\s*\.\s*(get|set|remove|list|batch)\s*\("
+    rf"{_ATOMSDB_TARGET}\s*(?:\?\.|\.)\s*(get|set|remove|list|batch)\s*\("
 )
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+_ATOMSDB_ALIAS_RE = re.compile(
+    rf"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=\s*{_ATOMSDB_TARGET}(?![\w$])"
+)
+_ATOMSDB_DESTRUCTURE_RE = re.compile(
+    rf"\b(?:const|let|var)\s*\{{([^{{}}]*)\}}\s*(?::[^=;\n]+)?=\s*{_ATOMSDB_TARGET}(?![\w$])"
+)
+_IDENTIFIER_RE = re.compile(r"^[A-Za-z_$][\w$]*$")
 
 DEFAULT_CHECKLIST: tuple[str, ...] = (
     "页面实现了用户任务描述的核心功能与内容",
@@ -183,64 +190,115 @@ def parse_manifest(files: dict[str, str]) -> tuple[dict[str, Any] | None, str | 
     return manifest, None
 
 
-def _strip_line_comment(line: str) -> str:
-    quote: str | None = None
+def _mask_non_code(text: str) -> str:
+    """Blank out comments and string literal contents while keeping newlines."""
     out: list[str] = []
     index = 0
-    while index < len(line):
-        char = line[index]
-        if quote is not None:
-            if char == "\\":
-                out.append(line[index : index + 2])
+    length = len(text)
+    while index < length:
+        char = text[index]
+        nxt = text[index + 1] if index + 1 < length else ""
+        if char == "/" and nxt == "/":
+            while index < length and text[index] != "\n":
+                out.append(" ")
+                index += 1
+            continue
+        if char == "/" and nxt == "*":
+            out.append("  ")
+            index += 2
+            while index < length and not (
+                text[index] == "*" and index + 1 < length and text[index + 1] == "/"
+            ):
+                out.append("\n" if text[index] == "\n" else " ")
+                index += 1
+            if index < length:
+                out.append("  ")
                 index += 2
-                continue
-            out.append(char)
-            if char == quote:
-                quote = None
-        elif char in ("'", '"', "`"):
+            continue
+        if text.startswith("<!--", index):
+            while index < length and not text.startswith("-->", index):
+                out.append("\n" if text[index] == "\n" else " ")
+                index += 1
+            if index < length:
+                out.append("   ")
+                index += 3
+            continue
+        if char in ("'", '"', "`"):
             quote = char
-            out.append(char)
-        elif char == "/" and index + 1 < len(line) and line[index + 1] == "/":
-            break
-        else:
-            out.append(char)
+            out.append(quote)
+            index += 1
+            while index < length:
+                current = text[index]
+                if current == "\\" and index + 1 < length:
+                    out.append("\n" if text[index + 1] == "\n" else "  ")
+                    index += 2
+                    continue
+                if current == quote:
+                    out.append(quote)
+                    index += 1
+                    break
+                if current == "\n":
+                    out.append("\n")
+                    index += 1
+                    if quote in ("'", '"'):
+                        break
+                    continue
+                out.append(" ")
+                index += 1
+            continue
+        out.append(char)
         index += 1
     return "".join(out)
 
 
-def _strip_comments(text: str) -> str:
-    text = _BLOCK_COMMENT_RE.sub(" ", text)
-    text = _HTML_COMMENT_RE.sub(" ", text)
-    return "\n".join(_strip_line_comment(line) for line in text.splitlines())
-
-
-def _inside_string(prefix: str) -> bool:
-    quote: str | None = None
-    index = 0
-    while index < len(prefix):
-        char = prefix[index]
-        if quote is not None:
-            if char == "\\":
-                index += 2
-                continue
-            if char == quote:
-                quote = None
-        elif char in ("'", '"', "`"):
-            quote = char
-        index += 1
-    return quote is not None
+def _destructured_atomsdb_methods(members: str) -> list[tuple[str, str]]:
+    """Map ``{ get, set: write }`` members to ``(sdk_method, local_name)`` pairs."""
+    pairs: list[tuple[str, str]] = []
+    for raw in members.split(","):
+        item = raw.split("=", 1)[0].strip()
+        if not item or item.startswith("..."):
+            continue
+        if ":" in item:
+            source_name, local_name = (part.strip() for part in item.split(":", 1))
+        else:
+            source_name = local_name = item
+        if source_name in _ATOMSDB_METHODS and _IDENTIFIER_RE.match(local_name):
+            pairs.append((source_name, local_name))
+    return pairs
 
 
 def find_real_atomsdb_calls(text: str) -> list[str]:
-    """Return atomsdb method names called in real code (not comments/strings)."""
-    cleaned = _strip_comments(text)
-    calls: list[str] = []
-    for match in _ATOMSDB_CALL_RE.finditer(cleaned):
-        line_start = cleaned.rfind("\n", 0, match.start()) + 1
-        if _inside_string(cleaned[line_start : match.start()]):
-            continue
-        calls.append(match.group(1))
-    return calls
+    """Return atomsdb method names called in real code (not comments/strings).
+
+    Recognizes direct calls (``window.atomsdb.set(...)``/``atomsdb.set(...)``),
+    optional chaining (``window.atomsdb?.get(...)``), local aliases
+    (``const db = window.atomsdb; db.get(...)``) and destructured methods
+    (``const { get, list } = window.atomsdb; get(...)``).
+    """
+    code = _mask_non_code(text)
+    hits: list[tuple[int, str]] = []
+
+    for match in _ATOMSDB_CALL_RE.finditer(code):
+        hits.append((match.start(), match.group(1)))
+
+    aliases: set[str] = set()
+    for match in _ATOMSDB_ALIAS_RE.finditer(code):
+        aliases.add(match.group(1))
+    for alias in aliases:
+        pattern = re.compile(
+            rf"\b{re.escape(alias)}\s*(?:\?\.|\.)\s*(get|set|remove|list|batch)\s*\("
+        )
+        for match in pattern.finditer(code):
+            hits.append((match.start(), match.group(1)))
+
+    for match in _ATOMSDB_DESTRUCTURE_RE.finditer(code):
+        for method, local_name in _destructured_atomsdb_methods(match.group(1)):
+            pattern = re.compile(rf"(?<![\w$.]){re.escape(local_name)}\s*\(")
+            for call in pattern.finditer(code):
+                hits.append((call.start(), method))
+
+    hits.sort(key=lambda item: item[0])
+    return [method for _, method in hits]
 
 
 def _normalize_verify(

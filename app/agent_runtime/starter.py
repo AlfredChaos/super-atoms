@@ -69,6 +69,10 @@ INDEX_HTML = """<!doctype html>
   </head>
   <body>
     <div id="root"></div>
+    <!-- /sdk.js is served by the platform host: do not create public/sdk.js or
+         define window.atomsdb yourself. API (key/value):
+         await window.atomsdb.set("bookings:" + id, row)
+         const rows = await window.atomsdb.list("bookings:") -->
     <script src="/sdk.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>

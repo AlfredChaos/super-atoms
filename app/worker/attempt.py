@@ -204,8 +204,12 @@ def _nova_constraints(feedback: str | None = None) -> list[str]:
         "Do not run shell commands or deploy.",
         f"Build a static Vite + React + TypeScript app; allowed dependencies only: {allowed}.",
         "No backend, no external network requests, no extra npm packages.",
-        'index.html must include <script src="/sdk.js"></script>; the app must read/write '
-        "real data via window.atomsdb (get/set/remove/list/batch). Do not fake persistence "
+        'index.html must include <script src="/sdk.js"></script>; /sdk.js is provided by the '
+        "platform host: do not create public/sdk.js and do not implement window.atomsdb "
+        "yourself. window.atomsdb is a key/value store with async methods get(key), "
+        "set(key, value), remove(key), list(prefix), batch(ops) — never collection/id "
+        'signatures. Example: await window.atomsdb.set("bookings:" + id, row); '
+        'const rows = await window.atomsdb.list("bookings:"). Do not fake persistence '
         "with in-memory state or static HTML.",
         "All files are UTF-8 text at relative paths (<=200 files, <=2MB total); entry file "
         "is index.html; do not add node_modules/dist.",

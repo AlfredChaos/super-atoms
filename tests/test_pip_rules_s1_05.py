@@ -284,6 +284,88 @@ def test_atomsdb_rules_require_real_call_and_sdk_script() -> None:
     assert calls == ["get"]
 
 
+def test_atomsdb_detection_accepts_optional_chain_alias_and_destructuring() -> None:
+    optional_chain = (
+        "export function save(row: unknown) {\n"
+        "  return window.atomsdb?.set('bookings:1', row)\n"
+        "}\n"
+        "window.atomsdb?.get('bookings:1')\n"
+    )
+    assert find_real_atomsdb_calls(optional_chain) == ["set", "get"]
+
+    alias = (
+        "const db = window.atomsdb\n"
+        "export async function load() {\n"
+        "  await db.set('bookings:1', { id: '1' })\n"
+        "  return db?.list('bookings:')\n"
+        "}\n"
+    )
+    assert find_real_atomsdb_calls(alias) == ["set", "list"]
+
+    typed_alias = (
+        "let store: unknown = window.atomsdb\n"
+        "var legacy = window.atomsdb\n"
+        "store.get('k')\n"
+        "legacy.remove('k')\n"
+    )
+    assert find_real_atomsdb_calls(typed_alias) == ["get", "remove"]
+
+    destructured = (
+        "const { get, set: write, list } = window.atomsdb\n"
+        "export async function run() {\n"
+        "  const one = await get('bookings:1')\n"
+        "  await write('bookings:1', one)\n"
+        "  return list('bookings:')\n"
+        "}\n"
+    )
+    assert find_real_atomsdb_calls(destructured) == ["get", "set", "list"]
+
+
+def test_atomsdb_detection_still_ignores_comments_and_strings() -> None:
+    text = (
+        "const db = window.atomsdb\n"
+        "const { get } = window.atomsdb\n"
+        "// db.set('fake', 1)\n"
+        "/* window.atomsdb?.list('fake:') */\n"
+        "const label = \"db.get('fake')\"\n"
+        "const other = 'get(1)'\n"
+        "const template = `window.atomsdb.remove('fake')`\n"
+        "return label\n"
+    )
+    assert find_real_atomsdb_calls(text) == []
+
+    no_calls = (
+        "export default function App() {\n"
+        "  const hint = 'window.atomsdb.set'\n"
+        "  return <main>{hint}</main>\n"
+        "}\n"
+    )
+    assert find_real_atomsdb_calls(no_calls) == []
+    hard = run_hard_rules(
+        files={**_valid_files(), "src/App.tsx": no_calls},
+        build=_valid_build(),
+        artifact=_valid_artifact(),
+        verify=_valid_verify(),
+    )
+    assert hard["hard_checks"]["atomsdb_ok"] is False
+    assert hard["hard_checks"]["all_passed"] is False
+
+
+def test_hard_rules_accept_wrapped_atomsdb_calls() -> None:
+    files = _valid_files()
+    files["src/db.ts"] = (
+        "const db = window.atomsdb\n"
+        "export const save = (key: string, row: unknown) => db.set(key, row)\n"
+        "export const loadAll = () => window.atomsdb?.list('bookings:')\n"
+    )
+    assert find_real_atomsdb_calls(files["src/db.ts"]) == ["set", "list"]
+    hard = run_hard_rules(
+        files=files, build=_valid_build(), artifact=_valid_artifact(), verify=_valid_verify()
+    )
+    assert hard["hard_checks"]["atomsdb_ok"] is True
+    assert hard["passed"] is True
+
+
 def test_checklist_is_three_to_five_items() -> None:
     assert 3 <= len(build_checklist(None)) <= 5
     assert build_checklist(["任务目标 A"])[0] == "任务目标 A"

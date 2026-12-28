@@ -215,6 +215,10 @@ def test_nova_constraints_keep_starter_atomsdb_and_cap_tool_budget() -> None:
     assert "file tools" in joined.lower()
     assert "window.atomsdb" in joined
     assert "/sdk.js" in joined
+    assert "do not create public/sdk.js" in joined
+    assert "get(key), set(key, value), remove(key), list(prefix), batch(ops)" in joined
+    assert 'await window.atomsdb.set("bookings:" + id, row)' in joined
+    assert 'const rows = await window.atomsdb.list("bookings:")' in joined
     assert "minimum reasonable file set" in joined
     assert "Do not re-read files you just wrote or already read in this run" in joined
     assert "Write each file completely in one tool call when practical" in joined
@@ -241,6 +245,8 @@ def test_starter_files_dependency_whitelist_and_safety(tmp_path: Path) -> None:
     assert required <= set(files)
     assert not any(path.startswith("scripts/") for path in files)
     assert '<script src="/sdk.js"></script>' in files["index.html"]
+    assert "do not create public/sdk.js" in files["index.html"]
+    assert 'window.atomsdb.set("bookings:" + id, row)' in files["index.html"]
     for content in files.values():
         assert "http://" not in content and "https://" not in content
 

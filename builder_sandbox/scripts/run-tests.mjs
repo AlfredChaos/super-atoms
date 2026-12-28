@@ -446,6 +446,46 @@ async function main() {
       };
     });
 
+    await runCase('verify_serves_sdk_js_stub_without_writing_dist', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_test_sdk_stub' });
+      req.files['index.html'] = req.files['index.html'].replace(
+        '</body>',
+        '<script src="/sdk.js"></script>\n  </body>',
+      );
+      req.files['src/App.tsx'] = `import { useEffect, useState } from 'react'
+
+export default function App() {
+  const [state, setState] = useState('loading')
+  useEffect(() => {
+    async function run() {
+      const db = (window as any).atomsdb
+      await db.set('smoke:1', { n: 1 })
+      const got = await db.get('smoke:1')
+      const rows = await db.list('smoke:')
+      const removed = await db.remove('smoke:1')
+      setState(got && got.n === 1 && rows.length === 1 && removed ? 'sdk-stub-ok' : 'sdk-stub-bad')
+    }
+    run()
+  }, [])
+  return <main><h1>SDK Stub Check</h1><p>{state}</p></main>
+}
+`;
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
+      assert(body.status === 'passed', `expected status passed, got ${body.status}`, { error: body.error, build: body.build?.error, verify: body.verify });
+      assertVerify(body.verify);
+      assert(body.verify.console_errors.length === 0, 'console_errors not empty', body.verify.console_errors);
+      assert(body.verify.page_errors.length === 0, 'page_errors not empty', body.verify.page_errors);
+      assert(body.verify.failed_requests.length === 0, 'failed_requests not empty', body.verify.failed_requests);
+      assert(body.verify.dom.text_excerpt.includes('sdk-stub-ok'), `sdk stub contract mismatch: "${body.verify.dom.text_excerpt}"`);
+      assert(!body.dist.files.some((f) => f.path === 'sdk.js'), 'sdk.js stub must not be written into dist', body.dist.files.map((f) => f.path));
+      return {
+        http_status: res.httpStatus,
+        summary: `status=${body.status} sdk.js stub served at verify time; dist has no sdk.js; dom="${body.verify.dom.text_excerpt.slice(0, 40)}"`,
+      };
+    });
+
     await runCase('success_repeat_idempotent', async () => {
       const request = makeSuccessRequest();
       const res = await postJson(baseUrl, { request });

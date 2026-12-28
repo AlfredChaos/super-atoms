@@ -37,6 +37,131 @@ const MIME_TYPES = {
 
 const LOCAL_ORIGIN_RE = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+/g;
 
+// Verification stub for the platform-hosted /sdk.js (same key/value contract as
+// app/static/sdk.js). Served only when dist itself has no /sdk.js, never written
+// into dist: preview/publish hosts provide the real SDK.
+const SDK_STUB_JS = `/* builder-sandbox verification stub for /sdk.js (platform host serves the real SDK). */
+(function (global) {
+  "use strict";
+  var STORAGE_KEY = "atomsdb:sandbox_state";
+  var CLIENT_KEY = "atomsdb:client_id";
+  var clientId = null;
+  var store = (function () {
+    try {
+      var raw = global.localStorage && global.localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+      }
+    } catch (err) {}
+    return {};
+  })();
+  function saveStore() {
+    try {
+      if (global.localStorage) global.localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch (err) {}
+  }
+  function getClientId() {
+    if (clientId) return clientId;
+    var existing = null;
+    try {
+      existing = global.localStorage && global.localStorage.getItem(CLIENT_KEY);
+    } catch (err) {}
+    if (typeof existing === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(existing)) {
+      clientId = existing;
+    } else {
+      clientId = "sandbox_" + Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+      try {
+        if (global.localStorage) global.localStorage.setItem(CLIENT_KEY, clientId);
+      } catch (err) {}
+    }
+    return clientId;
+  }
+  function clone(value) {
+    if (value === undefined) return null;
+    return JSON.parse(JSON.stringify(value));
+  }
+  async function get(key) {
+    var name = String(key);
+    return Object.prototype.hasOwnProperty.call(store, name) ? clone(store[name]) : null;
+  }
+  async function set(key, value) {
+    var name = String(key);
+    store[name] = clone(value);
+    saveStore();
+    return { key: name, value: clone(store[name]) };
+  }
+  async function remove(key) {
+    var name = String(key);
+    var had = Object.prototype.hasOwnProperty.call(store, name);
+    if (had) {
+      delete store[name];
+      saveStore();
+    }
+    return had;
+  }
+  async function list(prefix) {
+    var head = prefix === undefined || prefix === null ? "" : String(prefix);
+    return Object.keys(store)
+      .filter(function (key) {
+        return key.indexOf(head) === 0;
+      })
+      .sort()
+      .map(function (key) {
+        return { key: key, value: clone(store[key]) };
+      });
+  }
+  async function batch(operations) {
+    var ops = Array.isArray(operations) ? operations : [];
+    var results = [];
+    for (var i = 0; i < ops.length; i++) {
+      var op = ops[i] || {};
+      var kind = String(op.op || op.type || op.action || "").toLowerCase();
+      if (kind === "set") results.push(await set(op.key, op.value));
+      else if (kind === "remove" || kind === "delete") results.push(await remove(op.key));
+      else if (kind === "get") results.push(await get(op.key));
+      else results.push(null);
+    }
+    return { results: results };
+  }
+  var atomsdb = {
+    get: get,
+    set: set,
+    remove: remove,
+    list: list,
+    batch: batch,
+    get lastError() {
+      return null;
+    }
+  };
+  Object.defineProperty(atomsdb, "clientId", {
+    value: getClientId(),
+    writable: false,
+    enumerable: true,
+    configurable: false
+  });
+  if (typeof window !== "undefined") {
+    window.atomsdb = atomsdb;
+  } else {
+    global.atomsdb = atomsdb;
+  }
+})(typeof window !== "undefined" ? window : globalThis);
+`;
+
+function serveSdkStub(req, res) {
+  const body = Buffer.from(SDK_STUB_JS, "utf8");
+  res.writeHead(200, {
+    'content-type': MIME_TYPES['.js'],
+    'content-length': body.length,
+    'cache-control': 'no-store',
+  });
+  if (req.method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(body);
+}
+
 function createDistServer(distDir) {
   const root = path.resolve(distDir);
   const server = http.createServer((req, res) => {
@@ -65,6 +190,10 @@ function createDistServer(distDir) {
       }
       fs.stat(abs, (err, stat) => {
         if (err || !stat.isFile()) {
+          if (normalized === '/sdk.js') {
+            serveSdkStub(req, res);
+            return;
+          }
           res.writeHead(404, { 'content-type': 'text/plain' });
           res.end('not found');
           return;

@@ -85,6 +85,8 @@ class Settings(BaseSettings):
     system_llm_base_url: str | None = None
     system_llm_api_key: SecretStr | None = None
     system_llm_api_key_ref: str = "SYSTEM_LLM_API_KEY"
+    # Optional master key for deriving webhook signing secrets at rest (never stored plaintext).
+    webhook_secret_key: SecretStr | None = None
 
     port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = "INFO"
@@ -133,6 +135,7 @@ class Settings(BaseSettings):
         "frontend_dist_dir",
         "system_llm_base_url",
         "system_llm_api_key",
+        "webhook_secret_key",
         "worker_shutdown_grace_seconds",
         mode="before",
     )

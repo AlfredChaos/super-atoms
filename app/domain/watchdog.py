@@ -1,0 +1,346 @@
+# ruff: noqa: RUF001 - Chinese UI/event copy keeps its native punctuation.
+"""Watchdog tick: expire stale requests, fail timed-out runs and block stuck tickets.
+
+Rules (all idempotent; terminal/blocked tickets are skipped):
+- pending requests past ``expires_at`` -> ``expired`` (+ card ``expired``).
+- running assignments past ``run_timeout_seconds`` -> ticket ``failed`` +
+  ``system_problem`` card (retryable, ``retry_target=ticket:<id>``).
+- stale ``queued`` tickets past ``queue_timeout_seconds`` -> ticket ``blocked``
+  + retryable ``system_problem`` card + queued assignments marked failed.
+- stale ``working`` tickets without a running assignment -> ticket ``failed`` +
+  retryable ``system_problem`` card.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import and_, or_, select
+from sqlalchemy.orm import Session
+
+from app.domain.events import append_event
+from app.domain.ids import parse_uuid
+from app.domain.models import Assignment, Card, Message, Request, Ticket
+from app.domain.serialize import card_dict, request_dict, ticket_summary
+from app.domain.tickets import (
+    TERMINAL_TICKET_STAGES,
+    create_system_problem_card,
+    fail_attempt,
+    mandate_of,
+)
+
+DEFAULT_RUN_TIMEOUT_SECONDS = 900
+DEFAULT_QUEUE_TIMEOUT_SECONDS = 900
+
+
+def _env_seconds(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _normalize_utc(value: datetime | None) -> datetime:
+    current = value or datetime.now(UTC)
+    if current.tzinfo is None:
+        return current.replace(tzinfo=UTC)
+    return current.astimezone(UTC)
+
+
+def _message_for_ticket(session: Session, ticket: Ticket) -> Message | None:
+    mandate = mandate_of(ticket)
+    raw = mandate.get("message_id")
+    parsed = parse_uuid(str(raw)) if raw is not None else None
+    if parsed is None:
+        return None
+    message = session.get(Message, parsed)
+    if message is None or message.project_id != ticket.project_id:
+        return None
+    return message
+
+
+@dataclass
+class WatchdogResult:
+    failed_tickets: list[str] = field(default_factory=list)
+    blocked_tickets: list[str] = field(default_factory=list)
+    expired_requests: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "failed_tickets": list(self.failed_tickets),
+            "blocked_tickets": list(self.blocked_tickets),
+            "expired_requests": list(self.expired_requests),
+            "failed_count": len(self.failed_tickets),
+            "blocked_count": len(self.blocked_tickets),
+            "expired_request_count": len(self.expired_requests),
+        }
+
+
+def _expire_requests(
+    session: Session,
+    *,
+    now: datetime,
+    project_id: uuid.UUID | None,
+    result: WatchdogResult,
+) -> None:
+    query = select(Request).where(
+        Request.status == "pending",
+        Request.expires_at.is_not(None),
+        Request.expires_at <= now,
+    )
+    if project_id is not None:
+        query = query.where(Request.project_id == project_id)
+    rows = list(
+        session.scalars(
+            query.with_for_update(skip_locked=True).execution_options(populate_existing=True)
+        ).all()
+    )
+    for request in rows:
+        if request.status != "pending":
+            continue
+        request.status = "expired"
+        request.updated_at = now
+        session.flush()
+        card = session.scalar(
+            select(Card)
+            .where(Card.request_id == request.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if card is None and request.card_id is not None:
+            card = session.get(Card, request.card_id)
+        if card is not None and card.state == "pending":
+            card.state = "expired"
+            card.completed_at = now
+            card.updated_at = now
+            session.flush()
+            append_event(
+                session,
+                card.project_id,
+                "card.updated",
+                conversation_id=card.conversation_id,
+                ticket_id=card.ticket_id,
+                data={"card": card_dict(card), "summary": "卡片已过期（Watchdog）"},
+            )
+        append_event(
+            session,
+            request.project_id,
+            "request.updated",
+            conversation_id=request.conversation_id,
+            ticket_id=request.ticket_id,
+            data={"request": request_dict(request), "summary": "请求已过期（Watchdog）"},
+        )
+        result.expired_requests.append(str(request.id))
+
+
+def _fail_timed_out_assignments(
+    session: Session,
+    *,
+    now: datetime,
+    run_cutoff: datetime,
+    project_id: uuid.UUID | None,
+    result: WatchdogResult,
+) -> set[uuid.UUID]:
+    conditions = [
+        Assignment.status == "running",
+        or_(
+            and_(Assignment.started_at.is_not(None), Assignment.started_at <= run_cutoff),
+            and_(Assignment.started_at.is_(None), Assignment.created_at <= run_cutoff),
+        ),
+    ]
+    if project_id is not None:
+        conditions.append(Assignment.project_id == project_id)
+    assignments = list(
+        session.scalars(
+            select(Assignment)
+            .where(*conditions)
+            .order_by(Assignment.created_at.asc())
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    processed: set[uuid.UUID] = set()
+    for assignment in assignments:
+        ticket = session.scalar(
+            select(Ticket)
+            .where(Ticket.id == assignment.ticket_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if ticket is None or ticket.stage in TERMINAL_TICKET_STAGES:
+            continue
+        if ticket.id in processed:
+            continue
+        processed.add(ticket.id)
+        message = _message_for_ticket(session, ticket)
+        fail_attempt(
+            session,
+            ticket=ticket,
+            assignment=assignment,
+            message=message,
+            error_code="watchdog_timeout",
+            error_message="Watchdog 检测到执行超时，请重试或检查 Worker 状态",
+            title="执行超时",
+        )
+        # Any other running assignments for the same ticket are failed too.
+        others = list(
+            session.scalars(
+                select(Assignment).where(
+                    Assignment.ticket_id == ticket.id,
+                    Assignment.status == "running",
+                    Assignment.id != assignment.id,
+                )
+            ).all()
+        )
+        for other in others:
+            other.status = "failed"
+            other.finished_at = now
+            other.updated_at = now
+            session.flush()
+        result.failed_tickets.append(str(ticket.id))
+    return processed
+
+
+def _block_or_fail_stale_tickets(
+    session: Session,
+    *,
+    now: datetime,
+    queue_cutoff: datetime,
+    project_id: uuid.UUID | None,
+    already_processed: set[uuid.UUID],
+    result: WatchdogResult,
+) -> None:
+    conditions = [
+        Ticket.stage.in_(("queued", "working")),
+        Ticket.updated_at <= queue_cutoff,
+    ]
+    if project_id is not None:
+        conditions.append(Ticket.project_id == project_id)
+    tickets = list(
+        session.scalars(
+            select(Ticket)
+            .where(*conditions)
+            .order_by(Ticket.updated_at.asc())
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    for ticket in tickets:
+        if ticket.id in already_processed or ticket.stage not in ("queued", "working"):
+            continue
+        message = _message_for_ticket(session, ticket)
+        if ticket.stage == "working":
+            running = session.scalar(
+                select(Assignment.id)
+                .where(
+                    Assignment.ticket_id == ticket.id,
+                    Assignment.status == "running",
+                )
+                .limit(1)
+            )
+            if running is not None:
+                continue
+            for assignment in session.scalars(
+                select(Assignment).where(
+                    Assignment.ticket_id == ticket.id,
+                    Assignment.status.in_(("queued", "running")),
+                )
+            ).all():
+                assignment.status = "failed"
+                assignment.finished_at = now
+                assignment.updated_at = now
+                session.flush()
+            fail_attempt(
+                session,
+                ticket=ticket,
+                assignment=None,
+                message=message,
+                error_code="watchdog_stuck",
+                error_message="Watchdog 检测到工单卡住（无活跃执行），请重试",
+                title="工单卡住",
+            )
+            result.failed_tickets.append(str(ticket.id))
+            continue
+        queued_assignments = list(
+            session.scalars(
+                select(Assignment).where(
+                    Assignment.ticket_id == ticket.id,
+                    Assignment.status.in_(("queued", "running")),
+                )
+            ).all()
+        )
+        for assignment in queued_assignments:
+            assignment.status = "failed"
+            assignment.finished_at = now
+            assignment.updated_at = now
+            session.flush()
+        ticket.stage = "blocked"
+        ticket.cancel_requested_at = None
+        ticket.updated_at = now
+        session.flush()
+        create_system_problem_card(
+            session,
+            project_id=ticket.project_id,
+            conversation_id=ticket.conversation_id,
+            ticket_id=ticket.id,
+            title="工单卡住",
+            detail="Watchdog 检测到排队超时，请重试或检查策略/Worker 状态",
+            retryable=True,
+            retry_target=f"ticket:{ticket.id}",
+        )
+        append_event(
+            session,
+            ticket.project_id,
+            "ticket.updated",
+            conversation_id=ticket.conversation_id,
+            ticket_id=ticket.id,
+            data={"ticket": ticket_summary(ticket), "summary": "Watchdog 标记工单卡住"},
+        )
+        result.blocked_tickets.append(str(ticket.id))
+
+
+def run_watchdog_tick(
+    session: Session,
+    *,
+    now: datetime | None = None,
+    project_id: uuid.UUID | None = None,
+    run_timeout_seconds: int | None = None,
+    queue_timeout_seconds: int | None = None,
+) -> WatchdogResult:
+    current = _normalize_utc(now)
+    run_timeout = (
+        int(run_timeout_seconds)
+        if run_timeout_seconds is not None
+        else _env_seconds("WATCHDOG_RUN_TIMEOUT_SECONDS", DEFAULT_RUN_TIMEOUT_SECONDS)
+    )
+    queue_timeout = (
+        int(queue_timeout_seconds)
+        if queue_timeout_seconds is not None
+        else _env_seconds("WATCHDOG_QUEUE_TIMEOUT_SECONDS", DEFAULT_QUEUE_TIMEOUT_SECONDS)
+    )
+    result = WatchdogResult()
+    _expire_requests(session, now=current, project_id=project_id, result=result)
+    processed = _fail_timed_out_assignments(
+        session,
+        now=current,
+        run_cutoff=current - timedelta(seconds=max(run_timeout, 1)),
+        project_id=project_id,
+        result=result,
+    )
+    _block_or_fail_stale_tickets(
+        session,
+        now=current,
+        queue_cutoff=current - timedelta(seconds=max(queue_timeout, 1)),
+        project_id=project_id,
+        already_processed=processed,
+        result=result,
+    )
+    return result

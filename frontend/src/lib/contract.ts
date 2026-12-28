@@ -1,5 +1,7 @@
-import { deleteJson, getJson, patchJson, postJson, type ApiRequestOptions } from "@/lib/api";
+import { apiFetch, deleteJson, getJson, patchJson, postJson, type ApiRequestOptions } from "@/lib/api";
 import type {
+  Asset,
+  AssetUploadResponse,
   BootstrapResponse,
   Card,
   Conversation,
@@ -37,6 +39,21 @@ export function newIdempotencyKey(): string {
     return crypto.randomUUID();
   }
   return `idem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+}
+
+function abortableDelay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new DOMException("aborted", "AbortError"));
+  const { promise, resolve, reject } = Promise.withResolvers<void>();
+  const onAbort = () => {
+    clearTimeout(timer);
+    reject(new DOMException("aborted", "AbortError"));
+  };
+  const timer = setTimeout(() => {
+    signal?.removeEventListener("abort", onAbort);
+    resolve();
+  }, ms);
+  signal?.addEventListener("abort", onAbort, { once: true });
+  return promise;
 }
 
 function query(params: Record<string, string | number | boolean | null | undefined>): string {
@@ -159,6 +176,50 @@ export function patchMessage(
 
 export function deleteMessage(messageId: string): Promise<{ id: string; status: string }> {
   return deleteJson<{ id: string; status: string }>(`/api/messages/${encodeURIComponent(messageId)}`);
+}
+
+/* Assets -------------------------------------------------------------- */
+
+export function uploadAsset(
+  projectId: string,
+  file: File,
+  options: { purpose?: "message" | "canvas"; placeOnCanvas?: boolean } = {},
+): Promise<AssetUploadResponse> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("purpose", options.purpose ?? "message");
+  form.append("place_on_canvas", String(options.placeOnCanvas ?? false));
+  return apiFetch<AssetUploadResponse>(`/api/projects/${encodeURIComponent(projectId)}/assets`, {
+    method: "POST",
+    body: form,
+  });
+}
+
+export function getAsset(assetId: string): Promise<Asset> {
+  return getJson<Asset>(`/api/assets/${encodeURIComponent(assetId)}`);
+}
+
+/**
+ * Upload returns 202 with a `pending` asset; wait until the asset job marks it
+ * ready (docs/api/06 §3). Polling is bounded and SSE `asset.updated` remains
+ * the cross-tab source of truth.
+ */
+export async function waitForAssetReady(
+  assetId: string,
+  options: { intervalMs?: number; timeoutMs?: number; signal?: AbortSignal } = {},
+): Promise<Asset> {
+  const intervalMs = options.intervalMs ?? 350;
+  const timeoutMs = options.timeoutMs ?? 25_000;
+  const deadline = Date.now() + timeoutMs;
+  let asset = await getAsset(assetId);
+  while (asset.status === "pending" || asset.status === "processing") {
+    if (options.signal?.aborted) throw new DOMException("aborted", "AbortError");
+    if (Date.now() >= deadline) throw new Error("附件处理超时，请重试。");
+    await abortableDelay(intervalMs, options.signal);
+    asset = await getAsset(assetId);
+  }
+  if (asset.status !== "ready") throw new Error("附件处理失败，请重试。");
+  return asset;
 }
 
 export function stopConversation(

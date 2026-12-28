@@ -58,6 +58,8 @@ export interface SessionResponse {
   system_provider_ok: boolean;
   features: SessionFeatures;
   limits: SessionLimits;
+  /** Optional model capability summary (defaults to text-only when absent). */
+  model_capabilities?: { vision?: boolean };
 }
 
 export interface HomeSuggestion {
@@ -347,6 +349,39 @@ export interface ConnectorAuthPayload {
   display_name?: string;
   connect_url?: string;
   status?: string;
+  /** Optional expiry for the pending authorization request. */
+  expires_at?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Assets (docs/api/06-canvas-assets.md §2–3)                          */
+/* ------------------------------------------------------------------ */
+
+export type AssetKind = "image" | "video" | "audio" | "text" | "other";
+export type AssetStatus = "pending" | "processing" | "ready" | "failed" | "archived";
+
+export interface Asset {
+  id: string;
+  project_id?: string;
+  kind: AssetKind | string;
+  source?: string;
+  status: AssetStatus | string;
+  original_filename?: string;
+  mime?: string;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
+  meta?: Record<string, unknown> & { text?: string; is_mock?: boolean };
+  content_url?: string;
+  thumbnail_url?: string | null;
+  archived_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AssetUploadResponse {
+  asset: Asset;
+  job_id?: string;
 }
 
 export interface PreviewPayload {
@@ -401,6 +436,7 @@ export interface DecisionPayload {
   outcome?: string;
   reason?: string;
   matched_rule?: string;
+  evidence?: string | string[];
   suggestions?: Array<string | SuggestionChip>;
 }
 
@@ -408,12 +444,16 @@ export interface ToolResultPayload {
   tool?: string;
   ok?: boolean;
   summary?: string;
+  detail?: string;
+  error?: string | { code?: string; message?: string };
+  duration_ms?: number;
 }
 
 export interface ScheduleCreatedPayload {
   schedule_id?: string;
   title?: string;
   next_run_at?: string;
+  enabled?: boolean;
 }
 
 export interface RunStepPayload {

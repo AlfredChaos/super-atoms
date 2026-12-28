@@ -486,3 +486,33 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 | 线上冒烟（22:32Z） | `/health/live` 200 `{"status":"alive","service":"super-atoms"}`；`/health/ready` 200 `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"not_implemented","asset_store":"ok"}}`；`/` 200 `text/html` 514 B 含 `<div id="root">`；`/assets/index-Do1fhTsi.js` 200 `text/javascript` 402239 B；`/api/nope` 404 `application/json` 错误信封 |
 | B-2 上线验证（容器内） | 在 `builder-sandbox` Pod 内用 `/opt/npm-cache` 执行无锁 `npm install --offline --package-lock=false`（白名单 warm fixture）→ 成功（packuments 已进镜像缓存） |
 | S-2 上线验证（容器内） | 调用 `/app/lib/validate.js` 的 `validateRequest`：合法 PNG 资产通过；`public/assets/x.html` + `text/html` 返回 HTTP 400 `bad_request`（`assets[0].path has an extension that is not allowed for binary assets: ".html"`） |
+
+### 12.8 GATE-S1 部署（`main@b588728`，2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest 与 HTTP 结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未触发 LLM 调用、未修改 Secret。
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `b588728affa40e79bc18195d6af3b852f55dfc12`（合并 `s1-09-version-apis`） |
+| 前置 push CI | [`52199079834`](https://github.com/AlfredChaos/super-atoms/actions/runs/52199079834)（`push`，2026-12-28T01:00:58Z → 01:05:13Z，结论 **success**；backend/frontend/sandbox ✓，`images` 按设计 skipped） |
+| 按需发布 run | [`52199645836`](https://github.com/AlfredChaos/super-atoms/actions/runs/52199645836)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T01:05:35Z → 01:12:01Z，结论 **success**） |
+| Job 结果 | `frontend` ✓（01:05:42→01:06:07Z）；`sandbox` ✓（01:05:44→01:07:30Z）；`backend` ✓（01:05:43→01:09:49Z）；`images` ✓（01:09:55→01:12:00Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:b588728affa40e79bc18195d6af3b852f55dfc12` → `sha256:1f7baab3105645136ed07e83ea448ee40f548967a515673c58991cc0a5dc65f1`；`ghcr.io/alfredchaos/super-atoms-sandbox:b588728affa40e79bc18195d6af3b852f55dfc12` → `sha256:3a4e9f4f5b8946c83cb5805dff2fd7dd2bdc9633318339c84652d767bdfdb1c1`；两包匿名 manifest 拉取均 **HTTP 200** |
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-gate-s1-20261228T010650Z.dump`（`pg_dump -Fc -d super_atoms`，45,539 B，`sha256:8dd361e364459d7f4e75f8f2faf96afff90c4587f9c7d185741b5ca53c8142fd`，权限 600） |
+| 迁移 Job | 先 `delete job migrate` 并用 `b588728` 镜像重建；`job/migrate` **Complete 1/1**（11s）；日志：`Running upgrade 0000_baseline -> 0001_p0_schema` → `Running upgrade 0001_p0_schema -> 0002_idempotency_keys` → `alembic: head; procrastinate: already-present` |
+| 迁移后 schema 核对 | `alembic_version=0002_idempotency_keys`；`idempotency_keys`、`provider_configs`、`owners`、`projects`、`conversations`、`messages`、`cards`、`requests`、`owner_skills`、`project_events`、`versions`、`policies`、`procrastinate_jobs` 均存在；`provider_configs` 有 `scope=system, kind=llm, adapter=deepseek, default_model=deepseek-chat, is_default=true, enabled=true` 一条（仅查 schema/配置键，不读业务数据值） |
+| 清单变更 | 相对 `a92b532`，`deploy/k8s/` 无改动（ConfigMap `web-config` 与 Ingress 等 apply 均 `unchanged`，仅 deployment 镜像 tag 更新为 `b588728`）；未修改任何 Secret |
+| Rollout | `kubectl apply` 渲染后的清单；`rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（约 30s，`web`/`builder-sandbox` 有旧 Pod 终止等待） |
+| 最终 Pod（01:13:25Z） | `web-7fc9d47f77-wqxp2`、`worker-594bd674f9-sjkck`、`builder-sandbox-5cc8f64b96-tmbsw` 均 **Running 1/1、RESTARTS 0**，镜像 tag 均为 `b588728…`；`migrate-z8jm6` Completed（Job `migrate` 保留记录，`ttlSecondsAfterFinished: 86400` 到期自动清理） |
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<uuid>","adapter":"deepseek","default_model":"deepseek-chat"}}`（`system_default.provider_id` 为内部 UUID，此处脱敏不展开；Pod 内直连同样 200） |
+| 前端与静态 | `/` **200** `text/html` 601 B（`<title>Super Atoms</title>`、`<div id="root">`、入口 `/assets/index-EO83Z-ne.js`）；`/assets/index-EO83Z-ne.js` **200** `text/javascript` 375,309 B；`/skills` **200** SPA HTML；`/skills/foo` **404** `application/json` `{"error":{"code":"not_found",...}}` |
+| API 错误信封 | `/api/nope` **404** `application/json` `{"error":{"code":"not_found","message":"Not Found"},"request_id":"…"}` |
+| 匿名会话 | `POST /api/session/bootstrap`（带 `Origin`）**200** `owner_created=true, authenticated=true, system_provider_ok=true`，默认项目 `key=SA, name=未命名项目, is_default=true, default_branch=main, status=in_progress, priority=P1`；响应头 `Set-Cookie: sa_owner=<脱敏>; HttpOnly; Secure; SameSite=Lax; Path=/`（无 `Domain`）；`GET /api/session` **200** `authenticated=true, project_count=1` |
+| 带 Cookie API | `GET /api/projects` **200** `application/json`（1 个默认项目，`is_default=true`）；`GET /api/home` **200**（`default_project.key=SA, needs_you_count=0, suggestions=[todo-app,booking-site,landing-page]`）；未带 Cookie `GET /api/projects` **401** `unauthenticated` |
+| App Host 路由 | `Host: pv-nonexistent.alfred-develop.online` → **404** `application/json` `{"error":{"code":"app_not_found","message":"App not found"},...}`（经 Cloudflare 边缘及直连源站 `--resolve …:443:<node IP>` 结果一致）；`https://unknown.alfred-develop.online/` 与 `Host: unknown.example.com` → 前者 **404** `app_not_found`，后者被 Cloudflare 边缘拒绝 **403**（未到达 origin） |
+| 沙箱内部 | `kubectl exec deploy/builder-sandbox` 内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` Pod 经 Service `builder-sandbox:8080/healthz` **200** 同样内容 |
+| 日志 | `worker` tail=50 共 4 行（`worker_id=3`，无 traceback）；`web` tail=200 仍有已知非阻塞 `--- Logging error ---` / `Arguments: None`（2 处，uvicorn access logger 与 `SecretRedactionFilter` 兼容问题，响应正常 200，沿用 §12.5 登记，未在本次部署修复） |
+| 已知 SRE 待办 | 沿用 §7：PG 定时 `pg_dump` CronJob（#6）、`DATA_DIR` 备份与清理策略（#7）、ResourceQuota/LimitRange（#8）、NodePort `31522` 防火墙（#10）均仍待办；本次新增一次性备份文件在 bangkok `~/backups/`，建议纳入定期备份轮转 |
+| 回滚 | 上一已知良好 SHA `a92b532f9f86c0b60ba104b45af56358e1bed55c`（§12.7）；数据库已前进到 `0002_idempotency_keys`，按 §9 只前进不回退，镜像回滚兼容 0002 schema；数据备份见上表 |
+

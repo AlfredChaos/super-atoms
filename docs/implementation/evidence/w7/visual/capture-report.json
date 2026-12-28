@@ -1,0 +1,1008 @@
+{
+  "shots": {
+    "page-1440-home": {
+      "url": "https://super-atoms.alfred-develop.online/",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-projects": {
+      "url": "https://super-atoms.alfred-develop.online/projects",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-settings": {
+      "url": "https://super-atoms.alfred-develop.online/settings",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-console": {
+      "url": "https://super-atoms.alfred-develop.online/console",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-eval": {
+      "url": "https://super-atoms.alfred-develop.online/eval",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-agents": {
+      "url": "https://super-atoms.alfred-develop.online/agents",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-skills": {
+      "url": "https://super-atoms.alfred-develop.online/skills",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-schedules": {
+      "url": "https://super-atoms.alfred-develop.online/schedules",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-connectors": {
+      "url": "https://super-atoms.alfred-develop.online/settings/connectors",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-agent-config": {
+      "url": "https://super-atoms.alfred-develop.online/agents",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-newproject-dialog": {
+      "url": "https://super-atoms.alfred-develop.online/projects?new=1",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-newproject-status": {
+      "url": "https://super-atoms.alfred-develop.online/projects?new=1",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-project-detail": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-project-detail-full": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-issues-board": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-issues-board-full": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-newissue-form": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-issue-priority-open": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-issue-drawer": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-issue-drawer-status-open": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-issue-drawer-assignee-open": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-overview": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-overview-full": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-chat-top": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-workspace-rail-hover": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "sel-workspace-composer-typed": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-preview": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-canvas": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-files": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-right-collapsed": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-1440-workspace-left-collapsed": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "docH": 900,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-home": {
+      "url": "https://super-atoms.alfred-develop.online/",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-projects": {
+      "url": "https://super-atoms.alfred-develop.online/projects",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-project-detail": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-issues": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-workspace": {
+      "url": "https://super-atoms.alfred-develop.online/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/workspace",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    },
+    "page-390-settings": {
+      "url": "https://super-atoms.alfred-develop.online/settings",
+      "overflowX": 0,
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "docH": 844,
+      "bodyBg": "rgb(253, 251, 248)",
+      "font": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "fontSize": "13px",
+      "errors": []
+    }
+  },
+  "sel": {
+    "newproject": {
+      "combo": {
+        "x": 365,
+        "y": 246.5,
+        "width": 465,
+        "height": 32,
+        "top": 246.5,
+        "right": 830,
+        "bottom": 278.5,
+        "left": 365
+      },
+      "listbox": {
+        "x": 365,
+        "y": 282.5,
+        "width": 465,
+        "height": 122,
+        "top": 282.5,
+        "right": 830,
+        "bottom": 404.5,
+        "left": 365
+      },
+      "options": [
+        {
+          "t": "P0",
+          "r": {
+            "x": 370,
+            "y": 287.5,
+            "width": 455,
+            "height": 28,
+            "top": 287.5,
+            "right": 825,
+            "bottom": 315.5,
+            "left": 370
+          }
+        },
+        {
+          "t": "P1",
+          "r": {
+            "x": 370,
+            "y": 315.5,
+            "width": 455,
+            "height": 28,
+            "top": 315.5,
+            "right": 825,
+            "bottom": 343.5,
+            "left": 370
+          }
+        },
+        {
+          "t": "P2",
+          "r": {
+            "x": 370,
+            "y": 343.5,
+            "width": 455,
+            "height": 28,
+            "top": 343.5,
+            "right": 825,
+            "bottom": 371.5,
+            "left": 370
+          }
+        },
+        {
+          "t": "P3",
+          "r": {
+            "x": 370,
+            "y": 371.5,
+            "width": 455,
+            "height": 28,
+            "top": 371.5,
+            "right": 825,
+            "bottom": 399.5,
+            "left": 370
+          }
+        }
+      ]
+    },
+    "newissuePriority": {
+      "combos": [
+        {
+          "t": "中",
+          "r": {
+            "x": 273,
+            "y": 335.25,
+            "width": 557,
+            "height": 32,
+            "top": 335.25,
+            "right": 830,
+            "bottom": 367.25,
+            "left": 273
+          }
+        },
+        {
+          "t": "未分配",
+          "r": {
+            "x": 842,
+            "y": 335.25,
+            "width": 557,
+            "height": 32,
+            "top": 335.25,
+            "right": 1399,
+            "bottom": 367.25,
+            "left": 842
+          }
+        }
+      ],
+      "listbox": {
+        "x": 273,
+        "y": 371.25,
+        "width": 557,
+        "height": 94,
+        "top": 371.25,
+        "right": 830,
+        "bottom": 465.25,
+        "left": 273
+      },
+      "options": [
+        {
+          "t": "低",
+          "r": {
+            "x": 278,
+            "y": 376.25,
+            "width": 547,
+            "height": 28,
+            "top": 376.25,
+            "right": 825,
+            "bottom": 404.25,
+            "left": 278
+          }
+        },
+        {
+          "t": "中",
+          "r": {
+            "x": 278,
+            "y": 404.25,
+            "width": 547,
+            "height": 28,
+            "top": 404.25,
+            "right": 825,
+            "bottom": 432.25,
+            "left": 278
+          }
+        },
+        {
+          "t": "高",
+          "r": {
+            "x": 278,
+            "y": 432.25,
+            "width": 547,
+            "height": 28,
+            "top": 432.25,
+            "right": 825,
+            "bottom": 460.25,
+            "left": 278
+          }
+        }
+      ]
+    },
+    "drawerPriority": {
+      "combos": [
+        {
+          "t": "待办",
+          "r": {
+            "x": 1027,
+            "y": 299.5,
+            "width": 194.5,
+            "height": 32,
+            "top": 299.5,
+            "right": 1221.5,
+            "bottom": 331.5,
+            "left": 1027
+          }
+        },
+        {
+          "t": "高",
+          "r": {
+            "x": 1229.5,
+            "y": 299.5,
+            "width": 194.5,
+            "height": 32,
+            "top": 299.5,
+            "right": 1424,
+            "bottom": 331.5,
+            "left": 1229.5
+          }
+        },
+        {
+          "t": "未分配",
+          "r": {
+            "x": 1027,
+            "y": 364,
+            "width": 194.5,
+            "height": 32,
+            "top": 364,
+            "right": 1221.5,
+            "bottom": 396,
+            "left": 1027
+          }
+        },
+        {
+          "t": "选择依赖 Issue",
+          "r": {
+            "x": 1027,
+            "y": 695,
+            "width": 321,
+            "height": 32,
+            "top": 695,
+            "right": 1348,
+            "bottom": 727,
+            "left": 1027
+          }
+        }
+      ],
+      "listbox": {
+        "x": 1229.5,
+        "y": 335.5,
+        "width": 194.5,
+        "height": 94,
+        "top": 335.5,
+        "right": 1424,
+        "bottom": 429.5,
+        "left": 1229.5
+      },
+      "options": [
+        {
+          "t": "低",
+          "r": {
+            "x": 1234.5,
+            "y": 340.5,
+            "width": 184.5,
+            "height": 28,
+            "top": 340.5,
+            "right": 1419,
+            "bottom": 368.5,
+            "left": 1234.5
+          }
+        },
+        {
+          "t": "中",
+          "r": {
+            "x": 1234.5,
+            "y": 368.5,
+            "width": 184.5,
+            "height": 28,
+            "top": 368.5,
+            "right": 1419,
+            "bottom": 396.5,
+            "left": 1234.5
+          }
+        },
+        {
+          "t": "高",
+          "r": {
+            "x": 1234.5,
+            "y": 396.5,
+            "width": 184.5,
+            "height": 28,
+            "top": 396.5,
+            "right": 1419,
+            "bottom": 424.5,
+            "left": 1234.5
+          }
+        }
+      ]
+    },
+    "drawerAgent": {
+      "listbox": {
+        "x": 1027,
+        "y": 731,
+        "width": 321,
+        "height": 150,
+        "top": 731,
+        "right": 1348,
+        "bottom": 881,
+        "left": 1027
+      },
+      "options": [
+        {
+          "t": "选择依赖 Issue",
+          "r": {
+            "x": 1032,
+            "y": 736,
+            "width": 311,
+            "height": 28,
+            "top": 736,
+            "right": 1343,
+            "bottom": 764,
+            "left": 1032
+          }
+        },
+        {
+          "t": "SA-1 · 做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖自然、中文界面、适配手机和桌面。预约表单提交后用 atomsdb 把记录存到项目",
+          "r": {
+            "x": 1032,
+            "y": 764,
+            "width": 311,
+            "height": 28,
+            "top": 764,
+            "right": 1343,
+            "bottom": 792,
+            "left": 1032
+          }
+        },
+        {
+          "t": "SA-3 · 菜单数据与横向滚动",
+          "r": {
+            "x": 1032,
+            "y": 792,
+            "width": 311,
+            "height": 28,
+            "top": 792,
+            "right": 1343,
+            "bottom": 820,
+            "left": 1032
+          }
+        },
+        {
+          "t": "SA-4 · 预约表单接入 atomsdb",
+          "r": {
+            "x": 1032,
+            "y": 820,
+            "width": 311,
+            "height": 28,
+            "top": 820,
+            "right": 1343,
+            "bottom": 848,
+            "left": 1032
+          }
+        },
+        {
+          "t": "SA-5 · 移动端与发布前自检",
+          "r": {
+            "x": 1032,
+            "y": 848,
+            "width": 311,
+            "height": 28,
+            "top": 848,
+            "right": 1343,
+            "bottom": 876,
+            "left": 1032
+          }
+        }
+      ]
+    }
+  },
+  "notes": {
+    "newProjectDialogText": "跳到主要内容 | Super Atoms | 首页 | 项目 | 定时 | 智能体 | 技能 | 项目 | 1 | 山野咖啡品牌官网 | 1 个对话 | 匿 | 匿名 Owner · OWNER · 1 个项目 | PROJECTS | 项目 | 收起新建 | 新建项目 | 项目名称（可选） | 简介（可选） | 优先级 | P1 | 标签（逗号分隔） | 取消 | 创建项目 | 项目 | 状态 | 优先级 | 负责人 | 时间 | ISSUES | 山野咖啡品牌官网 | 默认 |  | 山野咖啡品牌官网，含首屏大图、本周菜单、到店预约表单（提交用 atomsdb 存 bookings）与门店信息；目标是一个温暖自然、手机可用的品牌站。 |  | 进行中 | P1 · 高 | 匿 | 匿名 Owner | 17 分钟前 | 0/5 完成",
+    "drawerText": "跳到主要内容 | Super Atoms | 首页 | 项目 | 定时 | 智能体 | 技能 | 项目 | 1 | 山野咖啡品牌官网 | 1 个对话 | 山野咖啡官网搭建 | 匿 | 匿名 Owner · OWNER · 1 个项目 | 所有项目 | / | 山野咖啡品牌官网 | / | Issues | Issues | 进行中 | P1 · 高 | 0/5 已完成 | 打开工作台 | 新建 Issue | 看板 | 5 个 | 看板 | 依赖图 | 待办 | 4 | SA-2 | 高 | 首页视觉与文案 | 未分配 | SA-3 | 高 | 菜单数据与横向滚动 | 未分配 | SA-4 | 高 | 预约表单接入 atomsdb | 未分配 | SA-5 | 高 | 阻塞 | 移动端与发布前自检 | 未分配 | 进行中 | 1 | SA-1 | 中 | 做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖自然、中文界面、适配手机和桌面。预约表单提交后用 atomsdb 把记录存到项目 | Nova | 待验收 | 0 |  | 暂无 |  | 已完成 | 0 |  | 暂无 |  | SA-2 | 待办 | 首页视觉与文案 | 标题 | 描述 | 状态 | 待办 | 优先级 | 高 | 负责人 | 未分配 | 工作量（pt） | 分支 | 标签（逗号分隔） | 验收清单 | 添加验收项 |  | 暂无验收项 |  | 保存修改 | 依赖 |  | 暂无依赖 |  | 选择依赖 Issue | 添加依赖 | 派发 |  | 暂不可派发：需先指派给 Agent。 |  | 派发 Issue | 关联 Tickets |  | 暂无关联 Ticket",
+    "railHoverText": [
+      {
+        "t": "你\n做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖…",
+        "r": {
+          "x": 588,
+          "y": 305.5546875,
+          "width": 264,
+          "height": 65.890625,
+          "top": 305.5546875,
+          "right": 852,
+          "bottom": 371.4453125,
+          "left": 588
+        }
+      }
+    ],
+    "expandRightCount": 1,
+    "expandRightStyle": {
+      "aria": "展开侧栏",
+      "title": "展开侧栏",
+      "cls": "absolute right-2 top-2 z-20 flex size-8 items-center justify-center rounded-lg border border-border bg-card/90 text-muted-foreground shadow-sm outline-none backdrop-blur transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+      "rect": {
+        "x": 1400,
+        "y": 8,
+        "width": 32,
+        "height": 32,
+        "top": 8,
+        "right": 1432,
+        "bottom": 40,
+        "left": 1400
+      },
+      "bg": "rgb(248, 243, 237)",
+      "border": "1px",
+      "shadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0.1) 0px 1px 3px 0px, rgba(0, 0, 0, 0.1) 0px 1px 2px -1px"
+    }
+  },
+  "dataSnapshot": {
+    "items": [
+      {
+        "id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "key": "SA",
+        "name": "山野咖啡品牌官网",
+        "description": "山野咖啡品牌官网，含首屏大图、本周菜单、到店预约表单（提交用 atomsdb 存 bookings）与门店信息；目标是一个温暖自然、手机可用的品牌站。",
+        "status": "in_progress",
+        "priority": "P1",
+        "tags": [],
+        "is_default": true,
+        "default_branch": "main",
+        "slug": null,
+        "head_version_id": null,
+        "published_version_id": null,
+        "published_entry_route": null,
+        "published_at": null,
+        "published_url": null,
+        "issue_progress": {
+          "total": 5,
+          "done": 0,
+          "todo": 4,
+          "in_progress": 1,
+          "in_review": 0
+        },
+        "created_at": "2026-12-28T16:45:37.333411Z",
+        "updated_at": "2026-12-28T17:10:43.327625Z",
+        "last_activity_at": "2026-12-28T17:11:01.348401Z"
+      }
+    ],
+    "next_cursor": null
+  },
+  "versionsSnapshot": {
+    "items": [
+      {
+        "id": "a0f580e3-b09a-4c17-8a64-2073866271ae",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 1,
+        "status": "failed",
+        "branch": "main",
+        "parent_version_id": null,
+        "restored_from_version_id": null,
+        "source_type": "chat",
+        "source_id": "1db5f906-9bfd-4d90-a177-b7ced20d8ce1",
+        "ticket_id": "8842a6ff-9fc8-4f82-91c0-973debfc81f4",
+        "conversation_id": "b5c72f92-a404-4edc-8605-01f868953de0",
+        "summary": "做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖自然、中文界面、适配手机和桌面。预约表单提交后用 atomsdb 把记录存到项目数据（集合 bookings），提交后显示已收到。",
+        "entry_file": "index.html",
+        "pages": [
+          {
+            "path": "/",
+            "title": "山野咖啡 · 山林边的一杯好咖啡"
+          }
+        ],
+        "eval_score": "6/10",
+        "preview_slug": null,
+        "preview_url": null,
+        "preview_enabled": true,
+        "created_at": "2026-12-28T16:58:53.919313Z",
+        "verified_at": null
+      }
+    ],
+    "next_cursor": null
+  },
+  "issuesSnapshot": {
+    "items": [
+      {
+        "id": "66acb706-345f-4cb1-96c6-37d5d00410ba",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 1,
+        "key": "SA-1",
+        "title": "做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖自然、中文界面、适配手机和桌面。预约表单提交后用 atomsdb 把记录存到项目",
+        "description": "做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖自然、中文界面、适配手机和桌面。预约表单提交后用 atomsdb 把记录存到项目数据（集合 bookings），提交后显示已收到。",
+        "status": "in_progress",
+        "priority": "medium",
+        "assignee_type": "agent",
+        "assignee_agent_id": "6b4c7d09-fa35-48a9-a6ee-4f060e3dd332",
+        "assignee_agent_key": "nova",
+        "labels": [],
+        "estimate": null,
+        "branch": null,
+        "acceptance_checklist": [],
+        "source_ticket_id": "8842a6ff-9fc8-4f82-91c0-973debfc81f4",
+        "depends_on": [],
+        "dependents": [],
+        "blocked": false,
+        "blocked_by": [],
+        "active_ticket_id": null,
+        "created_at": "2026-12-28T16:58:53.635384Z",
+        "updated_at": "2026-12-28T16:58:53.650749Z",
+        "completed_at": null
+      },
+      {
+        "id": "ba995a3e-d2c3-4e5b-94f7-d1eab97ba25d",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 2,
+        "key": "SA-2",
+        "title": "首页视觉与文案",
+        "description": "首屏大图与品牌视觉：温暖自然的配色与字体、中文文案（品牌主张、门店故事）、首屏大图与首屏主视觉在桌面与手机端的呈现。文案语气偏朴实自然，不做夸张营销。产出可预览的首屏与整体视觉基调。",
+        "status": "todo",
+        "priority": "high",
+        "assignee_type": "none",
+        "assignee_agent_id": null,
+        "assignee_agent_key": null,
+        "labels": [],
+        "estimate": null,
+        "branch": null,
+        "acceptance_checklist": [],
+        "source_ticket_id": null,
+        "depends_on": [],
+        "dependents": [
+          "e73dd899-dce9-4b93-bac6-1b249f997351"
+        ],
+        "blocked": false,
+        "blocked_by": [],
+        "active_ticket_id": null,
+        "created_at": "2026-12-28T17:10:58.547048Z",
+        "updated_at": "2026-12-28T17:10:58.547048Z",
+        "completed_at": null
+      },
+      {
+        "id": "5ce1ff87-2f56-4803-8971-d159aa82f489",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 3,
+        "key": "SA-3",
+        "title": "菜单数据与横向滚动",
+        "description": "本周菜单模块：整理咖啡与轻食条目（名称、简介、价格），用结构化数据驱动渲染；移动端为横向滚动卡片，桌面端为网格或多列布局。保证图片加载稳定、无控制台报错与请求失败。",
+        "status": "todo",
+        "priority": "high",
+        "assignee_type": "none",
+        "assignee_agent_id": null,
+        "assignee_agent_key": null,
+        "labels": [],
+        "estimate": null,
+        "branch": null,
+        "acceptance_checklist": [],
+        "source_ticket_id": null,
+        "depends_on": [],
+        "dependents": [
+          "e73dd899-dce9-4b93-bac6-1b249f997351"
+        ],
+        "blocked": false,
+        "blocked_by": [],
+        "active_ticket_id": null,
+        "created_at": "2026-12-28T17:10:58.561672Z",
+        "updated_at": "2026-12-28T17:10:58.561672Z",
+        "completed_at": null
+      },
+      {
+        "id": "8a1e0048-cd5c-458d-b2d4-73a86b8d6beb",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 4,
+        "key": "SA-4",
+        "title": "预约表单接入 atomsdb",
+        "description": "到店预约表单：字段含姓名、电话、日期、时段、人数；提交时真正调用 atomsdb 把记录写入项目数据的 bookings 集合，成功后页面显示「已收到」，并对必填项与提交失败给出中文提示。需要可验证的 atomsdb 读写调用，避免只在前端假装成功。",
+        "status": "todo",
+        "priority": "high",
+        "assignee_type": "none",
+        "assignee_agent_id": null,
+        "assignee_agent_key": null,
+        "labels": [],
+        "estimate": null,
+        "branch": null,
+        "acceptance_checklist": [],
+        "source_ticket_id": null,
+        "depends_on": [],
+        "dependents": [
+          "e73dd899-dce9-4b93-bac6-1b249f997351"
+        ],
+        "blocked": false,
+        "blocked_by": [],
+        "active_ticket_id": null,
+        "created_at": "2026-12-28T17:10:58.577155Z",
+        "updated_at": "2026-12-28T17:10:58.577155Z",
+        "completed_at": null
+      },
+      {
+        "id": "e73dd899-dce9-4b93-bac6-1b249f997351",
+        "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "number": 5,
+        "key": "SA-5",
+        "title": "移动端与发布前自检",
+        "description": "发布前整体验收：手机与桌面端响应式检查（导航、首屏、菜单横向滚动、表单触控）、全站中文文案检查、控制台无报错、无失败请求、atomsdb 预约写入链路可验证；记录自检结果与遗留问题。",
+        "status": "todo",
+        "priority": "high",
+        "assignee_type": "none",
+        "assignee_agent_id": null,
+        "assignee_agent_key": null,
+        "labels": [],
+        "estimate": null,
+        "branch": null,
+        "acceptance_checklist": [],
+        "source_ticket_id": null,
+        "depends_on": [
+          "ba995a3e-d2c3-4e5b-94f7-d1eab97ba25d",
+          "5ce1ff87-2f56-4803-8971-d159aa82f489",
+          "8a1e0048-cd5c-458d-b2d4-73a86b8d6beb"
+        ],
+        "dependents": [],
+        "blocked": true,
+        "blocked_by": [
+          "ba995a3e-d2c3-4e5b-94f7-d1eab97ba25d",
+          "5ce1ff87-2f56-4803-8971-d159aa82f489",
+          "8a1e0048-cd5c-458d-b2d4-73a86b8d6beb"
+        ],
+        "active_ticket_id": null,
+        "created_at": "2026-12-28T17:10:58.594223Z",
+        "updated_at": "2026-12-28T17:10:59.633801Z",
+        "completed_at": null
+      }
+    ],
+    "next_cursor": null
+  },
+  "capturedAt": "2026-12-28T17:29:15.227Z"
+}

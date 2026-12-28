@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import {
+  appendMessageDeltaInCache,
   applyPublishStateToCache,
   invalidateProjectSnapshots,
   patchProjectInCache,
@@ -46,10 +47,47 @@ export function applyProjectEventToCache(
   switch (event.type) {
     case "message.created":
     case "message.updated": {
-      const message = data.message as (Partial<Message> & { id?: string }) | undefined;
-      if (!message?.id) return;
-      const conversationId = message.conversation_id ?? event.conversation_id;
-      if (conversationId) upsertMessageInCache(queryClient, conversationId, { ...message, id: message.id });
+      const rawMessage = data.message as
+        | (Partial<Message> & { id?: string; text?: string })
+        | undefined;
+      if (!rawMessage?.id) return;
+      const conversationId = rawMessage.conversation_id ?? event.conversation_id;
+      if (!conversationId) return;
+      const content =
+        typeof rawMessage.content === "string"
+          ? rawMessage.content
+          : typeof rawMessage.text === "string"
+            ? rawMessage.text
+            : undefined;
+      const existingList = queryClient.getQueryData<Message[]>(qk.messages(conversationId));
+      const existing = existingList?.find((item) => item.id === rawMessage.id);
+      const rest: Partial<Message> & { id: string; text?: string } = {
+        ...rawMessage,
+        id: rawMessage.id,
+      };
+      delete rest.text;
+      const normalized: Partial<Message> & { id: string } = {
+        ...rest,
+        conversation_id: conversationId,
+        ...(content !== undefined ? { content } : {}),
+      };
+      if (!existing) {
+        normalized.role ??= "bot";
+        normalized.status ??= event.type === "message.created" ? "processing" : "completed";
+        normalized.content ??= "";
+        normalized.created_at ??= event.created_at;
+      }
+      upsertMessageInCache(queryClient, conversationId, normalized);
+      return;
+    }
+    case "message.delta": {
+      const messageId = typeof data.message_id === "string" ? data.message_id : null;
+      const delta = typeof data.delta === "string" ? data.delta : "";
+      const conversationId =
+        (typeof data.conversation_id === "string" ? data.conversation_id : null) ??
+        event.conversation_id;
+      if (!messageId || !delta || !conversationId) return;
+      appendMessageDeltaInCache(queryClient, conversationId, messageId, delta, event.created_at);
       return;
     }
     case "card.created":

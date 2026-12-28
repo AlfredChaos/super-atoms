@@ -94,6 +94,48 @@ export function upsertMessageInCache(
   queryClient.setQueryData<Message[]>(key, upsertMessage(existing, incoming));
 }
 
+/** Append a streamed `message.delta` to the cached message text (SSE `message.delta`). */
+export function appendMessageDeltaInCache(
+  queryClient: QueryClient,
+  conversationId: string,
+  messageId: string,
+  delta: string,
+  createdAt?: string,
+): void {
+  const key = qk.messages(conversationId);
+  const existing = queryClient.getQueryData<Message[]>(key);
+  if (!existing) return;
+  const index = existing.findIndex((item) => item.id === messageId);
+  if (index === -1) {
+    const created: Message = {
+      id: messageId,
+      conversation_id: conversationId,
+      role: "bot",
+      status: "processing",
+      content: delta,
+      created_at: createdAt ?? new Date().toISOString(),
+    };
+    queryClient.setQueryData<Message[]>(key, [...existing, created].sort(compareMessages));
+    return;
+  }
+  const current = existing[index];
+  // Terminal content is authoritative; a late delta must not corrupt it.
+  if (
+    current.status === "completed" ||
+    current.status === "failed" ||
+    current.status === "cancelled"
+  ) {
+    return;
+  }
+  const next = [...existing];
+  next[index] = {
+    ...current,
+    content: `${current.content ?? ""}${delta}`,
+    status: "processing",
+  };
+  queryClient.setQueryData<Message[]>(key, next);
+}
+
 function compareCards(a: Card, b: Card): number {
   return (a.created_at ?? "").localeCompare(b.created_at ?? "") || a.id.localeCompare(b.id);
 }

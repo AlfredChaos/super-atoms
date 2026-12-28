@@ -20,9 +20,11 @@ import {
   DraftAttachmentChips,
   MessageAttachmentChips,
 } from "@/components/chat/AttachmentChips";
+import { Markdown } from "@/components/chat/Markdown";
 import { Button } from "@/components/ui/button";
 import { botProfileFor } from "@/lib/agent";
 import { ApiError } from "@/lib/api";
+import type { AvatarState } from "@/lib/avatar-state";
 import {
   CHAT_ATTACHMENT_ACCEPT,
   draftFromMessageAttachments,
@@ -728,6 +730,19 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     const editing = editingId === message.id;
     const rowError = messageError?.id === message.id ? messageError.text : null;
     const profile = botProfileFor(message.agent_key);
+    const isProcessing = message.status === "processing";
+    const isStreaming = !isUser && !isSystem && isProcessing;
+    const showThinking = isStreaming && message.content.trim().length === 0;
+    const liveAgentState: AvatarState | undefined = bots[profile.id];
+    const messageAvatarState: AvatarState = isStreaming
+      ? liveAgentState === "working" ||
+        liveAgentState === "waiting" ||
+        liveAgentState === "blocked"
+        ? liveAgentState
+        : "thinking"
+      : message.status === "failed"
+        ? "blocked"
+        : liveAgentState ?? "idle";
 
     if (isSystem) {
       return (
@@ -822,7 +837,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               </div>
             ) : (
               <div className="max-w-full rounded-2xl bg-secondary px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
-                <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                <Markdown content={message.content} />
                 <MessageAttachmentChips attachments={message.attachments} />
               </div>
             )}
@@ -885,12 +900,13 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         data-testid={`message-${message.id}`}
         data-message-role="bot"
         data-message-status={message.status}
+        data-streaming={isStreaming ? "true" : undefined}
         className="flex min-w-0 items-start gap-2.5"
       >
         <BotAvatar
           agent={profile.id}
-          state={bots[profile.id] ?? "idle"}
-          size={28}
+          state={messageAvatarState}
+          size={30}
           label={`${profile.name} avatar`}
         />
         <div className="min-w-0 flex-1">
@@ -903,16 +919,45 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
             )}
             <span className="ml-auto tabular-nums">{formatTime(message.created_at)}</span>
           </div>
-          <div
-            className="whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground"
-            aria-busy={message.status === "processing" || undefined}
-          >
-            {message.content}
-          </div>
-          {message.error && (
-            <p className="mt-1 text-[11px] text-destructive">
-              {message.error.message}（{message.error.code}）
-            </p>
+          {showThinking ? (
+            <div
+              data-testid="message-thinking"
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2 py-0.5 text-sm text-muted-foreground"
+            >
+              <span>思考中…</span>
+              <span data-testid="typing-dots" className="inline-flex items-center gap-1" aria-hidden="true">
+                {[0, 1, 2].map((index) => (
+                  <span
+                    key={index}
+                    className="size-1 animate-bounce rounded-full bg-primary"
+                    style={{ animationDelay: `${index * 140}ms` }}
+                  />
+                ))}
+              </span>
+            </div>
+          ) : (
+            <div aria-busy={isStreaming || undefined}>
+              <Markdown content={message.content} streaming={isStreaming} />
+            </div>
+          )}
+          {message.status === "failed" ? (
+            <div
+              data-testid="message-failed"
+              className="mt-1.5 flex max-w-full flex-wrap items-center gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
+            >
+              <span className="break-words">
+                {message.error?.message ?? "消息处理失败"}
+                {message.error?.code ? `（${message.error.code}）` : ""}
+              </span>
+            </div>
+          ) : (
+            message.error && (
+              <p className="mt-1 text-[11px] text-destructive">
+                {message.error.message}（{message.error.code}）
+              </p>
+            )
           )}
           {rowError && <p role="alert" className="mt-1 text-[11px] text-destructive">{rowError}</p>}
         </div>

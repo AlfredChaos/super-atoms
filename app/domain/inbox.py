@@ -304,6 +304,11 @@ def _create_decision_card(
         ticket_id=ticket_id,
         data={"card": card_dict(card), "summary": "Milo 决策卡片"},
     )
+    from app.domain.canvas import ensure_card_node
+
+    project = session.get(Project, decision.project_id)
+    if project is not None:
+        ensure_card_node(session, project, card)
     return card
 
 

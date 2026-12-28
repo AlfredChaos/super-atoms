@@ -264,6 +264,11 @@ def ensure_version_card(
         ticket_id=ticket.id,
         data={"card": card_dict(card), "summary": summary},
     )
+    from app.domain.canvas import ensure_card_node
+
+    project = session.get(Project, ticket.project_id)
+    if project is not None:
+        ensure_card_node(session, project, card)
     return card, True
 
 
@@ -443,6 +448,7 @@ def finalize_verified_in_session(
         payload=preview_payload(version),
         summary="版本预览卡片",
     )
+    ensure_version_nodes(session, project, version)
 
     if message is not None:
         mark_follow_up_status(ticket, message.id, "completed")
@@ -1160,4 +1166,7 @@ def restore_version(
                 "summary": f"项目 head 恢复为 V{restored.number}",
             },
         )
+    from app.domain.canvas import ensure_version_nodes
+
+    ensure_version_nodes(session, project, restored)
     return restored

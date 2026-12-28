@@ -72,7 +72,7 @@ from app.agent_runtime.types import RequirementInfo, RunResult
 
 logger = logging.getLogger("super_atoms.agent_runtime")
 
-_FILE_FUNCTION_NAMES = frozenset(FILE_TOOL_NAMES)
+_FILE_FUNCTION_NAMES = frozenset(FILE_TOOL_NAMES) | frozenset({"use_asset"})
 _PLACEHOLDER_MAP = {
     "build_inspect": "build.inspect",
     "eval_judge": "eval.judge",
@@ -207,6 +207,7 @@ class AgentRuntime:
             ticket_id=ticket_id,
             assignment_id=assignment_id,
             root=draft_root,
+            version_id=version_id,
             output_schema=output_schema,
             use_json_mode=use_json_mode,
             tool_choice=tool_choice,
@@ -261,6 +262,7 @@ class AgentRuntime:
             ticket_id=ticket_id,
             assignment_id=assignment_id,
             root=draft_root,
+            version_id=version_id,
             output_schema=output_schema,
             use_json_mode=use_json_mode,
             tool_choice=None,
@@ -410,6 +412,7 @@ class AgentRuntime:
         ticket_id: Any | None,
         assignment_id: Any | None,
         root: Path,
+        version_id: Any | None = None,
         output_schema: Any | None,
         use_json_mode: bool | None,
         tool_choice: str | None,
@@ -441,6 +444,7 @@ class AgentRuntime:
                 assignment_id=str(assignment_id) if assignment_id is not None else None,
                 agent_definition_id=agent_definition_id or None,
                 agent_key=agent_key,
+                version_id=str(version_id) if version_id is not None else None,
             )
             toolbox = FileToolbox(root=root, context=tool_ctx, tool_recorder=self.tool_recorder)
             built = self.agent_factory.build(

@@ -29,7 +29,9 @@ from app.agent_runtime.models import (
 )
 from app.agent_runtime.skills import SafeSkills, build_safe_skills
 
-FILE_WHITELIST_TOOLS = frozenset({"file.list", "file.read", "file.write", "file.delete"})
+FILE_WHITELIST_TOOLS = frozenset(
+    {"file.list", "file.read", "file.write", "file.delete", "asset.use"}
+)
 # Known built-in whitelist names that are not implemented as runtime tools in this
 # slice (Pip/Scout bindings). They are exposed as explicit unavailable tools rather
 # than silently ignored, so agents never see an arbitrary tool surface.
@@ -41,6 +43,7 @@ _FUNCTION_TO_WHITELIST = {
     "file_read": "file.read",
     "file_write": "file.write",
     "file_delete": "file.delete",
+    "use_asset": "asset.use",
 }
 
 
@@ -191,12 +194,13 @@ class AgentFactory:
 
     # -- tool resolution ----------------------------------------------
     def _file_tools_map(self) -> dict[str, Any]:
-        if self.file_tool_builder is not None:
-            tools = self.file_tool_builder()
-        else:
-            from app.agent_runtime.tools import make_file_tools
+        from app.agent_runtime.tools import make_asset_tools, make_file_tools
 
+        if self.file_tool_builder is not None:
+            tools = list(self.file_tool_builder())
+        else:
             tools = make_file_tools()
+        tools.extend(make_asset_tools())
         mapping: dict[str, Any] = {}
         for item in tools:
             function_name = getattr(item, "name", None) or getattr(item, "__name__", "")

@@ -240,7 +240,11 @@ def create_project(
     session.add(project)
     session.flush()
     create_default_policy(session, project)
-    clone_project_agents(session, project)
+    agents = clone_project_agents(session, project)
+    session.flush()
+    from app.domain.canvas import ensure_bot_nodes
+
+    ensure_bot_nodes(session, project, agents)
     session.flush()
     return project
 

@@ -28,7 +28,7 @@ LIMITS: dict[str, Any] = {
     "message_chars": 32000,
     "conversation_queue": 20,
     "message_attachments": 4,
-    "quota_enforcement": "placeholder",
+    "quota_enforcement": "enforced",
 }
 
 FEATURES_BASE: dict[str, Any] = {

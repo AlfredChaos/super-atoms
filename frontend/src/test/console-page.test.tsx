@@ -30,7 +30,7 @@ const SESSION = {
     message_chars: 16000,
     conversation_queue: 20,
     message_attachments: 4,
-    quota_enforcement: "placeholder",
+    quota_enforcement: "enforced",
   },
 };
 
@@ -181,7 +181,7 @@ function consoleServer(
       paused: false,
       rules: [] as Array<Record<string, unknown>>,
       daily_token_budget: null,
-      quota_enforcement: "placeholder",
+      quota_enforcement: "enforced",
     },
     policyPatchFails: false,
     patches: [] as Array<Record<string, unknown>>,
@@ -382,7 +382,7 @@ describe("ConsolePage", () => {
     expect(screen.getByTestId("health-system-default")).toHaveTextContent("模型：deepseek-chat");
     fireEvent.click(screen.getByTestId("health-toggle"));
     const advancedStatus = screen.getByTestId("system-status-advanced");
-    expect(advancedStatus).toHaveTextContent("配额与预算：暂未启用");
+    expect(advancedStatus).toHaveTextContent("配额与预算：已启用");
     expect(advancedStatus).toHaveTextContent("AIGC：模拟");
     expect(advancedStatus).toHaveTextContent("消息上限：16,000 字符");
     expect(advancedStatus).toHaveTextContent("对话队列：20");

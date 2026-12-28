@@ -168,6 +168,8 @@ def patch_project_policy(
         paused=payload.paused,
         rules_set="rules" in fields,
         rules=payload.rules,
+        daily_token_budget_set="daily_token_budget" in fields,
+        daily_token_budget=payload.daily_token_budget,
     )
     session.commit()
     return policy_domain.policy_dict(policy)

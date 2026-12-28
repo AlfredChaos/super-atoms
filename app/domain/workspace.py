@@ -80,7 +80,7 @@ def create_default_policy(session: Session, project: Project) -> Policy:
         paused=False,
         rules=[],
         daily_token_budget=None,
-        quota_enforcement="placeholder",
+        quota_enforcement="enforced",
     )
     session.add(policy)
     session.flush()

@@ -96,7 +96,7 @@
 | 404 | `app_not_found` / `namespace_host_mismatch` / `state_not_found` | Host 与 namespace 不匹配、应用不可用、key 不存在（仅 GET 单 key） |
 | 413 | `payload_too_large` / `app_state_quota_exceeded` | value 超 64KB / key 数超 256 / batch 超限 |
 | 422 | `validation_error` | JSON/op 不合法 |
-| 429/503 | `rate_limited` / `service_unavailable` | 工程性保护/服务不可用（产品限流未实现） |
+| 429/503 | `rate_limited` / `service_unavailable` | 工程性保护（按 owner/IP 限流，见 `docs/engineering/limits.md`）/服务不可用 |
 
 ## 3. atomsdb SDK（`/sdk.js`）
 

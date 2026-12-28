@@ -50,7 +50,7 @@
 | 技能库 | `owner_skills.owner_token_hash` 归属 owner；安装时把技能目录快照进 DB，Agent 只能绑定同 owner 技能 | `app/domain/skills.py`、`app/api/skills.py` | `tests/test_w2_05_skills.py`、`tests/test_agent_runtime/test_skills.py` |
 | 定时 / Webhook | 定时任务与 webhook 端点都挂在项目下并走 owner 校验；webhook 入站校验 HMAC 签名、请求体上限 64KB、`dedupe_key` 幂等 | `app/api/schedules.py`、`app/api/webhooks.py`、`app/domain/webhooks.py` | `tests/test_w2_03_schedules.py`、`tests/test_w2_03_webhooks.py`、`tests/test_w3_security_webhooks_injection.py` |
 | 沙箱 | `builder-sandbox` 无 DB、无密钥、无外网；NetworkPolicy 只允许 worker → 8080；子进程环境变量白名单、路径/依赖/产物校验 | `builder_sandbox/`、`deploy/k8s/networkpolicy.yaml` | `tests/test_sandbox_client_s1_05.py`、`tests/test_w3_security_sandbox_upload.py` |
-| 限额 / 限流 | 目前**仅占位**（`limits.quota_enforcement="placeholder"`）：没有按 owner/用户的产品级限流、每日 token 预算或并发硬限制；保留工程性保护（输入长度、消息队列 20 条、上传大小、沙箱超时、`app_state` 每 client 256 key） | `app/domain/templates.py:LIMITS`、`app/api/deps.py:limits_payload` | `tests/test_session_api.py`、`tests/test_w3_security_webhooks_injection.py` |
+| 限额 / 限流 | 已实现（W7-PLATFORM，`limits.quota_enforcement="enforced"`）：HTTP/消息/Webhook/SSE/Agent run 并发限流 + owner/全站每日 token 预算（见 [`limits.md`](limits.md)）；演示共享模式下 owner 维度由全体访客共享，IP 桶与全站预算兜底；工程性保护仍在（输入长度、消息队列 20 条、上传大小、沙箱超时、`app_state` 每 client 256 key） | `app/core/ratelimit.py`、`app/domain/token_usage.py`、`app/api/middleware.py`、`app/domain/templates.py:LIMITS` | `tests/test_platform_limits.py`、`tests/test_session_api.py`、`tests/test_w3_security_webhooks_injection.py` |
 
 > 这张表说明：隔离不依赖前端隐藏按钮，而是每个服务端查询都带 `owner_token_hash` 过滤，越权统一表现为 `404`。
 
@@ -95,7 +95,7 @@
 |---|---|---|
 | 公开可读可写 | 所有访客共享同一个 owner：任何人都能看到、修改、创建、删除演示项目/会话/版本/资产/连接器 grant | 演示前备份；演示结束后恢复或重建；不要把真实个人数据/真实密钥放进演示 owner |
 | 恶意清空/污染 | 公网上的匿名访客可以删除/改名项目、发大量消息、触发真实 LLM 消耗 | 每日/演示前 DB + `DATA_DIR` 备份与恢复流程（见 `docs/implementation/deploy.md` §7）；演示结束关闭 `DEMO_SHARED_OWNER`；紧急时直接下线/恢复备份 |
-| 无逐用户限流 | 当前限流/配额仅占位（见 §2 最后一行）；共享 owner 下所有访客还共用同一 owner 级配额（未来实现后也会被全体共同消耗） | W7-PLATFORM 的限流/配额设计落地时按 IP + owner 双维度计量；演示期可在 Ingress 加基础设施级限流；可考虑只读展示模式（未实现） |
+| 无逐用户限流 | 共享 owner 下所有访客共用同一 owner 桶、同一 SSE 并发桶与同一 owner 每日 token 预算（W7-PLATFORM 已实现，见 [`limits.md`](limits.md)）；owner 维度无法区分个体 | 同时按客户端 IP 计量（IP 桶 + 全站每日预算 `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` 兜底）；演示期保留 Ingress 基础设施级限流与备份；可考虑只读展示模式（未实现） |
 | Token 公开性 | 固定 token 写在代码/配置中，且通过 Set-Cookie 下发给每个访客；它不是凭证——演示模式设计上就是无身份隔离 | 不把自定义 token 当作秘密；不要在日志或 JSON 响应里打印它；演示结束按 §3.3 关闭 |
 | 演示数据归属 | 共享 owner 与 per-device owner 在 DB 里没有类型标记，只能通过 `SHA-256(token)` 识别 | 文档记录默认 token 的 hash；切换/清理时按 `owner_token_hash = SHA-256(DEMO_SHARED_OWNER_TOKEN)` 定位数据 |
 
@@ -143,15 +143,15 @@
 ### 4.6 按用户限流与配额
 
 - 中间件按维度计数：IP（防刷 bootstrap/登录）、账号/owner（消息、生成、构建、eval）、全局（保护系统默认 Provider key）。
-- 与 W7-PLATFORM 的限流设计合并时：匿名 owner 按 `owner_token_hash`、登录用户按 `account_id`、演示共享模式的按 owner 配额会被全体访客共享，因此需要额外 IP 维度与每日预算上限（`policies.daily_token_budget` 目前仍占位）。
-- 超限返回 `429 rate_limited`（带 `Retry-After`），并在 `limits` payload 暴露真实执行状态，而不是 `placeholder`。
+- W7-PLATFORM 已落地：匿名 owner 按 `owner_token_hash`（中间件按 Cookie 哈希）计量，演示共享模式下 owner 桶/owner 预算由全体访客共享，因此额外叠加 IP 桶与全站每日预算（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`policies.daily_token_budget` 已执行（`quota_enforcement="enforced"`）。登录后按 `account_id` 的独立配额属于未来鉴权范围（未实现）。
+- 超限返回 `429 rate_limited` / `token_budget_exceeded` / `global_token_budget_exceeded`（带 `Retry-After`）；`limits.quota_enforcement` 已从 `placeholder` 切换为 `enforced`。
 
 ### 4.7 迁移步骤（建议顺序）
 
 1. 新增 `accounts` / `auth_identities` / `sessions` / `owner_bindings` 表与邮箱发送适配器（迁移 `0005_auth`）。
 2. 新增 `/api/auth/*`，保留匿名 bootstrap 不变；`authenticate_owner` 增加「session cookie 优先」解析，未知 session 回退匿名。
 3. 前端登录/绑定入口：登录成功后保留当前匿名数据可见，提示合并。
-4. 审计、按账号限流、配额执行；`limits.quota_enforcement` 从 `placeholder` 切换为真实值。
+4. 审计、按账号限流与账号级配额（匿名 owner 的 `limits.quota_enforcement` 已由 W7-PLATFORM 置为 `enforced`；账号维度待实现）。
 5. 最后再考虑可选的团队协作与演示只读模式。
 
 ---
@@ -163,7 +163,7 @@
 | 访客 A 读/改访客 B 的项目 | 不可行：owner 过滤 + 404 | 设计上所有访客是同一 owner（非越权，是共享） | 演示前不放隐私数据；结束后关闭开关 |
 | 恶意用户清空演示数据 | 只能清自己的 owner | 可清空共享 owner 全部数据 | 每日备份 + 演示前快照 + 一键恢复；必要时只读/下线 |
 | 恶意用户污染内容（塞广告、提示词注入） | 仅污染自己 | 污染所有访客可见内容 | 演示期人工监控；恢复备份；未来只读模式 |
-| 刷 bootstrap / 消息 / LLM 费用 | 无产品级限流（占位） | 同样无限流，且共享 owner 消耗更集中 | Ingress 限流、监控、暂停系统默认 Provider；W7-PLATFORM 落地后按 IP+owner 计量 |
+| 刷 bootstrap / 消息 / LLM 费用 | 已实现 IP + owner 限流、会话/消息限流、Agent run 并发准入与 owner/全站每日 token 预算（见 [`limits.md`](limits.md)） | owner 桶、SSE 并发与 owner 预算由全体访客共享，消耗更集中；IP 桶与全站预算兜底 | 保留 Ingress 限流、监控与每日备份；耗尽时暂停系统默认 Provider 或等待 UTC 日重置；异常高消耗查 `token_usage_daily` / 限流日志 |
 | 子域窃取 owner Cookie | 不可行：host-only + 应用子域无 owner API | 同样不可行；共享 token 本来也不是秘密 | `tests/test_w3_security_host_cookie.py` |
 | 枚举/遍历他人资源 ID | 不可行：跨 owner 404 | 共享 owner 内所有资源本就互相可见 | 非敏感演示内容才放入 |
 | 应用数据互读 | `client_id` + namespace 分区 | 应用数据不受 demo 开关影响（仍按 namespace/client_id 隔离） | `tests/test_s1_06_atomsdb.py` |

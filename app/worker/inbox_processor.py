@@ -61,6 +61,7 @@ from app.domain.models import (
     Message,
     Project,
 )
+from app.domain.token_usage import token_budget_error_for_project
 from app.worker.common import (
     EventPersister,
     error_from_result,
@@ -705,6 +706,19 @@ def _parse_milo_decision(result: Any) -> MiloDecision:
 def _call_milo(
     snapshot: dict[str, Any],
 ) -> tuple[MiloDecision | None, tuple[str, str] | None]:
+    budget_error = token_budget_error_for_project(
+        snapshot.get("project_id"), snapshot.get("owner_token_hash")
+    )
+    if budget_error is not None:
+        logger.warning(
+            "Milo decision blocked by token budget",
+            extra={
+                "action": "milo_token_budget_blocked",
+                "project_id": snapshot.get("project_id"),
+                "code": budget_error[0],
+            },
+        )
+        return None, budget_error
     prompt = build_milo_decision_prompt(
         event=snapshot["event_doc"],
         policy=snapshot["policy_doc"],
@@ -852,6 +866,19 @@ def _stream_milo_reply(
     outcome: str,
 ) -> tuple[bool, tuple[str, str] | None]:
     """Run Milo's conversational turn with tools and stream the reply."""
+    budget_error = token_budget_error_for_project(
+        snapshot.get("project_id"), snapshot.get("owner_token_hash")
+    )
+    if budget_error is not None:
+        logger.warning(
+            "Milo reply blocked by token budget",
+            extra={
+                "action": "milo_token_budget_blocked",
+                "project_id": snapshot.get("project_id"),
+                "code": budget_error[0],
+            },
+        )
+        return False, budget_error
     event_uuid = _parse_uuid(snapshot.get("event_id"))
     message_id = _parse_uuid(snapshot.get("message_id"))
     conversation_id = _parse_uuid(snapshot.get("conversation_id"))

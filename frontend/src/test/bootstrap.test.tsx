@@ -25,7 +25,7 @@ const SESSION: SessionResponse = {
     message_chars: 16000,
     conversation_queue: 20,
     message_attachments: 4,
-    quota_enforcement: "placeholder",
+    quota_enforcement: "enforced",
   },
 };
 

@@ -142,9 +142,11 @@ export function ConsoleHealth() {
                 <div>
                   <dt className="inline">配额与预算：</dt>
                   <dd className="inline text-body">
-                    {session.limits.quota_enforcement === "placeholder"
-                      ? "暂未启用"
-                      : session.limits.quota_enforcement}
+                    {session.limits.quota_enforcement === "enforced"
+                      ? "已启用"
+                      : session.limits.quota_enforcement === "placeholder"
+                        ? "暂未启用"
+                        : session.limits.quota_enforcement}
                   </dd>
                 </div>
                 <div>

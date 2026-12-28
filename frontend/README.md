@@ -36,7 +36,10 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:8787 pnpm dev # dashboard on :5173 (or ne
 `mock/server.mjs` implements the frozen endpoints used by S1-07 (session, home,
 projects, conversations/messages/STOP, cards/requests, versions/preview,
 publish/unpublish, project SSE) and simulates the Milo → Nova → Pip → Version →
-Approval pipeline with live SSE events. It also serves a tiny
+Approval pipeline with live SSE events. It also serves deterministic W2-F4
+stand-ins (`/health/ready`, policy/memory/needs-you/inbox/tickets/decisions,
+eval suites/runs/summary/disagreements/feedback); mock eval runs never call an
+LLM (`mock=true` only, results labelled `mock` in limitations). It also serves a tiny
 atomsdb-compatible `/sdk.js` plus a sample app at `/preview/pv-*` (origin
 `http://127.0.0.1:8787`) and `/app/<slug>/` (origin `http://localhost:8787`) so
 the publish → open link → write → reload persistence flow can be demonstrated
@@ -65,7 +68,8 @@ their loading/error states instead of real data.
 | `/schedules` | `SchedulesPage` | Placeholder (W2-03) |
 | `/agents` | `AgentsPage` | Bot roster placeholder (W2-05) |
 | `/skills` | `SkillsPage` | Marketplace placeholder |
-| `/eval` | `EvalPage` | Eval placeholder (W2-06) |
+| `/console` | `ConsolePage` | 控制台：health/ready、Needs you（approval/question/oauth respond + 跳转会话卡片）、Inbox 筛选与决策关联、Tickets stop/retry、Decisions 反馈纠偏、Policy 编辑、Memory 四文件（≤64 KB） |
+| `/eval` | `EvalPage` | Eval 2.0：产物评测 / Agent 评测 tabs、suites 与 runs、run 详情（metrics/cases/evidence/limitations、Markdown 导出/复制）、gate summary（未运行 = unknown）、disagreements resolve、feedback |
 | `/connectors` | `ConnectorsPage` | Connector grants placeholder (W2-04) |
 | `/provider-error` | `ProviderErrorPage` | 503 `provider_not_configured` skeleton |
 | `*` | `NotFoundPage` | 404 |

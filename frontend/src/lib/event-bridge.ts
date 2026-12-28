@@ -60,6 +60,7 @@ export function applyProjectEventToCache(
           conversation_id: card.conversation_id ?? event.conversation_id ?? undefined,
         });
       }
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
       return;
     }
     case "request.created":
@@ -68,6 +69,7 @@ export function applyProjectEventToCache(
       if (!request?.id) return;
       upsertRequestInCache(queryClient, projectId, { ...request, id: request.id });
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
       return;
     }
     case "conversation.created":
@@ -179,11 +181,43 @@ export function applyProjectEventToCache(
         patch.published_version_id = data.published_version_id;
       }
       patchProjectInCache(queryClient, projectId, patch);
+      if (data.memory_file) {
+        void queryClient.invalidateQueries({ queryKey: qk.memoryPrefix(projectId) });
+      }
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
       void queryClient.invalidateQueries({ queryKey: qk.projects });
       void queryClient.invalidateQueries({ queryKey: qk.home });
       return;
     }
+    case "ticket.created":
+    case "ticket.updated": {
+      const ticket = data.ticket as (Partial<{ id: string }> & { id?: string }) | undefined;
+      const ticketId = typeof ticket?.id === "string" ? ticket.id : event.ticket_id;
+      if (ticketId) {
+        void queryClient.invalidateQueries({ queryKey: qk.ticket(ticketId) });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.ticketsPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      return;
+    }
+    case "inbox.created":
+      void queryClient.invalidateQueries({ queryKey: qk.inboxPrefix(projectId) });
+      return;
+    case "decision.created":
+      void queryClient.invalidateQueries({ queryKey: qk.decisions(projectId) });
+      return;
+    case "eval.updated": {
+      const run = data.eval_run as { id?: string } | undefined;
+      if (typeof run?.id === "string") {
+        void queryClient.invalidateQueries({ queryKey: qk.evalRun(run.id) });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.evalRunsPrefix() });
+      void queryClient.invalidateQueries({ queryKey: qk.evalSummaryAll() });
+      return;
+    }
+    case "feedback.created":
+      void queryClient.invalidateQueries({ queryKey: qk.feedbackPrefix(projectId) });
+      return;
     default:
       return;
   }

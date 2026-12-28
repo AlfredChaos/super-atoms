@@ -176,6 +176,99 @@ def test_project_creates_four_bot_nodes_and_snapshot_defaults(
         assert client.get(f"/api/projects/{project['id']}/canvas").status_code == 401
 
 
+def test_default_project_canvas_lazily_projects_four_bot_nodes_idempotently(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        bootstrap_body, cookie = bootstrap_cookie(client)
+        headers = owner_headers(cookie)
+        pid = bootstrap_body["default_project"]["id"]
+        base = f"/api/projects/{pid}/canvas"
+
+        assert query(
+            provider_configured,
+            "SELECT count(*) FROM agent_definitions "
+            "WHERE project_id = %s AND is_template = false",
+            (pid,),
+        ) == [(0,)]
+
+        first = client.get(base, headers=headers)
+        assert first.status_code == 200, first.text
+        first_body = first.json()
+        agents = dict(
+            query(
+                provider_configured,
+                "SELECT key, id::text FROM agent_definitions "
+                "WHERE project_id = %s AND is_template = false",
+                (pid,),
+            )
+        )
+        assert set(agents) == {"milo", "nova", "pip", "scout"}
+        bot_nodes = [node for node in first_body["nodes"] if node["item_type"] == "bot"]
+        assert len(bot_nodes) == 4
+        assert {node["ref_id"] for node in bot_nodes} == set(agents.values())
+        assert {node["data"]["agent_key"] for node in bot_nodes} == set(agents)
+        assert all(node["group_id"] is None for node in bot_nodes)
+        assert len({node["id"] for node in bot_nodes}) == 4
+        revision = first_body["revision"]
+
+        second = client.get(base, headers=headers)
+        assert second.status_code == 200, second.text
+        second_body = second.json()
+        assert second_body["revision"] == revision
+        second_bots = [node for node in second_body["nodes"] if node["item_type"] == "bot"]
+        assert [
+            (node["id"], node["ref_id"], node["data"]["agent_key"]) for node in second_bots
+        ] == [
+            (node["id"], node["ref_id"], node["data"]["agent_key"]) for node in bot_nodes
+        ]
+        counts = query(
+            provider_configured,
+            "SELECT ref_id::text, count(*) FROM canvas_items "
+            "WHERE project_id = %s AND item_type = 'bot' GROUP BY ref_id",
+            (pid,),
+        )
+        assert len(counts) == 4
+        assert all(count == 1 for _, count in counts)
+
+
+def test_default_project_with_existing_agents_backfills_missing_bot_nodes(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        bootstrap_body, cookie = bootstrap_cookie(client)
+        headers = owner_headers(cookie)
+        pid = bootstrap_body["default_project"]["id"]
+
+        agents = client.get(f"/api/projects/{pid}/agents", headers=headers)
+        assert agents.status_code == 200, agents.text
+        # Simulate a pre-fix default project: agents healed, bot projection never ran.
+        execute(
+            provider_configured,
+            "DELETE FROM canvas_items WHERE project_id = %s AND item_type = 'bot'",
+            (pid,),
+        )
+        assert query(
+            provider_configured,
+            "SELECT count(*) FROM canvas_items WHERE project_id = %s AND item_type = 'bot'",
+            (pid,),
+        ) == [(0,)]
+
+        canvas = client.get(f"/api/projects/{pid}/canvas", headers=headers)
+        assert canvas.status_code == 200, canvas.text
+        bot_nodes = [node for node in canvas.json()["nodes"] if node["item_type"] == "bot"]
+        assert len(bot_nodes) == 4
+        assert {node["data"]["agent_key"] for node in bot_nodes} == {
+            "milo",
+            "nova",
+            "pip",
+            "scout",
+        }
+        assert {node["ref_id"] for node in bot_nodes} == {
+            item["id"] for item in agents.json()["items"]
+        }
+
+
 def test_viewport_node_and_group_crud_with_revision_conflicts(provider_configured: str) -> None:
     with TestClient(create_app()) as client:
         project, headers, _agents = setup_project(client, provider_configured)

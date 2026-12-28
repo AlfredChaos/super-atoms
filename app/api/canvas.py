@@ -21,6 +21,7 @@ from app.domain.canvas import (
     patch_node,
     update_viewport,
 )
+from app.domain.conversations import project_agents
 
 router = APIRouter(tags=["canvas"])
 
@@ -83,7 +84,10 @@ def get_canvas(
     session: Session = Depends(get_db),
 ) -> dict:
     project = get_project_or_404(session, owner_token_hash, project_id)
-    return canvas_snapshot(session, project)
+    project_agents(session, project.id)
+    snapshot = canvas_snapshot(session, project)
+    session.commit()
+    return snapshot
 
 
 @router.patch("/api/projects/{project_id}/canvas/viewport", summary="Save canvas viewport")

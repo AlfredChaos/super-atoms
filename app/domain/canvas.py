@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.events import append_event
+from app.domain.locks import lock_project
 from app.domain.models import (
     AgentDefinition,
     Assignment,
@@ -890,14 +891,36 @@ def _ensure_item(
     return item
 
 
+def _existing_bot_ref_ids(session: Session, project_id: uuid.UUID) -> set[uuid.UUID]:
+    return set(
+        session.scalars(
+            select(CanvasItem.ref_id).where(
+                CanvasItem.project_id == project_id,
+                CanvasItem.item_type == "bot",
+            )
+        ).all()
+    )
+
+
 def ensure_bot_nodes(
     session: Session, project: Project, agents: list[AgentDefinition]
 ) -> list[CanvasItem]:
-    """Create Milo/Nova/Pip/Scout dock nodes when a project is created."""
+    """Create Milo/Nova/Pip/Scout dock nodes (idempotent for creation and lazy repair)."""
     order = {"milo": 0, "nova": 1, "pip": 2, "scout": 3}
+    candidates = sorted(
+        (agent for agent in agents if agent.key in order),
+        key=lambda item: (order[item.key], item.key),
+    )
+    if not candidates:
+        return []
+    existing = _existing_bot_ref_ids(session, project.id)
+    if all(agent.id in existing for agent in candidates):
+        return []
+    lock_project(session, project.id)
+    existing = _existing_bot_ref_ids(session, project.id)
     created: list[CanvasItem] = []
-    for agent in sorted(agents, key=lambda item: (order.get(item.key, 9), item.key)):
-        if agent.key not in order:
+    for agent in candidates:
+        if agent.id in existing:
             continue
         index = order[agent.key]
         node = _ensure_item(

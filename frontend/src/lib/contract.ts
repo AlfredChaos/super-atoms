@@ -8,6 +8,7 @@ import {
   type ApiRequestOptions,
 } from "@/lib/api";
 import type {
+  AgentSummary,
   Asset,
   AssetUploadResponse,
   BootstrapResponse,
@@ -15,6 +16,7 @@ import type {
   Conversation,
   CreateProjectBody,
   Decision,
+  DispatchResponse,
   EvalDisagreement,
   EvalRun,
   EvalRunDetail,
@@ -25,6 +27,11 @@ import type {
   HomeData,
   HomeMessageResponse,
   InboxEvent,
+  Issue,
+  IssueCreateBody,
+  IssueDagResponse,
+  IssueDetail,
+  IssuePatchBody,
   MemoryFile,
   Message,
   NeedsYouResponse,
@@ -133,6 +140,83 @@ export function patchProject(projectId: string, body: Partial<Project>): Promise
 export function getProjectOverview(projectId: string, conversationId?: string | null): Promise<ProjectOverview> {
   return getJson<ProjectOverview>(
     `/api/projects/${encodeURIComponent(projectId)}/overview${query({ conversation_id: conversationId })}`,
+  );
+}
+
+export function setDefaultProject(projectId: string): Promise<Project> {
+  return postJson<Project>(`/api/projects/${encodeURIComponent(projectId)}/set-default`, {});
+}
+
+export function getProjectAgents(projectId: string): Promise<AgentSummary[]> {
+  return getJson<{ items: AgentSummary[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/agents`,
+  ).then((response) => response.items);
+}
+
+/* Issues -------------------------------------------------------------- */
+
+export interface IssueListParams {
+  status?: string;
+  priority?: string;
+  assignee_type?: string;
+  assignee_agent_id?: string;
+  label?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+export function getProjectIssues(
+  projectId: string,
+  params: IssueListParams = {},
+): Promise<Page<Issue>> {
+  return getJson<Page<Issue>>(
+    `/api/projects/${encodeURIComponent(projectId)}/issues${query({
+      ...params,
+      view: "board",
+      limit: params.limit ?? 200,
+    })}`,
+  );
+}
+
+export function getProjectIssueDag(projectId: string): Promise<IssueDagResponse> {
+  return getJson<IssueDagResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/issues${query({ view: "dag", limit: 200 })}`,
+  );
+}
+
+export function getIssue(issueId: string): Promise<IssueDetail> {
+  return getJson<IssueDetail>(`/api/issues/${encodeURIComponent(issueId)}`);
+}
+
+export function createIssue(projectId: string, body: IssueCreateBody): Promise<Issue> {
+  return postJson<Issue>(`/api/projects/${encodeURIComponent(projectId)}/issues`, body);
+}
+
+export function patchIssue(issueId: string, body: IssuePatchBody): Promise<Issue> {
+  return patchJson<Issue>(`/api/issues/${encodeURIComponent(issueId)}`, body);
+}
+
+export function addIssueDependency(issueId: string, dependsOnIssueId: string): Promise<Issue> {
+  return postJson<Issue>(`/api/issues/${encodeURIComponent(issueId)}/dependencies`, {
+    depends_on_issue_id: dependsOnIssueId,
+  });
+}
+
+export function removeIssueDependency(issueId: string, dependsOnIssueId: string): Promise<Issue> {
+  return deleteJson<Issue>(
+    `/api/issues/${encodeURIComponent(issueId)}/dependencies/${encodeURIComponent(dependsOnIssueId)}`,
+  );
+}
+
+export function dispatchIssue(
+  issueId: string,
+  body: { conversation_id?: string | null; instruction?: string } = {},
+  idempotencyKey?: string,
+): Promise<DispatchResponse> {
+  return postJson<DispatchResponse>(
+    `/api/issues/${encodeURIComponent(issueId)}/dispatch`,
+    body,
+    idempotent(idempotencyKey),
   );
 }
 

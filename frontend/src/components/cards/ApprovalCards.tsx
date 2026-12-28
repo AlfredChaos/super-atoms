@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CircleHelpIcon, ExternalLinkIcon, PlugIcon, ShieldAlertIcon } from "lucide-react";
 
 import { CardError, CardShell } from "@/components/cards/CardShell";
@@ -308,21 +308,74 @@ const CONNECTOR_STATUS_LABELS: Record<string, string> = {
   pending: "待授权",
   disconnected: "未连接",
   error: "连接异常",
+  answered: "已授权",
+  completed: "已连接",
+  expired: "已过期",
+  cancelled: "已取消",
+};
+
+const CONNECTOR_STATUS_TONES: Record<string, string> = {
+  connected: "bg-success-soft text-success",
+  answered: "bg-success-soft text-success",
+  completed: "bg-success-soft text-success",
+  pending: "bg-warning-soft text-warning",
+  error: "bg-destructive/10 text-destructive",
+  expired: "bg-secondary text-muted-foreground",
+  cancelled: "bg-secondary text-muted-foreground",
+  disconnected: "bg-secondary text-muted-foreground",
 };
 
 /** `connector_auth` card: toolkit display, connect link and optional OAuth complete/cancel respond. */
-export function ConnectorAuthCard({ card, payload, state, actions }: CardRenderProps) {
+export function ConnectorAuthCard({ card, payload, state, actions, request }: CardRenderProps) {
   const auth = payload as ConnectorAuthPayload;
   const toolkit = asString(auth.toolkit);
   const displayName = asString(auth.display_name) ?? toolkit ?? "连接器授权";
   const connectUrl = asString(auth.connect_url);
-  const status = asString(auth.status);
+  const payloadStatus = asString(auth.status);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const terminal = state !== "pending";
-  const terminalText = terminalMessage(state);
   const hasRequest = Boolean(card.request_id);
+  const requestStatus = request?.status;
+  const effectiveStatus =
+    state === "completed" || state === "answered" || requestStatus === "answered"
+      ? "connected"
+      : state === "expired" || requestStatus === "expired"
+        ? "expired"
+        : state === "cancelled" || requestStatus === "cancelled"
+          ? "cancelled"
+          : payloadStatus ?? (requestStatus === "pending" ? "pending" : undefined);
+  const terminalText =
+    effectiveStatus === "connected"
+      ? result ?? "连接器已授权完成，状态已同步。"
+      : effectiveStatus === "expired"
+        ? "授权请求已过期，请重新发起连接。"
+        : effectiveStatus === "cancelled"
+          ? "授权请求已取消。"
+          : terminalMessage(state);
+
+  // OAuth callbacks land on the server; poll the request while pending as a
+  // fallback for SSE (card.updated / request.updated also update the card).
+  const refreshRef = useRef(actions.refreshRequest);
+  useEffect(() => {
+    refreshRef.current = actions.refreshRequest;
+  }, [actions.refreshRequest]);
+  useEffect(() => {
+    if (terminal || !card.request_id) return;
+    const refresh = refreshRef.current;
+    if (!refresh) return;
+    let cancelled = false;
+    const requestId = card.request_id;
+    const tick = () => {
+      if (!cancelled) void refresh(requestId).catch(() => undefined);
+    };
+    const timer = setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [terminal, card.request_id, state]);
 
   async function respond(action: "complete" | "cancel", label: string) {
     if (!card.request_id || pendingAction) return;
@@ -348,10 +401,19 @@ export function ConnectorAuthCard({ card, payload, state, actions }: CardRenderP
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-body">
         {toolkit && <span className="font-mono text-[11px] text-muted-foreground">{toolkit}</span>}
-        {status && (
-          <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-foreground">
-            {CONNECTOR_STATUS_LABELS[status] ?? status}
+        {effectiveStatus && (
+          <span
+            data-testid="connector-status"
+            data-status={effectiveStatus}
+            className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+              CONNECTOR_STATUS_TONES[effectiveStatus] ?? "bg-secondary text-foreground"
+            }`}
+          >
+            {CONNECTOR_STATUS_LABELS[effectiveStatus] ?? effectiveStatus}
           </span>
+        )}
+        {auth.expires_at && !terminal && (
+          <span className="text-[11px] text-muted-foreground">授权链接有效期内完成</span>
         )}
       </div>
       {connectUrl && (
@@ -392,6 +454,9 @@ export function ConnectorAuthCard({ card, payload, state, actions }: CardRenderP
         <p role="status" className="text-xs text-muted-foreground">
           {terminalText}
         </p>
+      )}
+      {!terminal && hasRequest && (
+        <p className="text-[11px] text-muted-foreground">授权完成后状态会自动更新（SSE / 轮询）。</p>
       )}
       {error && <CardError message={error} />}
     </CardShell>

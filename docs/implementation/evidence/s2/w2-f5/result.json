@@ -1,0 +1,146 @@
+{
+  "at": "2026-12-28T02:36:07.638Z",
+  "stand_in": "frontend/mock/server.mjs (in-memory mock API/SSE; no real LLM, no backend, no external services)",
+  "browser": "omp managed headless Chromium 1440x900",
+  "pages": [
+    "http://127.0.0.1:5191/projects/p_demo?conversation=<mock demo conversation>"
+  ],
+  "interactions": {
+    "approval": "answered (approve -> 已提交：批准)",
+    "question": "answered (single + multi + free text)",
+    "connector_auth": "completed (已连接 via /requests/{id}/respond complete; polling interval wired)",
+    "system_problem": "completed (retry -> /cards/{id}/actions)",
+    "attachments": "storefront.png (image) + notes.txt (text) uploaded 202 pending->ready -> chips ready -> sent with attachment_ids -> message renders thumbnail",
+    "vision_warning": true,
+    "queue": "follow-up while running showed 队列 #2 排队中 + 编辑/删除 + queue hint",
+    "stop": "clicked STOP: intermediate 正在停止… captured (mock stop delayed 350ms), then both user messages cancelled, notice + stopped-draft banner V3, version tree shows V3 草稿 with head/current V2 unchanged"
+  },
+  "dom": {
+    "cardIds": [
+      "card_18d33dbe48c4",
+      "card_2052627961f6",
+      "card_2bd46613c943",
+      "card_46d10e0833d6",
+      "card_775e6cc7b346",
+      "card_8599f0cdf5f3",
+      "card_8e052760a2cd",
+      "card_94c2240908be",
+      "card_acf383b78222",
+      "card_d0ea30dabea2",
+      "card_3b5b9aa469e0",
+      "card_d813aefc680b",
+      "card_26b5d76c4eeb",
+      "card_ac998ee29c98"
+    ],
+    "uniqueCardIds": [
+      "card_18d33dbe48c4",
+      "card_2052627961f6",
+      "card_2bd46613c943",
+      "card_46d10e0833d6",
+      "card_775e6cc7b346",
+      "card_8599f0cdf5f3",
+      "card_8e052760a2cd",
+      "card_94c2240908be",
+      "card_acf383b78222",
+      "card_d0ea30dabea2",
+      "card_3b5b9aa469e0",
+      "card_d813aefc680b",
+      "card_26b5d76c4eeb",
+      "card_ac998ee29c98"
+    ],
+    "cardKinds": [
+      "preview",
+      "question",
+      "suggestion_chips",
+      "eval_report",
+      "connector_auth",
+      "schedule_created",
+      "system_problem",
+      "tool_result",
+      "approval",
+      "decision"
+    ],
+    "messages": [
+      {
+        "id": "message-m_dbe44e95db9b",
+        "role": "user",
+        "status": "cancelled"
+      },
+      {
+        "id": "message-m_3e66fde77a39",
+        "role": "user",
+        "status": "cancelled"
+      },
+      {
+        "id": "message-m_fcf3fd0c52cf",
+        "role": "bot",
+        "status": "completed"
+      },
+      {
+        "id": "message-m_385ff396c8d7",
+        "role": "system",
+        "status": null
+      }
+    ],
+    "uniqueMessageIds": [
+      "message-m_dbe44e95db9b",
+      "message-m_3e66fde77a39",
+      "message-m_fcf3fd0c52cf",
+      "message-m_385ff396c8d7"
+    ],
+    "versionNodes": [
+      {
+        "id": "v_1",
+        "current": "false"
+      },
+      {
+        "id": "v_17306fabefeb",
+        "current": "true"
+      },
+      {
+        "id": "v_0f46db15686f",
+        "current": "false"
+      }
+    ],
+    "stoppedDraft": "已停止：草稿版本 V3 已保留（v_0f46db15686f），可在版本列表或画布中查看。",
+    "rosterBots": [
+      {
+        "key": "bot-milo",
+        "state": "idle",
+        "needs": "false"
+      },
+      {
+        "key": "bot-nova",
+        "state": "idle",
+        "needs": "false"
+      },
+      {
+        "key": "bot-pip",
+        "state": "idle",
+        "needs": "false"
+      },
+      {
+        "key": "bot-scout",
+        "state": "idle",
+        "needs": "false"
+      }
+    ],
+    "bodyScrollWidth": 1440,
+    "viewportWidth": 1440
+  },
+  "consoleErrorsExcludingAbortedSse": [],
+  "failedHttpRequests": [],
+  "screenshot_notes": {
+    "01-overview.png": "概要 tab: team (Milo fixed, Nova waiting + Needs you badge 3), version tree V1, Needs you 3, recent activity",
+    "02-cards-top.png": "chat cards (timeline top): decision/preview/question/suggestion/eval/tool/schedule/connector/approval/system_problem all 10 kinds rendered once",
+    "03-cards-bottom.png": "chat cards scrolled bottom",
+    "04-cards-interacted-top.png": "after approve/question/connector complete/system_problem retry",
+    "05-cards-interacted-bottom.png": "after interactions bottom",
+    "06-attachments-vision.png": "composer attachments chips ready + vision=false warning",
+    "07-attachment-sent.png": "sent message renders image thumbnail + text attachment",
+    "08-queued.png": "follow-up while running queued (#2, 编辑/删除, 运行中·新消息会排队, STOP)",
+    "09-stopping.png": "STOP in flight: 正在停止… button/header/hint; Nova needs-you badge 1",
+    "10-stopped-draft.png": "after STOP: messages cancelled, notice, stopped-draft V3 banner, version tree V2 current + V3 draft",
+    "11-overview-draft.png": "overview after stop (version tree with V3 draft)"
+  }
+}

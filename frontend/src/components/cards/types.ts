@@ -15,6 +15,8 @@ export interface CardActions {
   respond: (requestId: string, action: string, value?: unknown) => Promise<RespondResponse>;
   /** `POST /api/cards/{card_id}/actions` for non-request cards (retry/dismiss). */
   cardAction: (cardId: string, action: string, payload?: Record<string, unknown>) => Promise<Card>;
+  /** `GET /api/requests/{request_id}` + cache upsert for OAuth status polling. */
+  refreshRequest?: (requestId: string) => Promise<RequestSummary>;
   /** Send a follow-up user message in the current conversation. */
   sendMessage: (content: string) => Promise<void> | void;
   /** Switch the right-hand workspace to 预览 for a version. */

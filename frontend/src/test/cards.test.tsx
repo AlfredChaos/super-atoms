@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CardView } from "@/components/cards/CardView";
@@ -71,6 +71,29 @@ function renderCard(card: Card, actions: CardActions, extra: { request?: typeof 
 }
 
 describe("CardRegistry", () => {
+  it("renders all ten frozen card kinds through the registry without unknown fallback", () => {
+    const samples: Array<[string, Record<string, unknown>]> = [
+      ["approval", { title: "审批", blast_radius: "影响范围：新增集合", actions: [] }],
+      ["question", { title: "提问", questions: [] }],
+      ["preview", { version_id: "v_1", summary: "摘要" }],
+      ["eval_report", { verdict: "pass", checks: [] }],
+      ["connector_auth", { toolkit: "gmail", display_name: "Gmail", status: "pending" }],
+      ["tool_result", { tool: "web_search", ok: true, summary: "摘要" }],
+      ["schedule_created", { schedule_id: "sch_1", title: "定时任务", next_run_at: "2026-12-29T01:00:00Z" }],
+      ["system_problem", { title: "问题", detail: "细节", retryable: true, retry_target: "build:v_1" }],
+      ["suggestion_chips", { suggestions: ["继续"] }],
+      ["decision", { outcome: "accept", reason: "显式交付请求", evidence: ["证据"] }],
+    ];
+    for (const [kind, payload] of samples) {
+      const { container, unmount } = renderCard(makeCard(kind, payload), makeActions(), {
+        version: VERSION,
+      });
+      expect(container.querySelector(`[data-card-kind="${kind}"]`)).not.toBeNull();
+      expect(screen.queryByText(/未识别的卡片/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("registers the S1 card kinds and allows W2-F5 extensions + unknown fallback", () => {
     const kinds = listRegisteredCardKinds();
     for (const kind of [
@@ -127,6 +150,7 @@ describe("decision card", () => {
         outcome: "clarify",
         reason: "需求缺少页面范围",
         matched_rule: "ambiguous_scope",
+        evidence: ["缺少页面清单", "未说明预约字段"],
         suggestions: [{ label: "补充页面", prompt: "加菜单页和预约页" }],
       }),
       actions,
@@ -134,6 +158,10 @@ describe("decision card", () => {
     expect(screen.getByTestId("decision-outcome")).toHaveTextContent("需要澄清");
     expect(screen.getByText("需求缺少页面范围")).toBeInTheDocument();
     expect(screen.getByText("命中规则：ambiguous_scope")).toBeInTheDocument();
+    const evidence = screen.getByTestId("decision-evidence");
+    expect(evidence).toHaveTextContent("证据（2）");
+    expect(evidence).toHaveTextContent("缺少页面清单");
+    expect(evidence).toHaveTextContent("未说明预约字段");
     fireEvent.click(screen.getByRole("button", { name: "补充页面" }));
     await waitFor(() => expect(actions.sendMessage).toHaveBeenCalledWith("加菜单页和预约页"));
     expect(await screen.findByText("已继续输入：补充页面")).toBeInTheDocument();
@@ -514,27 +542,96 @@ describe("connector_auth card", () => {
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await waitFor(() => expect(actions.respond).toHaveBeenCalledWith("r_oauth", "cancel", undefined));
   });
+
+  it("polls pending OAuth status and reflects callback completion from request state", async () => {
+    vi.useFakeTimers();
+    try {
+      const refreshRequest = vi.fn().mockResolvedValue({
+        ...APPROVAL_REQUEST,
+        id: "r_oauth",
+        kind: "oauth",
+        status: "answered",
+      });
+      const actions = makeActions({ refreshRequest });
+      const payload = {
+        toolkit: "gmail",
+        display_name: "Gmail",
+        connect_url: "https://accounts.example.com/oauth?state=abc",
+        status: "pending",
+      };
+      const { rerender, unmount } = renderCard(
+        makeCard("connector_auth", payload, { request_id: "r_oauth" }),
+        actions,
+      );
+      expect(screen.getByTestId("connector-status")).toHaveTextContent("待授权");
+      await act(async () => {
+        vi.advanceTimersByTime(4000);
+        await Promise.resolve();
+      });
+      expect(refreshRequest).toHaveBeenCalledWith("r_oauth");
+
+      rerender(
+        <CardView
+          card={makeCard("connector_auth", payload, { request_id: "r_oauth", state: "completed" })}
+          actions={actions}
+          projectId="demo"
+          conversationId="c_1"
+          request={{ ...APPROVAL_REQUEST, id: "r_oauth", kind: "oauth", status: "answered" }}
+        />,
+      );
+      expect(screen.getByTestId("connector-status")).toHaveTextContent("已连接");
+      expect(screen.queryByRole("button", { name: "我已完成连接" })).not.toBeInTheDocument();
+      expect(screen.getByText(/连接器已授权完成/)).toBeInTheDocument();
+      unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("tool_result / schedule_created cards", () => {
-  it("renders compact summaries", () => {
+  it("renders compact summaries, detail, error, duration and schedule link", () => {
     const { unmount } = renderCard(
-      makeCard("tool_result", { tool: "web_search", ok: true, summary: "找到 3 条结果" }),
+      makeCard("tool_result", {
+        tool: "web_search",
+        ok: true,
+        summary: "找到 3 条结果",
+        detail: "来源：mock 搜索",
+        duration_ms: 1280,
+      }),
       makeActions(),
     );
     expect(screen.getByText("工具结果 · web_search")).toBeInTheDocument();
     expect(screen.getByText("找到 3 条结果")).toBeInTheDocument();
+    expect(screen.getByText("来源：mock 搜索")).toBeInTheDocument();
+    expect(screen.getByText("耗时 1.3s")).toBeInTheDocument();
     unmount();
+
+    const failed = renderCard(
+      makeCard("tool_result", {
+        tool: "shell",
+        ok: false,
+        summary: "命令失败",
+        error: { code: "exit_1", message: "exit code 1" },
+      }),
+      makeActions(),
+    );
+    expect(screen.getByText("执行失败")).toBeInTheDocument();
+    expect(screen.getByText("exit code 1")).toBeInTheDocument();
+    failed.unmount();
 
     renderCard(
       makeCard("schedule_created", {
         schedule_id: "sch_1",
         title: "每日竞品简报",
         next_run_at: "2026-12-29T01:00:00Z",
+        enabled: true,
       }),
       makeActions(),
     );
     expect(screen.getByText("每日竞品简报")).toBeInTheDocument();
     expect(screen.getByText("sch_1")).toBeInTheDocument();
+    expect(screen.getByTestId("schedule-next-run")).toHaveTextContent("下次运行：");
+    expect(screen.getByRole("link", { name: "查看定时任务" })).toHaveAttribute("href", "/schedules");
   });
 });

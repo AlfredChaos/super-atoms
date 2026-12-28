@@ -120,29 +120,19 @@ def resolve_attachments(
     return ordered
 
 
-def _active_queue_count(session: Session, conversation_id: uuid.UUID) -> int:
-    return int(
-        session.scalar(
-            select(func.count())
-            .select_from(Message)
-            .where(
-                Message.conversation_id == conversation_id,
-                Message.role == "user",
-                Message.status.in_(("queued", "processing")),
-            )
-        )
-        or 0
+def _queue_state(session: Session, conversation_id: uuid.UUID) -> tuple[int, int]:
+    """Return (active_user_message_count, next_queue_order) in one query."""
+    active_count = func.count().filter(
+        Message.role == "user",
+        Message.status.in_(("queued", "processing")),
     )
-
-
-def _next_queue_order(session: Session, conversation_id: uuid.UUID) -> int:
-    max_order = session.scalar(
-        select(func.max(Message.queue_order)).where(
-            Message.conversation_id == conversation_id,
-            Message.role == "user",
+    max_user_order = func.max(Message.queue_order).filter(Message.role == "user")
+    row = session.execute(
+        select(active_count, max_user_order).where(
+            Message.conversation_id == conversation_id
         )
-    )
-    return int(max_order or 0) + 1
+    ).one()
+    return int(row[0] or 0), int(row[1] or 0) + 1
 
 
 def _is_fresh(created_at: datetime, now: datetime) -> bool:
@@ -199,10 +189,9 @@ def enqueue_message(
     content = validate_content(content_raw)
     assets = resolve_attachments(session, conversation.project_id, attachment_ids)
 
-    if _active_queue_count(session, conversation.id) >= MAX_QUEUE:
+    active_count, queue_order = _queue_state(session, conversation.id)
+    if active_count >= MAX_QUEUE:
         raise AppError("message_queue_full", "Conversation queue is full", status_code=409)
-
-    queue_order = _next_queue_order(session, conversation.id)
     message = Message(
         project_id=conversation.project_id,
         conversation_id=conversation.id,
@@ -244,7 +233,11 @@ def enqueue_message(
     session.add(inbox)
     session.flush()
 
-    message_payload = message_dict(session, message)
+    message_payload = message_dict(
+        session,
+        message,
+        attachments=[] if not assets else None,
+    )
     append_event(
         session,
         conversation.project_id,

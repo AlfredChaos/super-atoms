@@ -39,16 +39,11 @@ def project_published_url(project: Project, settings: Settings) -> str | None:
     return app_url(settings, project.slug)
 
 
-def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:
-    counts = {"todo": 0, "in_progress": 0, "in_review": 0, "done": 0}
-    rows = session.execute(
-        select(Issue.status, func.count())
-        .where(Issue.project_id == project_id)
-        .group_by(Issue.status)
-    ).all()
-    for status, count in rows:
-        if status in counts:
-            counts[str(status)] = int(count)
+def _empty_issue_progress() -> dict[str, int]:
+    return {"todo": 0, "in_progress": 0, "in_review": 0, "done": 0}
+
+
+def _progress_payload(counts: dict[str, int]) -> dict[str, int]:
     return {
         "total": sum(counts.values()),
         "done": counts["done"],
@@ -58,12 +53,50 @@ def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:
     }
 
 
+def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:
+    counts = _empty_issue_progress()
+    rows = session.execute(
+        select(Issue.status, func.count())
+        .where(Issue.project_id == project_id)
+        .group_by(Issue.status)
+    ).all()
+    for status, count in rows:
+        if status in counts:
+            counts[str(status)] = int(count)
+    return _progress_payload(counts)
+
+
+def issue_progress_counts_by_project(
+    session: Session, project_ids: list[Any]
+) -> dict[Any, dict[str, int]]:
+    """Batched ``issue_progress_counts`` keyed by project id (one query)."""
+    grouped: dict[Any, dict[str, int]] = {
+        project_id: _empty_issue_progress() for project_id in project_ids
+    }
+    if not project_ids:
+        return {}
+    rows = session.execute(
+        select(Issue.project_id, Issue.status, func.count())
+        .where(Issue.project_id.in_(project_ids))
+        .group_by(Issue.project_id, Issue.status)
+    ).all()
+    for project_id, status, count in rows:
+        counts = grouped.get(project_id)
+        if counts is not None and status in counts:
+            counts[str(status)] = int(count)
+    return {
+        project_id: _progress_payload(counts)
+        for project_id, counts in grouped.items()
+    }
+
+
 def project_dict(
     session: Session,
     project: Project,
     settings: Settings,
     *,
     include_issue_progress: bool = True,
+    issue_progress: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": str(project.id),
@@ -88,7 +121,11 @@ def project_dict(
         "last_activity_at": iso(project.last_activity_at),
     }
     if include_issue_progress:
-        data["issue_progress"] = issue_progress_counts(session, project.id)
+        data["issue_progress"] = (
+            issue_progress
+            if issue_progress is not None
+            else issue_progress_counts(session, project.id)
+        )
     return data
 
 

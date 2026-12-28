@@ -145,12 +145,18 @@ class FrontendStaticMiddleware:
             return
 
         if path == "/":
-            await self._serve_file(self.index, scope, receive, send)
+            await self._serve_file(self.index, scope, receive, send, cache_control="no-cache")
             return
 
         state, target = resolve_safe_file(self.root, path)
         if state == "ok" and target is not None:
-            await self._serve_file(target, scope, receive, send)
+            await self._serve_file(
+                target,
+                scope,
+                receive,
+                send,
+                cache_control=self._cache_control_for(target),
+            )
             return
         if state == "rejected":
             await self.app(scope, receive, send)
@@ -160,8 +166,28 @@ class FrontendStaticMiddleware:
         if path.startswith("/assets/") or _looks_like_file(path):
             await self.app(scope, receive, send)
             return
-        await self._serve_file(self.index, scope, receive, send)
+        await self._serve_file(self.index, scope, receive, send, cache_control="no-cache")
 
-    async def _serve_file(self, path: Path, scope: Scope, receive: Receive, send: Send) -> None:
-        response = FileResponse(path, media_type=_media_type(path))
+    def _cache_control_for(self, target: Path) -> str:
+        relative = target.relative_to(self.root).as_posix()
+        if relative.startswith("assets/"):
+            return "public, max-age=31536000, immutable"
+        if relative == "index.html":
+            return "no-cache"
+        return "public, max-age=300"
+
+    async def _serve_file(
+        self,
+        path: Path,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        *,
+        cache_control: str,
+    ) -> None:
+        response = FileResponse(
+            path,
+            media_type=_media_type(path),
+            headers={"cache-control": cache_control},
+        )
         await response(scope, receive, send)

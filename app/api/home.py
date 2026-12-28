@@ -31,7 +31,7 @@ from app.domain.models import (
 )
 from app.domain.serialize import (
     iso,
-    issue_progress_counts,
+    issue_progress_counts_by_project,
 )
 from app.domain.templates import HOME_SUGGESTIONS
 from app.domain.workspace import ensure_owner_workspace
@@ -56,31 +56,6 @@ def get_home(
     owner_token_hash: str = Depends(get_owner_token_hash),
     session: Session = Depends(get_db),
 ) -> dict:
-    default_project = session.scalar(
-        select(Project).where(
-            Project.owner_token_hash == owner_token_hash,
-            Project.is_default.is_(True),
-        )
-    )
-    if default_project is None:
-        default_project = ensure_owner_workspace(session, owner_token_hash)
-        session.commit()
-
-    filter_project: uuid.UUID | None = None
-    if project_id:
-        parsed = parse_uuid(project_id)
-        if parsed is None:
-            raise AppError("project_not_found", "Project not found", status_code=404)
-        exists = session.scalar(
-            select(Project.id).where(
-                Project.id == parsed,
-                Project.owner_token_hash == owner_token_hash,
-            )
-        )
-        if exists is None:
-            raise AppError("project_not_found", "Project not found", status_code=404)
-        filter_project = parsed
-
     projects = list(
         session.scalars(
             select(Project)
@@ -88,6 +63,26 @@ def get_home(
             .order_by(Project.is_default.desc(), Project.created_at.asc())
         ).all()
     )
+    default_project = next((item for item in projects if item.is_default), None)
+    if default_project is None:
+        default_project = ensure_owner_workspace(session, owner_token_hash)
+        session.commit()
+        projects = list(
+            session.scalars(
+                select(Project)
+                .where(Project.owner_token_hash == owner_token_hash)
+                .order_by(Project.is_default.desc(), Project.created_at.asc())
+            ).all()
+        )
+
+    filter_project: uuid.UUID | None = None
+    if project_id:
+        parsed = parse_uuid(project_id)
+        if parsed is None:
+            raise AppError("project_not_found", "Project not found", status_code=404)
+        if not any(item.id == parsed for item in projects):
+            raise AppError("project_not_found", "Project not found", status_code=404)
+        filter_project = parsed
 
     needs_query = (
         select(func.count())
@@ -115,9 +110,12 @@ def get_home(
         ).all()
     )
 
+    progress_by_project = issue_progress_counts_by_project(
+        session, [project.id for project in projects]
+    )
     home_projects = []
     for project in projects:
-        progress = issue_progress_counts(session, project.id)
+        progress = progress_by_project.get(project.id, {"done": 0, "total": 0})
         home_projects.append(
             {
                 "id": str(project.id),

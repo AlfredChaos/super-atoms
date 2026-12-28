@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import logging
 import threading
 from typing import Any
@@ -28,8 +29,44 @@ logger = logging.getLogger("super_atoms.worker.tasks")
 app = get_worker_app()
 # Enqueue-only app backed by SyncPsycopgConnector; never the worker async app.
 defer_app = get_defer_app()
-# Serializes the per-call open/close of defer_app's sync pool across threads.
-_defer_lock = threading.Lock()
+# Opens the sync enqueue pool once per app instance instead of per call; the
+# previous per-call open/close plus global lock serialized every enqueue.
+_defer_open_lock = threading.Lock()
+_defer_open_app: Any = None
+
+
+def _close_defer_app() -> None:
+    global _defer_open_app
+    app = _defer_open_app
+    _defer_open_app = None
+    if app is None:
+        return
+    close = getattr(app, "close", None)
+    if not callable(close):
+        return
+    try:
+        close()
+    except Exception:
+        logger.warning("failed to close defer app", exc_info=True)
+
+
+def shutdown_defer_app() -> None:
+    """Close the persistent enqueue pool (process exit / tests)."""
+    with _defer_open_lock:
+        _close_defer_app()
+
+
+def _ensure_defer_open() -> Any:
+    global _defer_open_app
+    app = defer_app
+    if _defer_open_app is not app:
+        with _defer_open_lock:
+            if _defer_open_app is not app:
+                app.open()
+                _defer_open_app = app
+                if callable(getattr(app, "close", None)):
+                    atexit.register(shutdown_defer_app)
+    return app
 
 
 def _job_id(context: JobContext | None) -> int | None:
@@ -261,8 +298,8 @@ def _defer(
             options["schedule_in"] = {"seconds": int(delay_seconds)}
         configured = task.configure(**options)
         job = configured.make_new_job(**kwargs)
-        with _defer_lock, defer_app.open():
-            deferred = defer_app.job_manager.defer_job(job)
+        active_app = _ensure_defer_open()
+        deferred = active_app.job_manager.defer_job(job)
         return int(deferred.id) if deferred.id is not None else None
     except AlreadyEnqueued:
         logger.info(

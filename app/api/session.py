@@ -120,23 +120,32 @@ def get_session(
     session: Session = Depends(get_db),
 ) -> dict:
     settings = get_settings()
-    default_project = session.scalar(
-        select(Project).where(
+    project_count_sq = (
+        select(func.count())
+        .select_from(Project)
+        .where(Project.owner_token_hash == owner_token_hash)
+        .scalar_subquery()
+    )
+    row = session.execute(
+        select(Project, project_count_sq).where(
             Project.owner_token_hash == owner_token_hash,
             Project.is_default.is_(True),
         )
-    )
-    if default_project is None:
+    ).first()
+    if row is None:
         default_project = ensure_owner_workspace(session, owner_token_hash, settings=settings)
         session.commit()
-    project_count = int(
-        session.scalar(
-            select(func.count())
-            .select_from(Project)
-            .where(Project.owner_token_hash == owner_token_hash)
+        project_count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(Project)
+                .where(Project.owner_token_hash == owner_token_hash)
+            )
+            or 0
         )
-        or 0
-    )
+    else:
+        default_project, raw_count = row
+        project_count = int(raw_count or 0)
     provider_ok = system_provider_configured(session, settings) is not None
     return {
         "authenticated": True,

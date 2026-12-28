@@ -8,14 +8,30 @@ Built-in skills live under ``skills/builtin/<slug>/SKILL.md`` (plus optional
 from __future__ import annotations
 
 import hashlib
+import json
 import re
+import uuid
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
+from urllib.request import Request, urlopen
 
-from sqlalchemy import select
+from sqlalchemy import case, delete, or_, select
 from sqlalchemy.orm import Session
 
-from app.domain.models import OwnerSkill, SkillCatalog, SkillFile
+from app.core.errors import AppError
+from app.domain.events import append_event, now_utc
+from app.domain.models import (
+    AgentDefinition,
+    AgentSkillBinding,
+    OwnerSkill,
+    SkillCatalog,
+    SkillFile,
+)
+from app.domain.serialize import iso
 
 ROOT = Path(__file__).resolve().parents[2]
 BUILTIN_SKILLS_ROOT = ROOT / "skills" / "builtin"
@@ -33,6 +49,7 @@ class BuiltinSkill:
     files: tuple[tuple[str, str, str, int], ...]  # path, content, sha256, bytes
     content_sha256: str
     total_bytes: int
+    category: str = "general"
 
 
 def _sha256_text(value: str) -> str:
@@ -107,6 +124,7 @@ def _read_builtin_skill(skill_dir: Path) -> BuiltinSkill | None:
         files=tuple(files),
         content_sha256=overall,
         total_bytes=total_bytes,
+        category=(meta.get("category") or "general").strip() or "general",
     )
 
 
@@ -140,7 +158,7 @@ def upsert_builtin_catalog(session: Session, skills: list[BuiltinSkill]) -> dict
                 slug=skill.slug,
                 name=skill.name,
                 description=skill.description,
-                category="general",
+                category=skill.category,
                 source_type="official",
                 repo_url=None,
                 path=f"skills/builtin/{skill.slug}",
@@ -153,10 +171,55 @@ def upsert_builtin_catalog(session: Session, skills: list[BuiltinSkill]) -> dict
         else:
             catalog.name = skill.name
             catalog.description = skill.description
+            catalog.category = skill.category
             catalog.path = f"skills/builtin/{skill.slug}"
             catalog.verified = True
         mapping[skill.slug] = catalog.id
     return mapping
+
+
+def _insert_builtin_snapshot(
+    session: Session,
+    owner_token_hash: str,
+    catalog_id: str | None,
+    skill: BuiltinSkill,
+) -> OwnerSkill:
+    now = now_utc()
+    owner_skill = OwnerSkill(
+        owner_token_hash=owner_token_hash,
+        catalog_id=catalog_id,
+        slug=skill.slug,
+        name=skill.name,
+        description=skill.description,
+        source_type="builtin",
+        source={
+            "type": "builtin",
+            "repo_url": None,
+            "path": f"skills/builtin/{skill.slug}",
+            "ref": "builtin",
+            "commit": skill.content_sha256,
+        },
+        content_sha256=skill.content_sha256,
+        license=skill.license,
+        file_count=len(skill.files),
+        total_bytes=skill.total_bytes,
+        installed_at=now,
+        updated_at=now,
+    )
+    session.add(owner_skill)
+    session.flush()
+    for path, content, digest, size in skill.files:
+        session.add(
+            SkillFile(
+                owner_skill_id=owner_skill.id,
+                path=path,
+                content=content,
+                sha256=digest,
+                bytes=size,
+            )
+        )
+    session.flush()
+    return owner_skill
 
 
 def install_builtin_skills(
@@ -176,37 +239,808 @@ def install_builtin_skills(
     for skill in skills:
         if skill.slug in existing:
             continue
-        owner_skill = OwnerSkill(
-            owner_token_hash=owner_token_hash,
-            catalog_id=catalog_ids.get(skill.slug),
-            slug=skill.slug,
-            name=skill.name,
-            description=skill.description,
-            source_type="builtin",
-            source={
-                "type": "builtin",
-                "repo_url": None,
-                "path": f"skills/builtin/{skill.slug}",
-                "ref": "builtin",
-                "commit": skill.content_sha256,
-            },
-            content_sha256=skill.content_sha256,
-            license=skill.license,
-            file_count=len(skill.files),
-            total_bytes=skill.total_bytes,
+        _insert_builtin_snapshot(
+            session, owner_token_hash, catalog_ids.get(skill.slug), skill
         )
-        session.add(owner_skill)
-        session.flush()
-        for path, content, digest, size in skill.files:
-            session.add(
-                SkillFile(
-                    owner_skill_id=owner_skill.id,
-                    path=path,
-                    content=content,
-                    sha256=digest,
-                    bytes=size,
-                )
-            )
         installed += 1
     session.flush()
     return installed
+
+
+# ---------------------------------------------------------------------------
+# Skill catalog, remote snapshot installation and owner skill APIs (W2-05)
+# ---------------------------------------------------------------------------
+
+CATALOG_ID_PREFIX = "sk_"
+MAX_SKILL_DIRS = ("references", "scripts")
+_COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+_GITHUB_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_SECRET_PARAM_KEYS = frozenset(
+    {"api_key", "apikey", "api-key", "authorization", "secret", "password"}
+)
+_MAX_JSON_BYTES = 2 * 1024 * 1024
+_FETCH_TIMEOUT_SECONDS = 10.0
+
+# Market seeds only carry GitHub links; no skill body is stored in skill_catalog.
+OFFICIAL_CATALOG_SEEDS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "sk_official_react_vite_starter",
+        "slug": "react-vite-starter",
+        "name": "React Vite Starter",
+        "description": "Vite + React + TypeScript 脚手架规范与目录约定 (来源: 官方技能库)",
+        "category": "frontend",
+        "source_type": "official",
+        "repo_url": "https://github.com/anthropics/skills",
+        "path": "skills/react-vite-starter",
+        "ref": "main",
+        "license": "MIT",
+        "verified": True,
+    },
+    {
+        "id": "sk_official_atomsdb_client",
+        "slug": "atomsdb-client",
+        "name": "atomsdb Client",
+        "description": "atomsdb 前端持久化接入约定 (来源: 官方技能库)",
+        "category": "data",
+        "source_type": "official",
+        "repo_url": "https://github.com/anthropics/skills",
+        "path": "skills/atomsdb-client",
+        "ref": "main",
+        "license": "MIT",
+        "verified": True,
+    },
+)
+
+COMMUNITY_SKILL_SEEDS: tuple[dict[str, Any], ...] = (
+    {
+        "id": "sk_community_frontend_design",
+        "slug": "frontend-design-review",
+        "name": "Frontend Design Review",
+        "description": "前端视觉与交互评审清单 (来源: GitHub 社区技能库)",
+        "category": "design",
+        "source_type": "community",
+        "repo_url": "https://github.com/anthropics/skills",
+        "path": "skills/frontend-design",
+        "ref": "main",
+        "license": "MIT",
+        "verified": False,
+    },
+    {
+        "id": "sk_community_data_sql",
+        "slug": "sql-analytics",
+        "name": "SQL Analytics",
+        "description": "数据分析与 SQL 查询规范 (来源: GitHub 社区技能库)",
+        "category": "data",
+        "source_type": "community",
+        "repo_url": "https://github.com/anthropics/skills",
+        "path": "skills/sql-analytics",
+        "ref": "main",
+        "license": "MIT",
+        "verified": False,
+    },
+    {
+        "id": "sk_community_research_digest",
+        "slug": "research-digest",
+        "name": "Research Digest",
+        "description": "资料检索与来源核对流程 (来源: GitHub 社区技能库)",
+        "category": "research",
+        "source_type": "community",
+        "repo_url": "https://github.com/anthropics/skills",
+        "path": "skills/research-digest",
+        "ref": "main",
+        "license": None,
+        "verified": False,
+    },
+)
+
+
+@dataclass(frozen=True)
+class FetchedSkill:
+    commit: str
+    files: dict[str, str]
+    license: str | None = None
+
+
+def _skill_invalid(message: str, **details: Any) -> AppError:
+    return AppError("invalid_skill", message, status_code=422, details=details or None)
+
+
+def _skill_fetch_failed(message: str, **details: Any) -> AppError:
+    return AppError(
+        "skill_fetch_failed", message, status_code=502, details=details or None
+    )
+
+
+def _skill_too_large(message: str, **details: Any) -> AppError:
+    return AppError("skill_too_large", message, status_code=413, details=details or None)
+
+
+def seed_skill_catalog(session: Session) -> None:
+    """Idempotently seed built-in + community catalog entries (links only)."""
+    builtin = discover_builtin_skills()
+    if builtin:
+        upsert_builtin_catalog(session, builtin)
+    for seed in (*OFFICIAL_CATALOG_SEEDS, *COMMUNITY_SKILL_SEEDS):
+        existing = session.get(SkillCatalog, seed["id"])
+        if existing is None:
+            existing = session.scalar(
+                select(SkillCatalog).where(SkillCatalog.slug == seed["slug"])
+            )
+        if existing is None:
+            session.add(
+                SkillCatalog(
+                    id=seed["id"],
+                    slug=seed["slug"],
+                    name=seed["name"],
+                    description=seed["description"],
+                    category=seed["category"],
+                    icon=seed.get("icon"),
+                    source_type=seed["source_type"],
+                    repo_url=seed["repo_url"],
+                    path=seed["path"],
+                    ref=seed["ref"],
+                    license=seed["license"],
+                    verified=bool(seed.get("verified", False)),
+                )
+            )
+    session.flush()
+
+
+def _get_catalog_or_404(session: Session, skill_id: str) -> SkillCatalog:
+    row = session.get(SkillCatalog, skill_id)
+    if row is None:
+        raise AppError("skill_not_found", "Skill not found", status_code=404)
+    return row
+
+
+def _installed_owner_skills(
+    session: Session, owner_token_hash: str, catalog_rows: list[SkillCatalog]
+) -> tuple[dict[str, OwnerSkill], dict[str, OwnerSkill]]:
+    if not catalog_rows:
+        return {}, {}
+    catalog_ids = [row.id for row in catalog_rows]
+    slugs = [row.slug for row in catalog_rows]
+    owners = list(
+        session.scalars(
+            select(OwnerSkill).where(
+                OwnerSkill.owner_token_hash == owner_token_hash,
+                or_(OwnerSkill.catalog_id.in_(catalog_ids), OwnerSkill.slug.in_(slugs)),
+            )
+        ).all()
+    )
+    by_catalog = {row.catalog_id: row for row in owners if row.catalog_id}
+    by_slug = {row.slug: row for row in owners}
+    return by_catalog, by_slug
+
+
+def _catalog_item_dict(
+    catalog: SkillCatalog,
+    by_catalog: Mapping[str, OwnerSkill],
+    by_slug: Mapping[str, OwnerSkill],
+) -> dict[str, Any]:
+    installed = by_catalog.get(catalog.id) or by_slug.get(catalog.slug)
+    return {
+        "id": catalog.id,
+        "slug": catalog.slug,
+        "name": catalog.name,
+        "description": catalog.description,
+        "category": catalog.category,
+        "icon": catalog.icon,
+        "source_type": catalog.source_type,
+        "repo_url": catalog.repo_url,
+        "path": catalog.path,
+        "ref": catalog.ref,
+        "license": catalog.license,
+        "verified": bool(catalog.verified),
+        "installed": installed is not None,
+        "installed_skill_id": str(installed.id) if installed is not None else None,
+    }
+
+
+def list_catalog_items(
+    session: Session,
+    owner_token_hash: str,
+    *,
+    category: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], bool]:
+    seed_skill_catalog(session)
+    query = select(SkillCatalog)
+    if category:
+        query = query.where(SkillCatalog.category == category)
+    if q and q.strip():
+        needle = f"%{q.strip()}%"
+        query = query.where(
+            or_(
+                SkillCatalog.name.ilike(needle),
+                SkillCatalog.description.ilike(needle),
+                SkillCatalog.slug.ilike(needle),
+            )
+        )
+    rows = list(
+        session.scalars(
+            query.order_by(
+                case((SkillCatalog.source_type == "official", 0), else_=1),
+                SkillCatalog.slug.asc(),
+                SkillCatalog.id.asc(),
+            )
+            .offset(offset)
+            .limit(limit + 1)
+        ).all()
+    )
+    has_more = len(rows) > limit
+    page = rows[:limit]
+    by_catalog, by_slug = _installed_owner_skills(session, owner_token_hash, page)
+    return [_catalog_item_dict(row, by_catalog, by_slug) for row in page], has_more
+
+
+def get_catalog_detail(
+    session: Session, owner_token_hash: str, skill_id: str
+) -> dict[str, Any]:
+    seed_skill_catalog(session)
+    catalog = _get_catalog_or_404(session, skill_id)
+    by_catalog, by_slug = _installed_owner_skills(session, owner_token_hash, [catalog])
+    item = _catalog_item_dict(catalog, by_catalog, by_slug)
+    installed = by_catalog.get(catalog.id) or by_slug.get(catalog.slug)
+    files_preview: list[dict[str, Any]] = []
+    if installed is not None:
+        files = list(
+            session.scalars(
+                select(SkillFile)
+                .where(SkillFile.owner_skill_id == installed.id)
+                .order_by(SkillFile.path.asc())
+            ).all()
+        )
+        files_preview = [
+            {"path": row.path, "bytes": row.bytes, "sha256": row.sha256}
+            for row in files
+        ]
+    item["files_preview"] = files_preview
+    return item
+
+
+def _unsafe_path_part(part: str) -> bool:
+    return (
+        not part
+        or part in (".", "..")
+        or part.startswith(".")
+        or any(ord(char) < 32 or char in "\\\x00" for char in part)
+    )
+
+
+def _normalize_skill_file_path(raw: Any) -> str:
+    if not isinstance(raw, str) or not raw:
+        raise _skill_invalid("Skill file path must be a non-empty string")
+    if "\x00" in raw or "\\" in raw or raw.startswith("/"):
+        raise _skill_invalid("Unsafe skill file path")
+    pure = PurePosixPath(raw)
+    parts = pure.parts
+    if not parts:
+        raise _skill_invalid("Unsafe skill file path")
+    for part in parts:
+        if _unsafe_path_part(part):
+            raise _skill_invalid("Unsafe skill file path")
+    normalized = "/".join(parts)
+    if normalized == "SKILL.md":
+        return normalized
+    if any(normalized.startswith(f"{directory}/") for directory in MAX_SKILL_DIRS):
+        if len(parts) < 2:
+            raise _skill_invalid("Unsafe skill file path")
+        return normalized
+    raise _skill_invalid("Skill install only accepts SKILL.md, references/ and scripts/ files")
+
+
+def _normalize_skill_dir_path(raw: Any) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise _skill_invalid("Catalog skill path is required")
+    trimmed = raw.strip().strip("/")
+    if not trimmed or "\x00" in trimmed or "\\" in trimmed:
+        raise _skill_invalid("Unsafe catalog skill path")
+    parts = trimmed.split("/")
+    for part in parts:
+        if _unsafe_path_part(part):
+            raise _skill_invalid("Unsafe catalog skill path")
+    return "/".join(parts)
+
+
+def _parse_remote_frontmatter(text: str) -> tuple[str, str]:
+    match = _FRONTMATTER_RE.match(text)
+    if not match:
+        raise _skill_invalid("SKILL.md must start with YAML frontmatter")
+    meta, _body = _parse_frontmatter(text)
+    name = (meta.get("name") or "").strip()
+    description = (meta.get("description") or "").strip()
+    if not name or len(name) > 64 or not _SKILL_NAME_RE.fullmatch(name):
+        raise _skill_invalid(
+            "SKILL.md frontmatter name must be lowercase letters, digits and hyphens (<=64)"
+        )
+    if not description or len(description) > 1024:
+        raise _skill_invalid(
+            "SKILL.md frontmatter description must be 1-1024 characters"
+        )
+    return name, description
+
+
+def validate_fetched_skill(catalog: SkillCatalog, fetched: Any) -> dict[str, Any]:
+    if not isinstance(fetched, FetchedSkill):
+        files = getattr(fetched, "files", None)
+        commit = getattr(fetched, "commit", None)
+        license_value = getattr(fetched, "license", None)
+    else:
+        files = fetched.files
+        commit = fetched.commit
+        license_value = fetched.license
+    if not isinstance(commit, str) or not _COMMIT_RE.fullmatch(commit):
+        raise _skill_fetch_failed("Skill fetch did not resolve a valid commit SHA")
+    if not isinstance(files, Mapping):
+        raise _skill_invalid("Fetched skill files must be a mapping")
+    if not files:
+        raise _skill_invalid("SKILL.md is required")
+    if len(files) > MAX_SKILL_FILES:
+        raise _skill_too_large(
+            f"Skill exceeds {MAX_SKILL_FILES} files", max_files=MAX_SKILL_FILES
+        )
+
+    normalized: dict[str, str] = {}
+    total_bytes = 0
+    for raw_path, content in files.items():
+        path = _normalize_skill_file_path(str(raw_path))
+        if path in normalized:
+            raise _skill_invalid("Duplicate skill file path")
+        if not isinstance(content, str):
+            raise _skill_invalid("Skill files must be UTF-8 text")
+        if "\x00" in content:
+            raise _skill_invalid("Skill files must be UTF-8 text (binary rejected)")
+        encoded_len = len(content.encode("utf-8"))
+        total_bytes += encoded_len
+        if total_bytes > MAX_SKILL_BYTES:
+            raise _skill_too_large(
+                "Skill exceeds the 2MB text limit", max_bytes=MAX_SKILL_BYTES
+            )
+        normalized[path] = content
+
+    if "SKILL.md" not in normalized:
+        raise _skill_invalid("SKILL.md is required")
+    _frontmatter_name, description = _parse_remote_frontmatter(normalized["SKILL.md"])
+
+    ordered = sorted(normalized.items())
+    entries: list[tuple[str, str, str, int]] = []
+    digest_parts: list[str] = []
+    for path, content in ordered:
+        raw = content.encode("utf-8")
+        digest = hashlib.sha256(raw).hexdigest()
+        entries.append((path, content, digest, len(raw)))
+        digest_parts.append(f"{path}\0{digest}")
+    overall = hashlib.sha256("\n".join(digest_parts).encode("utf-8")).hexdigest()
+    return {
+        "commit": commit,
+        "files": entries,
+        "description": description,
+        "content_sha256": overall,
+        "total_bytes": total_bytes,
+        "license": license_value or catalog.license,
+    }
+
+
+def _parse_github_repo(repo_url: Any) -> tuple[str, str]:
+    if not isinstance(repo_url, str) or not repo_url.strip():
+        raise _skill_invalid("Catalog skill has no GitHub repository URL")
+    parsed = urlsplit(repo_url.strip())
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() not in {
+        "github.com",
+        "www.github.com",
+    }:
+        raise _skill_invalid("Catalog repo_url must be a GitHub repository URL")
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        raise _skill_invalid("Catalog repo_url must be a plain GitHub repository URL")
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) != 2:
+        raise _skill_invalid("Catalog repo_url must point at a repository root")
+    owner, repo = parts
+    if repo.endswith(".git"):
+        repo = repo[:-4]
+    if not _GITHUB_PART_RE.fullmatch(owner) or not _GITHUB_PART_RE.fullmatch(repo):
+        raise _skill_invalid("Catalog repo_url has an invalid repository name")
+    return owner, repo
+
+
+class GitHubSkillFetcher:
+    """Fetch only one skill subdirectory from GitHub, pinned to a commit SHA.
+
+    The production path uses GitHub's contents API (subtree listings only) and
+    raw file URLs; tests inject ``get_json``/``get_text`` to avoid the network.
+    """
+
+    API_BASE = "https://api.github.com"
+    RAW_BASE = "https://raw.githubusercontent.com"
+
+    def __init__(
+        self,
+        *,
+        get_json: Callable[[str], Any] | None = None,
+        get_text: Callable[[str, int], str] | None = None,
+        timeout: float = _FETCH_TIMEOUT_SECONDS,
+    ) -> None:
+        self._get_json = get_json or self._default_get_json
+        self._get_text = get_text or self._default_get_text
+        self.timeout = timeout
+
+    def _default_get_json(self, url: str) -> Any:
+        request = Request(
+            url,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "super-atoms",
+            },
+        )
+        with urlopen(request, timeout=self.timeout) as response:
+            raw = response.read(_MAX_JSON_BYTES + 1)
+        if len(raw) > _MAX_JSON_BYTES:
+            raise _skill_fetch_failed("GitHub response exceeds the size limit")
+        return json.loads(raw.decode("utf-8"))
+
+    def _default_get_text(self, url: str, max_bytes: int) -> str:
+        request = Request(
+            url,
+            headers={"User-Agent": "super-atoms"},
+        )
+        with urlopen(request, timeout=self.timeout) as response:
+            raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
+            raise _skill_too_large(
+                "Skill exceeds the 2MB text limit", max_bytes=MAX_SKILL_BYTES
+            )
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise _skill_invalid("Skill files must be UTF-8 text (binary rejected)") from exc
+
+    def _resolve_commit(self, owner: str, repo: str, ref: str) -> str:
+        url = (
+            f"{self.API_BASE}/repos/{owner}/{repo}/commits/"
+            f"{quote(ref, safe='')}"
+        )
+        data = self._get_json(url)
+        sha = data.get("sha") if isinstance(data, dict) else None
+        if not isinstance(sha, str) or not _COMMIT_RE.fullmatch(sha):
+            raise _skill_fetch_failed("Skill fetch did not resolve a valid commit SHA")
+        return sha
+
+    def _fetch_license(self, owner: str, repo: str, commit: str) -> str | None:
+        try:
+            data = self._get_json(f"{self.API_BASE}/repos/{owner}/{repo}")
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        license_info = data.get("license")
+        if not isinstance(license_info, dict):
+            return None
+        value = license_info.get("spdx_id") or license_info.get("name")
+        if not isinstance(value, str) or not value.strip() or value == "NOASSERTION":
+            return None
+        return value.strip()
+
+    def fetch(self, catalog: SkillCatalog) -> FetchedSkill:
+        owner, repo = _parse_github_repo(catalog.repo_url)
+        base_path = _normalize_skill_dir_path(catalog.path)
+        ref = (catalog.ref or "main").strip() or "main"
+        files: dict[str, str] = {}
+        total_bytes = [0]
+
+        def walk(full_path: str, rel_prefix: str) -> None:
+            encoded = quote(full_path, safe="/")
+            url = (
+                f"{self.API_BASE}/repos/{owner}/{repo}/contents/{encoded}"
+                f"?ref={quote(commit, safe='')}"
+            )
+            entries = self._get_json(url)
+            if not isinstance(entries, list):
+                raise _skill_invalid("Catalog skill path must be a directory")
+            for entry in entries:
+                if not isinstance(entry, dict):
+                    raise _skill_invalid("Invalid GitHub contents entry")
+                raw_name = entry.get("name")
+                if (
+                    not isinstance(raw_name, str)
+                    or "/" in raw_name
+                    or _unsafe_path_part(raw_name)
+                ):
+                    raise _skill_invalid("Unsafe skill file path")
+                entry_type = entry.get("type")
+                rel_path = f"{rel_prefix}/{raw_name}" if rel_prefix else raw_name
+                if entry_type == "dir":
+                    if rel_prefix:
+                        if any(
+                            part in MAX_SKILL_DIRS for part in rel_prefix.split("/")
+                        ):
+                            walk(f"{full_path}/{raw_name}", rel_path)
+                    elif raw_name in MAX_SKILL_DIRS:
+                        walk(f"{full_path}/{raw_name}", rel_path)
+                    continue
+                if entry_type != "file":
+                    continue
+                if not (
+                    rel_path == "SKILL.md"
+                    or any(
+                        rel_path.startswith(f"{directory}/")
+                        for directory in MAX_SKILL_DIRS
+                    )
+                ):
+                    continue
+                if len(files) >= MAX_SKILL_FILES:
+                    raise _skill_too_large(
+                        f"Skill exceeds {MAX_SKILL_FILES} files",
+                        max_files=MAX_SKILL_FILES,
+                    )
+                if rel_path in files:
+                    raise _skill_invalid("Duplicate skill file path")
+                raw_url = (
+                    f"{self.RAW_BASE}/{owner}/{repo}/{commit}/"
+                    f"{quote(f'{base_path}/{rel_path}', safe='/')}"
+                )
+                remaining = MAX_SKILL_BYTES - total_bytes[0]
+                if remaining <= 0:
+                    raise _skill_too_large(
+                        "Skill exceeds the 2MB text limit", max_bytes=MAX_SKILL_BYTES
+                    )
+                text = self._get_text(raw_url, remaining)
+                size = len(text.encode("utf-8"))
+                total_bytes[0] += size
+                if total_bytes[0] > MAX_SKILL_BYTES:
+                    raise _skill_too_large(
+                        "Skill exceeds the 2MB text limit", max_bytes=MAX_SKILL_BYTES
+                    )
+                files[rel_path] = text
+
+        try:
+            commit = self._resolve_commit(owner, repo, ref)
+            walk(base_path, "")
+        except AppError:
+            raise
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+            raise _skill_fetch_failed(
+                "Could not fetch skill from GitHub; check the repository link or retry"
+            ) from exc
+        license_value = self._fetch_license(owner, repo, commit)
+        return FetchedSkill(
+            commit=commit, files=files, license=license_value or catalog.license
+        )
+
+
+def default_skill_fetcher(catalog: SkillCatalog) -> FetchedSkill:
+    return GitHubSkillFetcher().fetch(catalog)
+
+
+def find_owner_skill(
+    session: Session, owner_token_hash: str, catalog: SkillCatalog
+) -> OwnerSkill | None:
+    existing = session.scalar(
+        select(OwnerSkill).where(
+            OwnerSkill.owner_token_hash == owner_token_hash,
+            OwnerSkill.catalog_id == catalog.id,
+        )
+    )
+    if existing is not None:
+        return existing
+    return session.scalar(
+        select(OwnerSkill).where(
+            OwnerSkill.owner_token_hash == owner_token_hash,
+            OwnerSkill.slug == catalog.slug,
+        )
+    )
+
+
+def install_catalog_skill(
+    session: Session,
+    owner_token_hash: str,
+    catalog: SkillCatalog,
+    *,
+    fetcher: Callable[[SkillCatalog], FetchedSkill] | None = None,
+) -> tuple[OwnerSkill, bool]:
+    existing = find_owner_skill(session, owner_token_hash, catalog)
+    if existing is not None:
+        return existing, True
+
+    is_builtin = catalog.ref == "builtin" or catalog.id.startswith("sk_builtin_")
+    if is_builtin:
+        builtin = next(
+            (skill for skill in discover_builtin_skills() if skill.slug == catalog.slug),
+            None,
+        )
+        if builtin is None:
+            raise _skill_invalid("Built-in skill snapshot is unavailable")
+        return (
+            _insert_builtin_snapshot(session, owner_token_hash, catalog.id, builtin),
+            False,
+        )
+
+    if not catalog.repo_url:
+        raise _skill_invalid("Catalog skill has no GitHub repository URL")
+    active_fetcher = fetcher or default_skill_fetcher
+    fetched = active_fetcher(catalog)
+    validated = validate_fetched_skill(catalog, fetched)
+    now = now_utc()
+    owner_skill = OwnerSkill(
+        owner_token_hash=owner_token_hash,
+        catalog_id=catalog.id,
+        slug=catalog.slug,
+        name=catalog.name,
+        description=validated["description"] or catalog.description,
+        source_type=catalog.source_type,
+        source={
+            "repo_url": catalog.repo_url,
+            "path": catalog.path,
+            "ref": catalog.ref or "main",
+            "commit": validated["commit"],
+        },
+        content_sha256=validated["content_sha256"],
+        license=validated["license"],
+        file_count=len(validated["files"]),
+        total_bytes=validated["total_bytes"],
+        installed_at=now,
+        updated_at=now,
+    )
+    session.add(owner_skill)
+    session.flush()
+    for path, content, digest, size in validated["files"]:
+        session.add(
+            SkillFile(
+                owner_skill_id=owner_skill.id,
+                path=path,
+                content=content,
+                sha256=digest,
+                bytes=size,
+            )
+        )
+    session.flush()
+    return owner_skill, False
+
+
+def get_owner_skill_or_404(
+    session: Session, owner_token_hash: str, owner_skill_id: str
+) -> OwnerSkill:
+    try:
+        parsed = uuid.UUID(str(owner_skill_id))
+    except (ValueError, AttributeError, TypeError):
+        parsed = None
+    row = None
+    if parsed is not None:
+        row = session.scalar(
+            select(OwnerSkill).where(
+                OwnerSkill.id == parsed,
+                OwnerSkill.owner_token_hash == owner_token_hash,
+            )
+        )
+    if row is None:
+        raise AppError("owner_skill_not_found", "Installed skill not found", status_code=404)
+    return row
+
+
+def owner_skill_dict(
+    session: Session, owner_skill: OwnerSkill, *, include_content: bool = False
+) -> dict[str, Any]:
+    files = list(
+        session.scalars(
+            select(SkillFile)
+            .where(SkillFile.owner_skill_id == owner_skill.id)
+            .order_by(SkillFile.path.asc())
+        ).all()
+    )
+    file_payloads: list[dict[str, Any]] = []
+    for row in files:
+        payload: dict[str, Any] = {
+            "path": row.path,
+            "bytes": row.bytes,
+            "sha256": row.sha256,
+        }
+        if include_content:
+            payload["content"] = row.content
+        file_payloads.append(payload)
+    return {
+        "id": str(owner_skill.id),
+        "catalog_id": owner_skill.catalog_id,
+        "slug": owner_skill.slug,
+        "name": owner_skill.name,
+        "description": owner_skill.description,
+        "source_type": owner_skill.source_type,
+        "source": dict(owner_skill.source or {}),
+        "content_sha256": owner_skill.content_sha256,
+        "license": owner_skill.license,
+        "file_count": owner_skill.file_count,
+        "total_bytes": owner_skill.total_bytes,
+        "files": file_payloads,
+        "installed_at": iso(owner_skill.installed_at),
+        "updated_at": iso(owner_skill.updated_at),
+    }
+
+
+def list_owner_skills(session: Session, owner_token_hash: str) -> list[dict[str, Any]]:
+    rows = list(
+        session.scalars(
+            select(OwnerSkill)
+            .where(OwnerSkill.owner_token_hash == owner_token_hash)
+            .order_by(OwnerSkill.slug.asc(), OwnerSkill.id.asc())
+        ).all()
+    )
+    return [owner_skill_dict(session, row) for row in rows]
+
+
+def get_owner_skill_file(
+    session: Session, owner_skill: OwnerSkill, raw_path: str
+) -> dict[str, Any]:
+    if not isinstance(raw_path, str) or not raw_path:
+        raise AppError("file_not_found", "Skill file not found", status_code=404)
+    if "\x00" in raw_path or "\\" in raw_path or raw_path.startswith("/"):
+        raise AppError("file_not_found", "Skill file not found", status_code=404)
+    pure = PurePosixPath(raw_path)
+    parts = pure.parts
+    if not parts or any(part in ("", ".", "..") or part.startswith(".") for part in parts):
+        raise AppError("file_not_found", "Skill file not found", status_code=404)
+    normalized = "/".join(parts)
+    row = session.scalar(
+        select(SkillFile).where(
+            SkillFile.owner_skill_id == owner_skill.id,
+            SkillFile.path == normalized,
+        )
+    )
+    if row is None:
+        raise AppError("file_not_found", "Skill file not found", status_code=404)
+    return {
+        "path": row.path,
+        "content": row.content,
+        "bytes": row.bytes,
+        "sha256": row.sha256,
+    }
+
+
+def delete_owner_skill(
+    session: Session, owner_token_hash: str, owner_skill_id: str
+) -> dict[str, Any]:
+    owner_skill = get_owner_skill_or_404(session, owner_token_hash, owner_skill_id)
+    agents = list(
+        session.scalars(
+            select(AgentDefinition)
+            .join(
+                AgentSkillBinding,
+                AgentSkillBinding.agent_definition_id == AgentDefinition.id,
+            )
+            .where(
+                AgentSkillBinding.owner_skill_id == owner_skill.id,
+                AgentDefinition.owner_token_hash == owner_token_hash,
+            )
+        ).all()
+    )
+    agents.sort(key=lambda agent: (agent.key, str(agent.id)))
+    session.execute(
+        delete(AgentSkillBinding).where(
+            AgentSkillBinding.owner_skill_id == owner_skill.id
+        )
+    )
+    session.flush()
+    for agent in agents:
+        agent.revision = int(agent.revision) + 1
+        agent.updated_at = now_utc()
+        if agent.project_id is not None:
+            append_event(
+                session,
+                agent.project_id,
+                "agent.updated",
+                data={
+                    "agent_id": str(agent.id),
+                    "revision": int(agent.revision),
+                    "changed": ["skills"],
+                },
+            )
+    session.execute(delete(SkillFile).where(SkillFile.owner_skill_id == owner_skill.id))
+    session.flush()
+    session.delete(owner_skill)
+    session.flush()
+    return {
+        "removed": True,
+        "owner_skill_id": str(owner_skill.id),
+        "affected_agents": [str(agent.id) for agent in agents],
+    }

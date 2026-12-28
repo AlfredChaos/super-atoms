@@ -5,6 +5,7 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { describeWorkspaceError } from "@/lib/workspace-errors";
 import { useCards, useOverview, useVersions } from "@/lib/queries";
 import { useProjectEvents } from "@/lib/sse-store";
@@ -226,16 +227,16 @@ export default function CanvasTab({
           </span>
         </div>
         <form className="mt-2 flex flex-wrap items-center gap-1.5" onSubmit={(event) => void handleGenerate(event)}>
-          <select
+          <Select
             data-testid="canvas-aigc-kind"
             aria-label="AIGC 素材类型"
+            className="h-7 w-auto text-xs"
             value={aigcKind}
-            onChange={(event) => setAigcKind(event.target.value === "video" ? "video" : "image")}
-            className="h-7 rounded-lg border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:border-ring"
+            onChange={(value) => setAigcKind(value === "video" ? "video" : "image")}
           >
             <option value="image">图片</option>
             <option value="video">视频</option>
-          </select>
+          </Select>
           <Input
             data-testid="canvas-aigc-prompt"
             aria-label="AIGC 提示词"

@@ -3,6 +3,7 @@ import { cn } from "cn";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { describeError } from "@/lib/error-text";
 import {
@@ -124,22 +125,22 @@ export default function NewIssueForm({
           <label className="block text-[11px] text-muted-foreground" htmlFor="new-issue-priority">
             优先级
           </label>
-          <select
+          <Select
             id="new-issue-priority"
             aria-label="新 Issue 优先级"
+            className="mt-1 text-xs"
             value={form.priority}
-            onChange={(event) =>
-              patchForm({ priority: event.target.value as IssueFormState["priority"] })
+            onChange={(value) =>
+              patchForm({ priority: value as IssueFormState["priority"] })
             }
             disabled={createIssue.isPending}
-            className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
           >
             {ISSUE_PRIORITY_VALUES.map((priority) => (
               <option key={priority} value={priority}>
                 {ISSUE_PRIORITY_LABELS[priority]}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div>
@@ -147,34 +148,34 @@ export default function NewIssueForm({
             负责人
           </label>
           <div className="mt-1 flex gap-1.5">
-            <select
+            <Select
               id="new-issue-assignee-type"
               aria-label="新 Issue 负责人类型"
+              className="min-w-0 flex-1 text-xs"
               value={form.assigneeType}
-              onChange={(event) => {
-                const value = event.target.value as IssueFormState["assigneeType"];
+              onChange={(value) => {
+                const nextType = value as IssueFormState["assigneeType"];
                 patchForm({
-                  assigneeType: value,
+                  assigneeType: nextType,
                   assigneeAgentId:
-                    value === "agent" ? form.assigneeAgentId || agents[0]?.id || "" : "",
+                    nextType === "agent" ? form.assigneeAgentId || agents[0]?.id || "" : "",
                 });
               }}
               disabled={createIssue.isPending}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
             >
               {ISSUE_ASSIGNEE_TYPE_VALUES.map((value) => (
                 <option key={value} value={value}>
                   {ISSUE_ASSIGNEE_TYPE_LABELS[value]}
                 </option>
               ))}
-            </select>
+            </Select>
             {form.assigneeType === "agent" && (
-              <select
+              <Select
                 aria-label="新 Issue 选择 Agent"
+                className="min-w-0 flex-1 text-xs"
                 value={form.assigneeAgentId}
-                onChange={(event) => patchForm({ assigneeAgentId: event.target.value })}
+                onChange={(value) => patchForm({ assigneeAgentId: value })}
                 disabled={createIssue.isPending}
-                className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
               >
                 <option value="">请选择 Agent</option>
                 {agents.map((agent) => (
@@ -182,7 +183,7 @@ export default function NewIssueForm({
                     {agent.name}（{agent.key}）
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
           <FieldError message={errors.assignee_agent_id} />

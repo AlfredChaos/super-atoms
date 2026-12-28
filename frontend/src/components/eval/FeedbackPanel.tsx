@@ -3,9 +3,10 @@ import { MessageSquareIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { Notice, PanelSection, Pill, SELECT_CLASS } from "@/components/status-ui";
+import { Notice, PanelSection, Pill } from "@/components/status-ui";
 import { describeError } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -106,11 +107,11 @@ export function FeedbackPanel({
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             反馈项目
-            <select
+            <Select
               aria-label="反馈项目"
-              className={SELECT_CLASS}
+              className="w-auto text-xs"
               value={projectId}
-              onChange={(event) => onProjectChange(event.target.value)}
+              onChange={onProjectChange}
               disabled={projects.length === 0}
             >
               {projects.length === 0 && <option value="">（无项目）</option>}
@@ -119,7 +120,7 @@ export function FeedbackPanel({
                   {project.name || "未命名项目"} · {project.key ?? project.id}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           {projects.length === 0 && (
             <span className="text-[11px] text-muted-foreground">创建项目后才能提交反馈。</span>
@@ -150,19 +151,19 @@ export function FeedbackPanel({
           <div className="mt-2 grid gap-2 sm:grid-cols-3">
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
               target_type
-              <select
+              <Select
                 aria-label="反馈目标类型"
                 data-testid="feedback-target-type"
-                className={SELECT_CLASS}
+                className="text-xs"
                 value={targetType}
-                onChange={(event) => changeTargetType(event.target.value)}
+                onChange={changeTargetType}
               >
                 {FEEDBACK_TARGET_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
               target_id
@@ -179,31 +180,31 @@ export function FeedbackPanel({
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
               verdict
-              <select
+              <Select
                 aria-label="反馈结论"
                 data-testid="feedback-verdict"
-                className={SELECT_CLASS}
+                className="text-xs"
                 value={verdict}
-                onChange={(event) => setVerdict(event.target.value)}
+                onChange={setVerdict}
               >
                 {verdicts.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           </div>
 
           {targetType === "decision" && verdict === "override" && (
             <label className="mt-2 flex max-w-xs flex-col gap-1 text-[11px] text-muted-foreground">
               correction.outcome（纠偏必填）
-              <select
+              <Select
                 aria-label="纠偏结果"
                 data-testid="feedback-correction-outcome"
-                className={SELECT_CLASS}
+                className="text-xs"
                 value={correctionOutcome}
-                onChange={(event) => setCorrectionOutcome(event.target.value)}
+                onChange={setCorrectionOutcome}
               >
                 <option value="">选择纠正结果</option>
                 {FEEDBACK_CORRECTION_OPTIONS.map((option) => (
@@ -211,7 +212,7 @@ export function FeedbackPanel({
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
 

@@ -3,8 +3,9 @@ import { ScaleIcon } from "lucide-react";
 
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Notice, PanelSection, Pill, SELECT_CLASS, type PillTone } from "@/components/status-ui";
+import { Notice, PanelSection, Pill, type PillTone } from "@/components/status-ui";
 import {
   DECISION_CORRECTION_OPTIONS,
   DECISION_MODE_LABELS,
@@ -190,34 +191,34 @@ export function DecisionsPanel({
                     <div className="flex flex-wrap gap-2">
                       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         结论
-                        <select
+                        <Select
                           aria-label="反馈结论"
-                          className={SELECT_CLASS}
+                          className="w-auto text-xs"
                           value={verdict}
-                          onChange={(event) => setVerdict(event.target.value)}
+                          onChange={setVerdict}
                         >
                           {FEEDBACK_VERDICTS.map((item) => (
                             <option key={item.value} value={item.value}>
                               {item.label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       {verdict === "override" && (
                         <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                           纠正为
-                          <select
+                          <Select
                             aria-label="纠正结果"
-                            className={SELECT_CLASS}
+                            className="w-auto text-xs"
                             value={correctionOutcome}
-                            onChange={(event) => setCorrectionOutcome(event.target.value)}
+                            onChange={setCorrectionOutcome}
                           >
                             {DECISION_CORRECTION_OPTIONS.map((item) => (
                               <option key={item.value} value={item.value}>
                                 {item.label}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                       )}
                     </div>

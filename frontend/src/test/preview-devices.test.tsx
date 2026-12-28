@@ -117,11 +117,13 @@ describe("PreviewTab device frame + page selection", () => {
   it("selects a discovered page route for the iframe/new-tab while sharing the base preview_url", async () => {
     renderPreview();
     await screen.findByTestId("preview-tab");
-    const pageSelect = (await screen.findByTestId("preview-page-select")) as HTMLSelectElement;
-    expect(Array.from(pageSelect.options).map((option) => option.value)).toEqual(["/", "/menu"]);
+    const pageSelect = await screen.findByTestId("preview-page-select");
+    fireEvent.click(pageSelect);
+    const pageOptions = screen.getAllByRole("option");
+    expect(pageOptions.map((option) => option.getAttribute("data-value"))).toEqual(["/", "/menu"]);
     expect(screen.getByTestId("preview-iframe")).toHaveAttribute("src", VERSION.preview_url);
 
-    fireEvent.change(pageSelect, { target: { value: "/menu" } });
+    fireEvent.click(pageOptions[1]!);
     await waitFor(() =>
       expect(screen.getByTestId("preview-iframe")).toHaveAttribute(
         "src",

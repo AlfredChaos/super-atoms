@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PreviewTab, { type PreviewTabProps } from "@/components/workspace/PreviewTab";
@@ -14,6 +14,7 @@ import {
   VERSION,
 } from "./fixtures";
 import { apiError, fetchCalls, installFetch, jsonResponse } from "./mock-api";
+import { chooseSelectOption } from "./select-helpers";
 
 const V2: VersionSummary = {
   ...VERSION,
@@ -159,9 +160,11 @@ describe("PreviewTab", () => {
     const { fetchMock, onSelectVersion } = renderPreview();
     expect(await screen.findByTestId("preview-tab")).toBeInTheDocument();
 
-    const selector = (await screen.findByTestId("version-selector")) as HTMLSelectElement;
-    await waitFor(() => expect(selector.value).toBe("v_1"));
-    expect(within(selector).getAllByRole("option")).toHaveLength(3);
+    const selector = await screen.findByTestId("version-selector");
+    await waitFor(() => expect(selector).toHaveAttribute("data-value", "v_1"));
+    fireEvent.click(selector);
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    fireEvent.keyDown(selector, { key: "Escape" });
     expect(screen.getByTestId("selected-eval-score")).toHaveTextContent("自检 5/5");
 
     const iframe = screen.getByTestId("preview-iframe");
@@ -191,14 +194,14 @@ describe("PreviewTab", () => {
     expect(await screen.findByText("已复制")).toBeInTheDocument();
 
     // Draft version: not previewable.
-    fireEvent.change(selector, { target: { value: "v_3" } });
+    chooseSelectOption(selector, /^V3/);
     expect(await screen.findByTestId("preview-not-verified")).toHaveTextContent("该版本尚未通过验证");
     expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
     expect(onSelectVersion).toHaveBeenCalledWith("v_3");
 
     // Verified version without preview_url: switching to it auto-creates the
     // preview link and renders the iframe inline without any manual step.
-    fireEvent.change(selector, { target: { value: "v_2" } });
+    chooseSelectOption(selector, /^V2/);
     const generated = await screen.findByTestId("preview-iframe");
     expect(generated).toHaveAttribute("src", "https://pv-v_2abcdef.alfred-develop.online");
     const v2Links = fetchCalls(fetchMock).filter(([url]) => url.endsWith("/v_2/preview-link"));
@@ -318,7 +321,7 @@ describe("PreviewTab", () => {
     const slugInput = screen.getByTestId("slug-input");
     fireEvent.change(slugInput, { target: { value: "shanye-coffee" } });
     const entry = screen.getByTestId("entry-route-select");
-    expect(entry).toHaveValue("/");
+    expect(entry).toHaveAttribute("data-value", "/");
 
     fireEvent.click(screen.getByTestId("publish-submit"));
     const link = await screen.findByTestId("published-link");

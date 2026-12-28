@@ -13,6 +13,7 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
@@ -315,41 +316,41 @@ function IssueDrawerBody({
               <label className="block text-[11px] text-muted-foreground" htmlFor="issue-status">
                 状态
               </label>
-              <select
+              <Select
                 id="issue-status"
                 aria-label="Issue 状态"
+                className="mt-1 text-xs"
                 value={form.status}
-                onChange={(event) => patchForm({ status: event.target.value as Issue["status"] })}
+                onChange={(value) => patchForm({ status: value as Issue["status"] })}
                 disabled={patchMutation.isPending}
-                className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
               >
                 {ISSUE_COLUMNS.map((column) => (
                   <option key={column.status} value={column.status}>
                     {column.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             <div>
               <label className="block text-[11px] text-muted-foreground" htmlFor="issue-priority">
                 优先级
               </label>
-              <select
+              <Select
                 id="issue-priority"
                 aria-label="Issue 优先级"
+                className="mt-1 text-xs"
                 value={form.priority}
-                onChange={(event) =>
-                  patchForm({ priority: event.target.value as Issue["priority"] })
+                onChange={(value) =>
+                  patchForm({ priority: value as Issue["priority"] })
                 }
                 disabled={patchMutation.isPending}
-                className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
               >
                 {ISSUE_PRIORITY_VALUES.map((priority) => (
                   <option key={priority} value={priority}>
                     {ISSUE_PRIORITY_LABELS[priority]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           </div>
 
@@ -358,33 +359,33 @@ function IssueDrawerBody({
               <label className="block text-[11px] text-muted-foreground" htmlFor="issue-assignee-type">
                 负责人
               </label>
-              <select
+              <Select
                 id="issue-assignee-type"
                 aria-label="Issue 负责人类型"
+                className="mt-1 text-xs"
                 value={form.assigneeType}
-                onChange={(event) => changeAssigneeType(event.target.value as IssueAssigneeType)}
+                onChange={(value) => changeAssigneeType(value as IssueAssigneeType)}
                 disabled={patchMutation.isPending}
-                className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
               >
                 {ISSUE_ASSIGNEE_TYPE_VALUES.map((value) => (
                   <option key={value} value={value}>
                     {ISSUE_ASSIGNEE_TYPE_LABELS[value]}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
             {form.assigneeType === "agent" && (
               <div>
                 <label className="block text-[11px] text-muted-foreground" htmlFor="issue-assignee-agent">
                   Agent
                 </label>
-                <select
+                <Select
                   id="issue-assignee-agent"
                   aria-label="选择 Agent"
+                  className="mt-1 text-xs"
                   value={form.assigneeAgentId}
-                  onChange={(event) => patchForm({ assigneeAgentId: event.target.value })}
+                  onChange={(value) => patchForm({ assigneeAgentId: value })}
                   disabled={patchMutation.isPending}
-                  className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
                 >
                   <option value="">请选择 Agent</option>
                   {agents.map((agent) => (
@@ -398,7 +399,7 @@ function IssueDrawerBody({
                         {detail.assignee_agent_key ?? form.assigneeAgentId}
                       </option>
                     )}
-                </select>
+                </Select>
                 <FieldError message={errors.assignee_agent_id} />
               </div>
             )}
@@ -574,12 +575,12 @@ function IssueDrawerBody({
             </ul>
           )}
           <div className="mt-2 flex items-center gap-1.5">
-            <select
+            <Select
               aria-label="添加依赖"
+              className="min-w-0 flex-1 text-xs"
               value={depSelection}
-              onChange={(event) => setDepSelection(event.target.value)}
+              onChange={setDepSelection}
               disabled={addDependency.isPending || dependencyOptions.length === 0}
-              className="h-8 min-w-0 flex-1 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
             >
               <option value="">
                 {dependencyOptions.length === 0 ? "没有可添加的依赖" : "选择依赖 Issue"}
@@ -589,7 +590,7 @@ function IssueDrawerBody({
                   {issue.key} · {issue.title}
                 </option>
               ))}
-            </select>
+            </Select>
             <Button
               type="button"
               size="sm"

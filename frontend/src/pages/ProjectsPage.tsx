@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
 import { formatRelativeTime, projectOwnerName } from "@/lib/format";
@@ -149,20 +150,20 @@ export default function ProjectsPage() {
                 <label className="block text-[11px] text-muted-foreground" htmlFor="project-priority">
                   优先级
                 </label>
-                <select
+                <Select
                   id="project-priority"
                   aria-label="项目优先级"
+                  className="mt-1 text-xs"
                   value={form.priority}
-                  onChange={(event) => patchForm({ priority: event.target.value })}
+                  onChange={(value) => patchForm({ priority: value })}
                   disabled={createProject.isPending}
-                  className="mt-1 h-8 w-full rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
                 >
                   {PROJECT_PRIORITY_VALUES.map((priority) => (
                     <option key={priority} value={priority}>
                       {priority}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               <div>
                 <label className="block text-[11px] text-muted-foreground" htmlFor="project-tags">

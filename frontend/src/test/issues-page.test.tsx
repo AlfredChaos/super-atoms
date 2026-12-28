@@ -15,6 +15,7 @@ import type {
   Project,
 } from "@/lib/types";
 import { CONVERSATION, CONVERSATION_ID, OVERVIEW, PROJECT, PROJECT_ID } from "./fixtures";
+import { chooseSelectOption } from "./select-helpers";
 import {
   fetchCalls,
   installFetch,
@@ -355,7 +356,7 @@ describe("ProjectIssuesPage", () => {
     // Save edited fields via PATCH.
     const titleInput = screen.getByLabelText("Issue 标题");
     fireEvent.change(titleInput, { target: { value: "预约表单 v2" } });
-    fireEvent.change(screen.getByLabelText("Issue 优先级"), { target: { value: "low" } });
+    chooseSelectOption(screen.getByLabelText("Issue 优先级"), "低");
     fireEvent.click(screen.getByLabelText("验收项完成 1"));
     fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
     await waitFor(() => {
@@ -372,7 +373,7 @@ describe("ProjectIssuesPage", () => {
     expect(await screen.findByText("已保存")).toBeInTheDocument();
 
     // Add a dependency and remove the old one.
-    fireEvent.change(screen.getByLabelText("添加依赖"), { target: { value: "i3" } });
+    chooseSelectOption(screen.getByLabelText("添加依赖"), /SA-3/);
     fireEvent.click(screen.getByRole("button", { name: "添加依赖" }));
     await waitFor(() => {
       const call = fetchCalls(fetchMock).find(
@@ -483,15 +484,9 @@ describe("ProjectIssuesPage", () => {
     fireEvent.change(within(form).getByLabelText("新 Issue 描述"), {
       target: { value: "短信与邮件通知" },
     });
-    fireEvent.change(within(form).getByLabelText("新 Issue 优先级"), {
-      target: { value: "high" },
-    });
-    fireEvent.change(within(form).getByLabelText("新 Issue 负责人类型"), {
-      target: { value: "agent" },
-    });
-    fireEvent.change(within(form).getByLabelText("新 Issue 选择 Agent"), {
-      target: { value: "a_nova" },
-    });
+    chooseSelectOption(within(form).getByLabelText("新 Issue 优先级"), "高");
+    chooseSelectOption(within(form).getByLabelText("新 Issue 负责人类型"), "Agent");
+    chooseSelectOption(within(form).getByLabelText("新 Issue 选择 Agent"), /Nova/);
     fireEvent.change(within(form).getByLabelText("新 Issue 标签"), {
       target: { value: "通知，后端" },
     });

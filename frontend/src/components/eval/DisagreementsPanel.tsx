@@ -3,8 +3,9 @@ import { ScaleIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { Notice, PanelSection, Pill, SELECT_CLASS } from "@/components/status-ui";
+import { Notice, PanelSection, Pill } from "@/components/status-ui";
 import { describeError } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import {
@@ -184,11 +185,11 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         裁决
-                        <select
+                        <Select
                           aria-label={`裁决结果 ${item.id}`}
-                          className={SELECT_CLASS}
+                          className="w-auto text-xs"
                           value={draft.label}
-                          onChange={(event) => updateDraft(item.id, { label: event.target.value })}
+                          onChange={(value) => updateDraft(item.id, { label: value })}
                         >
                           <option value="">选择裁决结果</option>
                           {RESOLVE_LABELS.map((option) => (
@@ -196,7 +197,7 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
                               {option.label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       <Input
                         className="max-w-xs"

@@ -9,6 +9,7 @@ import { qk } from "@/lib/query-keys";
 import { useProjectEvents } from "@/lib/sse-store";
 import type { Agent, ToolGrant } from "@/lib/types";
 import { SESSION } from "./fixtures";
+import { chooseSelectOption, openSelect } from "./select-helpers";
 import {
   AGENT_LIST,
   CONNECTOR_ACCOUNTS,
@@ -212,9 +213,13 @@ describe("AgentsPage", () => {
     expect(screen.getByText("revision 3")).toBeInTheDocument();
 
     // System provider is shown as a read-only option and exposes only the secret ref name.
-    const providerSelect = screen.getByLabelText("模型 Provider") as HTMLSelectElement;
-    expect(within(providerSelect).getByText(/DeepSeek.*deepseek.*系统/)).toBeInTheDocument();
-    fireEvent.change(providerSelect, { target: { value: "sys_deepseek" } });
+    const providerSelect = screen.getByLabelText("模型 Provider");
+    const providerListbox = openSelect(providerSelect);
+    const systemProviderOption = within(providerListbox).getByRole("option", {
+      name: /DeepSeek.*deepseek.*系统/,
+    });
+    expect(systemProviderOption).toBeInTheDocument();
+    fireEvent.click(systemProviderOption);
     expect(await screen.findByTestId("selected-provider-meta")).toHaveTextContent("系统 Provider · 只读");
     expect(screen.getByTestId("selected-provider-meta")).toHaveTextContent("DEEPSEEK_API_KEY");
     expect(screen.getByTestId("selected-provider-meta")).not.toHaveTextContent("sk-");
@@ -239,7 +244,7 @@ describe("AgentsPage", () => {
     await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
     fireEvent.change(instructions, { target: { value: "你是 Milo，新的系统提示词。" } });
 
-    fireEvent.change(screen.getByLabelText("模型 Provider"), { target: { value: "pc_custom" } });
+    chooseSelectOption(screen.getByLabelText("模型 Provider"), /My OpenAI-compatible/);
     fireEvent.change(screen.getByLabelText("模型名"), { target: { value: "gpt-4.1-mini" } });
     fireEvent.change(screen.getByLabelText("模型参数"), {
       target: { value: '{"temperature": 0.2, "nested": {"a": 1}}' },
@@ -359,9 +364,11 @@ describe("AgentsPage", () => {
     expect(await screen.findByTestId("grants-empty")).toBeInTheDocument();
 
     // Add connector grant for the mock Gmail account.
-    const accountSelect = (await screen.findByLabelText("添加连接器账号")) as HTMLSelectElement;
-    await waitFor(() => expect(within(accountSelect).getByText(/gmail.*mock/)).toBeInTheDocument());
-    fireEvent.change(accountSelect, { target: { value: "ca_gmail" } });
+    const accountSelect = await screen.findByLabelText("添加连接器账号");
+    openSelect(accountSelect);
+    const accountOption = await screen.findByRole("option", { name: /gmail.*mock/ });
+    expect(accountOption).toBeInTheDocument();
+    fireEvent.click(accountOption);
     fireEvent.click(screen.getByTestId("add-connector-grant"));
 
     const connectorRow = await screen.findByTestId("grant-connector-ca_gmail");
@@ -372,15 +379,13 @@ describe("AgentsPage", () => {
     fireEvent.click(within(connectorRow).getByLabelText("工具 GMAIL_FETCH_EMAILS"));
     fireEvent.click(within(connectorRow).getByLabelText("工具 GMAIL_SEND_EMAIL"));
     expect(within(connectorRow).getByText("写 · 需审批")).toBeInTheDocument();
-    fireEvent.change(within(connectorRow).getByLabelText("写策略 ca_gmail"), {
-      target: { value: "deny" },
-    });
+    chooseSelectOption(within(connectorRow).getByLabelText("写策略 ca_gmail"), /deny/);
     expect(within(connectorRow).getByText("写 · deny 禁止")).toBeInTheDocument();
     fireEvent.click(within(connectorRow).getByLabelText("启用授权 ca_gmail"));
 
     // Add media grant with generate_image.
-    const mediaSelect = (await screen.findByLabelText("添加媒体 Provider")) as HTMLSelectElement;
-    fireEvent.change(mediaSelect, { target: { value: "pc_media" } });
+    const mediaSelect = await screen.findByLabelText("添加媒体 Provider");
+    chooseSelectOption(mediaSelect, /Mock Media/);
     fireEvent.click(screen.getByTestId("add-media-grant"));
     const mediaRow = await screen.findByTestId("grant-media-pc_media");
     fireEvent.click(within(mediaRow).getByLabelText("工具 generate_image"));

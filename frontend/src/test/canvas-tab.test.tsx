@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CanvasTab from "@/components/workspace/CanvasTab";
 import { createQueryClient } from "@/lib/query-client";
 import type { Asset, CanvasSnapshot } from "@/lib/workspace-types";
+import { chooseSelectOption } from "./select-helpers";
 import {
   CARDS,
   OVERVIEW,
@@ -200,7 +201,7 @@ describe("CanvasTab narrow list fallback (<1024px)", () => {
     const { fetchMock } = renderCanvasTab();
     await screen.findByTestId("canvas-list-fallback");
 
-    fireEvent.change(screen.getByTestId("canvas-aigc-kind"), { target: { value: "video" } });
+    chooseSelectOption(screen.getByTestId("canvas-aigc-kind"), "视频");
     fireEvent.change(screen.getByTestId("canvas-aigc-prompt"), {
       target: { value: "山间晨雾" },
     });

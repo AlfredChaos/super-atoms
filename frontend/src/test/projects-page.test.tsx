@@ -8,6 +8,7 @@ import { createQueryClient } from "@/lib/query-client";
 import type { CreateProjectBody, Project } from "@/lib/types";
 import { PROJECT, PROJECT_ID } from "./fixtures";
 import { fetchCalls, installFetch, jsonResponse, type MockRequest } from "./mock-api";
+import { chooseSelectOption } from "./select-helpers";
 
 const P2: Project = {
   ...PROJECT,
@@ -178,9 +179,7 @@ describe("ProjectsPage", () => {
     fireEvent.change(within(form).getByLabelText("项目简介"), {
       target: { value: "活动报名与名单管理" },
     });
-    fireEvent.change(within(form).getByLabelText("项目优先级"), {
-      target: { value: "P0" },
-    });
+    chooseSelectOption(within(form).getByLabelText("项目优先级"), "P0");
     fireEvent.change(within(form).getByLabelText("项目标签"), {
       target: { value: "活动，官网，活动" },
     });

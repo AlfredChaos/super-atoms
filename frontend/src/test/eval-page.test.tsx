@@ -20,6 +20,7 @@ import {
   type MockHandler,
   type MockRequest,
 } from "./mock-api";
+import { chooseSelectOption } from "./select-helpers";
 
 const PROJECT_ID = "p1";
 
@@ -550,7 +551,7 @@ describe("EvalPage", () => {
     const context = await screen.findByTestId("feedback-context");
     expect(context).toHaveTextContent("er_agent");
     expect(context).toHaveTextContent("triage-20");
-    expect(screen.getByLabelText("反馈项目")).toHaveValue(PROJECT_ID);
+    expect(screen.getByLabelText("反馈项目")).toHaveAttribute("data-value", PROJECT_ID);
 
     fireEvent.change(screen.getByTestId("feedback-target-id"), { target: { value: "v_1" } });
     fireEvent.change(screen.getByTestId("feedback-note"), { target: { value: "移动端溢出" } });
@@ -570,16 +571,14 @@ describe("EvalPage", () => {
     fireEvent.click(within(detail).getByTestId("case-feedback-case-7"));
     expect(await screen.findByTestId("feedback-context")).toHaveTextContent("用例 case-7");
 
-    fireEvent.change(screen.getByTestId("feedback-target-type"), { target: { value: "decision" } });
-    fireEvent.change(screen.getByTestId("feedback-verdict"), { target: { value: "override" } });
+    chooseSelectOption(screen.getByTestId("feedback-target-type"), "决策（decision）");
+    chooseSelectOption(screen.getByTestId("feedback-verdict"), "纠偏（override）");
     fireEvent.change(screen.getByTestId("feedback-target-id"), { target: { value: "d_1" } });
     fireEvent.click(screen.getByTestId("feedback-submit"));
     expect(await screen.findByTestId("feedback-form-error")).toHaveTextContent(
       "decision 纠偏必须选择 correction.outcome",
     );
-    fireEvent.change(screen.getByTestId("feedback-correction-outcome"), {
-      target: { value: "accept" },
-    });
+    chooseSelectOption(screen.getByTestId("feedback-correction-outcome"), "accept（接受）");
     fireEvent.click(screen.getByTestId("feedback-submit"));
     await waitFor(() => expect(state.feedbackPosts).toHaveLength(2));
     expect(state.feedbackPosts[1].body).toEqual({
@@ -602,7 +601,7 @@ describe("EvalPage", () => {
     expect(item).toHaveTextContent("judge: uncertain · human: fail");
     expect(item).toHaveTextContent("Pip 判断不确定且人工标注为 fail");
 
-    fireEvent.change(screen.getByLabelText("裁决结果 ed_1"), { target: { value: "fail" } });
+    chooseSelectOption(screen.getByLabelText("裁决结果 ed_1"), "fail（失败）");
     fireEvent.change(screen.getByLabelText("裁决备注 ed_1"), {
       target: { value: "人工确认 fail" },
     });

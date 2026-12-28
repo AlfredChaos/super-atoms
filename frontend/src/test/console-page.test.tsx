@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import ConsolePage from "@/pages/ConsolePage";
 import { createQueryClient } from "@/lib/query-client";
 import type { Decision, Feedback, HealthReadyResponse, MemoryFile, Ticket, TicketDetail } from "@/lib/types";
+import { chooseSelectOption } from "./select-helpers";
 import {
   apiError,
   fetchCalls,
@@ -458,7 +459,7 @@ describe("ConsolePage", () => {
     expect(await screen.findByText("检查上线站点是否正常")).toBeInTheDocument();
     expect(screen.getByText("CI 构建失败")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("来源筛选"), { target: { value: "schedule" } });
+    chooseSelectOption(screen.getByLabelText("来源筛选"), "定时");
     await waitFor(() =>
       expect(
         requestsWith(fetchMock, "GET", "/inbox-events").some(([url]) =>
@@ -468,7 +469,7 @@ describe("ConsolePage", () => {
     );
     await waitFor(() => expect(screen.queryByText("CI 构建失败")).not.toBeInTheDocument());
 
-    fireEvent.change(screen.getByLabelText("状态筛选"), { target: { value: "processed" } });
+    chooseSelectOption(screen.getByLabelText("状态筛选"), "已处理");
     await waitFor(() =>
       expect(
         requestsWith(fetchMock, "GET", "/inbox-events").some(

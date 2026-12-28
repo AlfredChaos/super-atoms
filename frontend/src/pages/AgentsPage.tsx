@@ -8,6 +8,7 @@ import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import { useProjectAgents } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
 import { useSession } from "@/lib/queries";
+import { useProjectEvents } from "@/lib/sse-store";
 
 /**
  * `/agents`: project agent roster (Milo / Nova / Pip / Scout) + configuration
@@ -18,6 +19,7 @@ export default function AgentsPage() {
   const projectId = session.data?.default_project_id;
   const agentsQuery = useProjectAgents(projectId);
   const agents = agentsQuery.data ?? [];
+  const bots = useProjectEvents((state) => state.bots);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = agents.find((agent) => agent.id === selectedId) ?? agents[0] ?? null;
 
@@ -69,7 +71,7 @@ export default function AgentsPage() {
                   >
                     <BotAvatar
                       agent={profile.id}
-                      state="idle"
+                      state={bots[agent.key] ?? "idle"}
                       size={44}
                       label={`${agent.name} avatar`}
                     />

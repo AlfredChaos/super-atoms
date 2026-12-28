@@ -259,4 +259,79 @@ describe("project SSE store", () => {
     ]);
     expect(useProjectEvents.getState().runSteps["t_9:a_9:pip:0:0"]).toBeUndefined();
   });
+
+  it("appends message.delta chunks and replaces with final completed/failed content", () => {
+    const store = useProjectEvents.getState();
+    store.applyEvent(
+      envelope(1, "message.created", {
+        message: {
+          id: "m_stream",
+          conversation_id: "c_1",
+          role: "assistant",
+          status: "processing",
+          content: "",
+        },
+      }),
+    );
+    expect(useProjectEvents.getState().messages.m_stream).toMatchObject({
+      status: "processing",
+      text: "",
+      content: "",
+    });
+
+    store.applyEvent(
+      envelope(2, "message.delta", { message_id: "m_stream", conversation_id: "c_1", delta: "你好" }),
+    );
+    store.applyEvent(
+      envelope(3, "message.delta", { message_id: "m_stream", conversation_id: "c_1", delta: "，世界" }),
+    );
+    expect(useProjectEvents.getState().messages.m_stream).toMatchObject({
+      status: "processing",
+      text: "你好，世界",
+      content: "你好，世界",
+    });
+
+    // Final event replaces the streamed text with the authoritative content.
+    store.applyEvent(
+      envelope(4, "message.updated", {
+        message: { id: "m_stream", status: "completed", content: "你好，世界！" },
+      }),
+    );
+    expect(useProjectEvents.getState().messages.m_stream).toMatchObject({
+      status: "completed",
+      text: "你好，世界！",
+      content: "你好，世界！",
+    });
+    // Replayed seq is ignored (idempotent final content).
+    expect(
+      store.applyEvent(
+        envelope(4, "message.updated", {
+          message: { id: "m_stream", status: "completed", content: "重复旧内容" },
+        }),
+      ).status,
+    ).toBe("duplicate");
+    expect(useProjectEvents.getState().messages.m_stream.text).toBe("你好，世界！");
+
+    store.applyEvent(
+      envelope(5, "message.created", {
+        message: {
+          id: "m_fail",
+          conversation_id: "c_1",
+          role: "assistant",
+          status: "processing",
+          content: "",
+        },
+      }),
+    );
+    store.applyEvent(
+      envelope(6, "message.delta", { message_id: "m_fail", conversation_id: "c_1", delta: "部分" }),
+    );
+    store.applyEvent(
+      envelope(7, "message.updated", { message: { id: "m_fail", status: "failed" } }),
+    );
+    expect(useProjectEvents.getState().messages.m_fail).toMatchObject({
+      status: "failed",
+      text: "部分",
+    });
+  });
 });

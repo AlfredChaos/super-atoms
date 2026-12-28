@@ -1,11 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import AgentsPage from "@/pages/AgentsPage";
 import { createQueryClient } from "@/lib/query-client";
 import { qk } from "@/lib/query-keys";
+import { useProjectEvents } from "@/lib/sse-store";
 import type { Agent, ToolGrant } from "@/lib/types";
 import { SESSION } from "./fixtures";
 import {
@@ -420,5 +421,35 @@ describe("AgentsPage", () => {
     const error = await screen.findByTestId("agent-grants-error");
     expect(error).toHaveTextContent("工具授权不合法");
     expect(error).toHaveTextContent("invalid_grant");
+  });
+
+  it("reflects live bot.status in the agent list avatars", async () => {
+    const projectId = SESSION.default_project_id ?? "";
+    expect(projectId).not.toBe("");
+    useProjectEvents.getState().resetForProject(projectId);
+    renderAgentsPage();
+    const novaItem = await screen.findByTestId("agent-list-item-nova");
+    const avatar = within(novaItem).getByTestId("bot-avatar");
+    expect(avatar).toHaveAttribute("data-state", "idle");
+
+    const event = (seq: number, status: string) => ({
+      seq,
+      type: "bot.status",
+      project_id: projectId,
+      conversation_id: null,
+      ticket_id: null,
+      issue_id: null,
+      created_at: `2026-12-28T04:00:${String(seq).padStart(2, "0")}Z`,
+      data: { agent_key: "nova", status },
+    });
+    act(() => {
+      useProjectEvents.getState().applyEvent(event(1, "working"));
+    });
+    await waitFor(() => expect(avatar).toHaveAttribute("data-state", "working"));
+    act(() => {
+      useProjectEvents.getState().applyEvent(event(2, "done"));
+    });
+    await waitFor(() => expect(avatar).toHaveAttribute("data-state", "done"));
+    useProjectEvents.getState().resetForProject(projectId);
   });
 });

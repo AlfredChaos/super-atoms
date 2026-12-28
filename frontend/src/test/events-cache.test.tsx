@@ -111,6 +111,84 @@ describe("applyProjectEventToCache", () => {
     expect(qc.getQueryData(qk.messages("c_unknown"))).toBeUndefined();
   });
 
+  it("streams message.created(processing) -> message.delta -> completed / failed into cache", () => {
+    const qc = createQueryClient();
+    qc.setQueryData<Message[]>(qk.messages(C), [baseMessage]);
+
+    applyProjectEventToCache(
+      qc,
+      envelope(1, "message.created", {
+        message: {
+          id: "m_stream",
+          conversation_id: C,
+          role: "bot",
+          status: "processing",
+          content: "",
+          created_at: "2026-12-28T04:10:00Z",
+        },
+      }),
+    );
+    expect(qc.getQueryData<Message[]>(qk.messages(C))?.find((m) => m.id === "m_stream")).toMatchObject({
+      status: "processing",
+      content: "",
+    });
+
+    applyProjectEventToCache(
+      qc,
+      envelope(2, "message.delta", { message_id: "m_stream", conversation_id: C, delta: "你好" }),
+    );
+    applyProjectEventToCache(
+      qc,
+      envelope(3, "message.delta", { message_id: "m_stream", conversation_id: C, delta: "，世界" }),
+    );
+    expect(qc.getQueryData<Message[]>(qk.messages(C))?.find((m) => m.id === "m_stream")).toMatchObject({
+      status: "processing",
+      content: "你好，世界",
+    });
+
+    applyProjectEventToCache(
+      qc,
+      envelope(4, "message.updated", {
+        message: { id: "m_stream", status: "completed", content: "你好，世界！最终版" },
+      }),
+    );
+    let messages = qc.getQueryData<Message[]>(qk.messages(C)) ?? [];
+    expect(messages.filter((m) => m.id === "m_stream")).toHaveLength(1);
+    expect(messages.find((m) => m.id === "m_stream")).toMatchObject({
+      status: "completed",
+      content: "你好，世界！最终版",
+    });
+
+    // Minimal processing event (no role/created_at) still creates a bot placeholder.
+    applyProjectEventToCache(
+      qc,
+      envelope(5, "message.created", {
+        message: { id: "m_min", status: "processing", content: "" },
+      }),
+    );
+    applyProjectEventToCache(
+      qc,
+      envelope(6, "message.delta", { message_id: "m_min", conversation_id: C, delta: "流式" }),
+    );
+    applyProjectEventToCache(
+      qc,
+      envelope(7, "message.updated", {
+        message: {
+          id: "m_min",
+          status: "failed",
+          error: { code: "upstream_error", message: "模型调用失败" },
+        },
+      }),
+    );
+    messages = qc.getQueryData<Message[]>(qk.messages(C)) ?? [];
+    expect(messages.find((m) => m.id === "m_min")).toMatchObject({
+      role: "bot",
+      status: "failed",
+      content: "流式",
+      error: { code: "upstream_error", message: "模型调用失败" },
+    });
+  });
+
   it("streams card.created -> card.updated deltas (partial payload) and preserves fields", () => {
     const qc = createQueryClient();
     qc.setQueryData<Card[]>(qk.cards(P, C), []);

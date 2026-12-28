@@ -1,7 +1,21 @@
-import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderAvatarSvg, validateAvatar } from "open-bot-avatar";
+import type { AvatarOptions } from "open-bot-avatar/dom";
+
+const avatarMocks = vi.hoisted(() => {
+  const update = vi.fn();
+  const destroy = vi.fn();
+  const mount = vi.fn((_host: HTMLElement, _options: unknown) => ({ update, destroy }));
+  return { mount, update, destroy };
+});
+
+vi.mock("open-bot-avatar/dom", () => ({
+  mountAvatar: avatarMocks.mount,
+}));
 
 import { BotAvatar } from "@/components/BotAvatar";
+import { ActivityCard } from "@/components/chat/ActivityCard";
 import {
   AVATAR_STATES,
   avatarState,
@@ -9,8 +23,11 @@ import {
   BOT_PROFILES,
   BOT_STATUS_TO_AVATAR,
 } from "@/lib/avatar-state";
+import { BOT_AVATAR_DEFINITIONS } from "@/lib/bot-avatar-definitions";
+import type { ActivityGroup } from "@/lib/run-activity";
 import { useProjectEvents } from "@/lib/sse-store";
 import type { ProjectEventEnvelope } from "@/lib/sse";
+import { REDUCED_MOTION_QUERY } from "@/lib/use-prefers-reduced-motion";
 
 const PROTOTYPE_GLYPHS: Record<
   string,
@@ -49,6 +66,30 @@ const PROTOTYPE_GLYPHS: Record<
     ],
   },
 };
+
+function mockReducedMotion(reduced: boolean) {
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    matches: reduced && query === REDUCED_MOTION_QUERY,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
+
+beforeEach(() => {
+  useProjectEvents.getState().resetForProject("p_demo");
+  avatarMocks.mount.mockClear();
+  avatarMocks.update.mockClear();
+  avatarMocks.destroy.mockClear();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 describe("avatarState mapping", () => {
   it("keeps the six canonical states and folds product statuses", () => {
@@ -99,47 +140,190 @@ describe("avatarState mapping", () => {
   });
 });
 
-describe("BotAvatar prototype glyphs", () => {
-  it.each(BOT_IDS)("renders the exact prototype %s glyph as a bare SVG", (agent) => {
+describe("BotAvatar definitions (open-bot-avatar contract)", () => {
+  it.each(BOT_IDS)("validates the exact prototype %s silhouette and renders distinct states", (agent) => {
     const glyph = PROTOTYPE_GLYPHS[agent];
-    render(<BotAvatar agent={agent} state="working" size={30} label={`${agent} avatar`} />);
+    const definition = BOT_AVATAR_DEFINITIONS[agent];
 
-    const svg = screen.getByTestId("bot-avatar");
-    expect(svg.tagName.toLowerCase()).toBe("svg");
-    expect(svg).toHaveAttribute("viewBox", "0 0 100 100");
-    expect(svg).toHaveAttribute("width", "30");
-    expect(svg).toHaveAttribute("height", "30");
-    expect(svg).toHaveAttribute("data-agent", agent);
-    expect(svg).toHaveAttribute("data-state", "working");
-    expect(svg).toHaveAttribute("aria-label", `${agent} avatar`);
-    expect(svg.getAttribute("class")).toBe("bot-avatar");
+    expect(definition.version).toBe(1);
+    expect(definition.id).toBe(agent);
+    expect(definition.body.path).toBe(glyph.d);
 
-    const path = svg.querySelector("path");
-    expect(path).not.toBeNull();
-    expect(path?.getAttribute("fill")).toBe(glyph.color);
-    expect(path?.getAttribute("d")).toBe(glyph.d);
+    const result = validateAvatar(definition);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
 
-    const eyes = [...svg.querySelectorAll("ellipse")];
-    expect(eyes).toHaveLength(2);
-    eyes.forEach((eye, index) => {
-      const expected = glyph.eyes[index];
-      expect(eye.getAttribute("cx")).toBe(String(expected.cx));
-      expect(eye.getAttribute("cy")).toBe(String(expected.cy));
-      expect(eye.getAttribute("rx")).toBe(String(expected.rx));
-      expect(eye.getAttribute("ry")).toBe(String(expected.ry));
-      expect(eye.getAttribute("fill")).toBe("#151515");
+    const idle = renderAvatarSvg(result.value, {
+      color: glyph.color,
+      eyeColor: "#151515",
+      state: "idle",
+      size: 64,
+      reducedMotion: true,
     });
+    const thinking = renderAvatarSvg(result.value, {
+      color: glyph.color,
+      eyeColor: "#151515",
+      state: "thinking",
+      size: 64,
+      reducedMotion: true,
+    });
+    const working = renderAvatarSvg(result.value, {
+      color: glyph.color,
+      eyeColor: "#151515",
+      state: "working",
+      size: 64,
+      time: 1.2,
+    });
+
+    expect(idle).toContain(glyph.color);
+    expect(thinking).not.toBe(idle);
+    expect(working).not.toBe(idle);
+  });
+});
+
+describe("BotAvatar open-bot-avatar mounting", () => {
+  it("mounts an animated bare glyph, updates state, and destroys on unmount", () => {
+    const { rerender, unmount } = render(
+      <BotAvatar agent="nova" state="idle" size={30} label="Nova avatar" />,
+    );
+    const host = screen.getByTestId("bot-avatar");
+
+    expect(host.tagName.toLowerCase()).toBe("div");
+    expect(host).toHaveAttribute("data-agent", "nova");
+    expect(host).toHaveAttribute("data-state", "idle");
+    expect(host).toHaveAttribute("aria-label", "Nova avatar");
+    expect(host).toHaveClass("bot-avatar");
+    expect(host.style.width).toBe("30px");
+    expect(host.style.height).toBe("30px");
+
+    expect(avatarMocks.mount).toHaveBeenCalledTimes(1);
+    expect(avatarMocks.mount.mock.calls[0][0]).toBe(host);
+    const options = avatarMocks.mount.mock.calls[0][1] as AvatarOptions;
+    expect(options.definition).toBe(BOT_AVATAR_DEFINITIONS.nova);
+    expect(options.color).toBe("#1f7cf2");
+    expect(options.eyeColor).toBe("#151515");
+    expect(options.state).toBe("idle");
+    expect(options.still).toBe(false);
+    expect(options.reducedMotion).toBe(false);
+    expect(options.label).toBe("Nova avatar");
+
+    // Mounting does not call update redundantly.
+    expect(avatarMocks.update).not.toHaveBeenCalled();
+
+    for (const state of ["thinking", "working", "waiting", "blocked", "done"] as const) {
+      rerender(<BotAvatar agent="nova" state={state} size={30} label="Nova avatar" />);
+      expect(avatarMocks.mount).toHaveBeenCalledTimes(1);
+      expect(avatarMocks.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          state,
+          still: false,
+          reducedMotion: false,
+          label: "Nova avatar",
+        }),
+      );
+      expect(host).toHaveAttribute("data-state", state);
+    }
+
+    rerender(<BotAvatar agent="nova" state="working" size={44} label="Nova avatar" />);
+    expect(avatarMocks.mount).toHaveBeenCalledTimes(1);
+
+    unmount();
+    expect(avatarMocks.destroy).toHaveBeenCalledTimes(1);
   });
 
-  it("defaults the accessible label from the agent profile and falls back to Milo for unknown keys", () => {
+  it("falls back to Milo for unknown agent keys and defaults the accessible label", () => {
     const { rerender } = render(<BotAvatar agent="nova" />);
     expect(screen.getByTestId("bot-avatar")).toHaveAttribute("aria-label", "Nova avatar");
+    expect(avatarMocks.mount).toHaveBeenCalledTimes(1);
 
     rerender(<BotAvatar agent="someone_else" state="idle" />);
-    const svg = screen.getByTestId("bot-avatar");
-    expect(svg).toHaveAttribute("data-agent", "milo");
-    expect(svg).toHaveAttribute("aria-label", "Milo avatar");
-    expect(svg.querySelector("path")?.getAttribute("fill")).toBe("#f8a01c");
+    const host = screen.getByTestId("bot-avatar");
+    expect(host).toHaveAttribute("data-agent", "milo");
+    expect(host).toHaveAttribute("aria-label", "Milo avatar");
+    // Definition change remounts with Milo's definition/color and destroys the old mount.
+    expect(avatarMocks.destroy).toHaveBeenCalledTimes(1);
+    expect(avatarMocks.mount).toHaveBeenCalledTimes(2);
+    const options = avatarMocks.mount.mock.calls[1][1] as AvatarOptions;
+    expect(options.definition).toBe(BOT_AVATAR_DEFINITIONS.milo);
+    expect(options.color).toBe("#f8a01c");
+  });
+
+  it("renders statically under prefers-reduced-motion (still: true)", () => {
+    mockReducedMotion(true);
+    const { rerender, unmount } = render(
+      <BotAvatar agent="milo" state="working" size={30} label="Milo avatar" />,
+    );
+
+    expect(avatarMocks.mount).toHaveBeenCalledTimes(1);
+    const mountedOptions = avatarMocks.mount.mock.calls[0][1] as AvatarOptions;
+    expect(mountedOptions.still).toBe(true);
+    expect(mountedOptions.reducedMotion).toBe(true);
+    expect(mountedOptions.state).toBe("working");
+
+    rerender(<BotAvatar agent="milo" state="thinking" size={30} label="Milo avatar" />);
+    expect(avatarMocks.update).toHaveBeenLastCalledWith(
+      expect.objectContaining({ state: "thinking", still: true, reducedMotion: true }),
+    );
+
+    unmount();
+    expect(avatarMocks.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ActivityCard avatar states", () => {
+  const workingStep = {
+    key: "step_1",
+    number: 1,
+    phase: "working" as const,
+    title: "写入文件",
+    pillLabel: null,
+    pillValue: null,
+    startedAt: 1_700_000_000_000,
+  };
+
+  function group(overrides: Partial<ActivityGroup>): ActivityGroup {
+    return {
+      key: "g_1",
+      ticketId: "t_1",
+      assignmentId: "a_1",
+      agentKey: "nova",
+      status: "working",
+      steps: [workingStep],
+      startedAt: 1_700_000_000_000,
+      finishedAt: null,
+      ...overrides,
+    };
+  }
+
+  it("uses working/thinking/done/blocked for activity groups", () => {
+    const { rerender } = render(<ActivityCard group={group({})} />);
+    expect(
+      within(screen.getByTestId("activity-card")).getByTestId("bot-avatar"),
+    ).toHaveAttribute("data-state", "working");
+
+    rerender(
+      <ActivityCard
+        group={group({
+          steps: [{ ...workingStep, phase: "pending" }],
+        })}
+      />,
+    );
+    expect(screen.getByTestId("activity-card").querySelector("[data-testid='bot-avatar']")).toHaveAttribute(
+      "data-state",
+      "thinking",
+    );
+
+    rerender(<ActivityCard group={group({ status: "done", steps: [{ ...workingStep, phase: "done" }] })} />);
+    expect(screen.getByTestId("activity-card").querySelector("[data-testid='bot-avatar']")).toHaveAttribute(
+      "data-state",
+      "done",
+    );
+
+    rerender(<ActivityCard group={group({ status: "failed", steps: [{ ...workingStep, phase: "failed" }] })} />);
+    expect(screen.getByTestId("activity-card").querySelector("[data-testid='bot-avatar']")).toHaveAttribute(
+      "data-state",
+      "blocked",
+    );
   });
 });
 

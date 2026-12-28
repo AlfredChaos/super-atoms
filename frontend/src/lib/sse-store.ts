@@ -16,6 +16,8 @@ export interface MessageSummary {
   role: "user" | "assistant" | "system";
   status: string;
   text?: string;
+  /** Mirror of `text` for events that use the Message `content` field. */
+  content?: string;
   queue_order?: number;
 }
 
@@ -281,6 +283,13 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       const incoming = data.message as Partial<MessageSummary> | undefined;
       if (incoming?.id) {
         const previous = state.messages[incoming.id];
+        const incomingText =
+          typeof incoming.content === "string"
+            ? incoming.content
+            : typeof incoming.text === "string"
+              ? incoming.text
+              : undefined;
+        const text = incomingText ?? previous?.text;
         patch.messages = {
           ...state.messages,
           [incoming.id]: {
@@ -288,8 +297,36 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
             conversation_id: incoming.conversation_id ?? previous?.conversation_id ?? null,
             role: incoming.role ?? previous?.role ?? "assistant",
             status: incoming.status ?? previous?.status ?? "completed",
-            text: incoming.text ?? previous?.text,
+            text,
+            content: text,
             queue_order: incoming.queue_order ?? previous?.queue_order,
+          },
+        };
+      }
+    } else if (event.type === "message.delta") {
+      const messageId = typeof data.message_id === "string" ? data.message_id : null;
+      const delta = typeof data.delta === "string" ? data.delta : "";
+      const previous = messageId ? state.messages[messageId] : undefined;
+      const terminal =
+        previous?.status === "completed" ||
+        previous?.status === "failed" ||
+        previous?.status === "cancelled";
+      if (messageId && delta && !terminal) {
+        const text = `${previous?.text ?? ""}${delta}`;
+        patch.messages = {
+          ...state.messages,
+          [messageId]: {
+            id: messageId,
+            conversation_id:
+              (typeof data.conversation_id === "string" ? data.conversation_id : null) ??
+              previous?.conversation_id ??
+              event.conversation_id ??
+              null,
+            role: previous?.role ?? "assistant",
+            status: "processing",
+            text,
+            content: text,
+            queue_order: previous?.queue_order,
           },
         };
       }

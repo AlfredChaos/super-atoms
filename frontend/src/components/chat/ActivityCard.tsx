@@ -4,6 +4,7 @@ import { cn } from "cn";
 
 import { BotAvatar } from "@/components/BotAvatar";
 import { agentDisplayName } from "@/lib/agent";
+import type { AvatarState } from "@/lib/avatar-state";
 import { formatTime } from "@/lib/format";
 import type { ActivityGroup } from "@/lib/run-activity";
 
@@ -24,6 +25,13 @@ function headingFor(group: ActivityGroup): string {
 function stepTime(startedAt: number): string {
   if (!Number.isFinite(startedAt)) return "";
   return formatTime(new Date(startedAt).toISOString());
+}
+
+/** Activity card avatar: working only once a step runs; pending work thinks. */
+function activityAvatarState(group: ActivityGroup): AvatarState {
+  if (group.status === "failed") return "blocked";
+  if (group.status === "done") return "done";
+  return group.steps.some((step) => step.phase === "working") ? "working" : "thinking";
 }
 
 /**
@@ -70,13 +78,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
         <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground">
           <BotAvatar
             agent={group.agentKey}
-            state={
-              group.status === "working"
-                ? "working"
-                : group.status === "failed"
-                  ? "blocked"
-                  : "done"
-            }
+            state={activityAvatarState(group)}
             size={20}
             label={`${agentName} avatar`}
           />
@@ -215,7 +217,7 @@ export function ActivityPlaceholder({
       className="overflow-hidden rounded-2xl border border-border bg-background/60"
     >
       <div className="flex items-center gap-2 px-3 py-2.5">
-        <BotAvatar agent={agentKey} state="working" size={20} label={`${agentName} avatar`} />
+        <BotAvatar agent={agentKey} state="thinking" size={20} label={`${agentName} avatar`} />
         <span className="text-xs font-semibold text-foreground">{label}</span>
         <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-primary">
           <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />

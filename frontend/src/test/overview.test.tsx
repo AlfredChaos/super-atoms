@@ -131,14 +131,18 @@ describe("OverviewTab prototype team card and version tree", () => {
     expect(screen.getByTestId("bot-milo")).toHaveTextContent("管家 · 接待、调度、汇总");
     expect(screen.getByTestId("bot-milo")).toHaveAttribute("href", "/agents?agent=milo");
 
-    // Prototype SVG glyphs.
+    // Project avatars are bare glyph hosts driven by the live bot state.
     const miloAvatar = screen.getByTestId("bot-milo").querySelector("[data-testid='bot-avatar']");
-    expect(miloAvatar).toHaveAttribute("viewBox", "0 0 100 100");
-    expect(miloAvatar?.querySelector("path")?.getAttribute("fill")).toBe("#f8a01c");
-    expect(screen.getByTestId("bot-nova").querySelector("path")?.getAttribute("fill")).toBe("#1f7cf2");
+    expect(miloAvatar).toHaveAttribute("data-agent", "milo");
+    expect(miloAvatar).toHaveAttribute("data-state", "idle");
+    expect(screen.getByTestId("bot-nova").querySelector("[data-testid='bot-avatar']")).toHaveAttribute(
+      "data-agent",
+      "nova",
+    );
 
     const nova = screen.getByTestId("bot-nova");
     expect(nova).toHaveAttribute("data-bot-state", "working");
+    expect(nova.querySelector("[data-testid='bot-avatar']")).toHaveAttribute("data-state", "working");
     expect(nova).not.toHaveAttribute("data-bot-needs-you");
     expect(nova).toHaveAttribute("title", expect.stringContaining("Nova"));
     expect(document.getElementById("bot-detail-nova")).toHaveTextContent("编码 · 页面与文件");

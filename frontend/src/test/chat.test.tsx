@@ -1,10 +1,11 @@
-import { QueryClientProvider } from "@tanstack/react-query";
+import { QueryClientProvider, type QueryClient } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ChatPane, type ChatPaneProps } from "@/components/ChatPane";
 import { applyProjectEventToCache } from "@/lib/event-bridge";
 import { createQueryClient } from "@/lib/query-client";
+import { qk } from "@/lib/query-keys";
 import { useProjectEvents } from "@/lib/sse-store";
 import type { Card, Conversation, Message, ProjectOverview, SessionResponse } from "@/lib/types";
 import {
@@ -1257,5 +1258,185 @@ describe("ChatPane card integration", () => {
       expect(screen.getByTestId("activity-card")).toHaveAttribute("data-activity-status", "done"),
     );
     expect(screen.getByTestId("activity-card")).toHaveTextContent("Nova 已完成");
+  });
+});
+
+describe("ChatPane streaming display", () => {
+  function dispatchEvent(
+    queryClient: QueryClient,
+    seq: number,
+    type: string,
+    data: Record<string, unknown>,
+  ) {
+    const event = {
+      seq,
+      type,
+      project_id: PROJECT_ID,
+      conversation_id: CONVERSATION_ID,
+      ticket_id: null,
+      issue_id: null,
+      created_at: `2026-12-28T04:10:${String(seq).padStart(2, "0")}Z`,
+      data,
+    };
+    act(() => {
+      applyProjectEventToCache(queryClient, event);
+      useProjectEvents.getState().applyEvent(event);
+    });
+  }
+
+  it("shows thinking → deltas → completed, updates avatar state, and refetch keeps final content", async () => {
+    const userMessage = makeMessage({
+      id: "m_user",
+      content: "介绍下这个项目",
+      status: "completed",
+      created_at: "2026-12-28T04:05:00Z",
+    });
+    const apiState: MockState = {
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [userMessage] },
+      cards: [],
+    };
+    installChatApi(apiState);
+    const { queryClient } = renderChat();
+
+    expect(await screen.findByText("介绍下这个项目")).toBeInTheDocument();
+
+    // message.created(processing, empty) -> thinking placeholder + thinking avatar.
+    dispatchEvent(queryClient, 1, "message.created", {
+      message: {
+        id: "m_stream",
+        conversation_id: CONVERSATION_ID,
+        role: "bot",
+        agent_key: "milo",
+        status: "processing",
+        content: "",
+        created_at: "2026-12-28T04:10:00Z",
+      },
+    });
+    const streamMessage = await screen.findByTestId("message-m_stream");
+    expect(streamMessage).toHaveAttribute("data-message-status", "processing");
+    expect(streamMessage).toHaveAttribute("data-streaming", "true");
+    expect(within(streamMessage).getByTestId("message-thinking")).toHaveTextContent("思考中…");
+    expect(within(streamMessage).getByTestId("typing-dots")).toBeInTheDocument();
+    expect(within(streamMessage).getByTestId("bot-avatar")).toHaveAttribute("data-state", "thinking");
+    expect(within(streamMessage).queryByTestId("streaming-caret")).not.toBeInTheDocument();
+
+    // Live bot.status drives the message avatar (working) while deltas arrive.
+    dispatchEvent(queryClient, 2, "bot.status", { agent_key: "milo", status: "working" });
+    await waitFor(() =>
+      expect(within(streamMessage).getByTestId("bot-avatar")).toHaveAttribute("data-state", "working"),
+    );
+
+    dispatchEvent(queryClient, 3, "message.delta", {
+      message_id: "m_stream",
+      conversation_id: CONVERSATION_ID,
+      delta: "**你好**",
+    });
+    await waitFor(() => expect(within(streamMessage).getByText("你好").tagName).toBe("STRONG"));
+    expect(within(streamMessage).queryByTestId("message-thinking")).not.toBeInTheDocument();
+    expect(within(streamMessage).getByTestId("streaming-caret")).toBeInTheDocument();
+
+    dispatchEvent(queryClient, 4, "message.delta", {
+      message_id: "m_stream",
+      conversation_id: CONVERSATION_ID,
+      delta: "，世界",
+    });
+    await waitFor(() => expect(streamMessage).toHaveTextContent("你好，世界"));
+    expect(streamMessage).toHaveAttribute("data-streaming", "true");
+
+    // completed replaces text with authoritative full content and stops the streaming UI.
+    dispatchEvent(queryClient, 5, "message.updated", {
+      message: {
+        id: "m_stream",
+        status: "completed",
+        content: "**你好**，世界！最终版",
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_stream")).toHaveAttribute("data-message-status", "completed"),
+    );
+    const completedMessage = screen.getByTestId("message-m_stream");
+    expect(completedMessage).toHaveTextContent("你好，世界！最终版");
+    expect(completedMessage).not.toHaveAttribute("data-streaming");
+    expect(within(completedMessage).queryByTestId("streaming-caret")).not.toBeInTheDocument();
+    expect(within(completedMessage).queryByTestId("message-thinking")).not.toBeInTheDocument();
+
+    dispatchEvent(queryClient, 6, "bot.status", { agent_key: "milo", status: "done" });
+    await waitFor(() =>
+      expect(within(screen.getByTestId("message-m_stream")).getByTestId("bot-avatar")).toHaveAttribute(
+        "data-state",
+        "done",
+      ),
+    );
+
+    // Refetching the conversation keeps the final content (server snapshot).
+    apiState.messages[CONVERSATION_ID] = [
+      userMessage,
+      makeMessage({
+        id: "m_stream",
+        role: "bot",
+        agent_key: "milo",
+        status: "completed",
+        content: "**你好**，世界！最终版",
+        created_at: "2026-12-28T04:10:00Z",
+      }),
+    ];
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: qk.messages(CONVERSATION_ID) });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_stream")).toHaveTextContent("你好，世界！最终版"),
+    );
+    expect(screen.getAllByTestId("message-m_stream")).toHaveLength(1);
+  });
+
+  it("shows a failed state instead of a stuck streaming indicator", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+    });
+    const { queryClient } = renderChat();
+    expect(await screen.findByTestId("chat-empty")).toBeInTheDocument();
+
+    dispatchEvent(queryClient, 1, "message.created", {
+      message: {
+        id: "m_fail",
+        conversation_id: CONVERSATION_ID,
+        role: "bot",
+        agent_key: "milo",
+        status: "processing",
+        content: "",
+        created_at: "2026-12-28T04:10:00Z",
+      },
+    });
+    expect(await screen.findByTestId("message-thinking")).toBeInTheDocument();
+
+    dispatchEvent(queryClient, 2, "message.delta", {
+      message_id: "m_fail",
+      conversation_id: CONVERSATION_ID,
+      delta: "部分回复",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_fail")).toHaveTextContent("部分回复"),
+    );
+
+    dispatchEvent(queryClient, 3, "message.updated", {
+      message: {
+        id: "m_fail",
+        status: "failed",
+        error: { code: "upstream_error", message: "模型调用失败" },
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_fail")).toHaveAttribute("data-message-status", "failed"),
+    );
+    const failedMessage = screen.getByTestId("message-m_fail");
+    expect(failedMessage).not.toHaveAttribute("data-streaming");
+    expect(within(failedMessage).queryByTestId("streaming-caret")).not.toBeInTheDocument();
+    expect(within(failedMessage).queryByTestId("message-thinking")).not.toBeInTheDocument();
+    expect(within(failedMessage).getByTestId("message-failed")).toHaveTextContent("模型调用失败");
+    expect(within(failedMessage).getByTestId("message-failed")).toHaveTextContent("upstream_error");
+    expect(within(failedMessage).getByTestId("bot-avatar")).toHaveAttribute("data-state", "blocked");
   });
 });

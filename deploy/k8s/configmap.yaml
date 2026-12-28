@@ -14,6 +14,10 @@ data:
   ASSET_STORE: "local"
   AGNO_TELEMETRY: "false"
   DEMO_TOOLS_ENABLED: "false"
+  # W7-IDENTITY demo shared-owner mode (ADR-0017): every visitor shares one demo
+  # owner so a reviewer sees prepared projects. Content is public (read/write);
+  # turn off (set "false") to restore per-device anonymous owners.
+  DEMO_SHARED_OWNER: "true"
   # System default LLM: opencode-go-gmail (OpenAI-compatible gateway).
   # "x-opencode-session" is required by the gateway; "!uuidgen" is expanded to
   # a per-process UUID4 at model construction time (never persisted).

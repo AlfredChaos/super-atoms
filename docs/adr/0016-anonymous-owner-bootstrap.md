@@ -44,6 +44,8 @@ Accepted — 2026-12-28（补完「无注册可实际使用」与首访种子缺
 - 负责人决定：不实现预算/限流/并发硬限制（字段占位）；已知风险登记在 §11。工程性保护仍生效：输入/上传大小、消息队列长度、沙箱超时、并发受部署副本限制。
 - 可选应急：上线前在 Ingress 做基础设施级限流（不改产品代码）；文档不声称已实现配额。
 
+**实现补充（W7-IDENTITY，2026-12-28）**：默认匿名隔离路径保持不变；新增 `DEMO_SHARED_OWNER=true` 时所有访客映射到同一个共享演示 owner（固定 token 的 SHA-256），per-device Cookie 被忽略且不创建新 owner 行。共享模式只是一个普通 owner，所有 owner 校验继续生效；隐私/限流边界与关闭方式见 ADR-0017 与 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md)。
+
 ## Consequences
 
 **更容易**

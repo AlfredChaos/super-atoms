@@ -34,7 +34,6 @@ export function RunsPanel({
   return (
     <PanelSection
       title="运行历史"
-      description="最新在前；queued / running 会每 3 秒自动刷新，完成后展示 metrics 与 cases。"
       testId="runs-panel"
       actions={
         <Button
@@ -52,10 +51,7 @@ export function RunsPanel({
       ) : query.error ? (
         <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} />
       ) : runs.length === 0 ? (
-        <EmptyState
-          title="暂无评测运行"
-          description="点击左侧 ready 套件的「运行评测」创建一次运行。"
-        />
+        <EmptyState title="暂无评测运行" />
       ) : (
         <ul className="space-y-1.5" data-testid="run-list">
           {runs.map((run) => {
@@ -88,14 +84,10 @@ export function RunsPanel({
                     </span>
                   </div>
                   <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
-                    <span className="font-mono">{run.id}</span>
                     <span>通过 {run.passed}</span>
                     <span>失败 {run.failed}</span>
                     <span>不确定 {run.uncertain}</span>
-                    <span>n={run.case_count}</span>
-                    <span>
-                      {run.provider ?? "—"} / {run.model ?? "—"}
-                    </span>
+                    <span>共 {run.case_count} 条</span>
                   </div>
                 </button>
               </li>

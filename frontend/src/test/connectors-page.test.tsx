@@ -164,13 +164,20 @@ describe("ConnectorsPage", () => {
     const { fetchMock } = renderConnectorsPage();
 
     expect(await screen.findByTestId("connectors-page")).toBeInTheDocument();
-    expect(await screen.findByTestId("toolkit-card-gmail")).toHaveTextContent("Mock 模式（非真实 OAuth）");
+    const gmailToolkit = await screen.findByTestId("toolkit-card-gmail");
+    expect(gmailToolkit).toHaveTextContent("Mock");
+    expect(gmailToolkit).not.toHaveTextContent("GMAIL_FETCH_EMAILS");
+    expect(within(gmailToolkit).getByTitle("GMAIL_FETCH_EMAILS")).toHaveAttribute(
+      "data-tool",
+      "GMAIL_FETCH_EMAILS",
+    );
+    expect(gmailToolkit).toHaveTextContent("搜索/读取邮件");
+    expect(gmailToolkit).toHaveTextContent("只读");
+    expect(gmailToolkit).toHaveTextContent("写 · 需审批");
     expect(screen.getByTestId("toolkit-card-google_calendar")).toHaveTextContent("未配置（不可用）");
-    expect(screen.getByTestId("toolkit-card-gmail")).toHaveTextContent("GMAIL_FETCH_EMAILS");
-    expect(screen.getByTestId("toolkit-card-gmail")).toHaveTextContent("写 · 需审批");
 
     const gmailAccount = await screen.findByTestId("connector-account-ca_gmail");
-    expect(within(gmailAccount).getByTestId("account-kind-ca_gmail")).toHaveTextContent("Mock 账号（非真实）");
+    expect(within(gmailAccount).getByTestId("account-kind-ca_gmail")).toHaveTextContent("Mock 账号");
     expect(within(gmailAccount).getByTestId("account-status-ca_gmail")).toHaveTextContent("已连接");
     const slackAccount = screen.getByTestId("connector-account-ca_slack_real");
     expect(within(slackAccount).getByTestId("account-kind-ca_slack_real")).toHaveTextContent("真实账号");
@@ -192,10 +199,10 @@ describe("ConnectorsPage", () => {
 
     // Mock connect returns 201 immediately and refreshes the accounts list.
     fireEvent.click(screen.getByTestId("connect-toolkit-gmail"));
-    expect(await screen.findByTestId("connectors-success")).toHaveTextContent("mock.gmail.new@example.com");
-    expect(screen.getByTestId("connectors-success")).toHaveTextContent("is_mock=true");
+    expect(await screen.findByTestId("connectors-success")).toHaveTextContent("已连接 Gmail（Mock）");
+    expect(screen.getByTestId("connectors-success")).toHaveTextContent("到智能体里开启授权");
     const created = await screen.findByTestId("connector-account-ca_gmail_new");
-    expect(within(created).getByTestId("account-kind-ca_gmail_new")).toHaveTextContent("Mock 账号（非真实）");
+    expect(within(created).getByTestId("account-kind-ca_gmail_new")).toHaveTextContent("Mock 账号");
     expect(within(created).getByTestId("account-status-ca_gmail_new")).toHaveTextContent("已连接");
     const connectCall = fetchCalls(fetchMock).find(
       ([url, init]) =>
@@ -244,7 +251,7 @@ describe("ConnectorsPage", () => {
     const confirm = await screen.findByTestId("delete-confirm-ca_gmail");
     expect(confirm).toHaveTextContent("Scout");
     expect(confirm).toHaveTextContent("GMAIL_FETCH_EMAILS");
-    expect(confirm).toHaveTextContent("write_policy");
+    expect(confirm).toHaveTextContent("写策略：");
     expect(confirm).not.toHaveTextContent("Milo");
     expect(confirm).toHaveTextContent("不会撤销外部平台");
     expect(

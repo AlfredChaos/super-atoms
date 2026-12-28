@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Notice, PanelSection, Pill, type PillTone } from "@/components/status-ui";
 import { Select } from "@/components/ui/select";
 import {
+  CONSOLE_SOURCE_OPTIONS,
   TICKET_OUTCOME_LABELS,
   TICKET_STAGE_OPTIONS,
   labelFor,
@@ -15,6 +16,14 @@ import { describeError } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { useStopTicket, useRetryTicket, useTicket, useTickets } from "@/lib/console-queries";
 import type { Ticket } from "@/lib/types";
+
+const ASSIGNMENT_STATUS_LABELS: Record<string, string> = {
+  queued: "排队中",
+  working: "执行中",
+  done: "已完成",
+  failed: "失败",
+  cancelled: "已取消",
+};
 
 const STAGE_TONES: Record<string, PillTone> = {
   queued: "info",
@@ -108,8 +117,7 @@ export function TicketsPanel({
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,340px)_minmax(0,1fr)]" data-testid="tickets-panel">
       <PanelSection
-        title="Tickets"
-        description="执行工单（最新在前）；选择一项查看 assignments / requests / cards / versions。"
+        title="工单"
         actions={
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             阶段
@@ -134,7 +142,7 @@ export function TicketsPanel({
         ) : ticketsQuery.error ? (
           <ErrorState message={describeError(ticketsQuery.error)} onRetry={() => void ticketsQuery.refetch()} />
         ) : tickets.length === 0 ? (
-          <EmptyState title="暂无工单" description="定时、Webhook、Issue 或聊天请求会生成 Ticket。" />
+          <EmptyState title="暂无工单" />
         ) : (
           <ul className="space-y-1.5" data-testid="ticket-list">
             {tickets.map((ticket) => {
@@ -166,12 +174,12 @@ export function TicketsPanel({
                       )}
                     </div>
                     <div className="mt-1 flex flex-wrap gap-x-2 text-[10px] text-muted-foreground">
-                      <span className="font-mono">{ticket.id}</span>
-                      <span>{ticket.source_type}</span>
+                      <span>{labelFor(CONSOLE_SOURCE_OPTIONS, ticket.source_type)}</span>
                       {ticket.latest_assignment && (
                         <span>
-                          {ticket.latest_assignment.worker} · #{ticket.latest_assignment.attempt} ·{" "}
-                          {ticket.latest_assignment.status}
+                          {ticket.latest_assignment.worker} · 第 {ticket.latest_assignment.attempt} 次 ·{" "}
+                          {ASSIGNMENT_STATUS_LABELS[ticket.latest_assignment.status] ??
+                            ticket.latest_assignment.status}
                         </span>
                       )}
                     </div>
@@ -183,17 +191,9 @@ export function TicketsPanel({
         )}
       </PanelSection>
 
-      <PanelSection
-        title="工单详情"
-        description={
-          selectedId
-            ? "stage / outcome / assignments / requests / cards / versions；仅展示当前状态允许的操作。"
-            : "从左侧选择一个工单。"
-        }
-        testId="ticket-detail"
-      >
+      <PanelSection title="工单详情" testId="ticket-detail">
         {!selectedId ? (
-          <EmptyState title="未选择工单" description="点击左侧工单查看详情与 stop/retry。" />
+          <EmptyState title="未选择工单" />
         ) : detailQuery.isLoading ? (
           <LoadingState label="正在加载工单详情…" className="min-h-24" />
         ) : detailQuery.error ? (
@@ -220,11 +220,12 @@ export function TicketsPanel({
                 )}
                 {actions.waitingStop && <Pill tone="warning">停止中…</Pill>}
               </div>
-              <p className="mt-1 font-mono text-[10px] text-muted-foreground">{selectedTicket.id}</p>
               <dl className="mt-2 grid gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:grid-cols-2">
                 <div>
                   <dt className="inline">来源：</dt>
-                  <dd className="inline text-body">{selectedTicket.source_type}</dd>
+                  <dd className="inline text-body">
+                    {labelFor(CONSOLE_SOURCE_OPTIONS, selectedTicket.source_type)}
+                  </dd>
                 </div>
                 <div>
                   <dt className="inline">创建：</dt>
@@ -234,16 +235,6 @@ export function TicketsPanel({
                   <dt className="inline">关闭：</dt>
                   <dd className="inline text-body">{formatDateTime(selectedTicket.closed_at)}</dd>
                 </div>
-                <div>
-                  <dt className="inline">决策：</dt>
-                  <dd className="inline font-mono text-body">{selectedTicket.decision_id ?? "—"}</dd>
-                </div>
-                <div>
-                  <dt className="inline">mandate：</dt>
-                  <dd className="inline font-mono text-body">
-                    {JSON.stringify(selectedTicket.mandate ?? {})}
-                  </dd>
-                </div>
                 {selectedTicket.cancel_requested_at && (
                   <div>
                     <dt className="inline">停止请求时间：</dt>
@@ -251,6 +242,25 @@ export function TicketsPanel({
                   </div>
                 )}
               </dl>
+              <details className="mt-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-[11px] text-muted-foreground">
+                <summary className="cursor-pointer select-none text-body">技术详情</summary>
+                <dl className="mt-1.5 space-y-1">
+                  <div>
+                    <dt className="inline">工单编号：</dt>
+                    <dd className="inline font-mono">{selectedTicket.id}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline">决策：</dt>
+                    <dd className="inline font-mono">{selectedTicket.decision_id ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline">授权范围：</dt>
+                    <dd className="inline font-mono">
+                      {JSON.stringify(selectedTicket.mandate ?? {})}
+                    </dd>
+                  </div>
+                </dl>
+              </details>
               {selectedTicket.conversation_id && (
                 <div className="mt-2">
                   <Button size="xs" variant="outline" asChild>
@@ -289,7 +299,7 @@ export function TicketsPanel({
               )}
               {!actions.canStop && !actions.canRetry && !actions.waitingStop && (
                 <span className="text-[11px] text-muted-foreground">
-                  当前状态（{stageLabel(selectedTicket.stage)}）没有可执行的 stop / retry 操作。
+                  当前状态（{stageLabel(selectedTicket.stage)}）没有可执行的操作。
                 </span>
               )}
               {actions.waitingStop && (
@@ -323,7 +333,7 @@ export function TicketsPanel({
             <div className="grid gap-3 sm:grid-cols-2">
               <section>
                 <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  Assignments（{detail.assignments.length}）
+                  执行记录（{detail.assignments.length}）
                 </h4>
                 {detail.assignments.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">无</p>
@@ -332,10 +342,10 @@ export function TicketsPanel({
                     <table className="w-full text-left text-[11px]">
                       <thead className="text-muted-foreground">
                         <tr>
-                          <th className="py-1 pr-2 font-normal">attempt</th>
-                          <th className="py-1 pr-2 font-normal">worker</th>
-                          <th className="py-1 pr-2 font-normal">status</th>
-                          <th className="py-1 font-normal">run</th>
+                          <th className="py-1 pr-2 font-normal">次数</th>
+                          <th className="py-1 pr-2 font-normal">执行者</th>
+                          <th className="py-1 pr-2 font-normal">状态</th>
+                          <th className="py-1 font-normal">运行</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -343,7 +353,9 @@ export function TicketsPanel({
                           <tr key={assignment.id} className="border-t border-border">
                             <td className="py-1 pr-2">#{assignment.attempt}</td>
                             <td className="py-1 pr-2">{assignment.worker}</td>
-                            <td className="py-1 pr-2">{assignment.status}</td>
+                            <td className="py-1 pr-2">
+                              {ASSIGNMENT_STATUS_LABELS[assignment.status] ?? assignment.status}
+                            </td>
                             <td className="py-1 font-mono text-[10px] text-muted-foreground">
                               {assignment.run_id ?? "—"}
                             </td>
@@ -357,7 +369,7 @@ export function TicketsPanel({
 
               <section>
                 <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  Requests（{detail.requests.length}）
+                  请求（{detail.requests.length}）
                 </h4>
                 {detail.requests.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">无</p>
@@ -383,7 +395,7 @@ export function TicketsPanel({
 
               <section>
                 <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  Cards（{detail.cards.length}）
+                  卡片（{detail.cards.length}）
                 </h4>
                 {detail.cards.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">无</p>
@@ -402,7 +414,7 @@ export function TicketsPanel({
 
               <section>
                 <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">
-                  Versions（{detail.versions.length}）
+                  版本（{detail.versions.length}）
                 </h4>
                 {detail.versions.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">无</p>

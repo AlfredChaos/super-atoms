@@ -5,7 +5,7 @@
 > 项目定位：DeepWisdom AI Coding 笔试的独立实现（2026-12-28）。本文如实区分 **已实现/已验证**、**仅 mock 或部分验证**、**未实现/P1/P2**；详细证据见 [`docs/implementation/`](docs/implementation/README.md)。
 
 - **线上工作台**：<https://super-atoms.alfred-develop.online>
-- **线上状态**：GATE-FINAL（2026-12-28）只读复测 `GET /health/ready` 返回 `200`（database/migrations/system_provider/asset_store 全 `ok`）；最后部署 SHA 为 `d5457c0`（[`docs/implementation/deploy.md`](docs/implementation/deploy.md) §14，W3-04 最终部署与非 LLM 线上冒烟已完成）。真实 LLM 主链 E2E 仍未验证（待 owner item 137 决策）；GATE-FINAL 文档提交未重新部署（部署代码与当前 `main` 一致，差异仅部署记录文档）。
+- **线上状态**：生产运行 `main@741543e`（[`docs/implementation/deploy.md`](docs/implementation/deploy.md) §17；前置 `4580a4c` 见 §16），`GET /health/ready` 返回 `200`（database/migrations/system_provider/asset_store 全 `ok`，系统 Provider 为 `openai_like` / `deepseek-v4.1-flash`）。LLM Provider 由 owner item 137 决策为 `opencode-go-gmail` 自定义 OpenAI 兼容 provider（`base_url https://opencode.ai/inference/go/v1`，模型 `deepseek-v4.1-flash`，必需头 `x-opencode-session` 经 `SYSTEM_LLM_EXTRA_HEADERS` 注入 ConfigMap/Secret，见 #43 / merge `03b0701`）。**真实 LLM 线上主链 E2E 已于 2026-12-28 在生产 `4580a4c` 通过一次**（#52：`你好` 闲聊 + Nova→Pip 生成 276.6s → V1 `已验证` 10/10 → 预览 → 发布 `w4-retest-oky4` → atomsdb 跨刷新持久；D2/D3 通过；证据 [`docs/implementation/evidence/w4/e2e-retest/README.md`](docs/implementation/evidence/w4/e2e-retest/README.md)）。修复 #50/#51 随 `4580a4c`、#53 活动卡文案随 `741543e` 上线，#47 将 watchdog 提到 1800s；真实调用仅 1 次生成 + 1 次闲聊，额度有限。本地仓库 HEAD `d000458` 仅合并部署记录，代码与 `741543e` 相同。
 - **源码**：<https://github.com/AlfredChaos/super-atoms>（public）
 - **演示脚本**：[`docs/demo-script.md`](docs/demo-script.md) · **评测报告**：[`docs/eval-report.md`](docs/eval-report.md) · **提交清单**：[`docs/submission-checklist.md`](docs/submission-checklist.md)
 
@@ -17,7 +17,7 @@
 
 | 支柱 | 含义 | 当前实现口径（详见 §5） |
 |---|---|---|
-| **Build** | 一句话生成多文件 Vite + React + TS 应用，在隔离沙箱构建、页面验证、预览、发布到子域 | 管线、沙箱、版本、预览、发布、atomsdb 已实现并本地真实栈验证；**真实 LLM 生成主链未验证**，验收使用 mock/seed |
+| **Build** | 一句话生成多文件 Vite + React + TS 应用，在隔离沙箱构建、页面验证、预览、发布到子域 | 管线、沙箱、版本、预览、发布、atomsdb 已实现；本地真实栈验证（seed/非 LLM），**线上真实 LLM 主链已通过一次 E2E**（2026-12-28，生产 `4580a4c`：276.6s → V1 已验证 10/10 → 预览/发布/atomsdb 持久，#52）；真实调用次数有限，详见 §5 |
 | **Alive** | 浏览器关闭后仍可由定时、Webhook、Inbox 唤醒；策略、记忆、Outbox、Ticket 可审计 | 后端已实现并经测试/API 验证；always-on 周期任务真实栈复验有限（见 §5） |
 | **Team** | Milo（接待/路由）、Nova（构建）、Pip（验证）、Scout（调研）名册 + 动态头像；按项目 Agent 授权连接器 | 四个模板、状态头像、卡片/会话、连接器 grants 已实现；真实 Composio 未接通 |
 | **Trust** | Eval 2.0：产物评测 + Agent 评测，带门禁、报告、分歧与人工反馈 | `triage-20`、`judge-12` 可运行（mock 已验证）；`build-5`/`concierge-8`/`connector-6` 为 `planned` |
@@ -153,7 +153,7 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 
 ### 5.1 已实现并通过门禁/本地验证
 
-以下数字以 GATE-FINAL 终检（2026-12-28，`main@805a10a`）复跑结果为准（证据见 [`docs/implementation/gate-final.md`](docs/implementation/gate-final.md) 与 [`docs/implementation/evidence/final/gate-final-verification.md`](docs/implementation/evidence/final/gate-final-verification.md)）；W2 历史基线见 [`docs/implementation/gate-w2.md`](docs/implementation/gate-w2.md) 与 [`docs/implementation/evidence/w2/gate-w2-verification.md`](docs/implementation/evidence/w2/gate-w2-verification.md)（`main@1f1dbff`）：
+历史基线数字以 GATE-FINAL 第一阶段本地终检（2026-12-28，`main@805a10a`）与 W2 门禁（`main@1f1dbff`）为准（证据见 [`docs/implementation/gate-final.md`](docs/implementation/gate-final.md)、[`docs/implementation/evidence/final/gate-final-verification.md`](docs/implementation/evidence/final/gate-final-verification.md) 与 [`docs/implementation/evidence/w2/gate-w2-verification.md`](docs/implementation/evidence/w2/gate-w2-verification.md)）；生产部署与真实 LLM 线上 E2E 证据见 [`deploy.md`](docs/implementation/deploy.md) §16–§17 与 [`evidence/w4/e2e-retest/README.md`](docs/implementation/evidence/w4/e2e-retest/README.md)：
 
 | 领域 | 已验证事实 |
 |---|---|
@@ -161,18 +161,20 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 | 前端 | `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`、`pnpm build` 通过；**32 files / 207 tests passed**；入口 `index-nHXdp7Cn.js` 390.04 kB / gzip 124.56 kB；页面真实会话：W2 14/14 + GATE-FINAL `pages` 6 步/15 路由（1280×900 与 390×844，0 console/HTTP 错误、0 横向溢出、a11y 基础检查 0 问题） |
 | 构建沙箱 | `builder_sandbox` 验收 **69 passed / 0 failed**；真实离线 Vite 构建 + Chromium 页面验证（约 2s）；无 DB/密钥/外网 egress |
 | 本地真实栈 | `launch.sh` 从空数据启动 Postgres/web/worker/sandbox；`doctor.sh` 14 项全 PASS；GATE-FINAL 真实浏览器 `publish-atomsdb` **12/12**、`eval-or-canvas` **4/4**（Eval 2.0 + World Canvas）、`pages` 6 步/15 路由；`llm_calls=0`/`tool_calls=0`；清理后端口/进程/临时目录归零 |
-| 安全/边界 | 跨 owner 项目/Issue/资产/定时/连接器/Eval 全 404；Cookie `HttpOnly/Secure/SameSite=Lax/Path=/`；写请求 Cookie + Origin 校验；应用 Host 不带 owner Cookie、CSP `connect-src 'self'`；上传 MIME/大小/路径校验；Webhook HMAC/64KB 限额；`llm_calls=0` / `tool_calls=0`（最终验证运行） |
+| 安全/边界 | 跨 owner 项目/Issue/资产/定时/连接器/Eval 全 404；Cookie `HttpOnly/Secure/SameSite=Lax/Path=/`；写请求 Cookie + Origin 校验；应用 Host 不带 owner Cookie、CSP `connect-src 'self'`；上传 MIME/大小/路径校验；Webhook HMAC/64KB 限额；首轮本地终检 `llm_calls=0` / `tool_calls=0`（未调用真实 LLM；后续真实 E2E 见下） |
 | API 抽查 | 80 项检查通过（Issues/资产/Canvas/Schedules/Webhook/Connector mock OAuth/Provider 权限/Eval/Console/跨 owner） |
-| W2 后修复 | #39 always-on 日志 `created` 冲突修复；webhook Origin 豁免收紧 + 入站流式 64KB + `nosniff`；默认项目 Canvas 自动投影 4 个 bot 节点；内置技能 `atomsdb-client` 与市场种子固定提交并修正（均带回归测试；已随 `d5457c0` 最终部署，[`deploy.md`](docs/implementation/deploy.md) §14 记录线上复验；GATE-FINAL 本地栈再次复验 `schedule_scan_periodic` Success、默认项目 4 bot 节点与 Console OAuth 链接） |
-| Eval | `triage-20`（n=20, f1=1.0, explicit=1.0）与 `judge-12`（n=12, agreement=1.0, misrelease=0.0）在 mock 模式通过门禁，GATE-FINAL 复跑结果一致；报告见 [`docs/eval-report.md`](docs/eval-report.md)；真实 LLM 未运行 |
+| W2 后修复 | #39 always-on 日志 `created` 冲突修复；webhook Origin 豁免收紧 + 入站流式 64KB + `nosniff`；默认项目 Canvas 自动投影 4 个 bot 节点；内置技能 `atomsdb-client` 与市场种子固定提交并修正（均带回归测试；已随 `d5457c0` 部署，[`deploy.md`](docs/implementation/deploy.md) §14 记录线上复验；GATE-FINAL 本地栈再次复验 `schedule_scan_periodic` Success、默认项目 4 bot 节点与 Console OAuth 链接） |
+| 真实 LLM 线上 E2E（#52，2026-12-28，生产 `4580a4c`） | `你好` 闲聊回复正常（6.1s，无策略错误文案、无决策卡，UI 回归 A 8/8）；一次真实生成 Nova→Pip **276.6s** → V1 `verified` **自检 10/10**，Pip judge 第 1 次即 `status=ok`（未触发 D1 降级）；D2 中途刷新 13→13 步 0 丢失、终态 41 步/4 轮全部可见；D3 终态无运行中/STOP；预览渲染、发布 `w4-retest-oky4`、全新无 Cookie 浏览器上下文 atomsdb 添加/勾选/删除跨刷新持久。证据 [`evidence/w4/e2e-retest/README.md`](docs/implementation/evidence/w4/e2e-retest/README.md)。仅 1 次生成 + 1 次闲聊 |
+| W4 修复与后续部署 | #50/#51（D1 Pip judge 重试/降级、D2 `run_steps` 身份、D3 终态步骤/UI）随 `4580a4c` 部署（[`deploy.md`](docs/implementation/deploy.md) §16）；#53 活动卡状态以 run 终态为准随 `741543e` 部署（§17，worker/web 日志无 Error）；#47 watchdog 1800s（`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`）与 Nova 提示预算收紧 |
+| Eval | `triage-20`（n=20, f1=1.0, explicit=1.0）与 `judge-12`（n=12, agreement=1.0, misrelease=0.0）在 mock 模式通过门禁，GATE-FINAL 复跑结果一致；报告见 [`docs/eval-report.md`](docs/eval-report.md)；真实 LLM Eval 套件未运行（真实 LLM 线上生成 E2E 另见上） |
 
 ### 5.2 已实现但仅 mock / 部分验证（不要读成“已真实接通”）
 
 | 项 | 当前口径 |
 |---|---|
-| **真实 LLM 生成主链** | Provider Registry、Agno 适配、structured output 与工具循环代码已实现，但**验收运行未调用真实 LLM**（本地使用占位 key，`llm_calls=0`）；真实 DeepSeek/其他 provider 的生成质量、修复轮次、延迟与 HITL 暂停**未验证**，待 owner item 137 决策（启用并执行真实/loopback 主链 E2E，或书面接受风险）。`publish-atomsdb` 的 V1 是明确标注的 `seed_precondition.py` 前置数据，不是 Nova/Pip 真实产物。生产部署带 `SYSTEM_LLM_*` 配置，但本仓库没有真实调用的实测记录。 |
-| **loopback OpenAI-compatible 验证** | 规划用于补齐真实边界缺口，**截至本基线未完成/未验证**；不要将 mock 结果外推为真实模型表现。 |
-| **真实 HITL 暂停 run / 跨重启恢复** | 后端集成测试覆盖 `continue_run`、跨重启与并发一次性响应；真实栈**未验证**真实暂停的 Agno run 与 worker 重启恢复。UI 审批/提问卡片可用预置 request/card 或 mock OAuth 请求演示，但预置卡不能证明真实 resume。 |
+| **真实 LLM 生成主链** | **已在生产跑通一次**（2026-12-28，生产 `4580a4c`，issue #52，证据 [`evidence/w4/e2e-retest/README.md`](docs/implementation/evidence/w4/e2e-retest/README.md)）：Milo→Nova→Pip 生成 **276.6s** → V1 `verified` 10/10 → 预览 → 发布 → atomsdb 持久，D2/D3 通过；Provider 为 owner item 137 选定的 `opencode-go-gmail`（`openai_like` / `deepseek-v4.1-flash`，#43）。**边界**：真实调用只测过 1 次生成 + 1 次闲聊，未做多次稳定性采样；D1 降级分支线上未触发（仅离线测试）；`publish-atomsdb` 本地 journey 仍用标注的 `seed_precondition.py` 前置 V1（stand-in），生产 E2E 的 V1 是真实 Nova/Pip 产物；模型额度/限流未做产品级控制。 |
+| **loopback OpenAI-compatible 验证** | 未使用 loopback；item 137 决定直接接入真实 `opencode-go-gmail` provider 并在生产跑通一次。不要把 mock 指标外推为真实模型表现；真实 LLM Eval 套件（`triage-20`/`judge-12` 用真实模型跑）未运行。 |
+| **真实 HITL 暂停 run / 跨重启恢复** | 后端集成测试覆盖 `continue_run`、跨重启与并发一次性响应；**真实 LLM 线上 E2E 未走到需要暂停/审批的工具分支，浏览器内真实 HITL 暂停/恢复仍未验证**。UI 审批/提问卡片可用预置 request/card 或 mock OAuth 请求演示，但预置卡不能证明真实 resume。 |
 | **Composio / 真实 MCP** | 默认 `CONNECTOR_PROVIDER=mock`；真实 Composio 需要 `COMPOSIO_API_KEY` + `COMPOSIO_MCP_URL_TEMPLATE` + `COMPOSIO_OAUTH_URL_TEMPLATE`，配置不完整会显式返回 `connector_unavailable`（不伪造已连接）。**真实 Composio 未接通/未验证**；mock MCP 工具调用与写审批由 `test_w2_04_connectors_runtime.py` 覆盖，真实栈未跑 mock MCP server + 循环 LLM 的端到端审批流。 |
 | **AIGC 媒体** | 仅 `mock` adapter（图片/视频占位，标记 `is_mock=true`）；真实厂商 adapter/额度/内容安全未实现。 |
 | **技能市场** | 内置技能与种子路径修复有测试；真实 GitHub 安装受 API 限流/网络影响，**未在真实栈复验**。 |
@@ -192,7 +194,7 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 
 按“先补信任缺口，再扩体验”的顺序（不承诺工期）：
 
-1. **真实 Provider 与 loopback 验收**：用获批准的 loopback OpenAI-compatible 边界跑通 Milo→Nova→Pip→sandbox→Version→Preview→Publish，记录 `llm_calls`/延迟/失败案例；补齐真实暂停 run 的浏览器 HITL 旅程与 worker 重启恢复。
+1. **真实 Provider 稳定性与 HITL 验收**：已完成一次真实 LLM 线上 E2E（#52，276.6s，V1 10/10，`opencode-go-gmail`）；后续补多次生成样本/延迟分布/费用与额度控制、真实暂停 run 的浏览器 HITL 旅程与 worker 重启恢复、D1 降级分支线上验证。
 2. **连接器从 mock 到真实**：Composio Session MCP（Gmail/Calendar/Slack）凭据与 OAuth、写审批端到端、mock MCP server + 写审批回归；`connector-6` 评测转 `ready`。
 3. **Eval 补全与 CI 门禁**：`build-5`、`concierge-8` 落地；CI 运行 mock 基线 + `--compare latest` 回归；阈值由“暂定目标”改为实测校准值。
 4. **真实 AIGC 与资产管线**：接入真实媒体 provider、配额与内容安全；对象存储（S3-compatible）与本地 PVC 迁移路径。
@@ -234,7 +236,7 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 
 - **登录/账号体系、团队/组织隔离**：没有；任何人获得匿名 owner（无痕窗口即新 owner）。
 - **产品级限流、并发限制、每日 token/费用预算强制拦截**：**未实现**；仅保留策略字段、设置入口与文档说明，不能对外声称已做配额防护。
-- **真实第三方服务凭据与 OAuth 验收**：Composio、真实模型供应商、真实 AIGC 与生产环境 Secret 由部署运维配置；未配置时显式失败（503/错误卡片），不静默伪造成功。
+- **真实第三方服务凭据与 OAuth 验收**：真实模型供应商已由 owner 配置并跑通一次线上生成（`opencode-go-gmail`，2026-12-28）；Composio、真实 AIGC 与真实 GitHub 技能安装仍未验证；未配置时显式失败（503/错误卡片），不静默伪造成功。
 - **公开演示的滥用/DoS 防护**：仅有工程性请求上限与 HMAC/Origin 校验，无 WAF/全局限流。
 
 ---

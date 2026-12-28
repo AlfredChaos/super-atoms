@@ -194,9 +194,12 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         ),
     [runStepsMap, conversationId],
   );
+  const runtimeRunning =
+    activeUserMessages.length > 0 ||
+    conversationSteps.some((step) => isActiveRunStep(step, tickets));
   const activityGroups = useMemo(
-    () => groupRunSteps(conversationSteps, tickets),
-    [conversationSteps, tickets],
+    () => groupRunSteps(conversationSteps, tickets, { runActive: runtimeRunning }),
+    [conversationSteps, tickets, runtimeRunning],
   );
 
   const visibleCards = useMemo(
@@ -259,9 +262,6 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     });
   }, [visibleCards, messages, activityGroups]);
 
-  const runtimeRunning =
-    activeUserMessages.length > 0 ||
-    conversationSteps.some((step) => isActiveRunStep(step, tickets));
   const hasProcessingMessage = messages.some(
     (message) => message.role === "user" && message.status === "processing",
   );

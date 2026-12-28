@@ -43,6 +43,11 @@ export interface ActivityGroup {
   finishedAt: number | null;
 }
 
+export interface ActivityRunContext {
+  /** Conversation-level run is still in flight (processing/queued message or active steps). */
+  runActive?: boolean;
+}
+
 interface ToolSpec {
   title: string;
   verb: string;
@@ -285,7 +290,7 @@ export function isActiveStepStatus(status: string | null | undefined): boolean {
 /** Terminal ticket phase used to stop stale working UI once a ticket is closed. */
 export function terminalTicketPhase(
   ticket: TicketTerminalSignal | null | undefined,
-): StepPhase | null {
+): "done" | "failed" | null {
   if (!ticket) return null;
   if (ticket.stage === "failed") return "failed";
   if (ticket.stage === "done") {
@@ -320,11 +325,55 @@ export function activityGroupKey(step: {
   return `${step.ticket_id ?? "ticket"}:${step.assignment_id ?? "assignment"}:${step.agent_key}`;
 }
 
-/** Group run steps by ticket/assignment (and agent when an assignment carries multiple) in chronological order. */
+function finalRoundSteps(sorted: RunStepLike[]): RunStepLike[] {
+  const roundIndexes = sorted
+    .map((step) => step.round_index)
+    .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
+  if (roundIndexes.length > 0) {
+    const finalRound = Math.max(...roundIndexes);
+    return sorted.filter((step) => step.round_index === finalRound);
+  }
+  const withRun = sorted.filter((step) => step.run_id);
+  if (withRun.length > 0) {
+    const finalRun = withRun[withRun.length - 1]?.run_id;
+    return sorted.filter((step) => step.run_id === finalRun);
+  }
+  return sorted;
+}
+
+function latestTicketIdIn(steps: RunStepLike[]): string | null {
+  let latestId: string | null = null;
+  let latestStarted = -Infinity;
+  let latestUpdated = -Infinity;
+  for (const step of steps) {
+    if (!step.ticket_id) continue;
+    if (
+      step.started_at > latestStarted ||
+      (step.started_at === latestStarted && step.updated_at > latestUpdated)
+    ) {
+      latestId = step.ticket_id;
+      latestStarted = step.started_at;
+      latestUpdated = step.updated_at;
+    }
+  }
+  return latestId;
+}
+
+/**
+ * Group run steps by ticket/assignment (and agent when an assignment carries
+ * multiple) in chronological order.
+ *
+ * Group status follows the ticket's terminal state when known, otherwise the
+ * final round's result, so historical failed rounds do not fail a completed
+ * run. While the ticket or conversation run is still in flight, an all-done
+ * group stays working until the terminal success/failed state arrives.
+ */
 export function groupRunSteps(
   steps: RunStepLike[],
   terminalTickets?: Record<string, TicketTerminalSignal>,
+  context?: ActivityRunContext,
 ): ActivityGroup[] {
+  const latestTicketId = latestTicketIdIn(steps);
   const buckets = new Map<string, RunStepLike[]>();
   for (const step of steps) {
     const key = activityGroupKey(step);
@@ -354,16 +403,28 @@ export function groupRunSteps(
       };
     });
     const hasActive = views.some((step) => step.phase === "working" || step.phase === "pending");
-    const hasFailed = views.some((step) => step.phase === "failed");
-    const status: ActivityGroup["status"] = hasActive ? "working" : hasFailed ? "failed" : "done";
+    const finalRoundFailed = finalRoundSteps(sorted).some(
+      (step) => resolvedStepPhase(step, terminalTickets) === "failed",
+    );
+    const last = sorted[sorted.length - 1];
+    const ticketId = last?.ticket_id ?? null;
+    const ticket = ticketId ? terminalTickets?.[ticketId] : undefined;
+    const ticketPhase = terminalTicketPhase(ticket);
+    const latestTicketActive =
+      context?.runActive === true &&
+      (ticketId !== null ? ticketId === latestTicketId : latestTicketId === null);
+    let status: ActivityGroup["status"];
+    if (ticketPhase) status = ticketPhase;
+    else if (hasActive || Boolean(ticket?.stage) || latestTicketActive) status = "working";
+    else if (finalRoundFailed) status = "failed";
+    else status = "done";
     const startedAt = Math.min(...sorted.map((step) => step.started_at));
     const terminalTimes = sorted
       .map((step) => step.finished_at ?? step.updated_at)
       .filter((value): value is number => Number.isFinite(value));
-    const last = sorted[sorted.length - 1];
     groups.push({
       key,
-      ticketId: last?.ticket_id ?? null,
+      ticketId,
       assignmentId: last?.assignment_id ?? null,
       agentKey: last?.agent_key ?? "milo",
       status,

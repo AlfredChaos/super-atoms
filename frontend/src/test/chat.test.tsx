@@ -1162,4 +1162,100 @@ describe("ChatPane card integration", () => {
       screen.queryByRole("button", { name: "停止当前运行" }),
     ).not.toBeInTheDocument();
   });
+
+  it("shows Pip completed for a successful ticket despite an earlier failed round", async () => {
+    const store = useProjectEvents.getState();
+    store.applyEvent({
+      seq: 1,
+      type: "ticket.updated",
+      project_id: PROJECT_ID,
+      conversation_id: CONVERSATION_ID,
+      ticket_id: "t_done",
+      issue_id: null,
+      created_at: "2026-12-28T04:10:10Z",
+      data: { ticket: { id: "t_done", stage: "done", outcome: "delivered", agent_key: "pip" } },
+    });
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({ id: "m_done", content: "做一个待办清单", status: "completed" }),
+        ],
+      },
+      cards: [],
+      overview: {
+        ...OVERVIEW,
+        run_steps: [
+          { ticket_id: "t_done", assignment_id: "a_shared", agent_key: "pip", run_id: "pip_r0", round_index: 0, step_index: 0, title: "构建版本（第 1 轮）", status: "failed", detail: "verify_failed", created_at: "2026-12-28T04:10:00Z" },
+          { ticket_id: "t_done", assignment_id: "a_shared", agent_key: "pip", run_id: "pip_r0", round_index: 0, step_index: 1, title: "验收未通过", status: "failed", detail: "verdict=fail", created_at: "2026-12-28T04:10:01Z" },
+          { ticket_id: "t_done", assignment_id: "a_shared", agent_key: "pip", run_id: "pip_r1", round_index: 1, step_index: 0, title: "构建版本（第 2 轮）", status: "done", detail: null, created_at: "2026-12-28T04:11:00Z" },
+          { ticket_id: "t_done", assignment_id: "a_shared", agent_key: "pip", run_id: "pip_r1", round_index: 1, step_index: 1, title: "验收完成", status: "done", detail: "verdict=pass eval_score=10/10", created_at: "2026-12-28T04:11:01Z" },
+        ],
+      },
+    });
+    renderChat();
+
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveAttribute("data-activity-status", "done");
+    expect(card).toHaveTextContent("Pip 已完成");
+    expect(card).not.toHaveTextContent("执行失败");
+    expect(card).not.toHaveTextContent("正在工作");
+    expect(within(card).getByTestId("activity-status")).toHaveTextContent("已完成");
+    fireEvent.click(within(card).getByTestId("activity-card-header"));
+    const steps = within(card).getAllByTestId("activity-step");
+    expect(steps).toHaveLength(4);
+    expect(steps[0]).toHaveAttribute("data-step-status", "failed");
+    expect(steps[1]).toHaveAttribute("data-step-status", "failed");
+    expect(steps[2]).toHaveAttribute("data-step-status", "done");
+    expect(steps[3]).toHaveAttribute("data-step-status", "done");
+  });
+
+  it("shows Nova as working while the run is active even when its steps are all done", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({ id: "m_proc", content: "做一个待办清单", status: "processing" }),
+        ],
+      },
+      cards: [],
+      overview: {
+        ...OVERVIEW,
+        run_steps: [
+          { ticket_id: "t_active", assignment_id: "a_active", agent_key: "nova", run_id: "nova_r0", round_index: 0, step_index: 0, title: "写入文件", status: "done", detail: "src/App.tsx", created_at: "2026-12-28T04:10:00Z" },
+          { ticket_id: "t_active", assignment_id: "a_active", agent_key: "nova", run_id: "nova_r0", round_index: 0, step_index: 1, title: "运行完成", status: "done", detail: null, created_at: "2026-12-28T04:10:01Z" },
+        ],
+      },
+    });
+    renderChat();
+
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveAttribute("data-activity-status", "working");
+    expect(card).toHaveTextContent("Nova 正在工作");
+    expect(card).not.toHaveTextContent("Nova 已完成");
+    expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "indeterminate");
+    expect(
+      within(card)
+        .getAllByTestId("activity-step")
+        .map((item) => item.getAttribute("data-step-status")),
+    ).toEqual(["done", "done"]);
+    expect(screen.getByTestId("running-indicator")).toHaveTextContent("运行中");
+
+    act(() => {
+      useProjectEvents.getState().applyEvent({
+        seq: 1,
+        type: "ticket.updated",
+        project_id: PROJECT_ID,
+        conversation_id: CONVERSATION_ID,
+        ticket_id: "t_active",
+        issue_id: null,
+        created_at: "2026-12-28T04:10:10Z",
+        data: { ticket: { id: "t_active", stage: "done", outcome: "delivered", agent_key: "nova" } },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("activity-card")).toHaveAttribute("data-activity-status", "done"),
+    );
+    expect(screen.getByTestId("activity-card")).toHaveTextContent("Nova 已完成");
+  });
 });

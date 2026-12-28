@@ -128,7 +128,7 @@ export function ApprovalCard({ card, payload, state, actions }: CardRenderProps)
                 }
                 disabled={pendingAction !== null}
                 onClick={() => void submit(action.id, action.label ?? action.id)}
-                className="rounded-full"
+                className="ux-press rounded-full"
               >
                 {pendingAction === action.id ? "提交中…" : (action.label ?? action.id)}
               </Button>
@@ -137,7 +137,7 @@ export function ApprovalCard({ card, payload, state, actions }: CardRenderProps)
         </>
       )}
       {result && (
-        <p role="status" className="text-xs text-success">
+        <p role="status" className="ux-collapse-enter text-xs text-success">
           {result}
         </p>
       )}

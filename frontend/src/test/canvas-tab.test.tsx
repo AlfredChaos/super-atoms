@@ -145,7 +145,7 @@ describe("CanvasTab narrow list fallback (<1024px)", () => {
     const { onOpenPreview, onOpenCard, onOpenBot } = renderCanvasTab();
     const list = await screen.findByTestId("canvas-list-fallback");
     expect(list).toHaveTextContent("窗口宽度 < 1024px");
-    expect(screen.getByTestId("canvas-revision")).toHaveTextContent("修订 3");
+    expect(screen.getByTestId("canvas-hint")).toHaveTextContent("拖动画布平移");
     expect(await screen.findByText(/分组框/)).toBeInTheDocument();
     expect(list).toHaveTextContent("素材");
     expect(list).toHaveTextContent("40,280");
@@ -201,6 +201,7 @@ describe("CanvasTab narrow list fallback (<1024px)", () => {
     const { fetchMock } = renderCanvasTab();
     await screen.findByTestId("canvas-list-fallback");
 
+    fireEvent.click(screen.getByTestId("canvas-aigc-toggle"));
     chooseSelectOption(screen.getByTestId("canvas-aigc-kind"), "视频");
     fireEvent.change(screen.getByTestId("canvas-aigc-prompt"), {
       target: { value: "山间晨雾" },
@@ -217,8 +218,8 @@ describe("CanvasTab narrow list fallback (<1024px)", () => {
         prompt: "山间晨雾",
       });
     });
-    expect(await screen.findByTestId("canvas-action-notice")).toHaveTextContent("已提交 mock AIGC");
-    expect((screen.getByTestId("canvas-aigc-prompt") as HTMLInputElement).value).toBe("");
+    expect(await screen.findByTestId("canvas-action-notice")).toHaveTextContent("已提交生成任务");
+    expect(screen.queryByTestId("canvas-aigc-prompt")).not.toBeInTheDocument();
     expect(await screen.findByText(/素材 · 山间晨雾/)).toBeInTheDocument();
   });
 

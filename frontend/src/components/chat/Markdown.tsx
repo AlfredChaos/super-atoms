@@ -25,16 +25,34 @@ const MARKDOWN_COMPONENTS: Components = {
       </a>
     );
   },
-  p: ({ children }) => <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>,
+  p: ({ children }) => (
+    <p className="my-2 whitespace-pre-wrap first:mt-0 last:mb-0">{children}</p>
+  ),
   strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
   em: ({ children }) => <em className="italic">{children}</em>,
   del: ({ children }) => <del className="text-muted-foreground line-through">{children}</del>,
-  h1: ({ children }) => <h1 className="mb-1.5 mt-3 text-base font-semibold first:mt-0">{children}</h1>,
-  h2: ({ children }) => <h2 className="mb-1.5 mt-3 text-[15px] font-semibold first:mt-0">{children}</h2>,
-  h3: ({ children }) => <h3 className="mb-1 mt-2.5 text-sm font-semibold first:mt-0">{children}</h3>,
-  h4: ({ children }) => <h4 className="mb-1 mt-2 text-sm font-semibold first:mt-0">{children}</h4>,
-  ul: ({ children }) => <ul className="my-1.5 list-disc space-y-0.5 pl-5 first:mt-0 last:mb-0">{children}</ul>,
-  ol: ({ children }) => <ol className="my-1.5 list-decimal space-y-0.5 pl-5 first:mt-0 last:mb-0">{children}</ol>,
+  h1: ({ children }) => (
+    <h1 className="mb-1.5 mt-4 text-base font-semibold leading-snug first:mt-0">{children}</h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mb-1.5 mt-3.5 text-[15px] font-semibold leading-snug first:mt-0">{children}</h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mb-1 mt-3 text-sm font-semibold leading-snug first:mt-0">{children}</h3>
+  ),
+  h4: ({ children }) => (
+    <h4 className="mb-1 mt-2.5 text-sm font-semibold leading-snug first:mt-0">{children}</h4>
+  ),
+  ul: ({ children }) => (
+    <ul className="my-2 list-disc space-y-0.5 pl-5 first:mt-0 last:mb-0 [&_ol]:my-1 [&_ul]:my-1">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-2 list-decimal space-y-0.5 pl-5 first:mt-0 last:mb-0 [&_ol]:my-1 [&_ul]:my-1">
+      {children}
+    </ol>
+  ),
   li: ({ children }) => <li className="pl-0.5 [&>p]:my-0">{children}</li>,
   blockquote: ({ children }) => (
     <blockquote className="my-2 border-l-2 border-border pl-3 text-body">{children}</blockquote>
@@ -43,7 +61,7 @@ const MARKDOWN_COMPONENTS: Components = {
   pre: ({ children }) => (
     <pre
       data-testid="markdown-code-block"
-      className="my-2 overflow-x-auto whitespace-pre rounded-xl border border-border bg-background p-3 font-mono text-[12.5px] leading-relaxed text-foreground [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[12.5px]"
+      className="my-2 overflow-x-auto whitespace-pre rounded-lg border border-border bg-muted/70 p-2.5 font-mono text-[12px] leading-[1.6] text-foreground [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-[12px]"
     >
       {children}
     </pre>
@@ -52,7 +70,7 @@ const MARKDOWN_COMPONENTS: Components = {
     <code
       data-testid="markdown-code"
       className={cn(
-        "rounded-md bg-muted px-1.5 py-0.5 font-mono text-[12.5px] text-foreground",
+        "rounded bg-muted px-1 py-0.5 font-mono text-[12px] text-foreground",
         className,
       )}
     >
@@ -79,7 +97,9 @@ const MARKDOWN_COMPONENTS: Components = {
  * Safe Markdown renderer for chat messages (ADR-0005).
  * Raw HTML is never injected: react-markdown parses Markdown only, without
  * rehype-raw, so embedded tags stay text/inert. External links open safely.
- * Soft line breaks stay visible via `whitespace-pre-wrap` to preserve plain text.
+ * Soft line breaks stay visible on paragraphs via `whitespace-pre-wrap`, while
+ * block containers use normal whitespace so nested lists/blank lines do not
+ * collapse into giant gaps.
  */
 export function Markdown({ content, streaming = false, className }: MarkdownProps): ReactElement {
   return (
@@ -88,7 +108,7 @@ export function Markdown({ content, streaming = false, className }: MarkdownProp
       data-streaming={streaming ? "true" : undefined}
       aria-busy={streaming || undefined}
       className={cn(
-        "markdown whitespace-pre-wrap break-words text-[13.5px] leading-[1.7] text-body",
+        "markdown break-words text-[13.5px] leading-[1.6] text-body",
         streaming && "is-streaming",
         className,
       )}

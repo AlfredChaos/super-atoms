@@ -100,15 +100,66 @@ def validate_cron_timezone(cron: Any, timezone: Any) -> tuple[str, str, ZoneInfo
     return valid_cron, tz_name, zone
 
 
+def _wall_key(value: datetime) -> tuple[int, int, int, int, int, int]:
+    """Local wall-clock identity used to collapse DST fall-back repeats."""
+    return (value.year, value.month, value.day, value.hour, value.minute, value.second)
+
+
+def _wall_dedupe_instant(scheduled_for: datetime, zone: ZoneInfo) -> datetime:
+    """Map a UTC instant to the first UTC instant with its local wall clock.
+
+    During a fall-back repeated hour the same local wall clock occurs twice
+    (different UTC offsets); both map to the same instant here so scan dedupe
+    keys stay one event per local wall-clock trigger.
+    """
+    return scheduled_for.astimezone(zone).replace(fold=0).astimezone(UTC)
+
+
+def _upcoming_runs(
+    cron: str,
+    zone: ZoneInfo,
+    base: datetime,
+    limit: int,
+) -> list[datetime]:
+    """Return the next ``limit`` UTC runs, one per distinct local wall clock.
+
+    croniter emits both 01:30 occurrences on a DST fall-back day. Schedules are
+    defined by local wall-clock time, so the repeated wall clock fires once:
+    candidates whose local wall key is not after the base wall clock (the
+    repeated fold) or was already produced are skipped.
+    """
+    base_local = base.astimezone(zone)
+    base_wall = _wall_key(base_local)
+    iterator = croniter_cls(cron, base_local)
+    seen: set[tuple[int, int, int, int, int, int]] = set()
+    runs: list[datetime] = []
+    attempts = 0
+    max_attempts = max(limit * 8 + 16, 32)
+    while len(runs) < limit:
+        attempts += 1
+        if attempts > max_attempts:
+            raise AppError(
+                "invalid_schedule",
+                "Cron expression has no upcoming run",
+                status_code=422,
+                details={"field": "cron"},
+            )
+        nxt = iterator.get_next(datetime)
+        if nxt.tzinfo is None:
+            nxt = nxt.replace(tzinfo=zone)
+        local = nxt.astimezone(zone)
+        wall = _wall_key(local)
+        if wall <= base_wall or wall in seen:
+            continue
+        seen.add(wall)
+        runs.append(local.astimezone(UTC))
+    return runs
+
+
 def next_run_after(cron: str, timezone: str, after: datetime | None = None) -> datetime:
     valid_cron, _tz_name, zone = validate_cron_timezone(cron, timezone)
     base = _normalize_utc(after) if after is not None else datetime.now(UTC)
-    local_base = base.astimezone(zone)
-    iterator = croniter_cls(valid_cron, local_base)
-    next_local = iterator.get_next(datetime)
-    if next_local.tzinfo is None:
-        next_local = next_local.replace(tzinfo=zone)
-    return next_local.astimezone(UTC)
+    return _upcoming_runs(valid_cron, zone, base, 1)[0]
 
 
 def preview_next_runs(
@@ -121,14 +172,8 @@ def preview_next_runs(
     valid_cron, _tz_name, zone = validate_cron_timezone(cron, timezone)
     bounded = min(max(int(count), 1), MAX_PREVIEW_COUNT)
     base = _normalize_utc(after) if after is not None else datetime.now(UTC)
-    iterator = croniter_cls(valid_cron, base.astimezone(zone))
-    results: list[str] = []
-    for _ in range(bounded):
-        nxt = iterator.get_next(datetime)
-        if nxt.tzinfo is None:
-            nxt = nxt.replace(tzinfo=zone)
-        results.append(iso(nxt.astimezone(UTC)) or "")
-    return results
+    runs = _upcoming_runs(valid_cron, zone, base, bounded)
+    return [iso(run) or "" for run in runs]
 
 
 def schedule_dict(schedule: Schedule) -> dict[str, Any]:
@@ -432,7 +477,13 @@ def scan_due_schedules(
     events: list[InboxEvent] = []
     for schedule in schedules:
         scheduled_for = _normalize_utc(schedule.next_run_at) if schedule.next_run_at else current
-        dedupe_key = f"schedule:tick:{schedule.id}:{scheduled_for.isoformat()}"
+        try:
+            _tz_name, zone = _validate_timezone(schedule.timezone)
+            dedupe_instant = _wall_dedupe_instant(scheduled_for, zone)
+        except AppError:
+            zone = None
+            dedupe_instant = scheduled_for
+        dedupe_key = f"schedule:tick:{schedule.id}:{dedupe_instant.isoformat()}"
         existing = session.scalar(
             select(InboxEvent).where(
                 InboxEvent.project_id == schedule.project_id,
@@ -456,7 +507,19 @@ def scan_due_schedules(
             events.append(event)
         schedule.last_run_at = current
         try:
-            schedule.next_run_at = next_run_after(schedule.cron, schedule.timezone, after=current)
+            next_run = next_run_after(schedule.cron, schedule.timezone, after=current)
+            # A delayed scan may run inside the repeated fall-back hour after
+            # dispatching the first fold; skip the second fold of that same
+            # local wall clock instead of scheduling it for later in the hour.
+            if zone is not None:
+                scheduled_wall = _wall_key(scheduled_for.astimezone(zone))
+                guard = 0
+                while _wall_key(next_run.astimezone(zone)) <= scheduled_wall and guard < 4:
+                    next_run = next_run_after(
+                        schedule.cron, schedule.timezone, after=next_run
+                    )
+                    guard += 1
+            schedule.next_run_at = next_run
         except AppError:
             # Corrupted cron/timezone must not hot-loop the scanner.
             schedule.enabled = False

@@ -24,8 +24,8 @@ flowchart TD
 
 | 输入类别 | Fast Path / Milo 行为 | 架构要点 |
 |---|---|---|
-| 首页 / 聊天消息（Owner） | 显式请求在 observe/auto 模式下**都有效**；首页消息落到默认项目并按 §6.12 建 Issue（纯答复可无 Issue） | 不在 LLM 侧做权限判断；Fast Path 先验 owner / 暂停；消息先入会话队列（§6.11） |
-| Issue 创建 / 分配 / 依赖就绪 / 手动派发 | Owner 明确动作；Fast Path 校验 assignee、依赖、活跃 Ticket 后直接创建/更新 Ticket（`tickets.issue_id`），不经 Milo LLM；依赖未完成则阻塞；ADR-0011 | 领域事件 `issue.created / issue.assigned / issue.dependency_ready / issue.manual` → `inbox_events(source=issue|dependency|manual)`；不把 Issue 当 Ticket |
+| 首页 / 聊天消息（Owner） | 显式请求在 observe/auto 模式下**都有效**；首页消息落到默认项目并按 §6.12 建 Issue（纯答复可无 Issue）；Milo 先做结构化 triage 决策，再以真实 LLM 对话轮回复（流式 `message.delta`；可调 24 个低风险系统工具），项目描述/标签等有界上下文注入对话 prompt | 不在 LLM 侧做权限判断；Fast Path 先验 owner / 暂停；消息先入会话队列（§6.11） |
+| Issue 创建 / 分配 / 依赖就绪 / 手动派发 | Owner 明确动作；Fast Path 校验 assignee、依赖、活跃 Ticket 后直接创建/更新 Ticket（`tickets.issue_id`），不经 Milo LLM；依赖未完成则阻塞；ADR-0011 | 领域服务写 `inbox_events(source=issue|dependency|manual)` 并广播 `issue.dispatched` 等 SSE；不把 Issue 当 Ticket |
 | 推断事件（计划、Webhook、轮询） | 只有 `auto` 模式执行；`observe` 只记录 `would_accept` | `decisions.mode/outcome` 落库，Eval 可回放 |
 | 同线程后续消息 | 有活跃 Ticket 时可直送 Nova；bot/CI 消息仍进 Milo | 订阅直通不得跳过权限与政策快照；运行中追问受会话锁与队列顺序约束（ADR-0014） |
 | 重复/超长/非法来源 | 按 `dedupe_key` 去重；非法来源丢弃；超长截断标记 | 所有输入按不可信数据处理，不拼命令 |
@@ -68,7 +68,7 @@ sequenceDiagram
   WK->>DB: 写 artifacts / builds=passed；版本先保持 draft，由 Pip 验证
   WK->>LLM: Pip 清单逐项 judge（带证据）
   LLM-->>WK: eval_report（pass/fail/uncertain）
-  WK->>DB: 写 cards（preview / eval_report）+ eval_runs + outbox_messages；若通过则 versions.status=verified，更新 conversations.current_version_id/current_branch 与 projects.head_version_id（默认分支）
+  WK->>DB: 写 cards（preview / eval_report）+ outbox_messages；若通过则 versions.status=verified，更新 conversations.current_version_id/current_branch 与 projects.head_version_id（默认分支）；首个草稿版本创建后入队 auto_name 异步生成项目名/描述与会话标题（仅占位名）
   WK->>DB: 写 project_events（message.created / card.updated / version.created 等，带 seq）
   W->>DB: 读取 project_events（按 seq 重放）
   W-->>U: SSE 推送卡片 + 预览缩略图 + 版本 + 消息状态
@@ -79,7 +79,8 @@ sequenceDiagram
 | 草稿 | Nova（Agno run，文件工具；不执行构建/部署） | Ticket 目标、验收清单、记忆摘要、当前版本文件树、事件、附件/资产引用 | 文件变更写入 `versions.files`（`status=draft`，带 `branch`/`parent_version_id`） | 超时/超限 → warning 卡 + Eval 记录；不得写已发布版本；STOP 后保留 draft |
 | 构建 | Worker + builder-sandbox（不是 Nova/Pip 的职责） | 文件树、依赖白名单、限制、已烘焙资产 | `builds` 状态/日志；`artifacts` dist | 结构化错误回喂 Nova；最多 2 轮构建修复 |
 | 验证 | Pip + 硬规则 + 无头 Chromium | 版本、构建产物、验证报告、验收清单 | `eval_report` 卡片；失败清单 | 最多 2 轮修复；仍失败交付 warning 卡并进入裁判分歧候选；不自动发布 |
-| 版本 | domain service | 通过验证的文件树 + 产物 + 自检结果 | `versions.status=verified`；版本卡；更新会话/项目版本指针；更新项目记忆 | 不自动发布；发布需要 owner 调用 publish（ADR-0015） |
+| 版本 | domain service | 通过验证的文件树 + 产物 + 自检结果 | `versions.status=verified`；版本卡（含 `preview` 卡）；更新会话/项目版本指针；更新项目记忆 | 不自动发布；发布需要 owner 调用 publish（ADR-0015）；不自动创建预览链接（预览 tab 打开 verified 版本时前端幂等调用 `POST .../preview-link`） |
+| 自动命名 | Worker `auto_name`（首个草稿版本后） | 项目/会话占位名 + 最近消息/工单/版本有界摘要 | 仅在仍为占位名时写回 `projects.name`/`description`、`conversations.title`，广播 `project.updated`/`conversation.updated`；失败保留占位名 | 不阻塞主链路；不覆盖手动改名；不访问外部服务 |
 | 消息/通知 | Worker outbox + Web SSE | 事件/卡片/消息状态 | Bot 回复消息、`project_events` 与 SSE；`outbox_messages` | 断线后按 seq 重放；以 DB 为准；丢失事件用快照重取 |
 
 ## 6.3 HITL：暂停、审批/问答与恢复
@@ -150,7 +151,7 @@ flowchart LR
 |---|---|---|---|
 | Routine / schedule | 周期任务按 `next_run_at` 写入 Inbox | 仅 owner 创建/修改；`schedules` 存 cron + timezone + instruction | 到期事件进入 §6.1 主流程 |
 | Webhook | 外部向 owner 项目投递 | 来源校验 + `dedupe_key`；不可信文本按数据处理 | 入 Inbox；不直接触发写工具 |
-| Look around | 定时/按需只读巡检 | 仅使用被授权 Agent 的只读工具白名单；不自动写入；结果需 owner 决策 | `suggestion_chips` / 摘要卡 |
+| Look around | 定时/按需只读巡检（确定性本地逻辑，不调 LLM） | 只读项目当前版本/Issue/工单/卡片/定时摘要，不改任何业务表；结果由 owner 决策 | `suggestion_chips` 卡 + `card.created` 事件 |
 | Composio 轮询 | 连接器有未读/事件时 | 仅 owner 项目 + 有 grant 的 Agent；写工具仍需审批 | 入 Inbox 或卡片 |
 
 ## 6.5 连接器：owner 账号 + 每 Agent grant
@@ -224,7 +225,7 @@ flowchart LR
 
 | 动作 | API / 服务端行为 | 安全与边界 |
 |---|---|---|
-| 预览 | `GET /versions/{vid}` 返回 `preview_url`；`POST /projects/{pid}/versions/{vid}/preview-link` 生成/轮换随机 `preview_slug`；Host `pv-<slug>` 按版本 dist 返回；数据命名空间 `pv-<slug>` | 随机 slug 不可枚举；无 owner Cookie；只有 `verified` 版本可预览；index `no-store`、静态资源按内容哈希缓存；ADR-0015 |
+| 预览 | `GET /versions/{vid}` 返回 `preview_url`；`POST /projects/{pid}/versions/{vid}/preview-link` 生成/轮换随机 `preview_slug`；预览 tab 内嵌 iframe 打开 verified 版本时若缺 `preview_url`，前端会自动调用该幂等端点（失败显示错误与重试，不伪造预览）；Host `pv-<slug>` 按版本 dist 返回；数据命名空间 `pv-<slug>` | 随机 slug 不可枚举；无 owner Cookie；只有 `verified` 版本可预览；index `no-store`、静态资源按内容哈希缓存；ADR-0015 |
 | 分享 | 前端复制当前 `preview_url`；`rotate=true` 使旧预览链失效；`DELETE .../preview-link` 关闭预览 | 不改变线上 `published_version_id`；不是公开项目分享；预览可被关闭/轮换 |
 | 发布 / 更新线上 | `POST /projects/{pid}/publish` `{version_id?, entry_route?, slug?}`；要求目标 `verified`；设置 `published_version_id` / `published_entry_route` / `published_at`；`head_version_id` 缺省候选；Host `<slug>` 服务 dist；`app_state` 命名空间 `<slug>` | slug 全局唯一、保留词拒绝；首次发布后 **P0 不可改 slug**（需先下线）；`entry_route` 必须在 `versions.pages`；更新线上不修改旧版本文件 |
 | 下线 | `POST /projects/{pid}/unpublish`：`published_version_id=null`；`<slug>` 返回 404；保留 `app_state` 与版本 | 重新发布同 slug 数据仍在；换 slug 不迁移旧数据（文档写明） |
@@ -268,7 +269,7 @@ flowchart TD
 
 | 场景 | 检测 / 恢复 | 降级 / 说明 |
 |---|---|---|
-| SSE 断线或浏览器刷新 | 客户端带 `Last-Event-ID`/`since_seq` 重连；服务端从 `project_events` 重放；超期事件发 `resync` 让客户端重取快照；页面状态以 API 快照为准 | 不依赖本地状态推进工单 |
+| SSE 断线或浏览器刷新 | 客户端带 `Last-Event-ID`/`after_seq` 重连；服务端从 `project_events` 重放；超期事件发 `resync` 让客户端重取快照；页面状态以 API 快照为准 | 不依赖本地状态推进工单 |
 | Worker 进程崩溃 | Procrastinate 任务至少一次重试；任务按幂等键执行；重启后用 DB 里的 run/session/requirement 恢复 | T0 实测跨重启 `continue_run`；失败退回 SDK-only 持久化（ADR-0002） |
 | 重复投递 | `inbox_events.dedupe_key`、`requests.id` 幂等回答、`message queue_order` 与会话锁、`builds`/`versions` 唯一约束；卡片状态只前进 | 重复回答返回同一结果，不重复触发工具；消息编辑/取消只允许 queued |
 | 构建/验证超时或失败 | 沙箱返回结构化错误；Worker 回喂 Nova ≤ 2 轮；仍失败写 warning 卡并进入裁判分歧 | 彻底阻塞回退静态多文件无构建（ADR-0003） |
@@ -339,7 +340,7 @@ sequenceDiagram
 
 | 步骤 | 执行者 | 输入 / 约束 | 输出 / 失败路径 |
 |---|---|---|---|
-| 上传校验 | Web | 项目 owner token；MIME 白名单；单文件/总大小；拒绝 SVG/HTML/脚本 | 201/202；不合法 4xx 结构化错误；不写资产存储 |
+| 上传校验 | Web | 项目 owner token；MIME 白名单；单文件/总大小；拒绝 SVG/HTML/脚本 | 202 `{asset, job_id}`；不合法 4xx 结构化错误；不写资产存储（文件超出上限由 `ASSET_MAX_BYTES` 控制，默认 25MB） |
 | 资产处理 | Worker + `AssetStore` | 原始文件、项目前缀、缩略图/首帧规格 | `assets.status=ready/failed`；失败可重试；不把二进制写进 Postgres |
 | AIGC 生成 | Worker + media adapter | grant 允许；`asset_jobs` 异步；provider config + prompt；成本/限额仅占位 | `asset_jobs=succeeded/failed`；SSE 更新画布；真实 provider 可替换 mock |
 | 画布同步 | Web/SSE + @xyflow/react | 只推元数据与媒体 URL（签名/短期），不推文件本体；`GET /canvas` 实时计算派生边；写入用 `canvas_revision` 乐观锁 | 节点新增/更新/失败态；节点位置/分组/视口持久化；409 时重取；P0 无手绘边表 |
@@ -398,7 +399,7 @@ sequenceDiagram
   rect rgb(250, 240, 240)
     U->>W: POST /api/conversations/{cid}/stop {cancel_queued?: true}
     W->>DB: 活跃 Ticket cancel_requested_at=now；pending requests/卡片 cancelled；queued 消息按参数 cancelled
-    W-->>U: 202 {stopping: true, cancelled_message_ids}
+    W-->>U: 202 {stopped: true, ticket_id, cancelled_message_ids, preserved_draft_version_id}
     WK->>A: dispatch.cancel（中断当前 run）
     WK->>DB: 保留 versions(status=draft)；Ticket stage=done, outcome=stopped；消息 cancelled/failed；写 project_events
     W-->>U: SSE ticket.updated / message.updated / version.updated
@@ -408,7 +409,7 @@ sequenceDiagram
 | 规则 | 内容 |
 |---|---|
 | 顺序与并发 | 同一会话单活跃 run；消息先落库（`queue_order`）再入队；按 FIFO 处理；队列上限 20（配置）；超限 409；会话锁不跨长时 LLM 调用 |
-| 状态 | `queued → processing → completed / failed / cancelled`；Bot/系统消息创建即 completed；只有 queued 可编辑/删除（取消） |
+| 状态 | `queued → processing → completed / failed / cancelled`；Bot/系统消息通常创建即 completed（Milo 流式回复例外：先 `processing` + 空 `content`，经 `message.delta` 更新后 `completed`/`failed`）；只有 queued 可编辑/删除（取消） |
 | 运行中追问 | 有活跃 Ticket 且 thread 一致 → 直通该 Ticket，在下一个安全轮次边界注入；不再过 Milo；无活跃 Ticket → 按队列交给 Milo |
 | 附件 | `POST /projects/{pid}/assets` 上传 → `ready` → 发送时传 `attachment_ids`（最多 4 个）；图片/文本可入模型，视频/音频只作资产引用；`vision=false` 时只传元数据并明示不支持图像理解 |
 | 停止 | 幂等；默认取消 queued 消息；取消 pending requests；已写文件保留 `draft`；不推进 current/head/published；Ticket `outcome=stopped`；无活跃 run 返回 `{stopped:false}` |

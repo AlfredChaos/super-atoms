@@ -1,8 +1,21 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from "react";
-import { LayersIcon, RefreshCwIcon, UploadIcon, XIcon } from "lucide-react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
+import {
+  LayersIcon,
+  RefreshCwIcon,
+  SparklesIcon,
+  UploadIcon,
+  XIcon,
+} from "lucide-react";
 
 import { ErrorState, LoadingState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -34,11 +47,10 @@ const ACCEPTED_UPLOAD_TYPES =
   ".png,.jpg,.jpeg,.webp,.gif,.mp4,.webm,.mp3,.wav,.txt,.md,image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/wav,text/plain,text/markdown";
 
 /**
- * World Canvas tab (ADR-0007, docs/api/06): loads GET /canvas (nodes, groups,
- * derived edges), renders custom nodes via @xyflow/react, persists drags and
- * viewport with base_revision conflict retry, uploads assets, and projects
- * pending/failed AIGC jobs as placeholder nodes. No live iframe/video inside
- * nodes; below 1024px it degrades to a list.
+ * World Canvas tab (ADR-0007, docs/api/06): the whole panel is the canvas.
+ * The top toolbar mirrors the prototype (title, zoom, fit, upload, generate,
+ * refresh), while nodes, groups and derived edges are projected by the server.
+ * Below 1024px it degrades to a list.
  */
 export default function CanvasTab({
   projectId,
@@ -62,6 +74,7 @@ export default function CanvasTab({
   const retryMutation = useRetryAsset(projectId);
   const { mutate: retryAssetMutate } = retryMutation;
 
+  const [aigcOpen, setAigcOpen] = useState(false);
   const [aigcKind, setAigcKind] = useState<"image" | "video">("image");
   const [aigcPrompt, setAigcPrompt] = useState("");
   const [aigcError, setAigcError] = useState<string | null>(null);
@@ -141,8 +154,9 @@ export default function CanvasTab({
     try {
       const response = await generateMutation.mutateAsync({ kind: aigcKind, prompt });
       setAigcPrompt("");
+      setAigcOpen(false);
       setActionNotice(
-        `已提交 mock AIGC 任务（${response.asset.id.slice(0, 10)}…），生成中占位已出现在画布上。`,
+        `已提交生成任务（${response.asset.id.slice(0, 10)}…），生成中占位已出现在画布上。`,
       );
     } catch (cause) {
       setAigcError(describeWorkspaceError(cause, "提交生成任务失败"));
@@ -156,115 +170,143 @@ export default function CanvasTab({
     snapshot.groups.length === 0 &&
     assets.length === 0;
 
-  return (
-    <div className="flex min-w-0 flex-col gap-2.5" data-testid="canvas-tab">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[13px] font-semibold">World Canvas</h2>
-        {snapshot && (
-          <Badge variant="outline" data-testid="canvas-revision">
-            修订 {snapshot.revision}
-          </Badge>
-        )}
-        {state.saving && (
-          <span
-            role="status"
-            className="inline-flex items-center gap-1 text-[11px] text-muted-foreground"
-            data-testid="canvas-saving"
-          >
-            <span
-              className="size-3 animate-spin rounded-full border-2 border-border border-t-primary"
-              aria-hidden="true"
-            />
-            保存中…
-          </span>
-        )}
-        <div className="ml-auto flex flex-wrap items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="canvas-add-group"
-            disabled={!snapshot || state.status !== "ready"}
-            onClick={() => void controller.createGroup("素材")}
-          >
-            <LayersIcon className="size-3" aria-hidden="true" />
-            新建分组
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            data-testid="canvas-refresh"
-            onClick={() => void controller.reload()}
-          >
-            <RefreshCwIcon className="size-3" aria-hidden="true" />
-            刷新
-          </Button>
-        </div>
-      </div>
+  const projectLabel = useMemo(() => {
+    const name = overviewQuery.data?.project.name || "";
+    const versionLabels = versions
+      .map((version) => `V${version.number}`)
+      .slice(-2)
+      .join(" / ");
+    return [name, versionLabels].filter(Boolean).join(" · ");
+  }, [overviewQuery.data?.project.name, versions]);
 
-      <section className="rounded-xl border border-border bg-card p-2.5" data-testid="canvas-asset-tools">
-        <div className="flex flex-wrap items-center gap-2">
-          <label
-            className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg border border-border bg-background px-2.5 text-xs font-medium transition-colors hover:bg-muted ${
-              uploadMutation.isPending ? "pointer-events-none opacity-60" : ""
-            }`}
-          >
-            <UploadIcon className="size-3" aria-hidden="true" />
-            {uploadMutation.isPending ? "上传中…" : "上传素材"}
-            <input
-              type="file"
-              data-testid="canvas-upload-input"
-              aria-label="上传素材"
-              className="sr-only"
-              accept={ACCEPTED_UPLOAD_TYPES}
-              disabled={uploadMutation.isPending}
-              onChange={(event) => void handleUpload(event)}
-            />
-          </label>
-          <span className="text-[10px] leading-snug text-muted-foreground">
-            PNG/JPEG/WebP/GIF、MP4/WebM、MP3/WAV、TXT/MD（≤25MB；拒绝 SVG/HTML/JS）
-          </span>
-        </div>
-        <form className="mt-2 flex flex-wrap items-center gap-1.5" onSubmit={(event) => void handleGenerate(event)}>
-          <Select
-            data-testid="canvas-aigc-kind"
-            aria-label="AIGC 素材类型"
-            className="h-7 w-auto text-xs"
-            value={aigcKind}
-            onChange={(value) => setAigcKind(value === "video" ? "video" : "image")}
-          >
-            <option value="image">图片</option>
-            <option value="video">视频</option>
-          </Select>
-          <Input
-            data-testid="canvas-aigc-prompt"
-            aria-label="AIGC 提示词"
-            value={aigcPrompt}
-            onChange={(event) => setAigcPrompt(event.target.value)}
-            placeholder="描述要生成的素材（mock AIGC 占位）"
-            maxLength={4000}
-            className="h-7 min-w-0 flex-1 text-xs"
-          />
-          <Button
-            type="submit"
-            size="xs"
-            data-testid="canvas-aigc-submit"
-            disabled={generateMutation.isPending || aigcPrompt.trim().length === 0}
-          >
-            {generateMutation.isPending ? "提交中…" : "生成（mock）"}
-          </Button>
-        </form>
-        <p className="mt-1.5 text-[10px] text-muted-foreground">
-          开发期使用 mock provider；提示词含「fail」时 mock 返回失败状态，可用于验证失败重试。生成中的素材先显示占位节点，就绪后替换为正式素材节点。
-        </p>
-      </section>
+  const uploadControl = (
+    <label
+      className={`inline-flex h-7 cursor-pointer items-center gap-1 rounded-full border border-[#EDE4DA] bg-white px-2.5 text-[11.5px] font-semibold text-foreground transition-colors hover:border-[#E2D0BE] hover:bg-muted ${
+        uploadMutation.isPending ? "pointer-events-none opacity-60" : ""
+      }`}
+    >
+      <UploadIcon className="size-3" aria-hidden="true" />
+      {uploadMutation.isPending ? "上传中…" : "上传"}
+      <input
+        type="file"
+        data-testid="canvas-upload-input"
+        aria-label="上传素材"
+        className="sr-only"
+        accept={ACCEPTED_UPLOAD_TYPES}
+        disabled={uploadMutation.isPending}
+        onChange={(event) => void handleUpload(event)}
+      />
+    </label>
+  );
+
+  const toolbarActions: ReactNode = (
+    <>
+      <Button
+        type="button"
+        size="xs"
+        variant="outline"
+        data-testid="canvas-aigc-toggle"
+        aria-expanded={aigcOpen}
+        onClick={() => setAigcOpen((open) => !open)}
+        className="bg-white"
+      >
+        <SparklesIcon className="size-3" aria-hidden="true" />
+        生成
+      </Button>
+      {uploadControl}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="新建分组"
+        title="新建分组"
+        data-testid="canvas-add-group"
+        disabled={!snapshot || state.status !== "ready"}
+        onClick={() => void controller.createGroup("素材")}
+      >
+        <LayersIcon className="size-3.5" aria-hidden="true" />
+      </Button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label="刷新画布"
+        title="刷新画布"
+        data-testid="canvas-refresh"
+        onClick={() => void controller.reload()}
+      >
+        <RefreshCwIcon className="size-3.5" aria-hidden="true" />
+      </Button>
+    </>
+  );
+
+  const aigcStrip = aigcOpen && (
+    <form
+      data-testid="canvas-aigc-panel"
+      className="mx-3 mt-2 flex flex-wrap items-center gap-1.5 rounded-xl border border-[#EDE4DA] bg-card px-2.5 py-2"
+      onSubmit={(event) => void handleGenerate(event)}
+    >
+      <SparklesIcon className="size-3.5 text-primary" aria-hidden="true" />
+      <Select
+        data-testid="canvas-aigc-kind"
+        aria-label="AIGC 素材类型"
+        className="h-7 w-auto text-xs"
+        value={aigcKind}
+        onChange={(value) => setAigcKind(value === "video" ? "video" : "image")}
+      >
+        <option value="image">图片</option>
+        <option value="video">视频</option>
+      </Select>
+      <Input
+        data-testid="canvas-aigc-prompt"
+        aria-label="AIGC 提示词"
+        value={aigcPrompt}
+        onChange={(event) => setAigcPrompt(event.target.value)}
+        placeholder="描述要生成的素材"
+        maxLength={4000}
+        className="h-7 min-w-0 flex-1 text-xs"
+      />
+      <Button
+        type="submit"
+        size="xs"
+        data-testid="canvas-aigc-submit"
+        disabled={generateMutation.isPending || aigcPrompt.trim().length === 0}
+      >
+        {generateMutation.isPending ? "提交中…" : "生成"}
+      </Button>
+      <button
+        type="button"
+        aria-label="关闭生成"
+        className="rounded p-0.5 text-muted-foreground hover:bg-muted"
+        onClick={() => setAigcOpen(false)}
+      >
+        <XIcon className="size-3" aria-hidden="true" />
+      </button>
+    </form>
+  );
+
+  const narrowToolbar = (
+    <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-3">
+      <div className="min-w-0">
+        <div className="kicker text-muted-foreground">WORLD CANVAS</div>
+        {projectLabel && (
+          <div className="truncate text-[11px] text-muted-foreground">{projectLabel}</div>
+        )}
+      </div>
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">{toolbarActions}</div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="canvas-tab">
+      {narrow && narrowToolbar}
+      {aigcStrip}
 
       {state.notice && (
         <div
           role="status"
           data-testid="canvas-notice"
-          className="flex items-start gap-2 rounded-lg bg-warning-soft px-2.5 py-2 text-xs text-warning"
+          className="mx-3 mt-2 flex items-start gap-2 rounded-lg bg-warning-soft px-2.5 py-1.5 text-xs text-warning"
         >
           <span className="min-w-0 flex-1 break-words">{state.notice}</span>
           <button
@@ -281,7 +323,7 @@ export default function CanvasTab({
         <div
           role="alert"
           data-testid="canvas-error"
-          className="flex flex-wrap items-center gap-2 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive"
+          className="mx-3 mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive"
         >
           <span className="min-w-0 flex-1 break-words">{state.error}</span>
           {state.status === "error" && (
@@ -309,7 +351,7 @@ export default function CanvasTab({
         <p
           role="alert"
           data-testid="canvas-action-error"
-          className="rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive"
+          className="ux-toast mx-3 mt-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive"
         >
           {uploadError ?? aigcError ?? actionError}
         </p>
@@ -318,7 +360,7 @@ export default function CanvasTab({
         <p
           role="status"
           data-testid="canvas-action-notice"
-          className="flex items-start gap-2 rounded-lg bg-success-soft px-2.5 py-2 text-xs text-success"
+          className="ux-toast mx-3 mt-2 flex items-start gap-2 rounded-lg bg-success-soft px-2.5 py-1.5 text-xs text-success"
         >
           <span className="min-w-0 flex-1 break-words">{actionNotice}</span>
           <button
@@ -348,28 +390,32 @@ export default function CanvasTab({
           {isEmptyCanvas && (
             <div
               data-testid="canvas-empty"
-              className="rounded-xl border border-dashed border-border px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+              className="px-3 pt-2 text-xs text-muted-foreground"
             >
-              画布为空：上传素材或使用 mock AIGC 生成后素材节点会出现在「素材」分组；已验证版本、卡片与 Bot 节点由服务端自动投影。
+              画布为空：上传素材或生成后，节点会出现在「素材」分组。
             </div>
           )}
           {assetsQuery.error && (
-            <ErrorState
-              title="素材列表加载失败"
-              message={describeWorkspaceError(assetsQuery.error)}
-              onRetry={() => void assetsQuery.refetch()}
-            />
+            <div className="px-3 pt-2">
+              <ErrorState
+                title="素材列表加载失败"
+                message={describeWorkspaceError(assetsQuery.error)}
+                onRetry={() => void assetsQuery.refetch()}
+              />
+            </div>
           )}
           {narrow ? (
-            <CanvasListView
-              snapshot={snapshot}
-              assets={assets}
-              versions={versions}
-              cards={cards}
-              team={team}
-              botStates={botStates as Record<string, string>}
-              actions={actions}
-            />
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+              <CanvasListView
+                snapshot={snapshot}
+                assets={assets}
+                versions={versions}
+                cards={cards}
+                team={team}
+                botStates={botStates as Record<string, string>}
+                actions={actions}
+              />
+            </div>
           ) : (
             <CanvasFlow
               snapshot={snapshot}
@@ -381,6 +427,8 @@ export default function CanvasTab({
               team={team}
               botStates={botStates as Record<string, string>}
               actions={actions}
+              projectLabel={projectLabel}
+              toolbarActions={toolbarActions}
               onNodePositionChange={(nodeId, x, y) => controller.moveNodeLocal(nodeId, x, y)}
               onGroupPositionChange={(groupId, x, y) => controller.moveGroupLocal(groupId, x, y)}
               onNodeDragStop={(nodeId) => void controller.saveNodePosition(nodeId)}
@@ -389,6 +437,12 @@ export default function CanvasTab({
               onNodeClick={handleNodeClick}
             />
           )}
+          <div
+            data-testid="canvas-hint"
+            className="flex h-7 shrink-0 items-center border-t border-[#EDE4DA] px-3 font-mono text-[9.5px] text-muted-foreground"
+          >
+            拖动画布平移 · 滚轮缩放 · 拖动节点调整位置 · 点击节点查看
+          </div>
         </>
       )}
     </div>

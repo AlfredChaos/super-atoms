@@ -21,9 +21,6 @@ export default function SkillsPage() {
       <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
         <div className="mb-5">
           <h1 className="text-xl font-semibold tracking-tight">技能</h1>
-          <p className="mt-1 text-sm text-body">
-            技能市场只保存 GitHub 链接与元数据；安装后以不可变文本快照进入我的技能库，再绑定到智能体
-          </p>
         </div>
 
         <div className="mb-4 flex flex-wrap items-center gap-2">

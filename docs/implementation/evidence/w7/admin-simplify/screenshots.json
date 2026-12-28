@@ -1,0 +1,42 @@
+{
+  "viewport": "1440x900",
+  "baseUrl": "http://127.0.0.1:4179",
+  "shots": [
+    {
+      "name": "settings-console",
+      "path": "/settings/console",
+      "title": "Super Atoms",
+      "file": "settings-console.png",
+      "consoleErrors": []
+    },
+    {
+      "name": "settings-eval",
+      "path": "/settings/eval",
+      "title": "Super Atoms",
+      "file": "settings-eval.png",
+      "consoleErrors": []
+    },
+    {
+      "name": "agents",
+      "path": "/agents",
+      "title": "Super Atoms",
+      "file": "agents.png",
+      "consoleErrors": []
+    },
+    {
+      "name": "connectors",
+      "path": "/settings/connectors",
+      "title": "Super Atoms",
+      "file": "connectors.png",
+      "consoleErrors": []
+    },
+    {
+      "name": "schedules",
+      "path": "/schedules",
+      "title": "Super Atoms",
+      "file": "schedules.png",
+      "consoleErrors": []
+    }
+  ],
+  "consoleErrors": []
+}

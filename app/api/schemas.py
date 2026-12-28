@@ -16,6 +16,7 @@ TagText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 
 class Features(BaseModel):
     demo_tools: bool
+    demo_shared_owner: bool = False
     aigc: str = "mock"
     custom_agents: bool = False
 
@@ -24,7 +25,7 @@ class Limits(BaseModel):
     message_chars: int = 32000
     conversation_queue: int = 20
     message_attachments: int = 4
-    quota_enforcement: str = "placeholder"
+    quota_enforcement: str = "enforced"
 
 
 class DefaultProjectBrief(BaseModel):

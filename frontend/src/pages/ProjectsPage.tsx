@@ -91,9 +91,6 @@ export default function ProjectsPage() {
             <h1 className="mt-1 text-[24px] font-bold leading-tight tracking-tight text-foreground">
               项目
             </h1>
-            <p className="mt-2 max-w-[520px] text-xs leading-relaxed text-body">
-              所有产品项目：状态、优先级、负责人、时间与 Issue 进度。点进任意项目查看 Issues 看板与依赖图。
-            </p>
           </div>
           <button
             type="button"

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy import func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -42,6 +43,11 @@ def hash_owner_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def demo_shared_owner_token_hash(settings: Settings) -> str:
+    """Owner hash for the shared demo owner (ADR-0017); token never logged."""
+    return hash_owner_token(settings.demo_shared_owner_token.get_secret_value())
+
+
 def lock_owner(session: Session, owner_token_hash: str) -> Owner | None:
     return session.scalar(
         select(Owner).where(Owner.token_hash == owner_token_hash).with_for_update()
@@ -49,11 +55,15 @@ def lock_owner(session: Session, owner_token_hash: str) -> Owner | None:
 
 
 def ensure_owner(session: Session, owner_token_hash: str) -> tuple[Owner, bool]:
-    existing = session.get(Owner, owner_token_hash)
-    created = existing is None
-    if existing is None:
-        session.add(Owner(token_hash=owner_token_hash))
-        session.flush()
+    # Conflict-safe insert so concurrent first bootstraps (same cookie or the
+    # shared demo owner) create exactly one owner row.
+    inserted = session.scalar(
+        pg_insert(Owner)
+        .values(token_hash=owner_token_hash)
+        .on_conflict_do_nothing(index_elements=[Owner.token_hash])
+        .returning(Owner.token_hash)
+    )
+    created = inserted is not None
     owner = lock_owner(session, owner_token_hash)
     assert owner is not None
     return owner, created
@@ -70,7 +80,7 @@ def create_default_policy(session: Session, project: Project) -> Policy:
         paused=False,
         rules=[],
         daily_token_budget=None,
-        quota_enforcement="placeholder",
+        quota_enforcement="enforced",
     )
     session.add(policy)
     session.flush()

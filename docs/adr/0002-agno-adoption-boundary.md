@@ -76,3 +76,10 @@ GATE-T0（GitHub #5）依据 T0-01 spike（[`docs/implementation/spikes/T0-01.md
 - **回退（SDK-only 自管 requirement）**：若 HITL 跨重启失败、requirement 行为变化或事件不完整，保留 `app/agent_runtime` 门面与全部领域表/API 契约；扩展 `requests` 保存暂停时 tool call id、工具名、参数与 run/session 映射，由 worker 重建工具调用继续执行；对外 `requests.respond` 幂等语义与卡片状态机不变。若 AgentOS 路由不兼容，仅关闭路由（本轮已不启用）。
 
 完整汇总与未验证项见 [`docs/implementation/spike-report.md`](../implementation/spike-report.md)。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 执行层保持 **SDK-only**：`app/agent_runtime/` 收口 `factory/runtime/dispatch/events/hitl/mcp/models/skills.py/materialize/recording/prompts/milo_tools/starter`，不公网暴露 AgentOS REST 路由，也不启用 `a2a_interface`。
+- 按此边界的实际实现见 03 §5.2.2：Milo 结构化决策 + 会话对话轮流式回复（24 个内置系统工具，`MILO_TOOL_NAMES`）、Nova 文件工具 + Pip 硬规则/LLM 验收、Scout 调研工具；Provider 解析顺序 Agent → owner → system。
+- 内置技能由 `skills/builtin/` 快照物化（`skills.py` + `materialize.py`），远程脚本在 materializer 中剔除并由 `SafeSkills` 拒绝执行。
+

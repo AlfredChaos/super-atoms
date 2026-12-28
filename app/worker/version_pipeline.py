@@ -59,6 +59,7 @@ from app.domain.pip import (
     run_hard_rules,
 )
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
+from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
     emit_version_created,
     emit_version_updated,
@@ -933,6 +934,16 @@ def _run_pip_judge(
 ) -> dict[str, Any]:
     last_error: dict[str, Any] | None = None
     for attempt in range(1, MAX_JUDGE_ATTEMPTS + 1):
+        budget_error = token_budget_error_for_project(str(project_id), owner_hash)
+        if budget_error is not None:
+            return {
+                "status": "token_budget",
+                "verdict": "uncertain",
+                "checks": [],
+                "evidence": [],
+                "attempts": attempt - 1,
+                "error": {"code": budget_error[0], "message": budget_error[1]},
+            }
         if cancelled_check():
             return {
                 "status": "cancelled",
@@ -1347,6 +1358,28 @@ def evaluate_version(
             cancelled_check=lambda: _check_cancelled(ticket_uuid),
         )
         judge_error_message = str((judge.get("error") or {}).get("message") or "")[:500]
+        if judge.get("status") == "token_budget":
+            persister.emit_step(
+                title=judge_title,
+                status="failed",
+                detail=judge_error_message,
+                step_index=judge_step_index,
+                extra=version_extra,
+            )
+            persister(
+                DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "blocked"})
+            )
+            judge_error = judge.get("error") or {}
+            return EvaluationOutcome(
+                verdict="fail",
+                assessment=_empty_assessment(),
+                hard=hard,
+                judge=judge,
+                build=build_outcome,
+                verify=verify,
+                error_code=str(judge_error.get("code") or "token_budget_exceeded"),
+                error_message=judge_error_message or "今日 token 预算已用尽",
+            )
         if judge.get("status") == "cancelled":
             persister.emit_step(
                 title=judge_title,

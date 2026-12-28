@@ -106,3 +106,12 @@ agent_tool_grants (
 6. `connector-6` 以有 grant 的测试 Agent 运行，未批准写入 = 0、越权/非白名单 = 0。
 
 **参考**：`docs/proposal.md` 6.4 / 6.7；ADR-0002（Agno MCPTools 边界）；Composio Session MCP 文档 <https://docs.composio.dev/docs/sessions-via-mcp>。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- `connector_accounts.status` 实际枚举为 `connected/pending/error/disconnected`（非建议草稿中的 `expired`）；含 `is_mock` 标记；mock 账号的 `mcp_url`/`session_token` 不返回 API。
+- `agent_tool_grants` 实际结构：`kind(connector|media)`；connector 行使用 `connector_account_id`，media 行使用 `provider_config_id`；`tools` JSON 数组、`write_policy(approval|deny)`、`enabled`、`revision++`；接口为 `GET/PUT /api/agents/{aid}/tool-grants`（默认拒绝）。
+- 连接器通道由 `CONNECTOR_PROVIDER=mock|composio` 选择；mock OAuth 经 `GET /api/connectors/oauth/mock-authorize` 302 到回调；Composio 缺 `COMPOSIO_API_KEY`/URL 模板时 connect 返回 503 `connector_unavailable`。
+- 审计 `tool_calls` 实际字段含 `tool_name, tool_kind(read|write), ok, arguments_summary, result_summary, error_summary, run_id, project_id, ticket_id, assignment_id, agent_definition_id, connector_account_id, decision`（摘要脱敏截断，不存完整敏感参数）。
+- `toolkits` 响应每项含 `available` 与 `is_mock`；`verify` 失败返回 `{ok:false, error:{code:"connector_auth_failed", message}}`（200）。
+

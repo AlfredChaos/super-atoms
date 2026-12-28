@@ -14,13 +14,16 @@ data:
   ASSET_STORE: "local"
   AGNO_TELEMETRY: "false"
   DEMO_TOOLS_ENABLED: "false"
-  # System default LLM: opencode-go-gmail (OpenAI-compatible gateway).
-  # "x-opencode-session" is required by the gateway; "!uuidgen" is expanded to
-  # a per-process UUID4 at model construction time (never persisted).
+  # W7-IDENTITY demo shared-owner mode (ADR-0017): every visitor shares one demo
+  # owner so a reviewer sees prepared projects. Content is public (read/write);
+  # turn off (set "false") to restore per-device anonymous owners.
+  DEMO_SHARED_OWNER: "true"
+  # System default LLM: DeepSeek official API (OpenAI-compatible).
+  # No extra gateway headers are needed (x-opencode-session for opencode-go is
+  # no longer used).
   SYSTEM_LLM_ADAPTER: "openai_like"
-  SYSTEM_LLM_MODEL: "deepseek-v4.1-flash"
-  SYSTEM_LLM_BASE_URL: "https://opencode.ai/inference/go/v1"
-  SYSTEM_LLM_EXTRA_HEADERS: '{"x-opencode-session":"!uuidgen"}'
+  SYSTEM_LLM_MODEL: "deepseek-flash"
+  SYSTEM_LLM_BASE_URL: "https://api.deepseek.com"
   # Internal builder-sandbox endpoint (Settings.builder_sandbox_url).
   BUILDER_SANDBOX_URL: "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
   # Must stay below worker terminationGracePeriodSeconds (180).
@@ -28,3 +31,22 @@ data:
   # Run timeout for active worker assignments. Real LLM generation (Nova) can
   # take ~18-20 min, so leave 30 min before the watchdog marks a run failed.
   WATCHDOG_RUN_TIMEOUT_SECONDS: "1800"
+  # Platform limits (W7-PLATFORM; see docs/engineering/limits.md). Example
+  # demo thresholds, tune to the actual LLM quota. 0 disables that check.
+  RATE_LIMIT_ENABLED: "true"
+  RATE_LIMIT_TRUST_PROXY_HEADERS: "true"
+  RATE_LIMIT_API_REQUESTS: "300"
+  RATE_LIMIT_API_IP_REQUESTS: "600"
+  RATE_LIMIT_API_WINDOW_SECONDS: "60"
+  RATE_LIMIT_MESSAGES_PER_OWNER: "30"
+  RATE_LIMIT_MESSAGES_PER_CONVERSATION: "20"
+  RATE_LIMIT_MESSAGES_WINDOW_SECONDS: "60"
+  RATE_LIMIT_WEBHOOK_REQUESTS: "60"
+  RATE_LIMIT_WEBHOOK_IP_REQUESTS: "120"
+  RATE_LIMIT_WEBHOOK_WINDOW_SECONDS: "60"
+  RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER: "10"
+  RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER: "2"
+  RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL: "4"
+  RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS: "5"
+  DEMO_DAILY_TOKEN_BUDGET: "5000000"
+  DEMO_GLOBAL_DAILY_TOKEN_BUDGET: "50000000"

@@ -37,6 +37,7 @@ from app.domain.serialize import (
     attachments_by_message,
     message_dict,
 )
+from app.domain.token_usage import TokenBudgetExceeded, check_token_budget
 
 router = APIRouter(tags=["messages"])
 
@@ -112,6 +113,14 @@ def post_conversation_message(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
     conversation = get_conversation_or_404(session, owner_token_hash, conversation_id)
+    try:
+        check_token_budget(
+            session,
+            owner_token_hash=owner_token_hash,
+            project_id=conversation.project_id,
+        )
+    except TokenBudgetExceeded as exc:
+        raise exc.to_app_error() from exc
     key = validate_idempotency_key(idempotency_key)
     idempotency = None
     if key is not None:

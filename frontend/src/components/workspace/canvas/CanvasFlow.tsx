@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import {
   Background,
   Controls,
@@ -63,6 +63,8 @@ export interface CanvasFlowProps {
   team: OverviewTeamMember[];
   botStates: Record<string, string>;
   actions: CanvasNodeActions;
+  projectLabel?: string;
+  toolbarActions?: ReactNode;
   onNodePositionChange: (nodeId: string, x: number, y: number) => void;
   onGroupPositionChange: (groupId: string, x: number, y: number) => void;
   onNodeDragStop: (nodeId: string) => void;
@@ -80,6 +82,8 @@ function CanvasFlowCanvas({
   cards,
   team,
   botStates,
+  projectLabel,
+  toolbarActions,
   onNodePositionChange,
   onGroupPositionChange,
   onNodeDragStop,
@@ -260,64 +264,64 @@ function CanvasFlowCanvas({
   );
 
   return (
-    <div className="flex min-h-0 flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-card px-2 py-1.5">
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-xs"
-            aria-label="缩小画布"
-            data-testid="canvas-zoom-out"
-            onClick={() => void zoomOut({ duration: 120 })}
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-3">
+        <div className="min-w-0">
+          <div className="kicker text-muted-foreground">WORLD CANVAS</div>
+          {projectLabel && (
+            <div className="truncate text-[11px] text-muted-foreground">{projectLabel}</div>
+          )}
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <div
+            className="inline-flex h-7 items-center gap-0.5 rounded-full border border-[#EDE4DA] bg-white px-1"
+            role="group"
+            aria-label="缩放"
           >
-            <MinusIcon className="size-3" aria-hidden="true" />
-          </Button>
-          <span
-            data-testid="canvas-zoom"
-            className="w-10 text-center text-[11px] tabular-nums text-body"
-          >
-            {Math.round(viewport.zoom * 100)}%
-          </span>
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-xs"
-            aria-label="放大画布"
-            data-testid="canvas-zoom-in"
-            onClick={() => void zoomIn({ duration: 120 })}
-          >
-            <PlusIcon className="size-3" aria-hidden="true" />
-          </Button>
+            <button
+              type="button"
+              aria-label="缩小画布"
+              title="缩小"
+              data-testid="canvas-zoom-out"
+              className="flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => void zoomOut({ duration: 180 })}
+            >
+              <MinusIcon className="size-3" aria-hidden="true" />
+            </button>
+            <span
+              data-testid="canvas-zoom"
+              className="w-10 text-center font-mono text-[10.5px] tabular-nums text-foreground"
+            >
+              {Math.round(viewport.zoom * 100)}%
+            </span>
+            <button
+              type="button"
+              aria-label="放大画布"
+              title="放大"
+              data-testid="canvas-zoom-in"
+              className="flex size-5 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              onClick={() => void zoomIn({ duration: 180 })}
+            >
+              <PlusIcon className="size-3" aria-hidden="true" />
+            </button>
+          </div>
           <Button
             type="button"
             variant="outline"
             size="xs"
             data-testid="canvas-fit-view"
-            onClick={() => void fitView({ padding: 0.2, duration: 150 })}
+            className="bg-white"
+            onClick={() => void fitView({ padding: 0.2, duration: 180 })}
           >
             <Maximize2Icon className="size-3" aria-hidden="true" />
-            适应视图
+            适配
           </Button>
-        </div>
-        <div className="ml-auto flex items-center gap-2 text-[10px] text-muted-foreground">
-          <span data-testid="canvas-derived-count">派生边 {graph.edges.length}</span>
-          {graph.unresolvedEdgeCount > 0 && (
-            <span
-              title="指向未上画布对象（例如工单）的派生边不绘制"
-              data-testid="canvas-unresolved-edges"
-            >
-              · 未绘制 {graph.unresolvedEdgeCount}
-            </span>
-          )}
-          <span className="rounded-full bg-secondary px-1.5 py-0.5">
-            {Math.round(CANVAS_ZOOM_MIN * 100)}%–{Math.round(CANVAS_ZOOM_MAX * 100)}%
-          </span>
+          {toolbarActions}
         </div>
       </div>
 
       <div
-        className="h-[480px] min-h-[360px] w-full overflow-hidden rounded-xl border border-border bg-[#f6f1ea]"
+        className="scrollbar-thin min-h-0 flex-1 w-full overflow-hidden bg-[#FAF6F1] [background-image:radial-gradient(circle,#E2D8CC_1px,transparent_1.2px)] [background-size:18px_18px]"
         data-testid="canvas-flow"
       >
         <ReactFlow
@@ -337,7 +341,7 @@ function CanvasFlowCanvas({
           proOptions={{ hideAttribution: false }}
         >
           <Background gap={18} size={1} color="#e2d8cc" />
-          <Controls showInteractive={false} />
+          <Controls showInteractive={false} className="!shadow-sm" />
         </ReactFlow>
       </div>
     </div>

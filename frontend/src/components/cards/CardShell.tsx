@@ -57,7 +57,7 @@ export function CardShell({
       data-card-kind={kind}
       data-card-state={state}
       className={cn(
-        "w-full border border-[#EDE4DA] bg-card text-sm shadow-[0_10px_28px_rgba(104,62,38,0.07)]",
+        "ux-ring w-full border border-[#EDE4DA] bg-card text-sm shadow-[0_10px_28px_rgba(104,62,38,0.07)]",
         isPrototypeCard ? "rounded-[20px]" : "rounded-[16px]",
         className,
       )}
@@ -110,7 +110,7 @@ export function CardShell({
       <CollapsibleContent>
         <div
           className={cn(
-            "min-w-0 space-y-3",
+            "ux-collapse-enter min-w-0 space-y-3",
             isPrototypeCard
               ? "px-[18px] pb-[14px] pt-1"
               : "border-t border-[#EDE4DA] px-3.5 py-3",

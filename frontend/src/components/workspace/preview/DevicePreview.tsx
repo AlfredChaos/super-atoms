@@ -19,16 +19,22 @@ export interface DevicePreviewProps {
   onRetry: () => void;
 }
 
-function useContainerWidth(defaultWidth = 480) {
+function useContainerSize(defaultWidth = 480, defaultHeight = 480) {
   const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(defaultWidth);
+  const [size, setSize] = useState({ width: defaultWidth, height: defaultHeight });
 
   useEffect(() => {
     const element = ref.current;
     if (!element) return;
     const measure = () => {
       const rect = element.getBoundingClientRect();
-      if (rect.width > 0) setWidth(rect.width);
+      setSize((previous) => {
+        const width = rect.width > 0 ? rect.width : previous.width;
+        const height = rect.height > 0 ? rect.height : previous.height;
+        return previous.width === width && previous.height === height
+          ? previous
+          : { width, height };
+      });
     };
     measure();
     if (typeof ResizeObserver !== "undefined") {
@@ -40,14 +46,15 @@ function useContainerWidth(defaultWidth = 480) {
     return () => window.removeEventListener("resize", measure);
   }, []);
 
-  return { ref, width };
+  return { ref, ...size };
 }
 
 /**
  * Preview chrome (ADR-0013): fixed logical viewports 1440×900 / 390×844,
- * uniformly scaled to fit the workspace pane via CSS transform. Mobile wraps
- * the iframe in a pure-CSS phone frame; the iframe's internal CSS viewport
- * stays exactly 390×844 (transform does not affect layout viewport).
+ * uniformly scaled to fit the workspace pane via CSS transform (both width
+ * and height, so the iframe fills the stage). Mobile wraps the iframe in a
+ * pure-CSS phone frame; the iframe's internal CSS viewport stays exactly
+ * 390×844 (transform does not affect layout viewport).
  */
 export function DevicePreview({
   url,
@@ -60,7 +67,7 @@ export function DevicePreview({
   onError,
   onRetry,
 }: DevicePreviewProps) {
-  const { ref, width } = useContainerWidth();
+  const { ref, width, height } = useContainerSize();
   const isMobile = device === "mobile";
   const logicalWidth = isMobile
     ? PHONE_OUTER_WIDTH
@@ -68,9 +75,13 @@ export function DevicePreview({
   const logicalHeight = isMobile
     ? PHONE_OUTER_HEIGHT
     : PREVIEW_DEVICE_DIMENSIONS.desktop.height;
-  const scale = Math.min(1, Math.max(0.2, (width - STAGE_GUTTER) / logicalWidth));
-  const stageHeight = Math.round(logicalHeight * scale);
-  const leftOffset = Math.max(0, (width - logicalWidth * scale) / 2);
+  const widthScale = width > 0 ? (width - STAGE_GUTTER) / logicalWidth : 0.3;
+  const heightScale = height > 0 ? (height - STAGE_GUTTER) / logicalHeight : widthScale;
+  const scale = Math.min(1, Math.max(0.2, Math.min(widthScale, heightScale)));
+  const scaledWidth = logicalWidth * scale;
+  const scaledHeight = logicalHeight * scale;
+  const leftOffset = Math.max(0, (width - scaledWidth) / 2);
+  const topOffset = Math.max(0, (height - scaledHeight) / 2);
 
   const loadOverlay = !loaded && !error && (
     <div
@@ -106,13 +117,13 @@ export function DevicePreview({
         ref={ref}
         data-testid="preview-device-frame"
         data-device="mobile"
-        className="relative w-full overflow-hidden"
-        style={{ height: stageHeight }}
+        className="relative h-full w-full overflow-hidden rounded-lg border border-border bg-[#f2ece5]"
       >
         <div
-          className="absolute top-0"
+          className="absolute"
           style={{
             left: leftOffset,
+            top: topOffset,
             width: PHONE_OUTER_WIDTH,
             height: PHONE_OUTER_HEIGHT,
             transform: `scale(${scale})`,
@@ -166,13 +177,13 @@ export function DevicePreview({
       ref={ref}
       data-testid="preview-device-frame"
       data-device="desktop"
-      className="relative w-full overflow-hidden rounded-lg border border-border bg-[#f2ece5]"
-      style={{ height: stageHeight }}
+      className="relative h-full w-full overflow-hidden rounded-lg border border-border bg-[#f2ece5]"
     >
       <div
-        className="absolute top-0"
+        className="absolute"
         style={{
           left: leftOffset,
+          top: topOffset,
           width: PREVIEW_DEVICE_DIMENSIONS.desktop.width,
           height: PREVIEW_DEVICE_DIMENSIONS.desktop.height,
           transform: `scale(${scale})`,

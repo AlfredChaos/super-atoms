@@ -118,11 +118,6 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
         >
           <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">
             {label}
-            {project.is_default && (
-              <span className="ml-1 rounded bg-background/80 px-1 py-0.5 text-[9px] font-normal text-muted-foreground">
-                默认
-              </span>
-            )}
           </span>
           <span
             className="mt-0.5 block truncate text-[10.5px] leading-tight text-muted-foreground"
@@ -138,7 +133,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
           disabled={createConversation.isPending}
           data-testid={`new-conversation-${project.id}`}
           onClick={handleCreateConversation}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none transition-all hover:bg-background/70 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 disabled:opacity-50"
         >
           <PlusIcon className="size-3.5" aria-hidden="true" />
         </button>

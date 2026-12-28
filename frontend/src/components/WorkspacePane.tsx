@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { cn } from "cn";
 
@@ -78,6 +78,29 @@ export function WorkspacePane({
   const setActiveTab = onTabChange ?? (() => undefined);
   const narrow = useNarrowViewport();
   const isMaximized = !narrow && maximized;
+  const tabRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [indicator, setIndicator] = useState<{ left: number; width: number }>({
+    left: 0,
+    width: 0,
+  });
+  const activeIndex = WORKSPACE_TABS.findIndex((tab) => tab.id === activeTab);
+
+  useEffect(() => {
+    const measure = () => {
+      const button = tabRefs.current[activeTab];
+      if (!button) return;
+      const next = {
+        left: button.offsetLeft + 12,
+        width: Math.max(0, button.offsetWidth - 24),
+      };
+      setIndicator((previous) =>
+        previous.left === next.left && previous.width === next.width ? previous : next,
+      );
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [activeTab]);
 
   return (
     <section
@@ -86,7 +109,7 @@ export function WorkspacePane({
       data-state={isMaximized ? "maximized" : "open"}
       style={!narrow && !isMaximized && width ? { width } : undefined}
       className={cn(
-        "flex h-full min-h-0 flex-col bg-background",
+        "ux-pane flex h-full min-h-0 flex-col bg-background",
         narrow
           ? "w-full min-w-0"
           : isMaximized
@@ -98,9 +121,20 @@ export function WorkspacePane({
         <div
           role="tablist"
           aria-label="项目工作区"
-          className="scrollbar-thin flex h-full min-w-0 items-center gap-0.5 overflow-x-auto"
+          className="scrollbar-thin relative flex h-full min-w-0 items-center gap-0.5 overflow-x-auto"
           data-testid="workspace-tabs"
         >
+          <span
+            aria-hidden="true"
+            data-testid="workspace-tab-indicator"
+            data-active-index={activeIndex}
+            className="ux-tab-indicator pointer-events-none absolute bottom-0 left-0 h-0.5 rounded-full bg-primary"
+            style={{
+              width: indicator.width,
+              transform: `translateX(${indicator.left}px)`,
+              opacity: indicator.width > 0 ? 1 : 0,
+            }}
+          />
           {WORKSPACE_TABS.map((tab) => {
             const active = tab.id === activeTab;
             return (
@@ -108,6 +142,9 @@ export function WorkspacePane({
                 key={tab.id}
                 type="button"
                 role="tab"
+                ref={(node) => {
+                  tabRefs.current[tab.id] = node;
+                }}
                 aria-selected={active}
                 aria-controls={`workspace-panel-${tab.id}`}
                 data-tab={tab.id}
@@ -115,7 +152,7 @@ export function WorkspacePane({
                 className={cn(
                   "relative inline-flex h-full shrink-0 items-center px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "font-bold text-foreground after:absolute after:inset-x-3 after:-bottom-px after:h-0.5 after:rounded-full after:bg-primary"
+                    ? "font-bold text-foreground"
                     : "font-medium text-muted-foreground hover:text-foreground",
                 )}
               >
@@ -158,19 +195,22 @@ export function WorkspacePane({
 
       <div
         id={`workspace-panel-${activeTab}`}
+        key={activeTab}
         role="tabpanel"
-        className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-[14px] pb-[18px] pt-3"
+        className="ux-panel-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <Suspense fallback={<RouteLoading label="加载分区…" />}>
           {activeTab === "overview" && (
-            <OverviewTab
-              projectId={projectId}
-              conversationId={conversationId}
-              onOpenPreview={() => {
-                if (onOpenPreview) onOpenPreview(null);
-                else setActiveTab("preview");
-              }}
-            />
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-[14px] pb-[18px] pt-3">
+              <OverviewTab
+                projectId={projectId}
+                conversationId={conversationId}
+                onOpenPreview={() => {
+                  if (onOpenPreview) onOpenPreview(null);
+                  else setActiveTab("preview");
+                }}
+              />
+            </div>
           )}
           {activeTab === "preview" && (
             <PreviewTab

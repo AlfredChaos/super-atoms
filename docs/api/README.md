@@ -1,8 +1,8 @@
 # Super Atoms API 契约
 
-> **契约版本**：v1.0 · 2026-12-28（冻结草案，实现前）  
-> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.4、ADR-0001–0016  
-> **状态**：实现前契约。路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。实现后由 FastAPI 生成 OpenAPI，并与本目录做差异检查。
+> **契约版本**：v1.0 · 2026-12-28（已按实现核对，W7-DOCS）  
+> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.5、ADR-0001–0016  
+> **状态**：已实现并与代码对齐（2026-12-28 W7-DOCS 核对，范围与方法见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）；路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。OpenAPI 由 FastAPI 生成（`app.main:app`），与本文档集保持一致。
 
 ## 1. 服务地址与 Host 路由
 
@@ -55,7 +55,7 @@
 ```
 
 错误码/HTTP 状态全集见 [12-errors-enums-schemas.md](12-errors-enums-schemas.md)。常见：
-`400 bad_request`、`401 unauthenticated`、`403 forbidden / invalid_origin`、`404 not_found`、`409 conflict`（已存在/状态冲突/幂等冲突/`canvas_revision_conflict`）、`413 payload_too_large`、`415 unsupported_media_type`、`422 validation_error`、`429 rate_limited`（队列上限等工程错误）、`500 internal_error`、`502 upstream_error`、`503 provider_not_configured / service_unavailable`。
+`400 bad_request`、`401 unauthenticated`、`403 forbidden / invalid_origin`、`404 not_found`、`409 conflict`（已存在/状态冲突/幂等冲突/`canvas_revision_conflict`）、`413 payload_too_large`、`415 unsupported_media_type`、`422 validation_error`、`429 rate_limited`（通用 API/消息/Webhook/SSE 限流）、`429 token_budget_exceeded / global_token_budget_exceeded`（每日 token 预算耗尽）、`500 internal_error`、`502 upstream_error`、`503 provider_not_configured / service_unavailable`。
 
 ### 3.3 幂等与并发
 
@@ -74,7 +74,7 @@
 
 | 项 | 默认 | 说明 |
 |---|---|---|
-| JSON 请求体 | 1 MB | 上传/应用数据另有上限 |
+| JSON 请求体 | 未统一强制 | 应用层未设全局 1 MB 上限；各端点自有上限（Webhook 64KB、app state 单值 64KB、资产上传默认 25MB、画布/skills 各自限制） |
 | 用户消息内容 | 32,000 字符 | 超过 422 `message_too_long` |
 | 单会话队列 | 20 条 | 超过 409 `message_queue_full` |
 | 单消息附件 | 4 个 | 仅同项目 ready 资产；见 03 |
@@ -82,7 +82,12 @@
 | 构建/验证 | 文件 ≤200 / ≤2 MB；dist ≤10 MB / ≤500 文件；120s | 见 11 |
 | 应用数据 | 单 key ≤64 KB；单 app/client 256 keys；batch ≤50 ops | 见 09；超限 413 |
 | SSE 保留 | 每项目至少 1,000 条/7 天 | 超期重连发 `resync`（见 10） |
-| 产品限额/限流/每日 token | **未实现（仅占位）** | 负责人决定；不对外声称已防护 |
+| HTTP 限流 | owner 300 次/60s；IP 600 次/60s（`RATE_LIMIT_*` 可调） | 只计 `/api/*`；超限 429 `rate_limited` + `Retry-After`；进程内实现（单 web 副本），多副本需共享存储 |
+| 发消息限流 | owner 30 次/60s；会话 20 次/60s | 在通用 API 之外叠加；另受单会话队列 20 条（409 `message_queue_full`）约束 |
+| Webhook 入站限流 | 端点 60 次/60s；IP 120 次/60s | 先限流后读 body |
+| SSE 并发连接 | 每 owner 10 条 | 超额 429 `rate_limited`（`scope=sse_connections`） |
+| Agent run 并发 | owner 2 个；全局 worker 进程 4 个 | 超限不失败：ticket 保持 queued，5s 后延迟重投（`RATE_LIMIT_MAX_ACTIVE_RUNS_*`） |
+| 每日 token 预算 | owner 5,000,000；全站 50,000,000（UTC 日，`tokens_in+tokens_out`） | `policy.daily_token_budget` 可覆盖 owner 默认值；运行前检查返回 429 `token_budget_exceeded` / `global_token_budget_exceeded`；完成后 `token_usage_daily` 原子累加；详见 `docs/engineering/limits.md`（`quota_enforcement="enforced"`） |
 
 ## 4. 文档目录与端点索引
 
@@ -94,7 +99,7 @@
 | [04-agents-skills.md](04-agents-skills.md) | Agent 配置、技能市场/安装/绑定、工具授权 | `/api/projects/{pid}/agents`、`/api/agents/{aid}`、`/api/skills/*`、`/api/agents/{aid}/tool-grants` |
 | [05-versions-preview-publish.md](05-versions-preview-publish.md) | 版本、文件/差异、恢复、预览链接、发布/下线 | `/api/projects/{pid}/versions`、`/api/versions/{vid}`、`/api/projects/{pid}/versions/{vid}/restore`、`/api/projects/{pid}/publish` |
 | [06-canvas-assets.md](06-canvas-assets.md) | World Canvas、画布分组/视口、资产、AIGC job | `/api/projects/{pid}/canvas`、`/api/projects/{pid}/assets`、`/api/assets/{aid}`、`/api/asset-jobs/{jid}` |
-| [07-providers-connectors-automations.md](07-providers-connectors-automations.md) | Provider Registry、连接器账号/OAuth、定时、Webhook 管理/入站、Inbox/Ticket/Decision 控制台 | `/api/providers/*`（`kind=llm` 或 `kind=media`）、`/api/connectors/*`、`/api/projects/{pid}/schedules`、`/api/webhooks/{wid}`、`/api/projects/{pid}/tickets` |
+| [07-providers-connectors-automations.md](07-providers-connectors-automations.md) | Provider Registry、连接器账号/OAuth、定时、Webhook 管理/入站、Inbox/Ticket/Decision 控制台、Outbox、Look around | `/api/providers/*`（`kind=llm` 或 `kind=media`）、`/api/settings/llm`、`/api/connectors/*`、`/api/projects/{pid}/schedules`、`/api/webhooks/{wid}`、`/api/projects/{pid}/tickets`、`/api/projects/{pid}/outbox-messages`、`/api/projects/{pid}/look-around` |
 | [08-eval-feedback.md](08-eval-feedback.md) | Eval 2.0 套件/运行/报告/分歧、反馈 | `/api/eval/*`、`/api/projects/{pid}/feedback` |
 | [09-apps-runtime.md](09-apps-runtime.md) | 公开应用 Host 路由、atomsdb API/SDK、持久化 | `/api/apps/{namespace}/state*`、`/sdk.js` |
 | [10-events-sse.md](10-events-sse.md) | 项目 SSE 事件流、事件目录、重放/重同步 | `/api/projects/{pid}/events` |

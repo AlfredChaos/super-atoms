@@ -1,6 +1,6 @@
 # 11. 风险与技术债
 
-> **对应 ARC42 §11**；状态截至 2026-12-28（T0 前）。概率/影响为判断，不是实测统计。
+> **对应 ARC42 §11**；状态截至 2026-12-28 实现后核对（W7-DOCS；原 T0 前登记保留并标注已关闭项）。概率/影响为判断，不是实测统计。
 
 ## 11.1 风险登记
 
@@ -11,7 +11,7 @@
 | R3 | 多文件 Builder 生成质量/成本不稳（截断、构建失败多） | 中 | 中 | `build-5` 首次通过率低、修复轮数高 | starter + 依赖白名单 + Skills；最多 2 轮修复；静态多文件无构建兜底 |
 | R4 | 沙箱逃逸 / 资源耗尽 / 恶意依赖 | 低 | 高 | NetworkPolicy 失效、超时/内存触顶、白名单绕过 | 无 DB/密钥/外网、非 root、文件数/大小限制；P2 评估 microVM |
 | R5 | 匿名公网无配额被空耗 | 中 | 中 | 大量匿名请求、token/AIGC 消耗上升 | **已接受残余风险**（限额仅占位）；输入/上传大小限制、访客无连接器、人工暂停；后续补预算/限流 |
-| R6 | 提示注入导致越权/误写 | 中 | 高 | Eval 注入样本失败、异常 `tool_calls` | 不可信输入按数据处理；Milo 默认无工具；连接器必须 owner grant + 写前审批；`triage-20` / `connector-6` |
+| R6 | 提示注入导致越权/误写 | 中 | 高 | Eval 注入样本失败、异常 `tool_calls` | 不可信输入按数据处理；Milo 对话轮只暴露低风险白名单工具（无发布/删除/对外发送/文件执行），其余高风险操作走页面/卡片审批；连接器必须 owner grant + 写前审批；`triage-20` / `connector-6` |
 | R7 | 单 PostgreSQL 故障（无 HA） | 低 | 高 | DB 不可用、连接耗尽 | 单点已接受；备份/PITR 由 SRE（T0）；发布前备份；后续托管实例 |
 | R8 | 外部配置（Composio / 模型供应商 / AIGC）验收阶段才接通，现场才发现问题 | 中 | 中 | 验收时鉴权/协议不一致 | 按官方文档实现接口；Provider Registry 可配置；mock MCP/AIGC 同协议；验收清单一早列出并实测，不提前声称已接通 |
 | R9 | 单级通配证书 / Ingress Host 路由不通过 | 低 | 中 | `hello` / `pv-test` 子域 TLS 失败 | T0 先测；回退主域 `/s/<slug>`（安全降级并写明） |
@@ -36,18 +36,18 @@
 |---|---|---|---|---|
 | D1 | 预算/限流/并发硬限制未实现（仅占位） | 已接受缺口 | 后续迭代；先保留字段与设置入口 | 公网匿名资源消耗风险 |
 | D2 | 用户自定义 Agent 仅 P1；无任意代码/自定义工具 | 范围后置 | P1 最小形态（定义/ACL/触发）；P2 才评估任意代码 | 当前产品是 Milo/Nova/Pip/Scout 四个模板 + 项目级实例 |
-| D3 | 真实 Composio / 模型供应商 / AIGC 配置与联调未完成 | 待验收 | 验收阶段补 key/base URL/模型 ID/OAuth；用检查表逐项实测 | 现场集成风险 |
+| D3 | 真实 Composio / AIGC 配置与联调未完成；LLM 已通过 `openai_like` 网关在生产完成一次真实生成 E2E（见 `docs/implementation/gate-final.md`） | 待验收（Composio/AIGC） | 验收阶段补 key/base URL/模型 ID/OAuth；用检查表逐项实测 | 现场集成风险 |
 | D4 | builder-sandbox 用容器隔离，非 microVM | 技术债 | P2 评估 gVisor/Firecracker/每 build microVM | 与宿主共享内核的隔离边界 |
 | D5 | 观测仅 DB 审计 + Agno tracing + 日志；无独立告警/APM/Langfuse | 技术债 | P1 视需要补；T+21 观测检查 | 线上排障效率有限 |
 | D6 | 交互冒烟/截图对比为 P1；P0 只做加载/console/DOM 验证 | 范围后置 | P1 增加点击/输入脚本与截图对比 | 复杂交互回归覆盖不足 |
-| D7 | 在 `Eval 2.0` 中仅 Agno Evaluation；promptfoo/deepeval 未引 | 范围决定 | P1 评估是否需要 prompt 回归 | 评测体系单一但一致 |
-| D8 | T0 待验证：K8s namespace/IngressClass/Postgres 实例/TLS/CI/CD 流水线 | 环境未知 | T0 逐项实测并回写架构文档 | 文档中环境细节可能变化 |
-| D9 | `THIRD_PARTY_NOTICES` 与开源许可登记尚未创建 | 文档债 | 实现时随依赖落地 | 发布合规风险低但需补齐 |
+| D7 | `Eval 2.0` 使用自建 runner（mock 确定性规则 / 真实模式用 Agno `Agent`）+ 指标/CLI；promptfoo/deepeval 未引 | 范围决定 | P1 评估是否需要 prompt 回归 | 评测体系单一但一致 |
+| D8 | ~~T0 待验证：K8s namespace/IngressClass/Postgres 实例/TLS/CI/CD 流水线~~ **已关闭**：CI（GitHub Actions，见 `.github/workflows/ci.yml`）与 K8s 部署（`deploy/k8s`）已落地并验证；环境细节见 `docs/implementation/deploy.md` | 已关闭（2026-12-28） | 后续环境变更按 deploy 文档维护 | 仍为单副本/单 Postgres，无 HA |
+| D9 | ~~`THIRD_PARTY_NOTICES` 与开源许可登记尚未创建~~ **已关闭**：仓库根已有 `THIRD_PARTY_NOTICES` 与 `LICENSE` | 已关闭（2026-12-28） | 新增依赖时补登记 | 需持续维护 |
 | D10 | SSE 事件 seq/重放与负载、Worker 并发、端到端 p50/p95 未测试 | 未验证 | T0/T+21 测量后更新 | 不能对外声称性能指标 |
 | D11 | 对象存储延后 P1；P0 本地/PVC 共享卷与备份未定 | P1 / T0 | P0 用本地目录/共享 PVC 并记录单副本限制；P1 再验证 S3 与迁移 | 资产可靠性/容量风险；P1 迁移欠账（ADR-0010） |
 | D12 | AIGC 只做 mock adapter，真实厂商能力/内容安全/定价未接 | 范围后置 | P1 接入真实 provider；先保留 `asset_jobs` 与 media provider 接口 | AIGC 演示只在 mock 语义下成立 |
 | D13 | 媒体节点缩略图/首帧、视频 Range、画布大量节点性能未验证 | 待 T0 | 上传图片/视频各一，测画布/预览性能；必要时只保留 poster | 画布性能与体验风险 |
-| D14 | 项目级 Agent 克隆/模板升级策略（3 个/项目）未细定 | 设计债 | T0 冻结；模板只读，项目实例可覆盖 | 模板变更传播需人工/迁移策略 |
+| D14 | 项目级 Agent 克隆/模板升级策略（当前 4 个/项目：Milo/Nova/Pip/Scout）未细定 | 设计债 | 模板只读，项目实例可覆盖；模板变更传播仍需人工/迁移策略 | 模板变更传播需人工/迁移策略 |
 | D15 | `message queue`/`project_events` 在并发与长会话下的锁竞争、事件保留量未压测 | 未验证 | T0/T+21 测并发消息、停止、SSE 重连与 `resync` | 可能扩展为分区/归档 |
 | D16 | 预览链接/分享的生命周期（过期时间、水印、权限）未定义 | P1 | P0 仅随机 slug + 可轮换/关闭；后续按需补 | 预览外泄风险仍需用户注意 |
 | D17 | 首次发布后换 slug 不迁移 `app_state` | P0 取舍 | 文档/UI 明示；P1 评估迁移与旧 slug 重定向 | 换 slug 需用户接受数据隔离 |
@@ -74,17 +74,16 @@
 | 应用访客 | 访问已发布 `<slug>` 页面的匿名用户；只能使用发布应用与 `atomsdb` 数据 |
 | Inbox / `inbox_events` | 所有事件（聊天、定时、Webhook、Composio）的统一收件箱表 |
 | Fast Path | 零 LLM 的前置过滤：去重、来源/暂停校验、超长截断、显式/推断标记 |
-| Milo | 管家 / 准入与调度 Agent：决定 accept / ignore / stop / would_accept，并产出审计；默认无工具（可按 grant 获得连接器） |
+| Milo | 管家 / 准入与调度 Agent + 对话：推断事件上做结构化决策（accept / ignore / stop / would_accept）并产出审计；显式 chat/home 消息的对话轮可调 24 个内置系统工具（`MILO_TOOL_NAMES`，13 只读 + 11 低风险写）并流式回复；高风险/破坏性/外部操作不暴露；可按 grant 获得连接器工具 |
 | Decision / `decisions` | Milo 的决策记录（mode、outcome、reason、matched_rule、confidence） |
 | Ticket（工单/执行订单） | **任意触发事件的通用执行单**（定时/Webhook/聊天/Issue/审批/重试）；阶段：queued / working / awaiting_answer / awaiting_review / blocked / failed / done；`issue_id` 可空；`assignments` 是其中一次 attempt；停止=终态 done + outcome=stopped（ADR-0011/0014） |
-| Issue（工作项） | 项目级 Linear 风格工作项：`projects.key` + 编号（如 `SY-98`）、状态（待办/进行中/待验收/已完成）、优先级、负责人（Agent/owner）、标签、pt、逻辑分支、依赖、验收清单；可由 Ticket 创建（`source_ticket_id`），也可派发多个执行 Ticket；与 run/version/asset/card 经 Ticket 关联（ADR-0011）。Issue 状态由领域服务按 Ticket/owner 操作汇总，`blocked` 仅派生展示 |
-| 默认项目 | 每个 owner 初始化时创建的 `projects.is_default=true` 项目；首页输入默认进入它并建 Issue；可改名、切换、转移后删除 |
+| Issue（工作项） | 项目级 Linear 风格工作项：`projects.key` + 编号（如 `SA-98`）、状态（待办/进行中/待验收/已完成）、优先级（low/medium/high）、负责人（Agent/owner/none）、标签、estimate、逻辑分支、依赖、验收清单；可由 Ticket 创建（`source_ticket_id`），也可派发多个执行 Ticket；与 run/version/asset/card 经 Ticket 关联（ADR-0011）。Issue 状态由领域服务按 Ticket/owner 操作汇总，`blocked` 仅派生展示 |
+| 默认项目 | 每个 owner 初始化时创建的 `projects.is_default=true` 项目；首页输入默认进入它并建 Issue；可改名、通过 `POST /projects/{id}/set-default` 切换；本版无项目删除接口 |
 | 逻辑分支 / 版本谱系 | 原型里的 branch / Git 树在 P0 是字符串标签 + `versions.parent_version_id` 谱系；不运行真 git（P2 再评估） |
 | Assignment | 一次工单 attempt（Nova/Pip 等执行记录）；关联 `run_id` / `session_id` |
 | Mandate | 工单授权快照：策略版本、范围、强度、匹配规则（参考 DeepSeek 原型） |
 | Card（卡片） | 持久化 UI 卡片（approval / question / preview / eval_report / connector_auth / tool_result / schedule_created / system_problem / suggestion_chips / decision） |
 | Request | 服务端发起并等待回答的请求（approval / question / oauth）；对应卡片与 Agno requirement |
-| HITL | Human-in-the-loop：工具确认/提问时暂停 run，人类回答后继续同一 run |
 | Requirement | Agno 暂停 run 后等待补齐的输入/审批项；领域侧用 `requests.requirement_id` 映射 |
 | Agent 定义 / `agent_definitions` | 持久化的 Agent 配置（instructions、模型、工具白名单、Skills、触发器、revision、ACL）；系统模板 Milo/Nova/Pip/Scout 克隆为项目级 Agent |
 | 共享运行池 | 所有用户共用同一 runtime 进程池；Agent 是定义，事件到达才实例化 run；按用户/项目/Agent/session 隔离 |
@@ -92,12 +91,12 @@
 | AgentOS | Agno 运行时机制（FastAPI/SSE、runs/sessions/traces、approvals、eval runner 等）；仅按需使用机制 |
 | Skills | Anthropic Agent Skills 规范的技能目录；Agno `Skills + LocalSkills` 渐进披露（目录→instructions→reference/script）；技能市场只存 GitHub 链接，安装后快照入 `owner_skills`/`skill_files`，按 run 物化（ADR-0012 Accepted） |
 | MCP / Composio Session MCP | Model Context Protocol；Composio 提供的每用户会话式工具代理；写工具需审批；开发期 mock MCP |
-| Nova | Builder Agent：用文件工具（list/read/write/delete）写多文件应用，不执行 shell |
+| Nova | Builder Agent：用文件工具（list/read/write/delete）写多文件应用，并可经 `asset.use` 引用项目资产烘焙进构建；不执行 shell |
 | Pip | Verifier / Judge：硬规则 + 页面验证 + LLM 验收清单，输出证据与不确定项 |
 | Provider Registry / `provider_configs` | 供应商/模型配置注册表：`kind=llm|media`、`scope=system|owner`、`is_default`、adapter/base_url/api_key_ref/default_model/params/capabilities；Agent 通过 `provider_config_id + model` 引用；支持 Agno 原生 + `OpenAILike`；解析顺序 Agent→owner→system（ADR-0006/0016） |
 | System Default Provider | `provider_configs(scope=system,is_default=true)`；启动/迁移从 `SYSTEM_LLM_*` 环境变量/Secret seed；首访与无 owner 配置时的模型来源；`/health/ready` 校验 |
 | Pi | TypeScript/Node 的 coding-agent/provider 生态；本项目评估后不引入 |
-| App / 工作区 | 三栏布局：左全局导航、中聊天会话、右项目工作区（概要/预览/画布/文件）；无独立时间线 tab；会话输入支持队列/停止/附件 |
+| App / 工作区 | 三栏布局：左全局导航（首页/项目/定时/智能体/技能 + 底部设置入口，设置页含控制台/Eval/连接器）、中聊天会话（多会话 tab）、右项目工作区（概要/预览/画布/文件）；项目详情/Issues 在 `/projects/:id`；无独立时间线 tab；会话输入支持队列/停止/附件 |
 | Message / Message Queue | 会话消息：`messages.status(queued|processing|completed|failed|cancelled)` + `queue_order`；同一会话串行；运行中追问直通活跃 Ticket 的下一个安全轮次边界；只有 queued 可编辑/取消（ADR-0014） |
 | Message Attachment | `message_attachments(message_id, asset_id, position)`；消息附件复用资产；P0 图片/文本可入模型，视频/音频仅资产引用；`vision=false` 明示不支持（ADR-0014） |
 | World Canvas | 唯一无限画布：版本/预览/卡片/Bot/信号/资产节点；位置存 `canvas_items`；画布内不聊天、不放代码 |
@@ -114,6 +113,11 @@
 | Version（版本） | 文件树快照 + 入口 + build/artifact 引用 + 自检分数；`status(draft|verified|failed)`、`branch`（逻辑标签）、`parent_version_id`、`restored_from_version_id`、`pages`、`preview_slug`；verified 后不可变（ADR-0015） |
 | HITL | Human-in-the-loop：工具确认/提问时暂停 run，人类回答后继续同一 run |
 | Restore（恢复） | 新建 verified 版本：`source=restore`、`parent=conversation.current_version_id`、`restored_from=目标版本`；不覆盖历史、不自动发布；发布需再调用 publish（ADR-0015） |
+| 设置页（Settings） | `/settings`、`/settings/console`、`/settings/eval`、`/settings/connectors`；集中承载控制台、Eval、连接器；旧路径 `/console`、`/eval`、`/connectors` 重定向；全局导航底部入口 |
+| 会话 tab | 中间聊天窗口的多会话 tab（如主聊天/新会话），本地会话级隐藏不影响数据；每个会话有独立 team/分支/当前版本 |
+| 自动命名 | Worker 在首个草稿版本后异步生成占位项目名/描述与会话标题（仅替换占位名，不覆盖手动改名，失败保留占位） |
+| 预览内嵌 / 自动 preview-link | 预览 tab 以 `pv-*` iframe 内嵌展示 verified 版本；缺预览链接时前端自动调用幂等 `POST .../preview-link`，失败显示重试 |
+| Watchdog | Worker 周期任务：清理过期 pending 请求、标记超时运行/排队工单并出可重试 `system_problem` 卡；运行超时默认 1800s、排队超时默认 900s |
 | Share / Preview / Publish | Share=复制当前预览链接（`pv-<preview_slug>`，无 owner Cookie）；Publish=首次/更新发布到稳定短域 `<slug>`；Unpublish=下线但保留 app_state；三者语义不同（ADR-0015） |
 | Canvas Group / Derived Edge | `canvas_groups` 是画布分组框；画布连线为只读派生边（版本谱系、资产引用、卡片/工单/Bot），P0 不存 `canvas_edges`；节点位置/视口用 `canvas_revision` 乐观锁（ADR-0007 §4） |
 | project_events | 项目级 SSE 事件日志（递增 seq、type、payload）；客户端用 `Last-Event-ID` 重放，超期 `resync`；以 DB 状态为准 |

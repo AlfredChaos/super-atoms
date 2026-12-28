@@ -26,11 +26,13 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.models import (
     AgentDefinition,
+    Assignment,
     Conversation,
     ConversationAgent,
     Project,
     ProjectEvent,
     Request,
+    Ticket,
     Version,
 )
 from app.domain.publishing import validate_slug
@@ -41,6 +43,7 @@ from app.domain.serialize import (
     project_published_url,
 )
 from app.domain.templates import AGENT_KEYS
+from app.domain.tickets import TERMINAL_TICKET_STAGES
 from app.domain.workspace import create_project, set_default_project
 
 router = APIRouter(tags=["projects"])
@@ -289,6 +292,25 @@ def set_default_project_endpoint(
     return project_dict(session, project, settings)
 
 
+_TERMINAL_STEP_STATUSES = frozenset({"done", "completed", "failed", "error"})
+_TERMINAL_ASSIGNMENT_STATUSES = frozenset({"done", "failed", "cancelled"})
+
+
+def _terminal_step_resolution(
+    ticket: Ticket | None, assignment: Assignment | None
+) -> str | None:
+    """Resolve an unfinished step for a terminal ticket/assignment."""
+    if ticket is not None and ticket.stage in TERMINAL_TICKET_STAGES:
+        return (
+            "done"
+            if ticket.stage == "done" and ticket.outcome == "delivered"
+            else "failed"
+        )
+    if assignment is not None and assignment.status in _TERMINAL_ASSIGNMENT_STATUSES:
+        return "done" if assignment.status == "done" else "failed"
+    return None
+
+
 def _run_steps_snapshot(
     session: Session,
     *,
@@ -307,7 +329,13 @@ def _run_steps_snapshot(
             .limit(300)
         ).all()
     )
-    latest: dict[tuple[str | None, str | None, int], tuple[int, dict[str, Any]]] = {}
+    latest: dict[
+        tuple[str | None, str | None, str | None, str | None, int | None, int],
+        tuple[int, dict[str, Any]],
+    ] = {}
+    first_seq: dict[
+        tuple[str | None, str | None, str | None, str | None, int | None, int], int
+    ] = {}
     for event in events:
         payload = event.payload if isinstance(event.payload, dict) else {}
         try:
@@ -320,17 +348,30 @@ def _run_steps_snapshot(
         raw_assignment = payload.get("assignment_id")
         ticket_id = str(raw_ticket) if raw_ticket is not None else None
         assignment_id = str(raw_assignment) if raw_assignment is not None else None
-        key = (ticket_id, assignment_id, step_index)
+        raw_agent = payload.get("agent_key")
+        agent_key = str(raw_agent) if raw_agent is not None else None
+        raw_run_id = payload.get("run_id")
+        run_id = str(raw_run_id) if raw_run_id not in (None, "") else None
+        raw_round_index = payload.get("round_index")
+        try:
+            round_index = (
+                int(raw_round_index) if raw_round_index is not None else None
+            )
+        except (TypeError, ValueError):
+            round_index = None
+        key = (ticket_id, assignment_id, agent_key, run_id, round_index, step_index)
         if key in latest:
+            first_seq[key] = int(event.seq)
             continue
         detail = payload.get("detail")
-        agent_key = payload.get("agent_key")
         latest[key] = (
             int(event.seq),
             {
                 "ticket_id": ticket_id,
                 "assignment_id": assignment_id,
-                "agent_key": str(agent_key) if agent_key is not None else None,
+                "agent_key": agent_key,
+                "run_id": run_id,
+                "round_index": round_index,
                 "step_index": step_index,
                 "title": str(payload.get("title") or ""),
                 "status": str(payload.get("status") or ""),
@@ -338,8 +379,52 @@ def _run_steps_snapshot(
                 "created_at": iso(event.created_at),
             },
         )
-    ordered = sorted(latest.values(), key=lambda item: item[0])
-    return [row for _seq, row in ordered]
+        first_seq[key] = int(event.seq)
+
+    ordered = sorted(latest.items(), key=lambda item: first_seq.get(item[0], item[1][0]))
+    rows = [row for _key, (_seq, row) in ordered]
+
+    ticket_uuids = {
+        parsed
+        for row in rows
+        if (parsed := parse_uuid(row["ticket_id"])) is not None
+    }
+    assignment_uuids = {
+        parsed
+        for row in rows
+        if (parsed := parse_uuid(row["assignment_id"])) is not None
+    }
+    tickets = (
+        {
+            str(ticket.id): ticket
+            for ticket in session.scalars(
+                select(Ticket).where(Ticket.id.in_(ticket_uuids))
+            ).all()
+        }
+        if ticket_uuids
+        else {}
+    )
+    assignments = (
+        {
+            str(assignment.id): assignment
+            for assignment in session.scalars(
+                select(Assignment).where(Assignment.id.in_(assignment_uuids))
+            ).all()
+        }
+        if assignment_uuids
+        else {}
+    )
+    for row in rows:
+        if row["status"] in _TERMINAL_STEP_STATUSES:
+            continue
+        ticket = tickets.get(row["ticket_id"]) if row["ticket_id"] else None
+        assignment = (
+            assignments.get(row["assignment_id"]) if row["assignment_id"] else None
+        )
+        resolution = _terminal_step_resolution(ticket, assignment)
+        if resolution is not None:
+            row["status"] = resolution
+    return rows
 
 
 def _ordered_agents(agents: list[AgentDefinition]) -> list[AgentDefinition]:

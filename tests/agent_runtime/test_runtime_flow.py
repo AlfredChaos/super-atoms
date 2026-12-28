@@ -202,7 +202,7 @@ def test_structured_output_valid_and_invalid(project_env, runtime_env, tmp_path:
     )
     assert invalid.status == "error"
     assert invalid.structured_output is None
-    assert invalid.content is None
+    assert invalid.content == "this is not json at all"
     assert invalid.error is not None
     assert invalid.error["code"] == "structured_output_invalid"
 

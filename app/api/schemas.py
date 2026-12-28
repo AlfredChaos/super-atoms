@@ -288,6 +288,8 @@ class RunStepOut(BaseModel):
     ticket_id: str | None = None
     assignment_id: str | None = None
     agent_key: str | None = None
+    run_id: str | None = None
+    round_index: int | None = None
     step_index: int
     title: str
     status: str

@@ -236,3 +236,12 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 - 分歧：`GET /api/eval/disagreements?status=open|resolved&suite=&limit=&cursor=`（默认 open，非法 status 422）；项目分歧仅项目 owner 可见，全局（`project_id=null`）分歧所有 owner 可见；跨 owner/不存在统一 404 `disagreement_not_found`。resolved 同值重复裁决幂等返回当前对象（不改 note/resolved_at），不同值 409 `disagreement_already_resolved`。judge 运行中 `actual != human_label` 的用例会自动生成 open 分歧。
 - 反馈：`target_id` 不存在或不属于该项目按类型返回 404 `version_not_found` / `decision_not_found` / `message_not_found` / `card_not_found`；`verdict`/`target_type` 非法、`note > 4000`、`correction` 非对象或 JSON 字节数 `> 4096` 返回 422 `validation_error`（`details.field` 指明字段）；decision 快捷端点 `verdict ∈ {up,down,override}`，`override` 必须带 `correction.outcome ∈ {accept,ignore,stop,would_accept}`（否则 422）。成功创建写 `project_events` `feedback.created`（`data.feedback` 为反馈摘要），不改变工单/版本/decision 状态。
 - 门禁阈值仍为暂定目标（未实测），任何文档/页面不得在未跑门禁前声称已达标。
+
+### 6.6 产物验收 Pip judge 重试与降级（W4-FIX #50）
+
+- 版本验收的 `_run_pip_judge` 最多尝试 `MAX_JUDGE_ATTEMPTS = 3` 次（有界重试；每次调用前检查取消，取消即停止重试）。第 2/3 次在原始 prompt 后追加格式修复指令：必须输出 `PipVerdict` JSON（`verdict ∈ {pass, fail, uncertain}`，`checks` 为 3–5 条且不得为空，每条含非空 `item`/`result`/`evidence`，无 markdown 代码围栏或额外文本）。
+- 结构化输出校验失败使运行时返回 `status=error` 时，运行时会保留原始模型输出在 `content`；`parse_judge_result` 会尝试从 `content` 解析合法 JSON。成功恢复时不消耗额外重试。
+- 3 次尝试仍无合法输出（或运行时异常/错误）：judge 结果记录为 `status=degraded`、`verdict=uncertain`、`checks=[]`（不伪造 judge 检查项）、`attempts=3` 与最后一次错误，并写入 `limitations`。硬规则结果保持权威：
+  - 硬规则 `all_passed=true`：验收仍判定 `pass`，版本可被 verified；`eval_score` 仅按硬规则检查项计算（如 `6/6`），`eval_detail.judge.status=degraded` 与限制说明保留，`eval_report` 如实展示，不产生重复卡片/事件。
+  - 硬规则 `all_passed=false`：最终判定仍为 `fail`，版本/工单失败，行为与之前一致。
+- 相关测试：`tests/test_pipeline_s1_05.py`（重试恢复、`status=error` 重试与 `content` 回退、持久非法 + 硬规则通过降级 verified、持久非法 + 硬规则失败保持 failed、尝试次数有界、judge 步骤同索引更新）与 `tests/test_pip_rules_s1_05.py`（degraded 聚合、无伪造检查项、eval_score 口径）。

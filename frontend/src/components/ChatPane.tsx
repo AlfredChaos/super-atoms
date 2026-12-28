@@ -61,7 +61,7 @@ import {
   useStopConversation,
   useVersions,
 } from "@/lib/queries";
-import { groupRunSteps, isActiveStepStatus, type ActivityGroup } from "@/lib/run-activity";
+import { groupRunSteps, isActiveRunStep, type ActivityGroup } from "@/lib/run-activity";
 import { useProjectEvents } from "@/lib/sse-store";
 import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
@@ -125,6 +125,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const session = useSession().data;
   const bots = useProjectEvents((state) => state.bots);
   const runStepsMap = useProjectEvents((state) => state.runSteps);
+  const tickets = useProjectEvents((state) => state.tickets);
 
   const messages = messagesQuery.data ?? EMPTY_MESSAGES;
   const activeUserMessages = messages.filter(
@@ -187,12 +188,16 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         .sort(
           (a, b) =>
             (a.ticket_id ?? "").localeCompare(b.ticket_id ?? "") ||
-            a.step_index - b.step_index ||
-            a.started_at - b.started_at,
+            (a.agent_key ?? "").localeCompare(b.agent_key ?? "") ||
+            a.started_at - b.started_at ||
+            a.step_index - b.step_index,
         ),
     [runStepsMap, conversationId],
   );
-  const activityGroups = useMemo(() => groupRunSteps(conversationSteps), [conversationSteps]);
+  const activityGroups = useMemo(
+    () => groupRunSteps(conversationSteps, tickets),
+    [conversationSteps, tickets],
+  );
 
   const visibleCards = useMemo(
     () =>
@@ -256,7 +261,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
 
   const runtimeRunning =
     activeUserMessages.length > 0 ||
-    conversationSteps.some((step) => isActiveStepStatus(step.status));
+    conversationSteps.some((step) => isActiveRunStep(step, tickets));
   const hasProcessingMessage = messages.some(
     (message) => message.role === "user" && message.status === "processing",
   );

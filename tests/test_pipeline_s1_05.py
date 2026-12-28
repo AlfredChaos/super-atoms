@@ -1046,33 +1046,268 @@ def test_hard_rules_pass_but_judge_uncertain_keeps_evidence_and_never_verifies(e
         "not-json-at-all",
     ],
 )
-def test_invalid_judge_output_treated_as_uncertain(env, pip_spec) -> None:
+def test_persistent_invalid_judge_degrades_to_verified_pass(env, pip_spec) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    invalid = dict(pip_spec) if isinstance(pip_spec, dict) else pip_spec
+    runtime.pip_script = [dict(invalid) if isinstance(invalid, dict) else invalid for _ in range(3)]
+    ids = _start_ticket(env, "做一个页面")
+
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+    assert len(runtime.pip_calls) == 3  # bounded: 3 total attempts, no repair rounds entered
+    assert "Format rules" in runtime.pip_calls[0]["prompt"]
+    assert "Retry attempt 2" in runtime.pip_calls[1]["prompt"]
+    assert "Retry attempt 3" in runtime.pip_calls[2]["prompt"]
+
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    assert version["verified_at"] is not None
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "pass"
+    assert detail["hard_checks"]["all_passed"] is True
+    assert detail["judge"]["status"] == "degraded"
+    assert detail["judge"]["verdict"] == "uncertain"
+    assert detail["judge"]["checks"] == []
+    assert detail["judge"]["attempts"] == 3
+    assert detail["judge"]["error"]["code"] == "pip_judge_invalid"
+    assert len(detail["checks"]) == 6
+    assert all(item["result"] == "pass" for item in detail["checks"])
+    assert version["eval_score"] == "6/6"
+    assert any("Pip LLM 清单判断不可用" in item for item in detail["limitations"])
+    assert all("judge" not in item["item"] for item in detail["checks"])
+
+    cards = _rows(
+        "SELECT kind, payload FROM cards WHERE ticket_id = %s ORDER BY kind",
+        (ids["ticket_id"],),
+    )
+    eval_cards = [payload for kind, payload in cards if kind == "eval_report"]
+    assert len(eval_cards) == 1
+    assert eval_cards[0]["verdict"] == "pass"
+    assert eval_cards[0]["eval_score"] == "6/6"
+    assert all("judge" not in item["item"] for item in eval_cards[0]["checks"])
+    assert len([kind for kind, _payload in cards if kind == "preview"]) == 1
+    assert _rows("SELECT stage, outcome FROM tickets WHERE id = %s", (ids["ticket_id"],)) == [
+        ("done", "delivered")
+    ]
+    assert (
+        _scalar("SELECT status FROM assignments WHERE id = %s", (ids["assignment_id"],))
+        == "done"
+    )
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (ids["message_id"],)) == "completed"
+
+    judge_events = [
+        payload
+        for typ, payload, _ticket in _events(project_id)
+        if typ == "run.step"
+        and payload.get("agent_key") == "pip"
+        and str(payload.get("title", "")).startswith("Pip 清单判断")
+    ]
+    assert [event["status"] for event in judge_events] == ["working", "done"]
+    assert judge_events[0]["step_index"] == judge_events[1]["step_index"]
+    assert judge_events[0]["run_id"] == judge_events[1]["run_id"]
+    assert judge_events[0]["round_index"] == 0
+
+
+def test_invalid_judge_output_retries_then_recovers(env) -> None:
     from app.worker import tasks
 
     project_id = env["project_id"]
     runtime: ScriptedRuntime = env["runtime"]
     runtime.pip_script = [
-        dict(pip_spec) if isinstance(pip_spec, dict) else pip_spec for _ in range(3)
+        {
+            "structured_output": {
+                "verdict": "pass",
+                "checks": [],
+            }
+        },
+        _default_pip_verdict(),
     ]
     ids = _start_ticket(env, "做一个页面")
 
     out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+    assert len(runtime.pip_calls) == 2
+    assert "Retry attempt 2" in runtime.pip_calls[1]["prompt"]
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "pass"
+    assert detail["judge"]["status"] == "ok"
+    assert detail["judge"]["attempts"] == 2
+    assert len(detail["judge"]["checks"]) == 3
+    assert version["eval_score"] == "9/9"
+    assert (
+        _scalar(
+            "SELECT count(*) FROM cards WHERE ticket_id = %s AND kind = 'eval_report'",
+            (ids["ticket_id"],),
+        )
+        == 1
+    )
+    judge_events = [
+        payload
+        for typ, payload, _ticket in _events(project_id)
+        if typ == "run.step"
+        and payload.get("agent_key") == "pip"
+        and str(payload.get("title", "")).startswith("Pip 清单判断")
+    ]
+    assert [event["status"] for event in judge_events] == ["working", "done"]
+    assert judge_events[0]["step_index"] == judge_events[1]["step_index"]
+
+
+@pytest.mark.parametrize(
+    "first_failure",
+    [
+        {"status": "error", "error": {"code": "structured_output_invalid", "message": "bad"}},
+        RuntimeError("provider timeout"),
+    ],
+)
+def test_error_judge_status_or_exception_is_retried(env, first_failure) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    runtime.pip_script = [first_failure, _default_pip_verdict()]
+    ids = _start_ticket(env, "做一个页面")
+
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+    assert len(runtime.pip_calls) == 2
+    assert "Retry attempt 2" in runtime.pip_calls[1]["prompt"]
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    detail = version["eval_detail"]
+    assert detail["judge"]["status"] == "ok"
+    assert detail["judge"]["attempts"] == 2
+
+
+def test_error_judge_status_recovers_valid_json_from_content(env) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    verdict = _default_pip_verdict()
+    runtime.pip_script = [
+        {
+            "status": "error",
+            "content": verdict.model_dump_json(),
+            "error": {"code": "structured_output_invalid", "message": "stale"},
+        }
+    ]
+    ids = _start_ticket(env, "做一个页面")
+
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+    assert len(runtime.pip_calls) == 1
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "pass"
+    assert detail["judge"]["status"] == "ok"
+    assert detail["judge"]["attempts"] == 1
+    assert len(detail["judge"]["checks"]) == 3
+
+
+def test_persistent_invalid_judge_with_hard_failure_stays_failed(env) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    runtime.nova_writer = write_invalid_app
+    runtime.pip_script = [
+        {"structured_output": {"verdict": "pass", "checks": []}} for _ in range(9)
+    ]
+    ids = _start_ticket(env, "做一个静态假页面")
+
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
     assert _out(out) == "failed"
+    assert len(runtime.pip_calls) == 9  # 3 repair rounds x 3 bounded judge attempts
     version = _latest_version(project_id)
     assert version["status"] == "failed"
     detail = version["eval_detail"]
-    assert detail["verdict"] == "uncertain"
-    assert detail["hard_checks"]["all_passed"] is True
-    assert detail["judge"]["status"] == "invalid"
+    assert detail["verdict"] == "fail"
+    assert detail["hard_checks"]["all_passed"] is False
+    assert detail["judge"]["status"] == "degraded"
     assert detail["judge"]["verdict"] == "uncertain"
-    assert detail["judge"]["error"]["code"] == "pip_judge_invalid"
-    assert detail["checks"][-1]["result"] == "uncertain"
-    assert "judge" in detail["checks"][-1]["item"]
-    card = _rows(
+    assert detail["judge"]["checks"] == []
+    assert detail["judge"]["attempts"] == 3
+    assert version["eval_score"] != "6/6"
+    assert all("judge" not in item["item"] for item in detail["checks"])
+    assert any("Pip LLM 清单判断不可用" in item for item in detail["limitations"])
+    eval_card = _rows(
         "SELECT payload FROM cards WHERE ticket_id = %s AND kind = 'eval_report'",
         (ids["ticket_id"],),
     )
-    assert card[0][0]["verdict"] == "uncertain"
+    assert len(eval_card) == 1
+    assert eval_card[0][0]["verdict"] == "fail"
+    assert _rows("SELECT stage, outcome FROM tickets WHERE id = %s", (ids["ticket_id"],)) == [
+        ("failed", "failed")
+    ]
+    judge_events = [
+        payload
+        for typ, payload, _ticket in _events(project_id)
+        if typ == "run.step"
+        and payload.get("agent_key") == "pip"
+        and payload.get("title") == "Pip 清单判断（第 1 轮）"
+    ]
+    assert [event["status"] for event in judge_events] == ["working", "failed"]
+    assert judge_events[0]["step_index"] == judge_events[1]["step_index"]
+
+
+def test_event_persister_allocates_unique_step_indices_and_reuses_updates(env) -> None:
+    from app.agent_runtime.events import DomainEvent
+    from app.worker.common import EventPersister
+
+    project_id = env["project_id"]
+    conversation_id = _create_conversation(project_id)
+    persister = EventPersister(
+        project_id=project_id,
+        conversation_id=conversation_id,
+        ticket_id=uuid.uuid4(),
+        assignment_id=uuid.uuid4(),
+        agent_key="pip",
+        run_id="eval_run_1",
+        round_index=1,
+    )
+    build_index = persister.emit_step(title="构建版本（第 2 轮）", status="working")
+    persister.emit_step(title="构建版本（第 2 轮）", status="done", step_index=build_index)
+    persister(
+        DomainEvent(
+            type="run.step",
+            data={"step_index": 1, "title": "调用工具 file_write", "status": "working"},
+            run_id="eval_run_1",
+        )
+    )
+    persister(
+        DomainEvent(
+            type="run.step",
+            data={"step_index": 1, "title": "完成工具 file_write", "status": "done"},
+            run_id="eval_run_1",
+        )
+    )
+    judge_index = persister.emit_step(title="Pip 清单判断（第 2 轮）", status="working")
+    persister.emit_step(title="Pip 清单判断（第 2 轮）", status="failed", step_index=judge_index)
+
+    steps = [
+        payload
+        for typ, payload, _ticket in _events(project_id)
+        if typ == "run.step" and payload.get("agent_key") == "pip"
+    ]
+    assert [step["status"] for step in steps] == [
+        "working",
+        "done",
+        "working",
+        "done",
+        "working",
+        "failed",
+    ]
+    assert steps[0]["step_index"] == steps[1]["step_index"] == 1
+    assert steps[2]["step_index"] == steps[3]["step_index"] == 2
+    assert steps[4]["step_index"] == steps[5]["step_index"] == 3
+    assert all(step["run_id"] == "eval_run_1" for step in steps)
+    assert all(step["round_index"] == 1 for step in steps)
 
 
 # --------------------------------------------------------------------------- #

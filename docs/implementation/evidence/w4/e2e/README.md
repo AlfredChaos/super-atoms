@@ -135,3 +135,12 @@
 - 视觉/你好部分使用全新匿名 owner context；排查选择器早期有过失败尝试（未发送任何 LLM 消息），最终结果来自 `08:11:42–08:12:11Z` 的成功运行与 `08:12:52–08:13:09Z` 的只读复核；所有证据 owner 都是匿名测试 owner，未触碰既有用户数据。
 - 所有 DB/日志检查均为 Bangkok 上只读 `psql` / `kubectl logs`；未打印或记录 Cookie、token、API key、连接串或 kubeconfig。
 - `failedRequestsZero` 的判定口径：真实网络失败 0；SSE `/events` 的 `ERR_ABORTED` 是 reload/SPA 卸载时主动关闭，不计为失败（原始值已在 `checks.json` 与 `diagnostics.txt` 保留）。
+
+## 后续修复（W4-FIX #50 / #51，未在线上复跑真实 LLM）
+
+本证据记录的是修复前线上结果；以下三项缺陷已在本地代码修复并由离线测试覆盖，尚未在 Bangkok 站点用真实 LLM 复跑 C 路径：
+
+- **D1 / #50（Pip judge 非法输出阻断交付）**：`_run_pip_judge` 增加最多 3 次有界重试与更严格的格式指令；运行时 `status=error` 时保留并尝试解析 `content` JSON；3 次仍非法时 judge 记录 `degraded`（不伪造检查项、保留限制说明），硬规则 `all_passed=true` 降级 `pass` 并可 verified（`eval_score` 只计硬规则），硬规则失败仍 `fail`。
+- **D2 / #51（`overview.run_steps` 覆盖）**：步骤身份改为 `(ticket_id, assignment_id, agent_key, run_id, round_index, step_index)`；`EventPersister` 为每次运行分配唯一 `run_id`/`round_index` 并平移运行时映射的 `step_index`，Nova 多轮与 Pip 步骤不再互相覆盖，快照按首次出现顺序返回。
+- **D3 / #51（孤儿 working 步骤与“运行中”UI）**：Pip judge 等 pipeline 步骤通过 `EventPersister.emit_step` 复用同一 `step_index` 完成 working→done/failed；overview 快照对终态 ticket/assignment 的未完成步骤按结果归一为 `done`/`failed`；SSE store 与 `ChatPane`/`groupRunSteps` 在 ticket 终态时不再将孤儿 working 步骤视为运行中，也不显示 STOP。
+- 验证命令：`uv sync --frozen && uv run ruff check . && uv run pytest -q`；前端 `cd frontend && pnpm install --frozen-lockfile && pnpm typecheck && pnpm test && pnpm build`。真实 LLM 端到端（预览/发布/atomsdb 持久化）待部署后按 §C 复验。

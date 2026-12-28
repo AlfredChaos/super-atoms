@@ -365,6 +365,69 @@ describe("SSE store avatar mapping for run.step / ticket / request", () => {
     apply(11, "bot.status", { agent_key: "scout", status: "blocked" });
     expect(useProjectEvents.getState().bots.scout).toBe("blocked");
   });
+
+  it("resolves working steps when a ticket becomes terminal and coerces late working events", () => {
+    const apply = (seq: number, type: string, data: Record<string, unknown>) =>
+      useProjectEvents.getState().applyEvent(envelope(seq, type, data));
+
+    apply(1, "run.step", {
+      ticket_id: "t_term",
+      assignment_id: "a_1",
+      agent_key: "pip",
+      run_id: "pip_r1",
+      step_index: 4,
+      title: "Pip 清单判断（第 3 轮）",
+      status: "working",
+    });
+    expect(useProjectEvents.getState().bots.pip).toBe("working");
+
+    apply(2, "ticket.updated", {
+      ticket: { id: "t_term", stage: "failed", outcome: "failed", agent_key: "nova" },
+    });
+    const state = useProjectEvents.getState();
+    expect(state.bots.pip).toBe("blocked");
+    expect(state.bots.nova).toBe("blocked");
+    expect(
+      Object.values(state.runSteps)
+        .filter((step) => step.ticket_id === "t_term")
+        .map((step) => step.status),
+    ).toEqual(["failed"]);
+
+    // A late orphan run.step event must not resurrect the working state.
+    apply(3, "run.step", {
+      ticket_id: "t_term",
+      assignment_id: "a_1",
+      agent_key: "pip",
+      run_id: "pip_r2",
+      step_index: 1,
+      title: "迟到的步骤",
+      status: "working",
+    });
+    const late = Object.values(useProjectEvents.getState().runSteps).find(
+      (step) => step.title === "迟到的步骤",
+    );
+    expect(late?.status).toBe("failed");
+    expect(useProjectEvents.getState().bots.pip).toBe("blocked");
+  });
+
+  it("keys steps by agent and run round so Nova and Pip never overwrite each other", () => {
+    const apply = (seq: number, type: string, data: Record<string, unknown>) =>
+      useProjectEvents.getState().applyEvent(envelope(seq, type, data));
+    const shared = { ticket_id: "t_shared", assignment_id: "a_shared", step_index: 1 };
+
+    apply(1, "run.step", { ...shared, agent_key: "nova", run_id: "nova_r1", round_index: 0, title: "读文件", status: "working" });
+    apply(2, "run.step", { ...shared, agent_key: "pip", run_id: "pip_r1", round_index: 0, title: "构建版本", status: "working" });
+    apply(3, "run.step", { ...shared, agent_key: "nova", run_id: "nova_r2", round_index: 1, title: "读文件", status: "working" });
+    apply(4, "run.step", { ...shared, agent_key: "nova", run_id: "nova_r1", round_index: 0, title: "读文件", status: "done" });
+
+    const steps = Object.values(useProjectEvents.getState().runSteps);
+    expect(steps).toHaveLength(3);
+    expect(
+      steps
+        .map((step) => `${step.agent_key}:${step.run_id}:${step.status}`)
+        .sort(),
+    ).toEqual(["nova:nova_r1:done", "nova:nova_r2:working", "pip:pip_r1:working"]);
+  });
 });
 
 describe("useProjectEventStream", () => {

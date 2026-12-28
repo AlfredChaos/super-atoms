@@ -592,6 +592,9 @@ def combine_assessment(
     evidence: list[str] = [str(item) for item in hard.get("evidence", [])]
     judge_status = str(judge.get("status") or "invalid")
     judge_verdict = str(judge.get("verdict") or "uncertain")
+    degraded = judge_status in ("degraded", "unavailable", "invalid", "error")
+    error = judge.get("error") if isinstance(judge.get("error"), dict) else {}
+    message = _truncate(error.get("message") or "Pip 清单判断未产出合法结果", 500)
 
     if judge_status == "ok":
         judge_checks = [
@@ -618,16 +621,13 @@ def combine_assessment(
             final_verdict = "uncertain"
         else:
             final_verdict = "pass"
+    elif degraded:
+        # Retries are exhausted: hard rules remain authoritative and no judge
+        # checks are fabricated. A clean hard pass still verifies with a
+        # recorded limitation; any hard failure stays failed below.
+        evidence.append(f"Pip judge degraded: {_truncate(message, 300)}")
+        final_verdict = "pass"
     else:
-        error = judge.get("error") if isinstance(judge.get("error"), dict) else {}
-        message = _truncate(error.get("message") or "Pip 清单判断未产出合法结果", 500)
-        checks.append(
-            {
-                "item": "judge：Pip 清单判断输出合法（3–5 条检查，含证据）",
-                "result": "uncertain",
-                "evidence": message,
-            }
-        )
         evidence.append(f"judge invalid: {_truncate(message, 300)}")
         final_verdict = "uncertain"
 
@@ -669,12 +669,19 @@ def combine_assessment(
         judge_summary["model"] = {"model": model}
     if judge.get("run_id"):
         judge_summary["run_id"] = str(judge["run_id"])
+    if judge.get("attempts"):
+        judge_summary["attempts"] = int(judge["attempts"])
     if judge.get("error"):
         judge_summary["error"] = judge["error"]
 
     limitations = list(DEFAULT_LIMITATIONS)
-    if judge_status != "ok":
-        limitations.append("Pip LLM 清单判断未产出合法结果，按 uncertain 处理且不可 verified。")
+    if degraded:
+        limitations.append(
+            "Pip LLM 清单判断不可用（重试后仍无合法输出），仅依据硬规则结果判定；"
+            "LLM 软清单未验证。"
+        )
+    elif judge_status != "ok":
+        limitations.append("Pip LLM 清单判断未产出合法结果，按 uncertain 处理。")
 
     eval_detail = {
         "verdict": final_verdict,
@@ -692,11 +699,11 @@ def combine_assessment(
                 failures.append(
                     f"Pip judge {item['result']}：{item['item']} — {item['evidence']}"
                 )
+    elif degraded:
+        if final_verdict != "pass":
+            failures.append(f"Pip judge unavailable：{_truncate(message, 300)}")
     else:
-        error = judge.get("error") if isinstance(judge.get("error"), dict) else {}
-        failures.append(
-            f"Pip judge invalid：{_truncate(error.get('message') or '输出无效', 300)}"
-        )
+        failures.append(f"Pip judge invalid：{_truncate(message, 300)}")
 
     return {
         "verdict": final_verdict,

@@ -923,7 +923,14 @@ class AgentRuntime:
                 except StructuredOutputError as exc:
                     error = exc.to_dict()
                     raw_status = "error"
-                    content = None
+                    # Keep the raw payload so callers can recover valid JSON the
+                    # schema validator rejected (W4-FIX D1 judge fallback).
+                    raw_content = getattr(final, "content", None)
+                    content = (
+                        raw_content.model_dump()
+                        if hasattr(raw_content, "model_dump")
+                        else raw_content
+                    )
             else:
                 raw_content = getattr(final, "content", None)
                 if hasattr(raw_content, "model_dump"):
@@ -1201,7 +1208,14 @@ class AgentRuntime:
                 except StructuredOutputError as exc:
                     error = exc.to_dict()
                     raw_status = "error"
-                    content = None
+                    # Keep the raw payload so callers can recover valid JSON the
+                    # schema validator rejected (W4-FIX D1 judge fallback).
+                    raw_content = getattr(final, "content", None)
+                    content = (
+                        raw_content.model_dump()
+                        if hasattr(raw_content, "model_dump")
+                        else raw_content
+                    )
             else:
                 raw_content = getattr(final, "content", None)
                 if hasattr(raw_content, "model_dump"):

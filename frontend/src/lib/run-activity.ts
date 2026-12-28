@@ -5,6 +5,8 @@ export interface RunStepLike {
   ticket_id: string | null;
   assignment_id: string | null;
   agent_key: string;
+  run_id?: string | null;
+  round_index?: number | null;
   step_index: number;
   title: string;
   status: string;
@@ -12,6 +14,11 @@ export interface RunStepLike {
   started_at: number;
   updated_at: number;
   finished_at: number | null;
+}
+
+export interface TicketTerminalSignal {
+  stage?: string | null;
+  outcome?: string | null;
 }
 
 export interface ActivityStepView {
@@ -275,6 +282,36 @@ export function isActiveStepStatus(status: string | null | undefined): boolean {
   return phase === "working" || phase === "pending";
 }
 
+/** Terminal ticket phase used to stop stale working UI once a ticket is closed. */
+export function terminalTicketPhase(
+  ticket: TicketTerminalSignal | null | undefined,
+): StepPhase | null {
+  if (!ticket) return null;
+  if (ticket.stage === "failed") return "failed";
+  if (ticket.stage === "done") {
+    return ticket.outcome === "delivered" || ticket.outcome == null ? "done" : "failed";
+  }
+  return null;
+}
+
+function resolvedStepPhase(
+  step: RunStepLike,
+  terminalTickets?: Record<string, TicketTerminalSignal>,
+): StepPhase {
+  const phase = stepPhase(step.status);
+  if (phase !== "working" && phase !== "pending") return phase;
+  if (!step.ticket_id || !terminalTickets) return phase;
+  return terminalTicketPhase(terminalTickets[step.ticket_id]) ?? phase;
+}
+
+export function isActiveRunStep(
+  step: RunStepLike,
+  terminalTickets?: Record<string, TicketTerminalSignal>,
+): boolean {
+  const phase = resolvedStepPhase(step, terminalTickets);
+  return phase === "working" || phase === "pending";
+}
+
 export function activityGroupKey(step: {
   ticket_id: string | null;
   assignment_id: string | null;
@@ -284,7 +321,10 @@ export function activityGroupKey(step: {
 }
 
 /** Group run steps by ticket/assignment (and agent when an assignment carries multiple) in chronological order. */
-export function groupRunSteps(steps: RunStepLike[]): ActivityGroup[] {
+export function groupRunSteps(
+  steps: RunStepLike[],
+  terminalTickets?: Record<string, TicketTerminalSignal>,
+): ActivityGroup[] {
   const buckets = new Map<string, RunStepLike[]>();
   for (const step of steps) {
     const key = activityGroupKey(step);
@@ -295,14 +335,18 @@ export function groupRunSteps(steps: RunStepLike[]): ActivityGroup[] {
   const groups: ActivityGroup[] = [];
   for (const [key, bucket] of buckets) {
     const sorted = [...bucket].sort(
-      (a, b) => a.step_index - b.step_index || a.started_at - b.started_at || a.key.localeCompare(b.key),
+      (a, b) =>
+        a.started_at - b.started_at ||
+        (a.round_index ?? 0) - (b.round_index ?? 0) ||
+        a.step_index - b.step_index ||
+        a.key.localeCompare(b.key),
     );
     const views: ActivityStepView[] = sorted.map((step, index) => {
       const human = humanizeRunStep(step.title, step.detail);
       return {
         key: step.key,
         number: index + 1,
-        phase: stepPhase(step.status),
+        phase: resolvedStepPhase(step, terminalTickets),
         title: human.title,
         pillLabel: human.pillLabel,
         pillValue: human.pillValue,

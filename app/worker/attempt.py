@@ -96,6 +96,19 @@ def _lock_scope(session: Session, ticket: Ticket) -> None:
         lock_project(session, ticket.project_id)
 
 
+def _enqueue_auto_name(project_id: Any, conversation_id: Any) -> None:
+    """Best-effort: schedule async naming after a draft version exists."""
+    try:
+        from app.worker import tasks
+
+        tasks.enqueue_auto_name(
+            project_id=str(project_id),
+            conversation_id=str(conversation_id) if conversation_id is not None else None,
+        )
+    except Exception as exc:  # queue optional in tests/CLI
+        logger.warning("failed to enqueue auto_name: %s", redact_text(str(exc)))
+
+
 def _reload_ticket(session: Session, ticket_id: uuid.UUID) -> Ticket | None:
     return session.scalar(
         select(Ticket)
@@ -824,6 +837,7 @@ def _drain_followups_and_finalize(
             round_index=followup_index,
         )
         if draft_created:
+            _enqueue_auto_name(project_id, conversation_id)
             persister.emit_step(
                 title=f"创建草稿版本 V{draft_number}",
                 status="done",
@@ -987,6 +1001,10 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
         return "stopped"
 
     if run_meta is not None:
+        if run_meta.get("draft_created"):
+            _enqueue_auto_name(
+                run_meta["project_id"], run_meta["conversation_id"]
+            )
         persister = EventPersister(
             project_id=run_meta["project_id"],
             conversation_id=run_meta["conversation_id"],

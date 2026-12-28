@@ -72,7 +72,7 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 
 | type | `data` 关键字段 | 触发 |
 |---|---|---|
-| `project.updated` | `project_id`, `name`, `status`, `priority`, `slug`, `head_version_id`, `published_version_id` | 项目 PATCH / head/publish 指针变化 |
+| `project.updated` | `project_id`, `name`, `description`, `status`, `priority`, `slug`, `head_version_id`, `published_version_id` | 项目 PATCH / head/publish 指针变化 / 自动命名 |
 | `issue.created` | `issue`（Issue 摘要：id/key/title/status/assignee_type/assignee_agent_id） | 创建 Issue |
 | `issue.updated` | `issue`（可含 `changed_fields[]`） | PATCH、依赖变化、状态汇总变化 |
 | `issue.dispatched` | `issue_id`, `event_id` | `POST /issues/{id}/dispatch` 或自动分配入队 |
@@ -83,7 +83,7 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 | type | `data` 关键字段 | 触发 |
 |---|---|---|
 | `conversation.created` | `conversation`（Conversation 摘要） | 创建会话 / 首页首次创建「主聊天」 |
-| `conversation.updated` | `conversation`（含 `current_branch`/`current_version_id`/`status`） | PATCH 会话/版本指针切换 |
+| `conversation.updated` | `conversation`（含 `title`/`current_branch`/`current_version_id`/`status`） | PATCH 会话/版本指针切换 / 自动命名 |
 | `conversation.team.updated` | `conversation_id`, `agent_ids[]` | PUT team |
 | `message.created` | `message`（Message 摘要含 `status/queue_order`） | 用户消息入队 / Bot 回复创建 |
 | `message.updated` | `message`（状态变化、内容编辑、取消） | 队列推进、编辑、STOP、完成/失败 |

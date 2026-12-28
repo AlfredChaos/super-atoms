@@ -1,0 +1,200 @@
+{
+  "home": {
+    "url": "https://super-atoms.alfred-develop.online/",
+    "title": "Super Atoms",
+    "authenticated": true,
+    "project_count": 1
+  },
+  "leftNav": {
+    "hasWorkspaceSection": false,
+    "primaryLabels": [
+      "首页",
+      "项目",
+      "定时",
+      "智能体",
+      "技能"
+    ]
+  },
+  "settings": {
+    "url": "https://super-atoms.alfred-develop.online/settings",
+    "tabs": [
+      "控制台",
+      "评测",
+      "连接器"
+    ],
+    "legacyConsoleRedirect": "https://super-atoms.alfred-develop.online/settings/console"
+  },
+  "projectId": "2775167d-14de-4966-bfa0-24854e2267c8",
+  "noNeedsYou": {
+    "pageHasNeedsYou": false,
+    "overviewHasNeedsYou": false,
+    "liveBadgeExactCount": 0,
+    "headerHasLiveText": false
+  },
+  "glyphs": {
+    "milo": {
+      "agent": "milo",
+      "fill": "#f8a01c",
+      "parentTag": "A",
+      "parentTestId": "bot-milo",
+      "parentContainsSvgOnly": 3,
+      "svgBorderRadius": "0px",
+      "svgBackground": "rgba(0, 0, 0, 0)",
+      "svgBorderWidth": "0px",
+      "parentBorderRadius": "16.8px",
+      "parentBackground": "rgba(0, 0, 0, 0)",
+      "size": {
+        "w": 30,
+        "h": 30
+      }
+    },
+    "nova": {
+      "agent": "nova",
+      "fill": "#1f7cf2",
+      "parentTag": "A",
+      "parentTestId": "bot-nova",
+      "parentContainsSvgOnly": 3,
+      "svgBorderRadius": "0px",
+      "svgBackground": "rgba(0, 0, 0, 0)",
+      "svgBorderWidth": "0px",
+      "parentBorderRadius": "16.8px",
+      "parentBackground": "rgba(0, 0, 0, 0)",
+      "size": {
+        "w": 30,
+        "h": 30
+      }
+    },
+    "pip": {
+      "agent": "pip",
+      "fill": "#1fbf68",
+      "parentTag": "A",
+      "parentTestId": "bot-pip",
+      "parentContainsSvgOnly": 3,
+      "svgBorderRadius": "0px",
+      "svgBackground": "rgba(0, 0, 0, 0)",
+      "svgBorderWidth": "0px",
+      "parentBorderRadius": "16.8px",
+      "parentBackground": "rgba(0, 0, 0, 0)",
+      "size": {
+        "w": 30,
+        "h": 30
+      }
+    },
+    "scout": {
+      "agent": "scout",
+      "fill": "#8b5cf6",
+      "parentTag": "A",
+      "parentTestId": "bot-scout",
+      "parentContainsSvgOnly": 3,
+      "svgBorderRadius": "0px",
+      "svgBackground": "rgba(0, 0, 0, 0)",
+      "svgBorderWidth": "0px",
+      "parentBorderRadius": "16.8px",
+      "parentBackground": "rgba(0, 0, 0, 0)",
+      "size": {
+        "w": 30,
+        "h": 30
+      }
+    }
+  },
+  "projectGroup": {
+    "initialExpanded": true,
+    "conversationsBefore": 0,
+    "conversationsAfter": 1,
+    "newConversationId": "0389e8a5-295a-4672-80f3-fc52f8c66d9e",
+    "urlAfterNewConversation": "https://super-atoms.alfred-develop.online/projects/2775167d-14de-4966-bfa0-24854e2267c8?conversation=0389e8a5-295a-4672-80f3-fc52f8c66d9e",
+    "newConversationVisibleInNav": true
+  },
+  "resize": {
+    "sidebar": {
+      "role": "separator",
+      "min": "200",
+      "max": "340",
+      "now": "232",
+      "widthBefore": 232,
+      "widthAfter": 248,
+      "valuenowAfter": "248"
+    },
+    "rightPane": {
+      "role": "separator",
+      "min": "360",
+      "max": "760",
+      "now": "540",
+      "widthBefore": 540,
+      "widthAfter": 556,
+      "valuenowAfter": "556"
+    }
+  },
+  "rightPane": {
+    "collapsedStateLocalStorage": "collapsed",
+    "pageDataRightPaneCollapsed": "collapsed",
+    "expandButtonVisible": true,
+    "maximizeLabelWhenMaximized": "还原工作区",
+    "chatVisibleWhenMaximized": false,
+    "maximizedLocalStorage": "maximized",
+    "restoreLabel": "最大化工作区",
+    "stateAfterRestore": "open"
+  },
+  "leftCollapse": {
+    "collapsedWidth": 64,
+    "collapsedStorage": true,
+    "iconRailHome": true,
+    "railNavLabels": [
+      "首页",
+      "项目",
+      "定时",
+      "智能体",
+      "技能"
+    ],
+    "persistedWidthAfterReload": 64,
+    "persistedStorageAfterReload": true,
+    "expandedWidth": 232,
+    "expandedStorage": false
+  },
+  "composer": {
+    "footerBorder": {
+      "borderTopWidth": "0px",
+      "borderTopStyle": "solid",
+      "borderTopColor": "rgb(227, 218, 208)"
+    },
+    "placeholder": "继续和 Milo 说…",
+    "maxLength": 32000,
+    "hasQueueText": false,
+    "has020": false,
+    "has032000": false,
+    "emptyConversation": true
+  },
+  "helloMilo": {
+    "botMessageCount": 1,
+    "botMessages": [
+      {
+        "text": "Milo\n16:02\n你好！我是 Milo，Super Atoms 的项目管家。有什么需要我帮忙安排或跟进的，随时告诉我。",
+        "status": "completed"
+      }
+    ],
+    "hasForbiddenDecisionCopy": false,
+    "decisionCardsInChat": 0,
+    "hasQueueTextAfterReply": false,
+    "userMessageCount": 1
+  },
+  "decisionsApi": {
+    "status": 200,
+    "count": 1,
+    "latest": {
+      "id": "90591540-8fb0-42cc-8690-387278f97d75",
+      "outcome": "ignore",
+      "mode": "observe",
+      "model": "deepseek-v4.1-flash",
+      "event_id": "e8fef1d1-0721-4f0a-ba20-b7a9c7b8b403",
+      "created_at": "2026-12-28T08:02:51.241523Z"
+    }
+  },
+  "canvas": {
+    "hasDecisionCopy": false,
+    "decisionCardCount": 0
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": [],
+  "conversationId": "0389e8a5-295a-4672-80f3-fc52f8c66d9e"
+}

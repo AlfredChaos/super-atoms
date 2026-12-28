@@ -203,6 +203,43 @@ def test_project_patch_readonly_and_slug_rules(provider_configured: str) -> None
         assert locked.json()["error"]["code"] == "slug_locked"
 
 
+def test_project_patch_description_allows_long_text_up_to_4000(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        _, cookie_pair = bootstrap_cookie(client)
+        headers = owner_headers(cookie_pair)
+        created = client.post(
+            "/api/projects", headers=headers, json={"name": "长描述项目"}
+        ).json()
+        project_id = created["id"]
+        long_description = "长" * 4000
+
+        patched = client.patch(
+            f"/api/projects/{project_id}",
+            headers=headers,
+            json={"description": long_description},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["description"] == long_description
+
+        fetched = client.get(f"/api/projects/{project_id}", headers=headers)
+        assert fetched.status_code == 200
+        assert fetched.json()["description"] == long_description
+
+        too_long = client.patch(
+            f"/api/projects/{project_id}",
+            headers=headers,
+            json={"description": long_description + "超"},
+        )
+        assert too_long.status_code == 422
+        assert too_long.json()["error"]["code"] == "validation_error"
+        assert (
+            client.get(f"/api/projects/{project_id}", headers=headers).json()["description"]
+            == long_description
+        )
+
+
 def test_set_default_project_switches_single_default_atomically(
     provider_configured: str,
 ) -> None:

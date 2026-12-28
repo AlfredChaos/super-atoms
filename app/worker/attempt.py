@@ -251,11 +251,23 @@ def _invoke_nova(
     feedback: str | None = None,
     persister: EventPersister,
 ) -> tuple[RunResult | None, tuple[str, str] | None]:
+    project_context = None
+    if project is not None:
+        project_context = {
+            "id": str(project.id),
+            "key": project.key,
+            "name": project.name,
+            "description": project.description or "",
+            "status": project.status,
+            "priority": project.priority,
+            "tags": [str(tag)[:32] for tag in (project.tags or [])[:20]],
+        }
     prompt = build_nova_instruction_prompt(
         task=task_text,
         acceptance=acceptance,
         starter_files=baseline_files,
         constraints=_nova_constraints(feedback),
+        project=project_context,
     )
     owner_hash = project.owner_token_hash if project is not None else None
     try:

@@ -1,0 +1,48 @@
+W4-FOLLOWUP deploy to Bangkok (2026-12-28, UTC) — sanitized smoke evidence
+Deployed SHA: 741543e5d656e6f25979334db2d6bd5958d582b5 (web / worker / builder-sandbox)
+No Secret/ConfigMap values, tokens, cookies, connection strings or API keys in this file.
+
+[public HTTPS checks, 2026-12-28T09:56:35Z]
+GET /health/live -> HTTP 200
+{"status":"alive","service":"super-atoms"}
+
+GET /health/ready -> HTTP 200
+{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<redacted internal uuid>","adapter":"openai_like","default_model":"deepseek-v4.1-flash"}}
+
+GET / -> HTTP 200 type=text/html; charset=utf-8
+<title>Super Atoms</title> ; entry bundle /assets/index-BXy2ch9M.js
+
+[in-cluster checks]
+configmap/web-config data.WATCHDOG_RUN_TIMEOUT_SECONDS = 1800
+worker env: WATCHDOG_RUN_TIMEOUT_SECONDS=1800 DATA_DIR=/data
+builder-sandbox in-container /healthz -> 200 {"status":"ok","runtime":"node","chromium":"ok"}
+worker -> http://builder-sandbox.super-atoms.svc.cluster.local:8080/healthz -> 200
+
+[pods, 2026-12-28T09:59:53Z]
+builder-sandbox-59bfc7c564-zfzng   1/1   Running     0   ghcr.io/alfredchaos/super-atoms-sandbox:741543e5d656e6f25979334db2d6bd5958d582b5
+web-757c466cd5-rrnw6               1/1   Running     0   ghcr.io/alfredchaos/super-atoms-web:741543e5d656e6f25979334db2d6bd5958d582b5
+worker-7f89d46f47-mvb9d            1/1   Running     0   ghcr.io/alfredchaos/super-atoms-web:741543e5d656e6f25979334db2d6bd5958d582b5
+migrate-kfbxh                      0/1   Completed   0   ghcr.io/alfredchaos/super-atoms-web:741543e5d656e6f25979334db2d6bd5958d582b5
+
+[worker logs, since 2026-12-28T09:54:00Z, snapshot 2026-12-28T10:00:02Z, 51 lines, worker_id=11]
+Traceback=0 KeyError=0 "level":"ERROR"=0 "Attempt to overwrite"=0
+Job dispatch_outbox_periodic[894](timestamp=1798451820) ended with status: Success
+Job schedule_scan_periodic[893](timestamp=1798451820) ended with status: Success
+Job schedule_scan_periodic[895](timestamp=1798451880) ended with status: Success
+Job dispatch_outbox_periodic[896](timestamp=1798451880) ended with status: Success
+Job schedule_scan_periodic[897](timestamp=1798451940) ended with status: Success
+Job dispatch_outbox_periodic[898](timestamp=1798451940) ended with status: Success
+Job schedule_scan_periodic[899](timestamp=1798452000) ended with status: Success
+Job watchdog_tick_periodic[900](timestamp=1798452000) ended with status: Success
+Job dispatch_outbox_periodic[901](timestamp=1798452000) ended with status: Success
+
+[web logs, new pod, since 2026-12-28T09:54:00Z, snapshot 2026-12-28T09:59:53Z, 77 lines]
+Traceback=0 "level":"ERROR"=0 "Logging error"=0
+
+[DB procrastinate_jobs, read-only query, snapshot 2026-12-28T10:00:02Z]
+id 893..901 all status=succeeded, worker_id=11
+new failed rows with id >= 893: 0
+alembic_version = 0002_idempotency_keys
+
+[migrate job]
+pod migrate-kfbxh Completed 1/1; log: alembic: head; procrastinate: already-present

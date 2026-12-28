@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import {
-  AtomIcon,
   BotIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -14,6 +13,7 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { cn } from "cn";
 
+import { BrandMark } from "@/components/BrandMark";
 import { NavProjectItem } from "@/components/NavProjectItem";
 import { useProjects, useSession } from "@/lib/queries";
 
@@ -28,10 +28,12 @@ const PRIMARY_NAV = [
 function navLinkClass({ isActive, collapsed }: { isActive: boolean; collapsed: boolean }): string {
   return cn(
     "flex items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
-    collapsed ? "size-8 justify-center rounded-lg" : "h-[34px] gap-2.5 rounded-[10px] px-2.5 text-[13px]",
+    collapsed
+      ? "size-8 justify-center rounded-[12px]"
+      : "h-[34px] gap-[9px] rounded-[12px] px-[9px] text-[13px] font-medium",
     isActive
-      ? "bg-secondary font-medium text-foreground"
-      : "text-body hover:bg-muted hover:text-foreground",
+      ? "bg-[var(--selected-bg)] font-semibold text-foreground"
+      : "text-[var(--sidebar-muted)] hover:bg-[rgba(130,75,50,0.07)] hover:text-foreground",
   );
 }
 
@@ -81,7 +83,7 @@ export function GlobalNav({
       aria-label="全局导航"
       style={style}
       className={cn(
-        "flex h-full shrink-0 flex-col border-r border-border bg-background",
+        "flex h-full shrink-0 flex-col border-r border-[var(--sidebar-line)] bg-[var(--sidebar-bg)]",
         collapsed ? "px-2 pb-3 pt-3.5" : "px-3 pb-3 pt-3.5",
         !style && !className && "w-[232px]",
         className,
@@ -95,7 +97,7 @@ export function GlobalNav({
             title="Super Atoms"
             className="flex size-8 items-center justify-center rounded-lg text-primary outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <AtomIcon className="size-[18px]" aria-hidden="true" />
+            <BrandMark className="size-[18px]" />
           </Link>
           {onToggleCollapse && (
             <button
@@ -110,8 +112,8 @@ export function GlobalNav({
           )}
         </div>
       ) : (
-        <div className="flex h-9 items-center gap-2 px-1 pb-3">
-          <AtomIcon className="size-[22px] shrink-0 text-primary" aria-hidden="true" />
+        <div className="flex items-center gap-2 px-1 pb-3.5 pt-0.5">
+          <BrandMark className="size-[22px] shrink-0 text-primary" />
           <Link
             to="/"
             className="rounded-md text-[17px] font-extrabold leading-none tracking-[-0.02em] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
@@ -154,7 +156,12 @@ export function GlobalNav({
         })}
       </nav>
 
-      <div className={cn("border-t border-border", collapsed ? "my-3 w-8 self-center" : "mx-1 my-3.5")} />
+      <div
+        className={cn(
+          "border-t border-[#E8DFD4]",
+          collapsed ? "my-3 w-8 self-center" : "mx-0.5 mb-3 mt-3.5",
+        )}
+      />
 
       <div className="flex min-h-0 flex-1 flex-col">
         {collapsed ? (
@@ -169,11 +176,9 @@ export function GlobalNav({
             </Link>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 px-1 pb-1.5">
-            <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
-              项目
-            </span>
-            <span className="text-[10px] tabular-nums text-muted-foreground">{projectCount}</span>
+          <div className="flex items-center gap-1.5 px-1 pb-2">
+            <span className="kicker text-[var(--sidebar-muted)]">项目</span>
+            <span className="meta tabular-nums">{projectCount}</span>
             <Link
               to="/projects?new=1"
               aria-label="新建项目"
@@ -237,19 +242,19 @@ export function GlobalNav({
 
       <div
         className={cn(
-          "mt-3 flex items-center border-t border-border pt-2.5",
-          collapsed ? "flex-col gap-2" : "gap-2.5",
+          "mt-3 flex items-center border-t border-[var(--sidebar-line)] pt-2.5",
+          collapsed ? "flex-col gap-2" : "gap-[9px]",
         )}
       >
-        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-primary">
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-transparent font-display text-xs font-bold text-primary">
           匿
         </div>
         {!collapsed && (
           <div className="min-w-0 flex-1">
-            <div className="truncate text-xs font-semibold leading-tight text-foreground">
+            <div className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
               匿名 Owner
             </div>
-            <div className="truncate font-mono text-[9.5px] tracking-[0.06em] text-muted-foreground">
+            <div className="meta truncate tracking-[0.06em]">
               OWNER · {projectCount} 个项目
             </div>
           </div>
@@ -264,8 +269,8 @@ export function GlobalNav({
             "flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
             !collapsed && "ml-auto",
             onSettings
-              ? "bg-secondary text-foreground"
-              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              ? "bg-[var(--selected-bg)] text-foreground"
+              : "text-[var(--sidebar-muted)] hover:bg-[rgba(42,35,32,0.06)] hover:text-foreground",
           )}
         >
           <SettingsIcon className="size-4" aria-hidden="true" />

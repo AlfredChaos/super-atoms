@@ -4,6 +4,9 @@
   even imported).
 - Grants are validated (account ownership/status, toolkit, explicit tool
   whitelist, write policy); failures are explicit, never silently downgraded.
+- Write tools granted with ``write_policy=approval`` are constructed with
+  Agno ``requires_confirmation_tools`` so a run pauses into a HITL approval
+  request; only approved calls execute and are audited with ``approved_by``.
 - Callers explicitly ``connect()`` (via ``open_connectors``), verify the
   expected tools are visible, and always ``close()`` in ``finally``.
 """
@@ -23,39 +26,24 @@ from sqlalchemy.orm import Session
 
 from app.agent_runtime.errors import MCPConfigurationError
 from app.agent_runtime.recording import ToolCallRecord, summarize_payload
+from app.domain.connector_catalog import TOOL_CATALOG, normalize_toolkit, tool_kind
 
-TOOL_CATALOG: dict[str, dict[str, dict[str, str]]] = {
-    "gmail": {
-        "GMAIL_FETCH_EMAILS": {"kind": "read"},
-        "GMAIL_SEND_EMAIL": {"kind": "write"},
-    },
-    "google_calendar": {
-        "GOOGLECALENDAR_EVENTS_LIST": {"kind": "read"},
-        "GOOGLECALENDAR_EVENTS_INSERT": {"kind": "write"},
-    },
-    "slack": {
-        "SLACK_LIST_CHANNELS": {"kind": "read"},
-        "SLACK_SEND_MESSAGE": {"kind": "write"},
-    },
-}
+__all__ = [
+    "TOOL_CATALOG",
+    "ConstructedConnector",
+    "ToolOwnership",
+    "build_mcp_tools_for_agent",
+    "close_connectors",
+    "make_audit_hook",
+    "mcp_ownership_index",
+    "normalize_toolkit",
+    "open_connectors",
+    "tool_kind",
+]
 
-_READ_ONLY_TOOL_TITLES = {
-    "GMAIL_FETCH_EMAILS": "read mock Gmail messages",
-    "GOOGLECALENDAR_EVENTS_LIST": "list mock Google Calendar events",
-    "SLACK_LIST_CHANNELS": "list mock Slack channels",
-}
-
-
-def normalize_toolkit(toolkit: str) -> str:
-    value = str(toolkit or "").strip().lower().replace("-", "_")
-    if value in {"googlecalendar", "calendar"}:
-        return "google_calendar"
-    return value
-
-
-def tool_kind(toolkit: str, tool_name: str) -> str | None:
-    entry = TOOL_CATALOG.get(normalize_toolkit(toolkit), {}).get(tool_name)
-    return entry["kind"] if entry else None
+_ALL_CATALOG_TOOL_NAMES = frozenset(
+    name for tools in TOOL_CATALOG.values() for name in tools
+)
 
 
 @dataclass
@@ -93,6 +81,17 @@ def _make_header_provider(account: Any) -> Callable[..., dict[str, str]]:
         }
         if session_token:
             headers["x-mock-session"] = str(session_token)
+        if not account.is_mock:
+            # Real connector credentials are read from runtime env at call time,
+            # never persisted in DB metadata or exposed via API responses.
+            try:
+                from app.core.config import get_settings
+
+                settings = get_settings()
+                if settings.connector_provider == "composio" and settings.composio_api_key:
+                    headers["x-api-key"] = settings.composio_api_key.get_secret_value()
+            except Exception:
+                pass
         for key, value in extra_headers.items():
             headers[str(key)] = str(value)
         return headers
@@ -111,6 +110,17 @@ def _default_mcp_factory() -> Callable[..., Any]:
     return MCPTools
 
 
+def mcp_ownership_index(
+    constructed: Iterable[ConstructedConnector],
+) -> dict[str, tuple[ConstructedConnector, ToolOwnership]]:
+    """Map visible tool name -> (connector, ownership)."""
+    index: dict[str, tuple[ConstructedConnector, ToolOwnership]] = {}
+    for item in constructed:
+        for name, owner in item.ownership.items():
+            index[name] = (item, owner)
+    return index
+
+
 def build_mcp_tools_for_agent(
     session: Session,
     *,
@@ -118,6 +128,7 @@ def build_mcp_tools_for_agent(
     owner_token_hash: str | None,
     mcp_factory: Callable[..., Any] | None = None,
     timeout_seconds: int = 15,
+    tool_name_prefix: str | None = None,
 ) -> list[ConstructedConnector]:
     """Construct MCPTools for enabled connector grants; [] when none exist."""
     from app.domain.models import AgentToolGrant, ConnectorAccount
@@ -146,6 +157,7 @@ def build_mcp_tools_for_agent(
 
     factory = mcp_factory
     constructed: list[ConstructedConnector] = []
+    seen_tools: set[str] = set()
     for grant in grants:
         toolkit = normalize_toolkit(grant.toolkit)
         account = accounts.get(grant.connector_account_id) if grant.connector_account_id else None
@@ -166,6 +178,21 @@ def build_mcp_tools_for_agent(
                 f"Connector account status is {account.status}.",
                 connector_account_id=str(account.id),
             )
+        if not account.is_mock:
+            from app.core.config import get_settings
+
+            settings = get_settings()
+            if not (
+                settings.connector_provider == "composio"
+                and settings.composio_api_key is not None
+                and settings.composio_mcp_url_template
+            ):
+                raise MCPConfigurationError(
+                    "connector_unavailable",
+                    "Real Composio connectors are not configured on this deployment.",
+                    connector_account_id=str(account.id),
+                    toolkit=toolkit,
+                )
         metadata = account.metadata_json if isinstance(account.metadata_json, dict) else {}
         mcp_url = metadata.get("mcp_url")
         if not mcp_url:
@@ -176,7 +203,7 @@ def build_mcp_tools_for_agent(
             )
 
         catalog = TOOL_CATALOG.get(toolkit, {})
-        requested = [str(tool) for tool in (grant.tools or [])]
+        requested = list(dict.fromkeys(str(tool) for tool in (grant.tools or [])))
         if not requested or any("*" in tool for tool in requested):
             raise MCPConfigurationError(
                 "connector_grant_invalid",
@@ -200,28 +227,45 @@ def build_mcp_tools_for_agent(
         if not effective:
             # Every requested tool denied by write_policy=deny -> nothing to construct.
             continue
+        confirmation_tools = [
+            tool
+            for tool in effective
+            if catalog[tool]["kind"] == "write" and grant.write_policy == "approval"
+        ]
 
         if factory is None:
             factory = _default_mcp_factory()
+        prefix = tool_name_prefix
         mcp_tools = factory(
             name=f"connector_{toolkit}_{account.id}",
             url=str(mcp_url),
             transport="streamable-http",
             include_tools=effective,
+            requires_confirmation_tools=confirmation_tools,
             header_provider=_make_header_provider(account),
             timeout_seconds=timeout_seconds,
+            tool_name_prefix=prefix,
         )
         ownership = {
-            tool: ToolOwnership(
+            (f"{prefix}_{tool}" if prefix else tool): ToolOwnership(
                 connector_account_id=str(account.id),
                 toolkit=toolkit,
-                tool_name=tool,
+                tool_name=(f"{prefix}_{tool}" if prefix else tool),
                 kind=catalog[tool]["kind"],
                 write_policy=str(grant.write_policy),
                 is_mock=bool(account.is_mock),
             )
             for tool in effective
         }
+        collisions = sorted(seen_tools & set(ownership))
+        if collisions:
+            raise MCPConfigurationError(
+                "connector_tool_collision",
+                "Tool name granted from multiple accounts; use tool_name_prefix per account: "
+                + ", ".join(collisions),
+                tools=collisions,
+            )
+        seen_tools.update(ownership)
         constructed.append(
             ConstructedConnector(
                 grant_id=str(grant.id),
@@ -268,7 +312,6 @@ async def open_connectors(
 ) -> AsyncIterator[list[ConstructedConnector]]:
     """Explicitly connect MCPTools, verify visibility, and always close."""
     items = list(constructed)
-    opened: list[ConstructedConnector] = []
     try:
         for item in items:
             mcp_tools = item.mcp_tools
@@ -283,7 +326,7 @@ async def open_connectors(
                 )
             visible = _visible_tool_names(mcp_tools)
             if visible is not None:
-                missing = [tool for tool in item.effective_tools if tool not in visible]
+                missing = [tool for tool in item.ownership if tool not in visible]
                 if missing:
                     raise MCPConfigurationError(
                         "connector_mcp_tools_missing",
@@ -291,8 +334,7 @@ async def open_connectors(
                         toolkit=item.toolkit,
                         missing=missing,
                     )
-            opened.append(item)
-        yield opened
+        yield items
     finally:
         for item in items:
             with contextlib.suppress(Exception):
@@ -313,11 +355,9 @@ def make_audit_hook(
     approved_writes: Iterable[str] = (),
 ) -> Callable[..., Any]:
     """Agno ``tool_hooks`` callable auditing MCP calls and gating write approvals."""
-    ownership: dict[str, tuple[ConstructedConnector, ToolOwnership]] = {}
-    for item in constructed:
-        for name, owner in item.ownership.items():
-            ownership[name] = (item, owner)
-    approved = set(approved_writes)
+    ownership = mcp_ownership_index(constructed)
+    # Keep the caller's mutable set so runtime resume decisions take effect.
+    approved = approved_writes if isinstance(approved_writes, set) else set(approved_writes)
 
     async def audit_hook(
         function_name: str,
@@ -327,22 +367,46 @@ def make_audit_hook(
     ) -> Any:
         entry = ownership.get(function_name)
         run_id = getattr(run_context, "run_id", None) or context.run_id
+        if entry is None:
+            if function_name in _ALL_CATALOG_TOOL_NAMES:
+                record = ToolCallRecord(
+                    run_id=run_id,
+                    agent_definition_id=context.agent_definition_id,
+                    project_id=context.project_id,
+                    ticket_id=context.ticket_id,
+                    assignment_id=context.assignment_id,
+                    tool_name=function_name,
+                    arguments_summary=summarize_payload(arguments),
+                )
+                record.decision = "deny"
+                record.ok = False
+                record.error_summary = "tool_not_granted"
+                recorder.record(record)
+                return json.dumps(
+                    {"error": "tool_not_granted", "tool": function_name}, sort_keys=True
+                )
+            return await _maybe_await(function_call(**arguments))
+
         base = ToolCallRecord(
             run_id=run_id,
             agent_definition_id=context.agent_definition_id,
             project_id=context.project_id,
             ticket_id=context.ticket_id,
             assignment_id=context.assignment_id,
-            connector_account_id=entry[0].connector_account_id if entry else None,
-            toolkit=entry[0].toolkit if entry else None,
+            connector_account_id=entry[0].connector_account_id,
+            toolkit=entry[0].toolkit,
             tool_name=function_name,
-            tool_kind=entry[1].kind if entry else None,
-            mock=bool(entry[0].is_mock) if entry else False,
+            tool_kind=entry[1].kind,
+            mock=bool(entry[0].is_mock),
             arguments_summary=summarize_payload(arguments),
         )
+        is_approved_write = (
+            entry[1].kind == "write"
+            and entry[1].write_policy == "approval"
+            and function_name in approved
+        )
         if (
-            entry
-            and entry[1].kind == "write"
+            entry[1].kind == "write"
             and entry[1].write_policy == "approval"
             and function_name not in approved
         ):
@@ -358,13 +422,13 @@ def make_audit_hook(
             result = await _maybe_await(function_call(**arguments))
         except Exception as exc:
             base.decision = "allow"
-            base.approved_by = "owner" if entry and entry[1].kind == "write" else None
+            base.approved_by = "owner" if is_approved_write else None
             base.ok = False
             base.error_summary = summarize_payload(str(exc))
             recorder.record(base)
             raise
         base.decision = "allow"
-        base.approved_by = "owner" if entry and entry[1].kind == "write" else None
+        base.approved_by = "owner" if is_approved_write else None
         base.ok = True
         base.result_summary = summarize_payload(result)
         recorder.record(base)

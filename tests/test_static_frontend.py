@@ -105,6 +105,14 @@ def test_static_disabled_when_frontend_dist_dir_unset(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/connectors/toolkits",
+        "/api/connectors/accounts",
+        "/api/connectors/accounts/connect",
+        "/api/connectors/accounts/{account_id}",
+        "/api/connectors/accounts/{account_id}/verify",
+        "/api/connectors/oauth/callback",
+        "/api/connectors/oauth/mock-authorize",
+        "/api/agents/{agent_id}/tool-grants",
     }
 
 
@@ -260,6 +268,14 @@ def test_protected_paths_are_not_hijacked_by_static_fallback(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/connectors/toolkits",
+        "/api/connectors/accounts",
+        "/api/connectors/accounts/connect",
+        "/api/connectors/accounts/{account_id}",
+        "/api/connectors/accounts/{account_id}/verify",
+        "/api/connectors/oauth/callback",
+        "/api/connectors/oauth/mock-authorize",
+        "/api/agents/{agent_id}/tool-grants",
     }
 
         for docs_path in ("/docs", "/redoc"):
@@ -419,6 +435,14 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/connectors/toolkits",
+        "/api/connectors/accounts",
+        "/api/connectors/accounts/connect",
+        "/api/connectors/accounts/{account_id}",
+        "/api/connectors/accounts/{account_id}/verify",
+        "/api/connectors/oauth/callback",
+        "/api/connectors/oauth/mock-authorize",
+        "/api/agents/{agent_id}/tool-grants",
     }
 
     env = os.environ.copy()
@@ -474,4 +498,12 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/connectors/toolkits",
+        "/api/connectors/accounts",
+        "/api/connectors/accounts/connect",
+        "/api/connectors/accounts/{account_id}",
+        "/api/connectors/accounts/{account_id}/verify",
+        "/api/connectors/oauth/callback",
+        "/api/connectors/oauth/mock-authorize",
+        "/api/agents/{agent_id}/tool-grants",
     }

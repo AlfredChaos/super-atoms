@@ -445,6 +445,16 @@ def finalize_decision(
                 ticket_id=ticket.id,
                 data={"ticket": ticket_summary(ticket), "summary": "工单重试已决策"},
             )
+            from app.domain.issues import sync_issue_status_for_ticket
+
+            sync_issue_status_for_ticket(session, ticket)
+        nova = session.scalar(
+            select(AgentDefinition).where(
+                AgentDefinition.project_id == event.project_id,
+                AgentDefinition.key == "nova",
+                AgentDefinition.is_template.is_(False),
+            )
+        )
         if ticket is None:
             thread_key = (
                 event.thread_key
@@ -491,13 +501,19 @@ def finalize_decision(
                 ticket_id=ticket.id,
                 data={"ticket": ticket_summary(ticket), "summary": "创建工单"},
             )
-        nova = session.scalar(
-            select(AgentDefinition).where(
-                AgentDefinition.project_id == event.project_id,
-                AgentDefinition.key == "nova",
-                AgentDefinition.is_template.is_(False),
-            )
-        )
+            if event.source in ("chat", "home"):
+                from app.domain.issues import ensure_issue_for_accepted_ticket
+
+                project = session.get(Project, event.project_id)
+                if project is not None:
+                    ensure_issue_for_accepted_ticket(
+                        session,
+                        project=project,
+                        ticket=ticket,
+                        event=event,
+                        message=message,
+                        agent=nova,
+                    )
         assignment = session.scalar(
             select(Assignment)
             .where(Assignment.ticket_id == ticket.id)

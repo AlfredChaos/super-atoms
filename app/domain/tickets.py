@@ -291,6 +291,12 @@ def record_pause(
     )
 
 
+def _sync_issue_status(session: Session, ticket: Ticket) -> None:
+    from app.domain.issues import sync_issue_status_for_ticket
+
+    sync_issue_status_for_ticket(session, ticket)
+
+
 def fail_attempt(
     session: Session,
     *,
@@ -359,6 +365,7 @@ def fail_attempt(
         ticket_id=ticket.id,
         data={"ticket": ticket_summary(ticket), "summary": "工单失败"},
     )
+    _sync_issue_status(session, ticket)
     return card
 
 
@@ -425,6 +432,7 @@ def mark_attempt_done(
         ticket_id=ticket.id,
         data={"ticket": ticket_summary(ticket), "summary": "工单交付完成"},
     )
+    _sync_issue_status(session, ticket)
     return True
 
 
@@ -608,6 +616,7 @@ def stop_ticket(
         ticket_id=ticket.id,
         data={"agent_key": "nova", "status": "idle", "ticket_id": str(ticket.id)},
     )
+    _sync_issue_status(session, ticket)
     return summary
 
 
@@ -655,6 +664,7 @@ def reset_ticket_for_retry(session: Session, ticket: Ticket) -> Assignment | Non
         ticket_id=ticket.id,
         data={"ticket": ticket_summary(ticket), "summary": "工单重试排队"},
     )
+    _sync_issue_status(session, ticket)
     append_event(
         session,
         ticket.project_id,

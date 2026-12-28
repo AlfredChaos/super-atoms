@@ -28,6 +28,7 @@ from typing import Any
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.errors import (
+    MCPConfigurationError,
     RuntimeExecutionError,
     StructuredOutputError,
 )
@@ -45,7 +46,12 @@ from app.agent_runtime.factory import (
     definition_field,
 )
 from app.agent_runtime.materialize import cleanup_skills, materialize_skills
-from app.agent_runtime.mcp import close_connectors, make_audit_hook
+from app.agent_runtime.mcp import (
+    close_connectors,
+    make_audit_hook,
+    mcp_ownership_index,
+    open_connectors,
+)
 from app.agent_runtime.models import (
     ResolvedProvider,
     classify_exception,
@@ -105,6 +111,8 @@ class _PreparedRun:
     draft_root: Path
     toolbox: FileToolbox
     sessions_cleanup: list[Callable[[], None]] = field(default_factory=list)
+    approved_writes: set[str] = field(default_factory=set)
+    connectors_closed: bool = False
 
 
 def _maybe_uuid(value: Any) -> uuid.UUID | None:
@@ -214,6 +222,20 @@ class AgentRuntime:
             allow_cache=True,
         )
         try:
+            if prepared.built.constructed_mcp:
+                return asyncio.run(
+                    self._aexecute(
+                        prepared,
+                        run_id=run_id,
+                        session_id=session_id,
+                        user_id=user_id or prepared.owner_token_hash or "anonymous",
+                        input=input,
+                        requirements=None,
+                        callback=callback,
+                        output_schema=output_schema,
+                        cancel_check=cancel_check,
+                    )
+                )
             return self._execute(
                 prepared,
                 run_id=run_id,
@@ -280,6 +302,22 @@ class AgentRuntime:
                     run_id=run_id,
                 )
             resolved_requirements = self._resolve_requirements(loaded, requirements)
+            self._apply_resume_decisions(prepared, resolved_requirements)
+            if prepared.built.constructed_mcp:
+                return asyncio.run(
+                    self._aexecute(
+                        prepared,
+                        run_id=run_id,
+                        session_id=session_id,
+                        user_id=effective_user,
+                        input=None,
+                        requirements=resolved_requirements,
+                        callback=callback,
+                        output_schema=output_schema,
+                        cancel_check=cancel_check,
+                        continue_required=True,
+                    )
+                )
             return self._execute(
                 prepared,
                 run_id=run_id,
@@ -460,11 +498,13 @@ class AgentRuntime:
                 tool_hooks=[self._base_tool_hook] if allow_cache else [],
                 cache=allow_cache,
             )
+            approved_writes: set[str] = set()
             if built.constructed_mcp:
                 hook = make_audit_hook(
                     self.tool_recorder,
                     built.constructed_mcp,
                     context=tool_ctx,
+                    approved_writes=approved_writes,
                 )
                 built.agent.tool_hooks = [hook, self._base_tool_hook]
             return _PreparedRun(
@@ -477,6 +517,7 @@ class AgentRuntime:
                 skills_root=skills_root,
                 draft_root=toolbox.root,
                 toolbox=toolbox,
+                approved_writes=approved_writes,
             )
         except Exception:
             cleanup_skills(skills_root)
@@ -486,8 +527,106 @@ class AgentRuntime:
 
     def _cleanup(self, prepared: _PreparedRun) -> None:
         cleanup_skills(prepared.skills_root)
-        if prepared.built.constructed_mcp:
+        if prepared.built.constructed_mcp and not prepared.connectors_closed:
             self._close_mcp(prepared.built.constructed_mcp)
+            prepared.connectors_closed = True
+
+    # ------------------------------------------------------------------ #
+    # Connector grant decisions + audit
+    # ------------------------------------------------------------------ #
+    def _record_mcp_decision(
+        self,
+        prepared: _PreparedRun,
+        *,
+        run_id: str,
+        tool_name: str,
+        entry: tuple[Any, Any] | None,
+        decision: str,
+        ok: bool,
+        approved_by: str | None,
+        arguments_summary: str | None = None,
+        error_summary: str | None = None,
+        result_summary: str | None = None,
+    ) -> None:
+        ctx = prepared.toolbox.context
+        record = ToolCallRecord(
+            run_id=run_id,
+            agent_definition_id=prepared.agent_definition_id or None,
+            project_id=ctx.project_id,
+            ticket_id=ctx.ticket_id,
+            assignment_id=ctx.assignment_id,
+            connector_account_id=entry[0].connector_account_id if entry else None,
+            toolkit=entry[0].toolkit if entry else None,
+            tool_name=tool_name,
+            tool_kind=entry[1].kind if entry else None,
+            mock=bool(entry[0].is_mock) if entry else False,
+            arguments_summary=arguments_summary,
+            result_summary=result_summary,
+            decision=decision,
+            approved_by=approved_by,
+            ok=ok,
+            error_summary=error_summary,
+        )
+        self.tool_recorder.record(record)
+
+    def _record_paused_approvals(
+        self, prepared: _PreparedRun, run_id: str, requirements: Sequence[Any]
+    ) -> None:
+        if not prepared.built.constructed_mcp:
+            return
+        ownership = mcp_ownership_index(prepared.built.constructed_mcp)
+        for req in requirements:
+            if isinstance(req, Mapping):
+                info = RequirementInfo.from_dict(req)
+            elif isinstance(req, RequirementInfo):
+                info = req
+            else:
+                info = RequirementInfo.from_dict(
+                    summarize_requirements([req])[0]
+                ) if summarize_requirements([req]) else None
+            if info is None or info.kind != "approval":
+                continue
+            if not info.tool_name or info.tool_name not in ownership:
+                continue
+            self._record_mcp_decision(
+                prepared,
+                run_id=run_id,
+                tool_name=info.tool_name,
+                entry=ownership[info.tool_name],
+                decision="approval",
+                ok=False,
+                approved_by=None,
+                arguments_summary=summarize_payload(info.tool_args),
+                error_summary="approval_required",
+            )
+
+    def _apply_resume_decisions(
+        self, prepared: _PreparedRun, resolved_requirements: Sequence[Any]
+    ) -> None:
+        if not prepared.built.constructed_mcp:
+            return
+        ownership = mcp_ownership_index(prepared.built.constructed_mcp)
+        for req in resolved_requirements:
+            tool_execution = getattr(req, "tool_execution", None)
+            tool_name = getattr(tool_execution, "tool_name", None)
+            if not tool_name or tool_name not in ownership:
+                continue
+            confirmed = getattr(req, "confirmation", None)
+            tool_args = getattr(tool_execution, "tool_args", None) or {}
+            if confirmed is True:
+                prepared.approved_writes.add(tool_name)
+            elif confirmed is False:
+                self._record_mcp_decision(
+                    prepared,
+                    run_id=str(prepared.toolbox.context.run_id),
+                    tool_name=tool_name,
+                    entry=ownership[tool_name],
+                    decision="deny",
+                    ok=False,
+                    approved_by="owner",
+                    arguments_summary=summarize_payload(tool_args),
+                    error_summary="rejected_by_owner",
+                )
 
     # ------------------------------------------------------------------ #
     # Tool hook (non-file tools) + execution contexts
@@ -775,6 +914,285 @@ class AgentRuntime:
             )
             for summary in summarize_requirements(raw_reqs):
                 requirements_out.append(RequirementInfo.from_dict(summary))
+            self._record_paused_approvals(prepared, run_id, requirements_out)
+        elif raw_status == "completed":
+            if output_schema is not None:
+                try:
+                    structured = parse_structured_output(final, output_schema)
+                    content = None
+                except StructuredOutputError as exc:
+                    error = exc.to_dict()
+                    raw_status = "error"
+                    content = None
+            else:
+                raw_content = getattr(final, "content", None)
+                if hasattr(raw_content, "model_dump"):
+                    content = raw_content.model_dump()
+                else:
+                    content = raw_content
+        elif raw_status in {"error", "cancelled"}:
+            raw_content = getattr(final, "content", None)
+            safe_message = self._redact(
+                str(raw_content) if raw_content else "Provider run failed.", resolved
+            )
+            code = "run_cancelled" if raw_status == "cancelled" else "run_error"
+            error = {"code": code, "message": safe_message}
+            content = None
+        else:
+            content = getattr(final, "content", None)
+
+        self._record_llm_calls(
+            resolved,
+            run_id=run_id,
+            prepared=prepared,
+            raw_events=raw_events,
+            final=final,
+            model_request_started=model_request_started,
+            error=error.get("message") if error else None,
+        )
+        return self._result(
+            prepared,
+            run_id=run_id,
+            session_id=session_id,
+            user_id=user_id,
+            status=raw_status,
+            content=content,
+            structured_output=structured,
+            requirements=requirements_out,
+            events=domain_events,
+            error=error,
+            usage=usage,
+            raw_status=raw_status,
+            final=final,
+        )
+
+    async def _aexecute(
+        self,
+        prepared: _PreparedRun,
+        *,
+        run_id: str,
+        session_id: str,
+        user_id: str,
+        input: Any,
+        requirements: Sequence[Any] | None,
+        callback: Callable[[DomainEvent], Any] | None,
+        output_schema: Any | None,
+        cancel_check: Callable[[], bool] | None,
+        continue_required: bool = False,
+    ) -> RunResult:
+        from agno.run.agent import RunOutput
+
+        agent = prepared.built.agent
+        resolved = prepared.built.resolved
+        mapper = RunEventMapper(
+            run_id=run_id,
+            session_id=session_id,
+            agent_key=prepared.agent_key or "",
+            ticket_id=str(prepared.toolbox.context.ticket_id)
+            if prepared.toolbox.context.ticket_id
+            else None,
+            assignment_id=str(prepared.toolbox.context.assignment_id)
+            if prepared.toolbox.context.assignment_id
+            else None,
+            redactor=lambda text: self._redact(text, resolved),
+        )
+        domain_events: list[DomainEvent] = []
+        raw_events: list[Any] = []
+        final: Any = None
+        cancelled = False
+        execution_error: Exception | None = None
+        last_error_text: str | None = None
+        model_request_started: dict[str, float] = {}
+        import time as _time
+
+        async def emit(event: DomainEvent) -> None:
+            domain_events.append(event)
+            if callback is not None:
+                result = callback(event)
+                if inspect.isawaitable(result):
+                    await result
+
+        def cancelled_now() -> bool:
+            if self.is_cancel_requested(run_id):
+                return True
+            if cancel_check is not None:
+                try:
+                    return bool(cancel_check())
+                except Exception:
+                    return False
+            return False
+
+        with suppress_agno_logs(), self._run_scope(prepared, callback=callback):
+            try:
+                async with open_connectors(prepared.built.constructed_mcp):
+                    if continue_required:
+                        source = agent.acontinue_run(
+                            run_id=run_id,
+                            session_id=session_id,
+                            user_id=user_id,
+                            requirements=list(requirements or []),
+                            stream=True,
+                            stream_events=True,
+                            yield_run_output=True,
+                        )
+                    else:
+                        source = agent.arun(
+                            input,
+                            session_id=session_id,
+                            user_id=user_id,
+                            run_id=run_id,
+                            stream=True,
+                            stream_events=True,
+                            yield_run_output=True,
+                        )
+                    if inspect.isawaitable(source):
+                        source = await source
+                    if isinstance(source, RunOutput):
+
+                        async def _single_output(item: Any = source):
+                            yield item
+
+                        aiterator: Any = _single_output()
+                    else:
+                        aiterator = source
+                    async for item in aiterator:
+                        if isinstance(item, RunOutput):
+                            final = item
+                            continue
+                        if cancelled_now():
+                            cancelled = True
+                            self._signal_agno_cancel(run_id)
+                            break
+                        raw_events.append(item)
+                        etype = event_type_of(item)
+                        if etype in {"RunError", "RunErrorEvent"}:
+                            last_error_text = str(
+                                getattr(item, "content", None)
+                                or getattr(item, "error", None)
+                                or ""
+                            )
+                        if etype == "ModelRequestStarted":
+                            model_key = str(getattr(item, "model", "") or "default")
+                            model_request_started[model_key] = _time.perf_counter()
+                        for mapped in mapper.map(item):
+                            await emit(mapped)
+            except Exception as exc:
+                execution_error = exc
+            finally:
+                prepared.connectors_closed = True
+
+        if cancelled:
+            for event in failure_events(
+                mapper,
+                title="运行已取消",
+                detail="cancelled",
+                status="cancelled",
+            ):
+                await emit(event)
+            return self._result(
+                prepared,
+                run_id=run_id,
+                session_id=session_id,
+                user_id=user_id,
+                status="cancelled",
+                content=None,
+                structured_output=None,
+                requirements=[],
+                events=domain_events,
+                error={"code": "run_cancelled", "message": "Run was cancelled."},
+                usage={},
+                raw_status="cancelled",
+                final=None,
+            )
+
+        if execution_error is not None:
+            if isinstance(execution_error, MCPConfigurationError):
+                code, message = execution_error.code, execution_error.message
+            else:
+                code, message = classify_exception(execution_error)
+            safe_message = self._redact(message, resolved)
+            for event in failure_events(
+                mapper, title="运行失败", detail=safe_message, status="error"
+            ):
+                await emit(event)
+            self._record_llm_calls(
+                resolved,
+                run_id=run_id,
+                prepared=prepared,
+                raw_events=raw_events,
+                final=None,
+                model_request_started=model_request_started,
+                error=safe_message,
+            )
+            return self._result(
+                prepared,
+                run_id=run_id,
+                session_id=session_id,
+                user_id=user_id,
+                status="error",
+                content=None,
+                structured_output=None,
+                requirements=[],
+                events=domain_events,
+                error={"code": code or "run_failed", "message": safe_message},
+                usage={},
+                raw_status="error",
+                final=None,
+            )
+
+        if final is None:
+            if last_error_text:
+                code = self._classify_error_text(last_error_text)
+                message = self._redact(last_error_text, resolved)
+            else:
+                code = "run_finished_without_output"
+                message = "Run finished without a RunOutput."
+            if not domain_events or domain_events[-1].type != "run.step":
+                for event in failure_events(
+                    mapper, title="运行失败", detail=message, status="error"
+                ):
+                    await emit(event)
+            self._record_llm_calls(
+                resolved,
+                run_id=run_id,
+                prepared=prepared,
+                raw_events=raw_events,
+                final=None,
+                model_request_started=model_request_started,
+                error=message,
+            )
+            return self._result(
+                prepared,
+                run_id=run_id,
+                session_id=session_id,
+                user_id=user_id,
+                status="error",
+                content=None,
+                structured_output=None,
+                requirements=[],
+                events=domain_events,
+                error={"code": code, "message": message},
+                usage={},
+                raw_status="error",
+                final=None,
+            )
+
+        raw_status = self._status_value(final)
+        usage = self._usage(final)
+        requirements_out: list[RequirementInfo] = []
+        structured = None
+        content: Any = None
+        error: dict[str, Any] | None = None
+
+        if raw_status == "paused":
+            raw_reqs = list(
+                getattr(final, "active_requirements", None)
+                or getattr(final, "requirements", None)
+                or []
+            )
+            for summary in summarize_requirements(raw_reqs):
+                requirements_out.append(RequirementInfo.from_dict(summary))
+            self._record_paused_approvals(prepared, run_id, requirements_out)
         elif raw_status == "completed":
             if output_schema is not None:
                 try:

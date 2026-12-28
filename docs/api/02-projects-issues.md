@@ -129,6 +129,7 @@
     ],
     "edges": [{"from": "v_1", "to": "v_2", "edge_type": "parent"}]
   },
+  "issue_progress": {"total": 2, "done": 1, "todo": 0, "in_progress": 1, "in_review": 0},
   "needs_you": [{"request_id": "r_...", "card_id": "card_...", "conversation_id": "c_...", "kind": "approval", "title": "把预约表单接入项目数据", "created_at": "..."}],
   "recent_activity": [
     {"seq": 42, "type": "version.created", "created_at": "2026-12-28T04:12:00Z", "summary": "版本 1 通过自检 5/5"}
@@ -138,7 +139,7 @@
 
 - `team` 的 `schedulable` / `status` 为当前会话（未传 `conversation_id` 时取项目级模板，`idle`）；`current` 未传会话时设为 `head_version`/默认分支或 null。
 - `needs_you[].conversation_id` 为请求归属会话（用于会话 tab 待处理徽标聚合）；无会话归属时为 `null`，有归属时为对应会话 id。
-- `recent_activity` 最近 20 条；`version_tree` 最多 100 个版本节点。详情分别用版本/会话端点。
+- `issue_progress` 与 Project 对象同口径（按 `issues.status` 聚合）；`recent_activity` 最近 20 条；`version_tree` 最多 100 个版本节点。详情分别用版本/会话端点。
 
 ## 3. 策略与记忆
 
@@ -265,13 +266,15 @@ Body `{"depends_on_issue_id": "i_..."}`；校验同项目、非自环、加入�
 
 手动派发 Issue（owner 明确触发）。
 
-**请求**：`{"conversation_id": null, "instruction": "优先修复移动端布局"}`（都可选；`instruction` ≤2000 字符；若传 `conversation_id` 必须同项目）。
+**请求**：`{"conversation_id": null, "instruction": "优先修复移动端布局"}`（都可选；`instruction` ≤2000 字符；若传 `conversation_id` 必须同项目）。可带请求头 `Idempotency-Key`（≤128 字符）：同 key 重复调用返回同一 `event_id`，不重复建事件。
 **校验**：Issue 必须 `assignee_type=agent`（否则 422 `issue_not_assigned`）；依赖必须全部完成（否则 409 `issue_blocked`）；若已有活跃 Ticket 则 409 `issue_has_active_ticket`（不重复并发跑）；项目暂停则 409 `project_paused`。
 **行为**：写 `inbox_events(source=manual, source_id=issue_id, dedupe_key=manual:{issue_id}:{idempotency_key})`；Fast Path（非 Milo）创建 Ticket（`issue_id`）；返回 **202** `{"event_id": "ev_...", "issue_id": "i_...", "queued": true}`；客户端通过 SSE `ticket.created` 看到 Ticket。
 **说明**：Issue 的创建/分配给 Agent 会自动走同一事件通道，不需要调用本接口；本接口用于重新触发或补充指令。
 
 ### 边界说明
 
+- **自动派发事件**：创建 Issue 分配 Agent 且依赖全部完成、项目未暂停时写 `inbox_events(source=issue)` 并发 `issue.dispatched`；PATCH 改派给 Agent 同样自动派发（已有活跃 Ticket 不重复）；依赖变为 `done` 时，若依赖方为 `todo`、已分配 Agent、全部依赖完成且无活跃 Ticket，写 `inbox_events(source=dependency)`；删除最后一条未完成依赖同样触发 `source=dependency`。以上事件由 Fast Path 确定性建 Ticket（`ticket.issue_id`），不经 Milo LLM。
+- **状态汇总**：关联 Ticket 活跃（queued/working/awaiting_answer/awaiting_review）→ Issue `in_progress`；关联 Ticket `stage=done` 且 `outcome=delivered` → `in_review`；`failed`/`stopped` 不自动推进；只有 owner PATCH `status=done` 或领域服务验收才写 `done` 与 `completed_at`。
 - **没有 Issue 删除接口**（P0）；工作项通过状态流转到 `done` 保留审计；需要归档可作为 P1。
 - **没有 Issue 评论 API**（P1）；`issue comments` 不在原型/本轮范围。
 - Issue 的 `branch` 用于新版本生成（ADR-0015）；若为空，版本落在会话当前分支。

@@ -290,6 +290,7 @@ class ProjectOverviewResponse(BaseModel):
     current: OverviewCurrent
     team: list[TeamMember]
     version_tree: VersionTree
+    issue_progress: IssueProgressOut | None = None
     needs_you: list[NeedsYouItem]
     recent_activity: list[ActivityItem]
 

@@ -1,0 +1,104 @@
+{
+  "base": "https://super-atoms.alfred-develop.online",
+  "entries": [
+    {
+      "name": "create-project",
+      "detail": "POST /api/projects",
+      "at": "2026-12-28T16:08:57.355Z",
+      "status": 201,
+      "project": {
+        "id": "05d435d8-2b9c-47ae-804a-2a97ad4504c2",
+        "key": "P01",
+        "name": "DAG 验证项目",
+        "description": "用于 W7 证据验证的项目：检查 Issues 看板与依赖图渲染，以及项目详情页展示。",
+        "status": "in_progress",
+        "priority": "P1",
+        "tags": [
+          "qa",
+          "dag"
+        ],
+        "is_default": false,
+        "default_branch": "main",
+        "slug": null,
+        "head_version_id": null,
+        "published_version_id": null,
+        "published_entry_route": null,
+        "published_at": null,
+        "published_url": null,
+        "issue_progress": {
+          "total": 0,
+          "done": 0,
+          "todo": 0,
+          "in_progress": 0,
+          "in_review": 0
+        },
+        "created_at": "2026-12-28T16:08:56.367689Z",
+        "updated_at": "2026-12-28T16:08:56.367689Z",
+        "last_activity_at": "2026-12-28T16:08:56.367689Z"
+      }
+    },
+    {
+      "name": "create-issues",
+      "detail": "POST /api/projects/{id}/issues x3 with dependencies",
+      "at": "2026-12-28T16:08:58.499Z",
+      "statuses": [
+        201,
+        201,
+        201
+      ],
+      "issues": [
+        {
+          "id": "9f3832a2-31fd-4699-b4d1-bfad7ce46f81",
+          "identifier": "P01-1",
+          "title": "设计首页视觉稿",
+          "depends_on": []
+        },
+        {
+          "id": "965ae537-3a94-4580-b9d5-c5a3fea39a11",
+          "identifier": "P01-2",
+          "title": "实现菜单页面",
+          "depends_on": [
+            "9f3832a2-31fd-4699-b4d1-bfad7ce46f81"
+          ]
+        },
+        {
+          "id": "175d6b86-edbd-4898-9fe3-e3db9e32afdf",
+          "identifier": "P01-3",
+          "title": "上线检查",
+          "depends_on": [
+            "9f3832a2-31fd-4699-b4d1-bfad7ce46f81"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "dag-render",
+      "detail": "Issues DAG tab render timing and DOM",
+      "at": "2026-12-28T16:09:06.330Z",
+      "dagRendered": true,
+      "dagWaitMs": 1346,
+      "dagPresent": true,
+      "flowPresent": true,
+      "dagEmpty": false,
+      "layerLabels": [
+        "L1 · 1 项",
+        "L2 · 2 项可并发"
+      ],
+      "nodeCount": 3,
+      "edgeCount": 2,
+      "text": "依赖边（进行中高亮）\n已完成依赖\n共 2 层 · 3 个 Issue\nL1 · 1 项\nL2 · 2 项可并发\nP01-1\n待办\n设计首页视觉稿\n优先级 高\nP01-2\n待办\n实现菜单页面\n优先级 中\nP01-3\n待办\n上线检查\n优先级 中\n每列一层 · 层内 Issue 可并发（L1 · 1 项 / L2 · 2 项可并发）· 点击节点查看详情",
+      "spinnerText": false
+    },
+    {
+      "name": "errors",
+      "detail": "console/page/http errors during seeded issues run",
+      "at": "2026-12-28T16:09:06.330Z",
+      "consoleErrors": [],
+      "pageErrors": [],
+      "httpErrors": [],
+      "requestFailures": []
+    }
+  ],
+  "finishedAt": "2026-12-28T16:09:06.330Z",
+  "projectId": "05d435d8-2b9c-47ae-804a-2a97ad4504c2"
+}

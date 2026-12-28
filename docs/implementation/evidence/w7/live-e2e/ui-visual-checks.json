@@ -1,0 +1,463 @@
+{
+  "base": "https://super-atoms.alfred-develop.online",
+  "entries": [
+    {
+      "name": "home-metrics",
+      "detail": "captured home layout metrics",
+      "at": "2026-12-28T16:10:38.412Z",
+      "title": "Super Atoms",
+      "heading": "不与 Bug 鏖战，只与创意同行",
+      "kicker": "SUPER ATOMS · 新访免登录",
+      "placeholder": "描述你想做的产品，比如「做一个山野咖啡的品牌官网，安静、自然、有质感」…",
+      "navWidth": 232,
+      "navBg": "rgb(250, 246, 241)",
+      "bodyFont": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+      "bodyFontSize": "13px",
+      "bodyBg": "rgb(253, 251, 248)",
+      "tokens": {
+        "bg": "#fdfbf8",
+        "sidebarBg": "#faf6f1",
+        "accent": "#b04619",
+        "fontSans": "\"Figtree Variable\", \"Noto Sans SC\", \"PingFang SC\", system-ui, sans-serif",
+        "radiusLg": "20px"
+      },
+      "brandSvgViewBox": "0 0 24 24",
+      "horizontalOverflow": 0,
+      "submitLabel": "发送需求",
+      "footerIdentity": "0 个对话 | 匿 | 匿名 Owner | OWNER · 1 个项目",
+      "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n0 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n\nSUPER ATOMS · 新访免登录\n\n不与 Bug 鏖战，只与创意同行\n\n从需求到可运行代码，Milo 帮你持续迭代，让你的想法真正落地\n\n描述你想做的产品\n由 Milo 接待 · 默认项目：未命名项目\n做一个可添加和勾选待办的网页\n做一个咖啡店预约页\n做一个活动报名落地页\n新建项目"
+    },
+    {
+      "name": "session",
+      "detail": "fresh anonymous owner bootstrap",
+      "at": "2026-12-28T16:10:38.729Z",
+      "status": 200,
+      "defaultProjectId": "cb97d22c-bbc2-4a0d-8982-7b9e9466393a",
+      "projects": []
+    },
+    {
+      "name": "projects-list",
+      "detail": "projects page loaded",
+      "at": "2026-12-28T16:10:41.048Z",
+      "overflow": 0,
+      "heading": "项目",
+      "sample": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n0 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\nPROJECTS\n项目\n\n所有产品项目：状态、优先级、负责人、时间与 Issue 进度。点进任意项目查看 Issues 看板与依赖图。\n\n新建项目\n项目\n状态\n优先级\n负责人\n时间\nISSUES\n未命名项目\n默认\n\n暂无项目描述\n\n进行中\nP1 · 高\n匿\n匿名 Owner\n刚刚\n0/0 完成"
+    },
+    {
+      "name": "select-projects-form",
+      "detail": "project create form priority Select opens below trigger",
+      "at": "2026-12-28T16:10:41.427Z",
+      "listRect": {
+        "top": 329.5,
+        "left": 365,
+        "width": 465,
+        "height": 122
+      },
+      "triggerRect": {
+        "top": 293.5,
+        "left": 365,
+        "bottom": 325.5,
+        "width": 465
+      },
+      "gapBelowTrigger": 4,
+      "dxFromTrigger": 0,
+      "overlappingInputs": 0,
+      "styles": {
+        "position": "fixed",
+        "zIndex": "1000",
+        "bg": "rgb(255, 255, 255)"
+      }
+    },
+    {
+      "name": "project-detail",
+      "detail": "default project detail page loaded",
+      "at": "2026-12-28T16:11:13.942Z",
+      "overflow": 0,
+      "hasBackgroundSection": 1,
+      "backgroundText": null,
+      "sample": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n0 个对话\n还没有对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n项目列表\n/\n未命名项目\n未命名项目\n进行中\nP1 · 高\n默认项目\nSA\n匿\n匿名 Owner\n更新于 刚刚\n打开工作台\n新建 Issue\n项目背景\n编辑\n\n还没有项目背景描述。补充项目目标、范围与约束，让新会话和 Agent 快速了解项目。\n\n当前分支\nmain\n当前版本\n尚未生成版本\nISSUE 分布\n0/0 完成 · 0%\n待办\n0\n进行中\n0\n待验收\n0\n已完成\n0\n关联会话\n\n还没有会话，打开工作台开始第一段对话。\n\nIssues\n0 个\n看板\n依赖图\n还没有 Issue\n新建第一个 Issue，指派 Agent 并添加依赖后会显示是否阻塞。\n新建 Issue"
+    },
+    {
+      "name": "workbench-metrics",
+      "detail": "workbench layout, tabs, right-collapse icon and avatars",
+      "at": "2026-12-28T16:11:16.784Z",
+      "overflow": 0,
+      "paneWidth": 540,
+      "chatWidth": 668,
+      "workspaceTabs": [
+        {
+          "text": "概要",
+          "selected": true
+        },
+        {
+          "text": "预览",
+          "selected": false
+        },
+        {
+          "text": "画布",
+          "selected": false
+        },
+        {
+          "text": "文件",
+          "selected": false
+        }
+      ],
+      "collapseButton": {
+        "ariaLabel": "折叠侧栏",
+        "background": "rgba(0, 0, 0, 0)",
+        "borderTopWidth": "0px",
+        "borderRightWidth": "0px",
+        "boxShadow": "none",
+        "width": 28,
+        "height": 28,
+        "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" class=\"size-4\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\"></rect><path d=\"M14 4h4a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-4z\" fill=\"currentColor\" stroke=\"none\"></path></svg>"
+      },
+      "rightPaneState": "open",
+      "botAvatars": [
+        {
+          "agent": "milo",
+          "fill": "rgb(0, 0, 0)",
+          "border": "0px",
+          "radius": "0px"
+        },
+        {
+          "agent": "nova",
+          "fill": "rgb(0, 0, 0)",
+          "border": "0px",
+          "radius": "0px"
+        },
+        {
+          "agent": "pip",
+          "fill": "rgb(0, 0, 0)",
+          "border": "0px",
+          "radius": "0px"
+        },
+        {
+          "agent": "scout",
+          "fill": "rgb(0, 0, 0)",
+          "border": "0px",
+          "radius": "0px"
+        }
+      ],
+      "cardKinds": [],
+      "bodyHasDecisionText": false
+    },
+    {
+      "name": "right-collapse",
+      "detail": "right pane collapses and shows expand control",
+      "at": "2026-12-28T16:11:17.154Z",
+      "panePresent": false,
+      "expand": {
+        "ariaLabel": "展开侧栏",
+        "title": "展开侧栏",
+        "background": "rgb(248, 243, 237)",
+        "borderTopWidth": "1px",
+        "width": 32,
+        "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linejoin=\"round\" class=\"size-4\" aria-hidden=\"true\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\"></rect><path d=\"M14 4h4a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-4z\" fill=\"currentColor\" stroke=\"none\"></path></svg>"
+      }
+    },
+    {
+      "name": "right-expand-maximize",
+      "detail": "right pane reopen and maximize round-trip",
+      "at": "2026-12-28T16:11:18.308Z",
+      "reopenedState": "open",
+      "maximizedState": "maximized",
+      "chatCountWhileMaximized": 1,
+      "restoredState": "open"
+    },
+    {
+      "name": "left-collapse",
+      "detail": "left sidebar collapse persists across reload",
+      "at": "2026-12-28T16:11:21.587Z",
+      "widthBefore": 232,
+      "widthCollapsed": 64,
+      "storedCollapsed": "true",
+      "expandButtonAfterReload": 1,
+      "widthAfterReload": 64,
+      "widthRestored": 232
+    },
+    {
+      "name": "conversation-tabs",
+      "detail": "new / switch / close / reload behaviour",
+      "at": "2026-12-28T16:11:27.553Z",
+      "tabsBefore": [
+        {
+          "id": "__pending__",
+          "text": "主聊天",
+          "selected": true
+        }
+      ],
+      "tabsAfterNew": [
+        {
+          "id": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+          "text": "新会话 1",
+          "selected": true
+        }
+      ],
+      "tabsBeforeSwitch": [
+        {
+          "id": "d221520a-6a82-4cfb-8e4e-4adca26517ff",
+          "text": "新会话 2",
+          "selected": true
+        },
+        {
+          "id": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+          "text": "新会话 1",
+          "selected": false
+        }
+      ],
+      "urlAfterNew": "https://super-atoms.alfred-develop.online/projects/cb97d22c-bbc2-4a0d-8982-7b9e9466393a/workspace?conversation=9ba81697-e211-4b3a-a57a-79db72844fd4",
+      "switchTargetId": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+      "selectedAfterSwitch": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+      "urlAfterSwitch": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+      "closedViaLocalHideOnly": true,
+      "closeTargetId": "d221520a-6a82-4cfb-8e4e-4adca26517ff",
+      "closeWorked": true,
+      "tabsAfterClose": [
+        {
+          "id": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+          "text": "新会话 1",
+          "selected": true
+        }
+      ],
+      "tabsAfterReload": [
+        {
+          "id": "9ba81697-e211-4b3a-a57a-79db72844fd4",
+          "text": "新会话 1",
+          "selected": true
+        }
+      ],
+      "urlAfterReload": "https://super-atoms.alfred-develop.online/projects/cb97d22c-bbc2-4a0d-8982-7b9e9466393a/workspace?conversation=9ba81697-e211-4b3a-a57a-79db72844fd4"
+    },
+    {
+      "name": "pages",
+      "detail": "opened Settings/Console/Eval/Connectors/Agents/Skills/Schedules",
+      "at": "2026-12-28T16:11:46.500Z",
+      "pages": [
+        {
+          "page": "settings",
+          "url": "/settings",
+          "finalUrl": "https://super-atoms.alfred-develop.online/settings",
+          "overflow": 0,
+          "h1": "设置",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n\nSETTINGS\n\n设置\n\n控制台、评测与连接器集中在这里，通过下方分区切换。\n\n控制台\n评测\n连接器\n项目\n未命名项目 · SA\n系统健康\n\n来自 /health/ready 与会话摘要；只展示探针状态，不包含任何密钥或连接串。\n\n刷新健康\n就绪（ready）\n数据库\nok\ndatabase\n迁移\nok\nmigrations\n系统默认 Provider\no",
+          "settingsTabs": [
+            {
+              "text": "控制台",
+              "selected": true
+            },
+            {
+              "text": "评测",
+              "selected": false
+            },
+            {
+              "text": "连接器",
+              "selected": false
+            }
+          ],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "console",
+          "url": "/settings/console",
+          "finalUrl": "https://super-atoms.alfred-develop.online/settings/console",
+          "overflow": 0,
+          "h1": "设置",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n\nSETTINGS\n\n设置\n\n控制台、评测与连接器集中在这里，通过下方分区切换。\n\n控制台\n评测\n连接器\n项目\n未命名项目 · SA\n系统健康\n\n来自 /health/ready 与会话摘要；只展示探针状态，不包含任何密钥或连接串。\n\n刷新健康\n就绪（ready）\n数据库\nok\ndatabase\n迁移\nok\nmigrations\n系统默认 Provider\no",
+          "settingsTabs": [
+            {
+              "text": "控制台",
+              "selected": true
+            },
+            {
+              "text": "评测",
+              "selected": false
+            },
+            {
+              "text": "连接器",
+              "selected": false
+            }
+          ],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "eval",
+          "url": "/settings/eval",
+          "finalUrl": "https://super-atoms.alfred-develop.online/settings/eval",
+          "overflow": 0,
+          "h1": "设置",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n\nSETTINGS\n\n设置\n\n控制台、评测与连接器集中在这里，通过下方分区切换。\n\n控制台\n评测\n连接器\n使用 mock 运行（确定性规则，不调用 LLM；仅本地演示 / CI，结果会标注 limitations）\n产物评测\nAgent 评测\n门禁总览\n\n阈值是暂定目标（未实测）；未运行或无有效结果的套件显示为「未知」，不能视为通过。\n\n刷新门禁\n未解决分歧 ",
+          "settingsTabs": [
+            {
+              "text": "控制台",
+              "selected": false
+            },
+            {
+              "text": "评测",
+              "selected": true
+            },
+            {
+              "text": "连接器",
+              "selected": false
+            }
+          ],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "connectors",
+          "url": "/settings/connectors",
+          "finalUrl": "https://super-atoms.alfred-develop.online/settings/connectors",
+          "overflow": 0,
+          "h1": "设置",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n\nSETTINGS\n\n设置\n\n控制台、评测与连接器集中在这里，通过下方分区切换。\n\n控制台\n评测\n连接器\n\nOwner 账号 + 每个 Agent 单独授权（默认拒绝；写/付费工具需审批）· Mock 与真实账号明确区分\n\n账号属于 Owner，授权属于 Agent：连接成功不会自动授予任何智能体；请到 智能体 → 工具授权 显式勾选账号与工具。未连接真实 C",
+          "settingsTabs": [
+            {
+              "text": "控制台",
+              "selected": false
+            },
+            {
+              "text": "评测",
+              "selected": false
+            },
+            {
+              "text": "连接器",
+              "selected": true
+            }
+          ],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "agents",
+          "url": "/agents",
+          "finalUrl": "https://super-atoms.alfred-develop.online/agents",
+          "overflow": 0,
+          "h1": "智能体",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n智能体\n\nMilo / Nova / Pip / Scout · 系统提示词 / 模型 / 技能绑定 / 工具授权（默认拒绝）· Scout 是调研 Bot，不是 Connector Bot\n\nMilo\n已就绪\n管家 · 接待、调度、汇总\nmilo\n· rev 1\n· 0 技能\nopenai_like / deepseek-flash\nNova\n已就绪\n编码 ",
+          "settingsTabs": [],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "skills",
+          "url": "/skills",
+          "finalUrl": "https://super-atoms.alfred-develop.online/skills",
+          "overflow": 0,
+          "h1": "技能",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n技能\n\n技能市场只保存 GitHub 链接与元数据；安装后以不可变文本快照进入我的技能库，再绑定到智能体\n\n技能市场\n我的技能库（4）\n全部\n前端\n设计\n数据\n研究\n运维\n通用\n搜索\natomsdb-client\n\natomsdb-client\n\n官方\nfrontend\n已安装\n\n在 Super Atoms 生成的前端应用里使用同源 atomsdb SDK（w",
+          "settingsTabs": [],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        },
+        {
+          "page": "schedules",
+          "url": "/schedules",
+          "finalUrl": "https://super-atoms.alfred-develop.online/schedules",
+          "overflow": 0,
+          "h1": "定时",
+          "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n未命名项目默认\n2 个对话\n匿\n匿名 Owner\nOWNER · 1 个项目\n定时\n\n触发 / 下次运行 / 最近运行 / 启用 · 未命名项目\n\n新建定时\n默认由 Milo 执行：定时任务没有执行者字段；到期（或手动 run-now）只写入收件箱事件， Milo 会接手判断并调度 Nova / Pip / Scout。时间由服务端按 cron + IANA 时区计算，停用时不计算下次运行。\n还没有定时任务\n新建一个定时任务，按 cro",
+          "settingsTabs": [],
+          "errors": {
+            "consoleErrors": [],
+            "pageErrors": [],
+            "httpErrors": [],
+            "requestFailures": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "select-console-filter",
+      "detail": "console 来源筛选 Select opens anchored below trigger",
+      "at": "2026-12-28T16:11:49.936Z",
+      "listRect": {
+        "top": 593,
+        "left": 1079,
+        "width": 96,
+        "height": 260
+      },
+      "triggerRect": {
+        "top": 557,
+        "bottom": 589,
+        "left": 1079
+      },
+      "gapBelowTrigger": 4,
+      "dxFromTrigger": 0,
+      "options": [
+        "全部来源",
+        "首页",
+        "聊天",
+        "定时",
+        "Webhook",
+        "连接器",
+        "Issue",
+        "依赖",
+        "手动",
+        "Watchdog"
+      ]
+    },
+    {
+      "name": "error-totals",
+      "detail": "console/page/http errors across all visited pages",
+      "at": "2026-12-28T16:11:49.939Z",
+      "totalConsoleErrors": 0,
+      "totalPageErrors": 0,
+      "totalHttpErrors": 0,
+      "routeErrors": {
+        "home": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "httpErrors": [],
+          "requestFailures": []
+        },
+        "projects": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "httpErrors": [],
+          "requestFailures": []
+        },
+        "project-detail": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "httpErrors": [],
+          "requestFailures": []
+        },
+        "workbench": {
+          "consoleErrors": [],
+          "pageErrors": [],
+          "httpErrors": [],
+          "requestFailures": []
+        }
+      }
+    }
+  ],
+  "finishedAt": "2026-12-28T16:11:49.939Z",
+  "consoleErrors": []
+}

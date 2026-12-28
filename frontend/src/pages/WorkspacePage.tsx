@@ -29,7 +29,7 @@ import { useNarrowViewport } from "@/lib/use-media-query";
 import type { Card } from "@/lib/types";
 
 /**
- * `/projects/:id` — three-column workbench: nav | chat | workspace tabs.
+ * `/projects/:id/workspace` — three-column workbench: nav | chat | workspace tabs.
  * Owns the SSE stream, active conversation resolution (URL `?conversation=`
  * or the project's default 主聊天), the right-hand tab and the preview version
  * selected from chat version cards. Right pane collapse/maximize and its drag

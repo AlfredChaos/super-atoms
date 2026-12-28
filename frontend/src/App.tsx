@@ -1,6 +1,6 @@
 import { lazy, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AppShell } from "@/components/AppShell";
 import { BootstrapGate } from "@/components/BootstrapGate";
@@ -21,6 +21,12 @@ const SkillsPage = lazy(() => import("@/pages/SkillsPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
 
+/** Old `/projects/:id/issues` bookmarks now live on the merged project detail page. */
+function ProjectIssuesRedirect() {
+  const { id } = useParams<{ id: string }>();
+  return <Navigate to={`/projects/${encodeURIComponent(id ?? "")}`} replace />;
+}
+
 export default function App() {
   const [queryClient] = useState(createQueryClient);
 
@@ -34,8 +40,9 @@ export default function App() {
                 <Route element={<AppShell />}>
                   <Route index element={<HomePage />} />
                   <Route path="projects" element={<ProjectsPage />} />
-                  <Route path="projects/:id/issues" element={<ProjectIssuesPage />} />
-                  <Route path="projects/:id" element={<WorkspacePage />} />
+                  <Route path="projects/:id" element={<ProjectIssuesPage />} />
+                  <Route path="projects/:id/workspace" element={<WorkspacePage />} />
+                  <Route path="projects/:id/issues" element={<ProjectIssuesRedirect />} />
                   <Route path="schedules" element={<SchedulesPage />} />
                   <Route path="agents" element={<AgentsPage />} />
                   <Route path="skills" element={<SkillsPage />} />

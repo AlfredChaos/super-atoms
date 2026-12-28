@@ -22,10 +22,10 @@
   - payload contents except the claim flag; ticket/assignment/run internals
   - Agno calls and their latency (resume is one atomic step here)
   - a worker crash between committing the claim and finishing the run. The
-    real code intentionally commits the claim first (at-most-once resume), so
-    a crash leaves the ticket stuck in awaiting_answer until an operator acts;
-    that liveness gap is documented in formal/README.md and covered by a
-    regression test, not modelled as a passing property here.
+    real code intentionally commits the claim first (at-most-once resume);
+    app/domain/watchdog.py now fails a stale awaiting_answer ticket with a
+    retryable system_problem card for that case. That recovery path is
+    covered by tests/test_w7_quality_edges.py, not modelled as a TLA action.
 *)
 
 EXTENDS Naturals, TLC

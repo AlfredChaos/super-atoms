@@ -48,23 +48,34 @@ def test_cron_dst_spring_forward_clamps_nonexistent_local_time() -> None:
     ]
 
 
-def test_cron_dst_fall_back_repeats_wall_time_in_utc() -> None:
+def test_cron_dst_fall_back_emits_one_local_wall_time() -> None:
     runs = preview_next_runs(
         "30 1 * * *",
         "America/New_York",
         4,
         after=datetime(2026, 10, 31, 12, 0, tzinfo=UTC),
     )
-    # 2026-11-01 01:30 happens twice: EDT (05:30Z) and EST (06:30Z).
-    # croniter emits both occurrences, so a daily 01:30 schedule fires twice
-    # on fall-back day. The dedupe key includes the scheduled UTC time, so
-    # both become distinct Inbox events.
+    # 2026-11-01 01:30 happens twice in New York (EDT 05:30Z then EST 06:30Z);
+    # the local wall-clock schedule fires once, keeping the first occurrence.
     assert runs == [
         "2026-11-01T05:30:00Z",
-        "2026-11-01T06:30:00Z",
         "2026-11-02T06:30:00Z",
         "2026-11-03T06:30:00Z",
+        "2026-11-04T06:30:00Z",
     ]
+
+    # After dispatching the first fold, the repeated fold is skipped.
+    assert next_run_after(
+        "30 1 * * *",
+        "America/New_York",
+        after=datetime(2026, 11, 1, 5, 30, tzinfo=UTC),
+    ) == datetime(2026, 11, 2, 6, 30, tzinfo=UTC)
+    # A scheduler created between the folds still catches the once-only 01:30 EST.
+    assert next_run_after(
+        "30 1 * * *",
+        "America/New_York",
+        after=datetime(2026, 11, 1, 6, 0, tzinfo=UTC),
+    ) == datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
 
 
 def test_cron_leap_day_and_preview_count_clamping() -> None:

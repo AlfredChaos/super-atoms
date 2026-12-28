@@ -8,7 +8,7 @@
 | `HitlResume.tla` | HITL 回答幂等 + 重复 resume 任务下的至多一次认领 | `app/domain/requests.py`、`app/worker/attempt.py`、`app/domain/tickets.py`、`app/worker/watchdog.py` | 80 / 16 / depth 3 / <1s，通过（含 1 条活性） |
 | `PublishPointer.tla` | 发布指针、slug 首次发布后锁定、下线审计字段、restore 不改 published | `app/domain/publishing.py`、`app/domain/versions.py` | 7,761 / 1,055 / depth 7 / <1s，通过（含 1 条活性） |
 
-源码核对基线：工作树 commit `61613ce`（`w7-formal` 分支）。
+源码核对基线：工作树 commit `61613ce`（`w7-formal` 分支）；W7 follow-up（`main@7db493d`）修复了发现 #1/#2，模型本身未改动。
 
 ## 运行
 
@@ -126,10 +126,9 @@
 
 ## 发现与限制
 
-1. **HITL at-most-once resume 的崩溃窗口（真实缺口）**
+1. **HITL at-most-once resume 的崩溃窗口（已由 watchdog 恢复机制修复）**
    - 代码：`app/worker/attempt.py:resume_requirement` 先把 `request.status = "pending"` 与 `payload._runtime.worker_resume_claimed` 写入并随 `resume_from_request` 认领一起提交，再调用 Agno `continue_run`。若进程在认领提交后、`continue_run` 完成前崩溃，request 停在被认领状态，重复 resume 任务命中 `worker_resume_claimed` 直接返回 `idempotent`；ticket 停在 `awaiting_answer`。
-   - `watchdog` 只处理 pending request 过期、running assignment 超时、queued/working 工单，不扫描 `awaiting_answer`，所以该工单不会自动恢复。
-   - 复现：`tests/test_w7_quality_edges.py::test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered`。
-   - 这是“at-most-once resume”的刻意取舍（避免 `continue_run` 重复执行），但缺少租约/超时接管。建议 follow-up：给 claim 增加 lease/attempt 计数，或 watchdog 增加“已认领但超时未完成的 answered/waiting 工单 → 失败并给出可重试 system_problem 卡”，需先确定 `continue_run` 的重试语义。
+   - 修复：`app/domain/watchdog.py:_fail_stale_awaiting_answer` 扫描无 pending 请求、answered 请求的 resume 窗口（claim `at`，否则 `answered_at`）超过 `queue_timeout_seconds` 的 `awaiting_answer` 工单，置 ticket `failed` + 可重试 `system_problem` 卡（`watchdog_resume_stuck` / 标题“恢复超时”），不重跑 `continue_run`；owner 通过 retry 走新 attempt。等待用户回答、正在恢复、STOP 中工单不受影响。
+   - 证据：`tests/test_w7_quality_edges.py::test_resume_after_committed_claim_stale_is_recovered_by_watchdog`、`test_watchdog_awaiting_answer_pending_or_fresh_resume_survives`、`test_watchdog_recovers_stale_unclaimed_answered_request`。
 2. **TLA 模型的边界**：验证的是模型内所有交错与有界参数（队列容量 2、消息数 4、版本 3、单会话/单工单/单请求），不是 SQL 约束、advisory lock 哈希冲突或事件投递；实现若改变上述状态机需要同步改 spec（见基线 commit）。
-3. **DST 回拨的重复触发**：`PublishPointer` 无关，但新增 cron 测试记录了 `America/New_York` 秋季回拨日 `30 1 * * *` 会被 croniter 展开为两个 UTC 时刻（05:30Z、06:30Z），即当天触发两次；见 `tests/test_w7_quality_cron.py::test_cron_dst_fall_back_repeats_wall_time_in_utc`，产品语义需确认（是否按本地日期去重）。
+3. **DST 回拨的重复触发（已修复）**：`America/New_York` 秋季回拨日 `30 1 * * *` 曾被 croniter 展开为两个 UTC 时刻（05:30Z、06:30Z）；现在 `next_run_after`/`preview_next_runs` 按本地墙钟 key 去重（只保留第一 fold），`scan_due_schedules` 的 dedupe key 将重复 fold 归一并在延迟扫描时跳过第二 fold。证据：`tests/test_w7_quality_cron.py::test_cron_dst_fall_back_emits_one_local_wall_time`、`tests/test_w7_quality_edges.py::test_schedule_scan_dst_fall_back_triggers_once`。

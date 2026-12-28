@@ -3,7 +3,7 @@
 Covers the gaps left by the existing S1/W2 suites:
 - queue capacity counts only active user messages; concurrent enqueue order
 - concurrent Idempotency-Key enqueue and conflicting HITL answers
-- at-most-once resume after a committed claim (ticket stays awaiting_answer)
+- watchdog recovery of stale committed resume claims (awaiting_answer)
 - watchdog stuck/working/scope/request-expiry boundaries
 - publish slug lock after unpublish and restore never moving published
 - concurrent restore replay on one Idempotency-Key
@@ -14,7 +14,7 @@ from __future__ import annotations
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -432,11 +432,12 @@ def test_concurrent_conflicting_request_answers_only_first_wins(
     assert event_count(provider_configured, project["id"], "card.updated") == 1
 
 
-def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered(
+def test_resume_after_committed_claim_stale_is_recovered_by_watchdog(
     provider_configured: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     calls: list[tuple[tuple, dict]] = []
+    retried: list[dict] = []
 
     class DummyRuntime:
         def continue_run(self, *args: object, **kwargs: object) -> object:
@@ -444,6 +445,11 @@ def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered
             raise AssertionError("resume must not run after a committed claim")
 
     monkeypatch.setattr("app.worker.attempt.get_runtime", lambda: DummyRuntime())
+    monkeypatch.setattr(
+        "app.api.console._enqueue_run_ticket_attempt",
+        lambda **kwargs: retried.append(kwargs),
+    )
+    claimed_at = datetime.now(UTC) - timedelta(minutes=20)
     with TestClient(create_app()) as client:
         headers = bootstrap_owner(client)
         project, _agents = create_project(client, headers, provider_configured)
@@ -461,7 +467,7 @@ def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered
             pid,
             ticket_id,
             status="running",
-            started_minutes_ago=1,
+            started_minutes_ago=21,
         )
         request_id = insert_request(
             provider_configured,
@@ -476,7 +482,7 @@ def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered
                 "title": "已认领但未完成",
                 "_runtime": {
                     "worker_resume_claimed": {
-                        "at": datetime.now(UTC).isoformat(),
+                        "at": claimed_at.isoformat(),
                         "request_id": "placeholder",
                     }
                 },
@@ -486,6 +492,7 @@ def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered
     from app.worker import always_on
     from app.worker.attempt import resume_requirement
 
+    # Duplicate resume tasks still no-op on the committed claim.
     assert resume_requirement(request_id) == "idempotent"
     assert calls == []
     assert query(
@@ -499,17 +506,229 @@ def test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered
         (ticket_id,),
     ) == [("awaiting_answer",)]
 
-    # Known recovery gap: watchdog only ages queued/working tickets, so an
-    # awaiting_answer ticket after a crashed resume claim is never healed.
+    # Watchdog recovers the stale claimed resume: fail the ticket with a
+    # retryable system_problem card instead of leaving it stuck forever.
+    result = always_on.watchdog_tick_once(project_id=pid)
+    assert result["failed_tickets"] == [ticket_id]
+    assert result["blocked_tickets"] == []
+    assert result["expired_requests"] == []
+    assert query(
+        provider_configured,
+        "SELECT stage, outcome, mandate->'error'->>'code' FROM tickets WHERE id = %s",
+        (ticket_id,),
+    ) == [("failed", "failed", "watchdog_resume_stuck")]
+    assert query(
+        provider_configured,
+        "SELECT status, finished_at IS NOT NULL FROM assignments WHERE ticket_id = %s",
+        (ticket_id,),
+    ) == [("failed", True)]
+    cards = query(
+        provider_configured,
+        "SELECT id::text, state, payload FROM cards WHERE ticket_id = %s "
+        "AND kind = 'system_problem'",
+        (ticket_id,),
+    )
+    assert len(cards) == 1
+    card_id, card_state, payload = cards[0]
+    assert card_state == "pending"
+    assert payload["title"] == "恢复超时"
+    assert payload["retryable"] is True
+    assert payload["retry_target"] == f"ticket:{ticket_id}"
+
+    # Recovery is idempotent; a late duplicate resume task stays a no-op.
+    second = always_on.watchdog_tick_once(project_id=pid)
+    assert second["failed_tickets"] == []
+    assert second["blocked_tickets"] == []
+    assert resume_requirement(request_id) == "idempotent"
+    assert calls == []
+
+    # The retryable card/ticket path lets the owner recover with a fresh attempt.
+    with TestClient(create_app()) as client:
+        retry = client.post(f"/api/tickets/{ticket_id}/retry", headers=headers)
+    assert retry.status_code == 202, retry.text
+    retry_body = retry.json()
+    assert retry_body["stage"] == "queued"
+    assert retry_body["latest_assignment"]["attempt"] == 2
+    assert len(retried) == 1
+    assert query(
+        provider_configured,
+        "SELECT state FROM cards WHERE id = %s",
+        (card_id,),
+    ) == [("completed",)]
+
+
+def test_watchdog_awaiting_answer_pending_or_fresh_resume_survives(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured, name="W7 等待中")
+    pid = project["id"]
+
+    pending_ticket = insert_ticket(provider_configured, pid, stage="awaiting_answer")
+    _age_ticket(provider_configured, pending_ticket, minutes=60)
+    _insert_assignment(
+        provider_configured, pid, pending_ticket, status="running", started_minutes_ago=5
+    )
+    pending_request = insert_request(
+        provider_configured, pid, ticket_id=pending_ticket, expires_at_sql=None
+    )
+    pending_card = insert_card(
+        provider_configured,
+        pid,
+        kind="approval",
+        state="pending",
+        request_id=pending_request,
+        ticket_id=pending_ticket,
+    )
+
+    fresh_answered_ticket = insert_ticket(provider_configured, pid, stage="awaiting_answer")
+    _age_ticket(provider_configured, fresh_answered_ticket, minutes=60)
+    _insert_assignment(
+        provider_configured,
+        pid,
+        fresh_answered_ticket,
+        status="running",
+        started_minutes_ago=5,
+    )
+    fresh_answered = insert_request(
+        provider_configured,
+        pid,
+        ticket_id=fresh_answered_ticket,
+        status="answered",
+        action="approve",
+        value="ok",
+    )
+    execute(
+        provider_configured,
+        "UPDATE requests SET answered_at = now() WHERE id = %s",
+        (fresh_answered,),
+    )
+
+    fresh_claimed_ticket = insert_ticket(provider_configured, pid, stage="awaiting_answer")
+    _age_ticket(provider_configured, fresh_claimed_ticket, minutes=60)
+    _insert_assignment(
+        provider_configured,
+        pid,
+        fresh_claimed_ticket,
+        status="running",
+        started_minutes_ago=5,
+    )
+    insert_request(
+        provider_configured,
+        pid,
+        ticket_id=fresh_claimed_ticket,
+        status="answered",
+        action="approve",
+        value="ok",
+        payload={
+            "title": "恢复进行中",
+            "_runtime": {
+                "worker_resume_claimed": {
+                    "at": datetime.now(UTC).isoformat(),
+                    "request_id": "running",
+                }
+            },
+        },
+    )
+
+    stopping_ticket = insert_ticket(provider_configured, pid, stage="awaiting_answer")
+    execute(
+        provider_configured,
+        "UPDATE tickets SET cancel_requested_at = now(), "
+        "updated_at = now() - interval '60 minutes' WHERE id = %s",
+        (stopping_ticket,),
+    )
+    _insert_assignment(
+        provider_configured, pid, stopping_ticket, status="running", started_minutes_ago=5
+    )
+    insert_request(
+        provider_configured,
+        pid,
+        ticket_id=stopping_ticket,
+        status="answered",
+        action="approve",
+        value="ok",
+        payload={
+            "title": "停止中的恢复",
+            "_runtime": {
+                "worker_resume_claimed": {
+                    "at": (datetime.now(UTC) - timedelta(minutes=20)).isoformat(),
+                    "request_id": "stopping",
+                }
+            },
+        },
+    )
+
+    from app.worker import always_on
+
     result = always_on.watchdog_tick_once(project_id=pid)
     assert result["failed_tickets"] == []
     assert result["blocked_tickets"] == []
     assert result["expired_requests"] == []
     assert query(
         provider_configured,
-        "SELECT stage, outcome FROM tickets WHERE id = %s",
+        "SELECT id::text, stage FROM tickets WHERE project_id = %s ORDER BY created_at",
+        (pid,),
+    ) == [
+        (pending_ticket, "awaiting_answer"),
+        (fresh_answered_ticket, "awaiting_answer"),
+        (fresh_claimed_ticket, "awaiting_answer"),
+        (stopping_ticket, "awaiting_answer"),
+    ]
+    assert query(
+        provider_configured,
+        "SELECT status FROM requests WHERE id = %s",
+        (pending_request,),
+    ) == [("pending",)]
+    assert query(
+        provider_configured,
+        "SELECT state FROM cards WHERE id = %s",
+        (pending_card,),
+    ) == [("pending",)]
+
+
+def test_watchdog_recovers_stale_unclaimed_answered_request(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured, name="W7 恢复丢失")
+    pid = project["id"]
+    ticket_id = insert_ticket(provider_configured, pid, stage="awaiting_answer")
+    _age_ticket(provider_configured, ticket_id, minutes=21)
+    _insert_assignment(
+        provider_configured, pid, ticket_id, status="running", started_minutes_ago=21
+    )
+    request_id = insert_request(
+        provider_configured,
+        pid,
+        ticket_id=ticket_id,
+        status="answered",
+        action="approve",
+        value="ok",
+    )
+    execute(
+        provider_configured,
+        "UPDATE requests SET answered_at = now() - interval '20 minutes' WHERE id = %s",
+        (request_id,),
+    )
+
+    from app.worker import always_on
+
+    result = always_on.watchdog_tick_once(project_id=pid)
+    assert result["failed_tickets"] == [ticket_id]
+    assert query(
+        provider_configured,
+        "SELECT stage, mandate->'error'->>'code' FROM tickets WHERE id = %s",
         (ticket_id,),
-    ) == [("awaiting_answer", None)]
+    ) == [("failed", "watchdog_resume_stuck")]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM cards WHERE ticket_id = %s AND kind = 'system_problem' "
+        "AND state = 'pending'",
+        (ticket_id,),
+    ) == [(1,)]
 
 
 def test_watchdog_working_ticket_without_running_assignment_fails_stuck(
@@ -879,4 +1098,82 @@ def test_concurrent_restore_same_idempotency_key_creates_one_version(
     assert query(
         provider_configured,
         "SELECT count(*) FROM idempotency_keys WHERE key = 'restore-race-key'",
+    ) == [(1,)]
+
+
+def test_schedule_scan_dst_fall_back_triggers_once(provider_configured: str) -> None:
+    from app.domain.models import Schedule
+    from app.domain.schedules import scan_due_schedules
+
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured, name="W7 DST 扫描")
+        created = client.post(
+            f"/api/projects/{project['id']}/schedules",
+            headers=headers,
+            json={
+                "name": "DST 每日 01:30",
+                "cron": "30 1 * * *",
+                "timezone": "America/New_York",
+                "instruction": "每天巡检",
+                "enabled": True,
+            },
+        )
+        assert created.status_code == 201, created.text
+        schedule_id = created.json()["id"]
+
+    first_fold = datetime(2026, 11, 1, 5, 30, tzinfo=UTC)
+    second_fold = datetime(2026, 11, 1, 6, 30, tzinfo=UTC)
+    next_day = datetime(2026, 11, 2, 6, 30, tzinfo=UTC)
+    with session_scope() as session:
+        schedule = session.get(Schedule, uuid.UUID(schedule_id))
+        assert schedule is not None
+        schedule.next_run_at = first_fold
+
+    # Delayed scan inside the repeated hour: the first fold is dispatched and
+    # the second fold of the same local wall clock is not scheduled.
+    with session_scope() as session:
+        events = scan_due_schedules(
+            session, now=datetime(2026, 11, 1, 6, 0, tzinfo=UTC)
+        )
+        assert len(events) == 1
+        event_id = str(events[0].id)
+    assert query(
+        provider_configured,
+        "SELECT next_run_at FROM schedules WHERE id = %s",
+        (schedule_id,),
+    )[0][0] == next_day
+    assert query(
+        provider_configured,
+        "SELECT source, dedupe_key, payload->>'scheduled_for' FROM inbox_events "
+        "WHERE id = %s",
+        (event_id,),
+    ) == [
+        (
+            "schedule",
+            f"schedule:tick:{schedule_id}:{first_fold.isoformat()}",
+            "2026-11-01T05:30:00Z",
+        )
+    ]
+
+    # Legacy pre-fix rows may still point at the repeated fold; wall-clock
+    # dedupe must suppress a second event for the same local 01:30.
+    with session_scope() as session:
+        schedule = session.get(Schedule, uuid.UUID(schedule_id))
+        assert schedule is not None
+        schedule.next_run_at = second_fold
+    with session_scope() as session:
+        events = scan_due_schedules(
+            session, now=datetime(2026, 11, 1, 6, 30, 30, tzinfo=UTC)
+        )
+        assert events == []
+    assert query(
+        provider_configured,
+        "SELECT next_run_at FROM schedules WHERE id = %s",
+        (schedule_id,),
+    )[0][0] == next_day
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM inbox_events WHERE project_id = %s AND source = 'schedule'",
+        (project["id"],),
     ) == [(1,)]

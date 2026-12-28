@@ -1,15 +1,15 @@
 # 后端质量工程：静态分析、TLA+ 与边界测试（W7-FORMAL）
 
-基线：工作树 `w7-formal` @ `61613ce`（`origin/main` 的 W6 部署记录提交）。本报告记录工具与规则、发现与处置、TLA+ 结论、新增测试清单与未做事项。
+基线：工作树 `w7-formal` @ `61613ce`（`origin/main` 的 W6 部署记录提交）；W7 follow-up 基于 `main@7db493d` 修复了发现 #1/#2。本报告记录工具与规则、发现与处置、TLA+ 结论、新增测试清单与未做事项。
 
 ## 1. 结论摘要
 
 - **TLA+**：交付 3 个可运行 TLC 模型（`ConversationQueue`、`HitlResume`、`PublishPointer`），共 17 条状态不变量（另含 3 个 `TypeOK`）+ 4 条活性属性，全部通过（总耗时 <4s，状态数 477 / 80 / 7,761）。4 组变异检查确认模型能报反例。
-- **真实场景/边界测试**：新增 19 个测试（13 个真实 PostgreSQL 集成 + 6 个 cron/时区边界），全部通过，耗时约 10s；全量 495 → 514 个测试。
+- **真实场景/边界测试**：新增 22 个测试（16 个真实 PostgreSQL 集成 + 6 个 cron/时区边界；W7 初始 19 + follow-up 3），全部通过，耗时约 7s；全量 522 个测试（`main@7db493d` 基线 519）。
 - **静态分析**：`ruff` 默认规则保持 0 违规；在 `pyproject.toml` 追加 6 组零既有违规规则（`DTZ/T10/TID/LOG/PLE/ICN`）；更严格规则面（`C4/PTH/RET/ARG/BLE`）共 98 条 app 级问题已列清单但未批量改 app（避免与并发 worker 冲突）。`bandit` 19 条（2 medium，均为 `urlopen` 风险提示），`mypy` 63 条（17 文件），`pyright` 109 条。
-- **发现 2 个真实边界问题**（未改产品代码，已补复现/锁定测试）：
-  1. HITL resume 在“认领已提交、`continue_run` 未完成”时崩溃后，重复任务返回 `idempotent`，工单停在 `awaiting_answer`，watchdog 不覆盖该阶段（`tests/test_w7_quality_edges.py::test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered`）。
-  2. 秋季 DST 回拨日的每日 01:30 计划会被 croniter 展开为两个 UTC 时刻，当天触发两次（`tests/test_w7_quality_cron.py::test_cron_dst_fall_back_repeats_wall_time_in_utc`）。需产品确认是否按本地日期去重。
+- **发现 2 个真实边界问题（W7 follow-up 已修复）**：
+  1. HITL resume 在“认领已提交、`continue_run` 未完成”时崩溃后，重复任务返回 `idempotent`，工单停在 `awaiting_answer`。修复：watchdog 检测无 pending 请求且 resume 窗口（claim `at`，否则 `answered_at`）超过 `queue_timeout` 的 `awaiting_answer` 工单，转为 `failed` + 可重试 `system_problem` 卡（`watchdog_resume_stuck`/标题“恢复超时”）；重复 resume 仍因 `worker_resume_claimed` 不执行第二次 `continue_run`；正常等待用户、进行中的恢复、STOP 中工单不受影响（`tests/test_w7_quality_edges.py::test_resume_after_committed_claim_stale_is_recovered_by_watchdog` 等）。
+  2. 秋季 DST 回拨日的每日 01:30 计划会被 croniter 展开为两个 UTC 时刻，当天触发两次。修复：`next_run_after`/`preview_next_runs` 按本地墙钟 key 去重（回拨重复时刻只保留第一次），`scan_due_schedules` 的 dedupe key 将重复 fold 归一到首次出现时刻，并在延迟扫描落在重复小时时跳过同一墙钟的第二次（`tests/test_w7_quality_cron.py::test_cron_dst_fall_back_emits_one_local_wall_time`、`tests/test_w7_quality_edges.py::test_schedule_scan_dst_fall_back_triggers_once`）。
 
 ## 2. 工具与规则
 
@@ -170,18 +170,18 @@ scripts/security-check.sh   # ruff + W3 安全回归 + 聚焦历史套件（85 �
 - 变异测试：破坏 FIFO、重复认领、restore 改 published、发布后改 slug 四种变异均被 TLC 报错捕获。
 - 缺口（见 §5）：模型不覆盖 HITL 认领提交后的 worker 崩溃恢复；活性仅在公平调度假设下成立；参数有界（队列容量 2 / 消息 4 / 版本 3）。
 
-## 5. 发现的问题与建议（未改产品代码）
+## 5. 发现的问题与处置（#1/#2 已在 W7 follow-up 修复）
 
-| # | 严重度 | 位置 | 现象 | 证据 | 建议 |
+| # | 严重度 | 位置 | 现象 | 证据 | 处置 / 建议 |
 |---|---|---|---|---|---|
-| 1 | 中 | `app/worker/attempt.py:resume_requirement` + `app/domain/watchdog.py` | 认领 `worker_resume_claimed` 提交后、`continue_run` 完成前崩溃：重复 resume 返回 `idempotent`，工单永久停在 `awaiting_answer`；watchdog 只处理 queued/working | `tests/test_w7_quality_edges.py::test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered` | 增加 claim lease/时间戳超时接管，或 watchdog 覆盖“answered+claimed 但 ticket 停在 awaiting_answer 超时”的情况，产生可重试 system_problem 卡；先明确 `continue_run` 是否可安全重试 |
-| 2 | 低 | `app/domain/schedules.py:next_run_after/preview_next_runs` | 秋季 DST 回拨日，每日 01:30 计划生成两个不同 UTC 触发点，当天触发两次 | `tests/test_w7_quality_cron.py::test_cron_dst_fall_back_repeats_wall_time_in_utc` | 若产品期望按本地“每天一次”，在 `scan_due_schedules`/去重键上按 `(schedule_id, local_date)` 去重；否则在 API 文档明确回拨日双触发 |
+| 1 | 中 | `app/worker/attempt.py:resume_requirement` + `app/domain/watchdog.py` | 认领 `worker_resume_claimed` 提交后、`continue_run` 完成前崩溃：重复 resume 返回 `idempotent`，工单永久停在 `awaiting_answer`；watchdog 只处理 queued/working | `tests/test_w7_quality_edges.py::test_resume_after_committed_claim_stale_is_recovered_by_watchdog` | **已修复**：`_fail_stale_awaiting_answer` 覆盖无 pending 请求且 resume 窗口超时的 `awaiting_answer` 工单（含已认领崩溃与未认领 resume 丢失），fail ticket + 可重试 system_problem 卡；不重跑 `continue_run`，重复 resume 仍幂等 |
+| 2 | 低 | `app/domain/schedules.py:next_run_after/preview_next_runs/scan_due_schedules` | 秋季 DST 回拨日，每日 01:30 计划生成两个不同 UTC 触发点，当天触发两次 | `tests/test_w7_quality_cron.py::test_cron_dst_fall_back_emits_one_local_wall_time`、`tests/test_w7_quality_edges.py::test_schedule_scan_dst_fall_back_triggers_once` | **已修复**：按本地墙钟 key 去重（next/preview + 扫描 dedupe key 归一 fold + 延迟扫描守卫）；spring-forward 与跨时区行为保持不变 |
 | 3 | 提示 | `app/domain/skills.py:766, 774` | `urlopen` 未限制 scheme/host（bandit B310 Medium） | bandit 输出 | 入口校验 https + GitHub 允许 host |
 | 4 | 提示 | 5 处生产 `assert` | `assert` 在 `python -O` 下被移除，关键检查失效 | bandit B101 清单 | 改为显式异常或类型收窄 |
 
-## 6. 新增测试清单（19 个）
+## 6. 新增测试清单（22 个）
 
-文件：`tests/test_w7_quality_edges.py`（13，真实 PostgreSQL + FastAPI/domain）与 `tests/test_w7_quality_cron.py`（6，纯函数）。
+文件：`tests/test_w7_quality_edges.py`（16，真实 PostgreSQL + FastAPI/domain）与 `tests/test_w7_quality_cron.py`（6，纯函数）。
 
 | 测试 | 覆盖的真实场景/边界 |
 |---|---|
@@ -190,7 +190,9 @@ scripts/security-check.sh   # ruff + W3 安全回归 + 聚焦历史套件（85 �
 | `test_concurrent_enqueue_without_key_assigns_unique_queue_orders` | 四线程无幂等键并发入队：`queue_order` 为 1..4 无重复（会话锁串行化） |
 | `test_empty_conversation_message_list_and_invalid_cursor` | 空会话列表、各状态过滤空结果、非法 cursor 422、仅 bot 消息也可列出 |
 | `test_concurrent_conflicting_request_answers_only_first_wins` | 两个并发相反回答（approve/deny）：仅一个成功并产生一次事件/resume；另一个 409 `request_already_answered` |
-| `test_resume_after_committed_claim_is_idempotent_and_ticket_stays_unrecovered` | 认领标记已存在时 resume 任务幂等不调用 `continue_run`；watchdog 不修复 `awaiting_answer`（发现 #1 复现） |
+| `test_resume_after_committed_claim_stale_is_recovered_by_watchdog` | 认领标记已存在时 resume 任务幂等不调用 `continue_run`；claim 超时后 watchdog 置 failed + `watchdog_resume_stuck` + 可重试卡；重复 tick/resume 幂等；owner retry 生成第 2 次 assignment 并关闭卡片 |
+| `test_watchdog_awaiting_answer_pending_or_fresh_resume_survives` | 等待用户回答（pending request）、刚回答未认领、恢复进行中（新鲜 claim）、STOP 中工单均不被误判卡死 |
+| `test_watchdog_recovers_stale_unclaimed_answered_request` | 已回答但未写 claim 且 resume 任务丢失超过超时窗口 → watchdog 同样回收为可重试失败 |
 | `test_watchdog_working_ticket_without_running_assignment_fails_stuck` | working 工单无 running assignment → failed + `watchdog_stuck` + system_problem 卡；二次 tick 幂等 |
 | `test_watchdog_stale_ticket_with_fresh_running_assignment_survives` | 工单 `updated_at` 超时但存在新鲜 running assignment 时不被误判卡住 |
 | `test_watchdog_multiple_running_assignments_fail_all_once` | 同一工单两个 running assignment（一个超时一个新鲜）：两个都 failed，但只生成 1 张卡/1 次 ticket/assignment 事件 |
@@ -201,17 +203,18 @@ scripts/security-check.sh   # ruff + W3 安全回归 + 聚焦历史套件（85 �
 | `test_next_run_shanghai_cross_year_conversion` | `Asia/Shanghai` 08:30 跨年换算 UTC（2027-01-01 00:30Z） |
 | `test_next_run_naive_after_is_treated_as_utc` | 无时区 `after` 按 UTC 解释，不抛 naive/aware 比较错 |
 | `test_cron_dst_spring_forward_clamps_nonexistent_local_time` | 春季 DST 跳变日 02:30 不存在 → croniter 钳到 03:00 EDT，之后恢复 02:30 |
-| `test_cron_dst_fall_back_repeats_wall_time_in_utc` | 秋季 DST 回拨日 01:30 出现两次（05:30Z/06:30Z），锁定当前行为（发现 #2） |
+| `test_cron_dst_fall_back_emits_one_local_wall_time` | 秋季 DST 回拨日 01:30 只触发一次（保留 05:30Z）；第一 fold 后跳过第二 fold；folds 之间创建调度仍触发一次 06:30Z EST |
 | `test_cron_leap_day_and_preview_count_clamping` | 2 月 29 日下一条为 2028-02-29；preview 次数 0→1、100→50（上限 50） |
 | `test_cron_validation_rejects_unknown_timezone_and_bad_cron` | 未知时区与 6 字段 cron 均抛 `invalid_schedule` |
+| `test_schedule_scan_dst_fall_back_triggers_once` | 回拨重复小时内延迟扫描只写 1 个 Inbox 事件且 next_run 跳到次日；遗留指向第二 fold 的 next_run 被墙钟 dedupe 抑制 |
 
 缺口判断依据：已有套件已充分覆盖并发同答案 HITL（`test_request_respond_concurrent_same_answer_only_one_claim`）、并发 publish（`test_concurrent_publish_keeps_pointer_and_events_consistent`）、restore 不改 published 的成功路径、跨 owner 404 矩阵（`test_w3_security_cross_owner.py`）、SSE `Last-Event-ID`/保留窗口/断线恢复（`test_events_sse.py`）、消息基础分页、32000 字符上限与基础满队列；本次只补上述未覆盖的并发冲突、容量计数边界、watchdog 分支、下线后 slug 锁、restore 并发幂等和 cron/DST 边界。
 
 ## 7. 验证记录
 
 - `uv run ruff check .`：通过（0 违规，含新增规则与新增测试文件）。
-- `uv run pytest --collect-only -q`：514 tests collected。
-- `uv run pytest -q`：`513 passed, 1 skipped in 280.57s`（全量；skip 为既有环境相关用例）。新增 19 测试单独运行为 `19 passed in 9.63s`。
+- `uv run pytest --collect-only -q`：522 tests collected（`main@7db493d`）。
+- `uv run pytest -q`：`521 passed, 1 skipped in 202.20s`（全量；skip 为既有环境相关用例）。新增 22 测试单独运行为 `22 passed in 6.90s`。
 - `./formal/run-tlc.sh`：3 个 spec 全部 `Model checking completed. No error has been found.`，退出码 0。
 - `uvx bandit -r app`：19 条（见 §2）。
 - `uvx mypy app --ignore-missing-imports`：63 errors / 17 files（基线，未设门禁）。
@@ -220,7 +223,7 @@ scripts/security-check.sh   # ruff + W3 安全回归 + 聚焦历史套件（85 �
 
 ## 8. 未做事项
 
-- 未修改 `app/` 业务代码：发现的 HITL 崩溃恢复缺口、DST 双触发、bandit B310/B101 均只记录与加测试；严格 ruff 的 98 条 app 清单未批量修复（避免与已并行修改 `app/domain/*`、`app/main.py`、`app/core/config.py` 的 worker 冲突）。
+- W7 follow-up 已修改 `app/domain/watchdog.py` 与 `app/domain/schedules.py` 修复发现 #1/#2；bandit B310/B101 与严格 ruff 的 98 条 app 清单仍未批量修复（避免与并行修改 `app/domain/*`、`app/main.py`、`app/core/config.py` 的 worker 冲突）。
 - 未把 mypy/pyright 纳入 CI 门禁（当前基线噪声大，需先补类型收窄）。
 - 未建模 token 预算/平台限额（由 W7-platform-limits worker 负责）与 `app/main.py` 中间件。
 - TLA 未覆盖 PostgreSQL 隔离级别、advisory lock 61-bit 哈希碰撞、Procrastinate 重试语义与多会话/多工单并发；模型参数有界（见 `formal/README.md`）。

@@ -9,6 +9,12 @@ Rules (all idempotent; terminal/blocked tickets are skipped):
   + retryable ``system_problem`` card + queued assignments marked failed.
 - stale ``working`` tickets without a running assignment -> ticket ``failed`` +
   retryable ``system_problem`` card.
+- stale ``awaiting_answer`` tickets whose requests are all answered (no pending
+  request) and whose resume window (claim timestamp, else answered_at) is older
+  than ``queue_timeout_seconds`` -> ticket ``failed`` + retryable
+  ``system_problem`` card. This recovers the "resume claim committed, worker
+  crashed before finishing continue_run" case without re-running the Agno call
+  (duplicate resume tasks remain no-ops on the committed claim).
 """
 
 from __future__ import annotations
@@ -209,6 +215,114 @@ def _fail_timed_out_assignments(
     return processed
 
 
+def _resume_stuck_anchor(session: Session, ticket: Ticket) -> datetime | None:
+    """Latest time by which a pending resume should have finished, or None.
+
+    Returns None when the ticket still has a pending request (waiting on the
+    user is not stuck) or has no answered request to resume. For claimed
+    requests the claim timestamp is authoritative; unclaimed answered requests
+    fall back to answered_at/updated_at/created_at.
+    """
+    pending = session.scalar(
+        select(Request.id)
+        .where(Request.ticket_id == ticket.id, Request.status == "pending")
+        .limit(1)
+    )
+    if pending is not None:
+        return None
+    answered = list(
+        session.scalars(
+            select(Request)
+            .where(Request.ticket_id == ticket.id, Request.status == "answered")
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    if not answered:
+        return None
+    anchors: list[datetime] = []
+    for request in answered:
+        anchor: datetime | None = None
+        payload = request.payload if isinstance(request.payload, dict) else {}
+        runtime_meta = payload.get("_runtime") if isinstance(payload.get("_runtime"), dict) else {}
+        claim = runtime_meta.get("worker_resume_claimed")
+        if isinstance(claim, dict):
+            raw_at = claim.get("at")
+            if isinstance(raw_at, str):
+                try:
+                    anchor = _normalize_utc(datetime.fromisoformat(raw_at))
+                except ValueError:
+                    anchor = None
+        if anchor is None:
+            anchor = _normalize_utc(
+                request.answered_at or request.updated_at or request.created_at
+            )
+        anchors.append(anchor)
+    return max(anchors)
+
+
+def _fail_stale_awaiting_answer(
+    session: Session,
+    *,
+    now: datetime,
+    queue_cutoff: datetime,
+    project_id: uuid.UUID | None,
+    already_processed: set[uuid.UUID],
+    result: WatchdogResult,
+) -> None:
+    conditions = [
+        Ticket.stage == "awaiting_answer",
+        Ticket.cancel_requested_at.is_(None),
+    ]
+    if project_id is not None:
+        conditions.append(Ticket.project_id == project_id)
+    tickets = list(
+        session.scalars(
+            select(Ticket)
+            .where(*conditions)
+            .order_by(Ticket.updated_at.asc())
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    for ticket in tickets:
+        if ticket.id in already_processed or ticket.stage != "awaiting_answer":
+            continue
+        anchor = _resume_stuck_anchor(session, ticket)
+        if anchor is None or anchor > queue_cutoff:
+            continue
+        assignments = list(
+            session.scalars(
+                select(Assignment)
+                .where(
+                    Assignment.ticket_id == ticket.id,
+                    Assignment.status.in_(("queued", "running")),
+                )
+                .order_by(Assignment.attempt.asc())
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+        primary = assignments[0] if assignments else None
+        message = _message_for_ticket(session, ticket)
+        fail_attempt(
+            session,
+            ticket=ticket,
+            assignment=primary,
+            message=message,
+            error_code="watchdog_resume_stuck",
+            error_message="Watchdog 检测到 HITL 恢复超时，请重试或检查 Worker 状态",
+            title="恢复超时",
+        )
+        for other in assignments[1:]:
+            if other.status != "failed":
+                other.status = "failed"
+                other.finished_at = now
+                other.updated_at = now
+                session.flush()
+        result.failed_tickets.append(str(ticket.id))
+
+
 def _block_or_fail_stale_tickets(
     session: Session,
     *,
@@ -335,10 +449,19 @@ def run_watchdog_tick(
         project_id=project_id,
         result=result,
     )
+    queue_cutoff = current - timedelta(seconds=max(queue_timeout, 1))
     _block_or_fail_stale_tickets(
         session,
         now=current,
-        queue_cutoff=current - timedelta(seconds=max(queue_timeout, 1)),
+        queue_cutoff=queue_cutoff,
+        project_id=project_id,
+        already_processed=processed,
+        result=result,
+    )
+    _fail_stale_awaiting_answer(
+        session,
+        now=current,
+        queue_cutoff=queue_cutoff,
         project_id=project_id,
         already_processed=processed,
         result=result,

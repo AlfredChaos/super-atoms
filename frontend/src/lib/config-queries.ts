@@ -27,9 +27,9 @@ import {
 import { useProjects, useSession } from "@/lib/queries";
 import type {
   Agent,
+  AgentConfigSummary,
   AgentPatchBody,
   AgentSkillSummary,
-  AgentSummary,
   ConnectorAccount,
   OwnerSkill,
   ProviderConfig,
@@ -60,12 +60,12 @@ export const configKeys = {
 
 /* Agents --------------------------------------------------------------- */
 
-async function fetchProjectAgents(projectId: string): Promise<AgentSummary[]> {
+async function fetchProjectAgents(projectId: string): Promise<AgentConfigSummary[]> {
   return (await getProjectAgents(projectId)).items;
 }
 
 export function useProjectAgents(projectId: string | undefined) {
-  return useQuery<AgentSummary[]>({
+  return useQuery<AgentConfigSummary[]>({
     queryKey: configKeys.agents(projectId ?? ""),
     queryFn: () => fetchProjectAgents(projectId as string),
     enabled: Boolean(projectId),

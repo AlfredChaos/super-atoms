@@ -46,6 +46,14 @@ EXPECTED_OPERATIONS = {
     "/api/apps/{namespace}/state": {"get"},
     "/api/apps/{namespace}/state/batch": {"post"},
     "/api/apps/{namespace}/state/{key}": {"get", "put", "delete"},
+    "/api/connectors/toolkits": {"get"},
+    "/api/connectors/accounts": {"get"},
+    "/api/connectors/accounts/connect": {"post"},
+    "/api/connectors/accounts/{account_id}": {"get", "delete"},
+    "/api/connectors/accounts/{account_id}/verify": {"post"},
+    "/api/connectors/oauth/callback": {"get"},
+    "/api/connectors/oauth/mock-authorize": {"get"},
+    "/api/agents/{agent_id}/tool-grants": {"get", "put"},
 }
 EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (
@@ -165,7 +173,9 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
     for path in paths:
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
-            assert f"{fragment}/" not in path, path
+            # AgentOS routes are mounted at the root (e.g. "/mcp"); documented
+            # product routes like "/api/mcp..." / "/api/agents/..." are ours.
+            assert not path.startswith(f"{fragment}/"), path
     # AgentOS 3.3.6 get_app() registers 119 paths; S1 stays well below that.
     assert len(paths) < 50
     assert schema["info"]["title"] == "Super Atoms API"

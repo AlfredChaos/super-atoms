@@ -120,7 +120,7 @@
 | Demo Tools | `DEMO_TOOLS_ENABLED` 开发/验收环境开关；为 owner 创建 `is_mock=true` mock 连接器账号；默认关闭，不得写成真实 OAuth（ADR-0016） |
 | Webhook Endpoint | `webhook_endpoints` 项目 webhook 端点：签名校验 secret、token hash、启用状态；入站写 `inbox_events` 且按不可信输入处理 |
 | Build / Artifact | 一次构建任务（pending/running/passed/failed）与构建产物 dist（JSON 存储、有大小上限） |
-| Preview / Publish | 预览 `pv-<preview_slug>.alfred-develop.online`；发布 `<slug>.alfred-develop.online`；均为单级子域、独立 origin；预览可分享/轮换/关闭，发布稳定；首次发布后 P0 不可改 slug |
+| Preview / Publish | 预览 `pv-<preview_slug>.example.com`；发布 `<slug>.example.com`；均为单级子域、独立 origin；预览可分享/轮换/关闭，发布稳定；首次发布后 P0 不可改 slug |
 | atomsdb | 生成应用的轻量持久化 SDK：`window.atomsdb` → 同源 `/api/apps/{namespace}/state`，匿名 `client_id`；namespace = 发布 slug 或预览 `pv-<slug>`；示例应用必须演示写入→刷新仍在 |
 | Eval 2.0 | 双层评测：产物 Eval（硬规则/清单/页面验证/修复）+ Agent Eval（Milo/Nova/Pip/Scout 与持有 grant 的连接器 Agent/系统） |
 | `triage-20` / `judge-12` / `build-5` / `concierge-8` / `connector-6` | Eval 套件：Milo 准入 / Pip 裁判 / Nova 构建 / 管家对话 / 连接器能力（按 Agent grant 运行） |

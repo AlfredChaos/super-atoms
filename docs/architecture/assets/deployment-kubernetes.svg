@@ -25,24 +25,24 @@
   <!-- DNS / TLS -->
   <rect x="1080" y="112" width="290" height="96" rx="12" fill="#ffffff" stroke="#c9c3b7" stroke-width="1.4"/>
   <text x="1098" y="140" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="14" font-weight="700" fill="#1f2937">DNS + 通配证书</text>
-  <text x="1098" y="162" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#6b7280">*.alfred-develop.online</text>
+  <text x="1098" y="162" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#6b7280">*.example.com</text>
   <text x="1098" y="181" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#6b7280">只覆盖一级子域：slug / pv-xxxx</text>
   <text x="1098" y="197" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10" fill="#6b7280">T0 实测 Ingress TLS</text>
 
   <!-- Ingress -->
   <rect x="345" y="100" width="690" height="132" rx="12" fill="#ffffff" stroke="#1f2937" stroke-width="1.6"/>
   <text x="365" y="128" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="15.5" font-weight="700" fill="#1f2937">Ingress（HTTPS · Host 路由）</text>
-  <text x="365" y="149" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#6b7280">TLS: *.alfred-develop.online · 证书已就绪（通配）</text>
+  <text x="365" y="149" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#6b7280">TLS: *.example.com · 证书已就绪（通配）</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#374151">
-    <text x="365" y="178">super-atoms.alfred-develop.online</text>
+    <text x="365" y="178">super-atoms.example.com</text>
     <text x="365" y="198">→ Web：工作台 / API / SSE</text>
   </g>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#374151">
-    <text x="585" y="178">pv-&lt;shortid&gt;.alfred-develop.online</text>
+    <text x="585" y="178">pv-&lt;shortid&gt;.example.com</text>
     <text x="585" y="198">→ Web：预览 dist</text>
   </g>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10" fill="#374151">
-    <text x="830" y="178">&lt;slug&gt;.alfred-develop.online</text>
+    <text x="830" y="178">&lt;slug&gt;.example.com</text>
     <text x="830" y="198">→ Web：发布 dist / atomsdb</text>
   </g>
 

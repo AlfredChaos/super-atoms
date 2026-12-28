@@ -9,7 +9,7 @@
 | [ADR-0001](../adr/0001-python-single-service.md) | 后端采用 **Python 单服务**（FastAPI + 同代码库 worker）；不做 Go+Python 双服务 | Accepted | 全局架构、开发语言、部署 |
 | [ADR-0002](../adr/0002-agno-adoption-boundary.md) | Agno 采用 **SDK + AgentOS 机制**；不引 CompanyOS / Super Agent；领域层自建 | Accepted | Agent 运行时、数据所有权、HITL |
 | [ADR-0003](../adr/0003-multifile-builder-pipeline.md) | Builder 交付 **多文件工程 + 沙箱构建 + 页面验证**；修复 ≤ 2 轮 | Accepted | 生成链路、构建、发布、Eval |
-| [ADR-0004](../adr/0004-publish-url-subdomains.md) | 发布用单级短子域 `<slug>.alfred-develop.online`，预览 `pv-<shortid>...` | Accepted | 域名、隔离、Host 路由 |
+| [ADR-0004](../adr/0004-publish-url-subdomains.md) | 发布用单级短子域 `<slug>.example.com`，预览 `pv-<shortid>...` | Accepted | 域名、隔离、Host 路由 |
 | [ADR-0005](../adr/0005-open-source-stack.md) | 开源栈与复用边界；**Procrastinate** 任务队列；沙箱改 **stateless HTTP** | Accepted；MinIO 行由 ADR-0007 修订 | 依赖、前端组件、冲突边界、队列 |
 | [ADR-0006](../adr/0006-provider-registry.md) | 模型供应商走 **Provider Registry**：Agno 原生适配 + `OpenAILike`；不引 Pi / LiteLLM | Accepted — 2026-12-28 | 模型配置、密钥、AI 适配 |
 | [ADR-0007](../adr/0007-world-canvas-assets.md) | **World Canvas 保留为唯一画布**；资产节点并入；文件与画布同级、聊天独立窗口；对象存储存媒体；画布分组/视口与派生边 | Accepted — 2026-12-28；存储实现由 ADR-0010 修订 | 前端布局、资产、AIGC、存储、画布 |

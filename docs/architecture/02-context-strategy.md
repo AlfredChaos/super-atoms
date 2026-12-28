@@ -11,7 +11,7 @@
 | 上下文元素 | 类型 | 关系与数据 | 约束 |
 |---|---|---|---|
 | Owner（匿名主理人） | 外部角色 | 首次打开 bootstrap 获得匿名 owner；发消息、审批/回答卡片、配置 Agent/连接器/定时器、上传或生成素材；接收卡片、预览、版本、发布 | 无注册；`sa_owner` Cookie HttpOnly/host-only；首访自动创建默认项目与内置技能；系统默认 Provider 使其打开即可用 |
-| 应用访客 | 外部角色 | 访问 `<slug>.alfred-develop.online` 的已发布应用；读写应用数据 | 不可使用连接器、定时器、owner 设置、素材管理 |
+| 应用访客 | 外部角色 | 访问 `<slug>.example.com` 的已发布应用；读写应用数据 | 不可使用连接器、定时器、owner 设置、素材管理 |
 | LLM 供应商 | 外部系统 | Worker 内的 Agno 模型调用：Agno 原生 provider 类 / `OpenAILike`；由 Provider Registry 解析 | provider 由配置决定；密钥经 Secret 引用；真实配置验收阶段补 |
 | AIGC Provider | 外部系统 | Worker 的 `asset_jobs` 生成图片/视频；由 media provider adapter 调用 | 开发期 mock；真实厂商验收/后续接入；费用与限额占位 |
 | Composio | 外部系统 | Session MCP：工具发现与调用、OAuth 代理 | 只对 owner 生效；按 Agent grant 授权；写工具必须审批；开发期 mock MCP 同协议替代 |
@@ -144,7 +144,7 @@ flowchart TB
 | Web ↔ Worker | 通过 Postgres 领域表 + Procrastinate 任务表交换状态 | Web 直接调用 `agent_runtime` 执行长 run；Worker 暴露公网 HTTP | 代码依赖规则；T0 集成测试 |
 | `domain` ↔ `agent_runtime` | `domain` 只调用 `agent_runtime` 门面（dispatch / continue / cancel / events） | `domain` 直接 import Agno 或写 `agno_*` 表；`agent_runtime` 写领域业务表 | import 检查 / 代码评审；表归属见 §5.4 |
 | Worker ↔ builder-sandbox | 仅内部 HTTP；worker 写 `builds` / `artifacts` | 沙箱连接数据库、读取密钥、访问外网、访问业务 API | NetworkPolicy；T0 实际网络测试 |
-| 工作台 ↔ 应用子域 | 各自独立 origin；应用域只访问自身 `/api/apps/:slug/state` | 应用域读取 dashboard cookie/localStorage；共享 `.alfred-develop.online` cookie | CSP/cookie 设置；子域隔离测试 |
+| 工作台 ↔ 应用子域 | 各自独立 origin；应用域只访问自身 `/api/apps/:slug/state` | 应用域读取 dashboard cookie/localStorage；共享 `.example.com` cookie | CSP/cookie 设置；子域隔离测试 |
 | Owner ↔ 访客 | Owner 可用连接器/定时器/设置/资产；访客只访问发布页面 | 访客触发 owner 连接器、定时任务或素材管理 | 权限守卫 + 越权测试 |
 | Agent 定义 ↔ 用户数据 | 按 `(owner_token_hash, project_id, agent_id, session_id)` 命名空间 | `namespace="global"` 等共享记忆；跨项目读取 run/session | 越权测试；命名空间检查 |
 | Agent ↔ 连接器 | Agent 只能看到 `agent_tool_grants` 中列出的工具与对应 owner 账号 | Agent 自授权、读取凭据、使用未授权账号/工具 | `connector-6`；无 grant 不可见/不可调用的测试 |

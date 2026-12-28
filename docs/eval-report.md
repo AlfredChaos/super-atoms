@@ -150,7 +150,7 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 
 > **与上面 mock 指标分开看**：这一节记录生产站点的一次真实 LLM 端到端旅程，**不是** `triage-20`/`judge-12` 套件运行，也没有产出任何真实 LLM 的套件指标。
 
-- **时间/对象**：2026-12-28，生产 `https://super-atoms.alfred-develop.online`，部署 `main@4580a4c`（[`implementation/deploy.md`](implementation/deploy.md) §16）；原始证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（issue #52，已关闭）。
+- **时间/对象**：2026-12-28，生产 `https://super-atoms.example.com`，部署 `main@4580a4c`（[`implementation/deploy.md`](implementation/deploy.md) §16）；原始证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（issue #52，已关闭）。
 - **Provider**：owner item 137 选定的 `opencode-go-gmail` 自定义 OpenAI 兼容 provider（`openai_like`，`deepseek-v4.1-flash`；#43 / merge `03b0701`）。
 - **真实调用规模**：只跑了 **1 次真实生成 + 1 次 Milo 闲聊**（`你好`），未重试，未做多次采样；模型额度/限流有限且未做产品级控制。
 - **通过项**：

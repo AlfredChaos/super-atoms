@@ -51,7 +51,7 @@ Accepted — 2026-12-28（补完原型 v03/v04 的版本、恢复与发布缺口
 |---|---|---|---|
 | **Preview（预览）** | 工作台 iframe / 新标签里查看某个已验证版本 | 版本首次需要预览时生成随机不可枚举 `preview_slug`；Host `pv-<slug>` 按版本 dist 返回；命名空间 `pv-<slug>`；index 不缓存、静态资源按内容哈希缓存；预览页无 owner cookie | `GET /api/versions/{vid}` 返回 `preview_url`；`POST /api/projects/{pid}/versions/{vid}/preview-link` 生成/轮换；`DELETE .../preview-link` 关闭预览 |
 | **Share（分享）** | 复制当前预览链接给别人看，不改变线上 | 没有独立 share 实体；点「分享」复制 `preview_url`；可 `rotate=true` 让旧预览链接失效；预览链接只对 `verified` 且 `preview_enabled=true` 生效 | 同上；分享动作是前端复制 |
-| **Publish（发布）** | 把某个已验证版本发布到稳定短域 `<slug>.alfred-develop.online` | 设置 `projects.published_version_id` / `published_entry_route` / `published_at`；Host `<slug>` 服务该版本 dist；应用数据命名空间 `<slug>`（独立于预览命名空间） | `POST /api/projects/{pid}/publish` |
+| **Publish（发布）** | 把某个已验证版本发布到稳定短域 `<slug>.example.com` | 设置 `projects.published_version_id` / `published_entry_route` / `published_at`；Host `<slug>` 服务该版本 dist；应用数据命名空间 `<slug>`（独立于预览命名空间） | `POST /api/projects/{pid}/publish` |
 | **Update live（更新线上）** | 线上已有版本，发布一个更新的已验证版本 | 再次调用 publish 切换指针；`published_at` 更新；旧版本文件不被修改 | 同上 |
 | **Unpublish（下线）** | 关闭已发布链接但保留数据与版本 | `published_version_id=null`；`<slug>` 返回 404；`app_state` 保留，重新发布同 slug 数据仍在 | `POST /api/projects/{pid}/unpublish` |
 

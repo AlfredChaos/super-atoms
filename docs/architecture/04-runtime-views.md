@@ -211,7 +211,7 @@ flowchart LR
   V["verified Version"] -->|"POST preview-link（首次/轮换）"| PV["预览子域 pv-<preview_slug><br/>无 owner Cookie；可分享/关闭"]
   PV -->|atomsdb| PVA["/api/apps/pv-<slug>/state"]
   V -->|"POST /projects/{pid}/publish<br/>version_id + entry_route"| PUB["projects.published_version_id /<br/>published_entry_route / published_at"]
-  PUB -->|Host 路由| DOM["发布子域 <slug>.alfred-develop.online"]
+  PUB -->|Host 路由| DOM["发布子域 <slug>.example.com"]
   DOM -->|atomsdb| DOMA["/api/apps/{slug}/state"]
   OWNER["Owner"] -->|预览/分享/发布/更新线上/下线| V
   OWNER -->|恢复| REST["restore(target verified)"]

@@ -198,7 +198,7 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 公开回调路由（OAuth provider 重定向；state 为签名一次性令牌，绑定 owner + toolkit + request）。查询 `state`、`code`、`error`。
 
 - 成功：校验 state、完成交换（Composio/自管 token 存服务端），`connector_accounts.status=connected`（或更新 pending 记录）；`requests.status=answered`、卡片 `completed`；写 `project_events`；重定向到工作台或返回 JSON：
-  - 浏览器：`302 Location: https://super-atoms.alfred-develop.online/?connector=gmail&status=connected`
+  - 浏览器：`302 Location: https://super-atoms.example.com/?connector=gmail&status=connected`
   - `Accept: application/json`：`200 {"ok":true,"account": ConnectorAccount}`
 - 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。W2-04 实现：`Accept: application/json` 失败返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied",...}}`（缺 code 为 400 `invalid_oauth_callback`），浏览器失败重定向 `?connector=<toolkit>&status=error`；state 单次有效，重放/过期/篡改均 400 `invalid_oauth_state`。
 - 过期/无效 state：400 `invalid_oauth_state`；不泄露内部错误细节。
@@ -283,7 +283,7 @@ Body `{"cron":"30 8 * * *","timezone":"Asia/Shanghai","count":5}`；返回 `{"ne
   "project_id": "9d1e...",
   "label": "GitHub CI",
   "enabled": true,
-  "url": "https://super-atoms.alfred-develop.online/api/webhooks/wh_...",
+  "url": "https://super-atoms.example.com/api/webhooks/wh_...",
   "created_at": "2026-12-28T04:00:00Z",
   "last_received_at": null
 }

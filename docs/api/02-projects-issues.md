@@ -30,7 +30,7 @@
 }
 ```
 
-枚举：`status ∈ {in_progress, awaiting_confirm, completed, draft}`；`priority ∈ {P0, P1, P2, P3}`；`key` 2–4 位大写字母/数字、项目内唯一；`slug` 见 [05](05-versions-preview-publish.md)；`published_url` 仅在 `published_version_id` 非空时返回 `https://<slug>.alfred-develop.online`。
+枚举：`status ∈ {in_progress, awaiting_confirm, completed, draft}`；`priority ∈ {P0, P1, P2, P3}`；`key` 2–4 位大写字母/数字、项目内唯一；`slug` 见 [05](05-versions-preview-publish.md)；`published_url` 仅在 `published_version_id` 非空时返回 `https://<slug>.example.com`。
 
 - **自动命名**：项目首次创建草稿版本后，Worker 异步基于会话/工单上下文生成 `name`（≤30 字符）与可选 `description`（≤120 字符，仅当 `description` 为空时）；仅当 `name` 仍为占位（`未命名项目` / `未命名项目 N`）时替换，手动设置的名称不会被覆盖，`key`/`slug` 不变；保存后广播 `project.updated`（含 `name`/`description`）。
 

@@ -6,14 +6,14 @@
 
 | Host | 校验条件 | 行为 |
 |---|---|---|
-| `pv-<preview_slug>.alfred-develop.online` | 存在 `versions.preview_slug=<preview_slug>`、`status=verified`、`preview_enabled=true` | 返回该版本 dist；`namespace = pv-<preview_slug>`；关闭/轮换预览后 404 |
-| `<slug>.alfred-develop.online` | 存在 `projects.slug=<slug>` 且 `published_version_id` 非空 | 返回 `published_version_id` 的 dist；`namespace = <slug>`；未发布/下线后 404 |
-| `super-atoms.alfred-develop.online` | 工作台 | `/api/*`、`/health/*`、工作台 SPA；**不服务** `/api/apps/*` 应用数据（按 namespace Host 校验，返回 404 `namespace_host_mismatch`） |
+| `pv-<preview_slug>.example.com` | 存在 `versions.preview_slug=<preview_slug>`、`status=verified`、`preview_enabled=true` | 返回该版本 dist；`namespace = pv-<preview_slug>`；关闭/轮换预览后 404 |
+| `<slug>.example.com` | 存在 `projects.slug=<slug>` 且 `published_version_id` 非空 | 返回 `published_version_id` 的 dist；`namespace = <slug>`；未发布/下线后 404 |
+| `super-atoms.example.com` | 工作台 | `/api/*`、`/health/*`、工作台 SPA；**不服务** `/api/apps/*` 应用数据（按 namespace Host 校验，返回 404 `namespace_host_mismatch`） |
 
 **通用响应**
 
 - `GET /` 与未知的非 `/api` 路径（SPA fallback）返回 `index.html`（`Cache-Control: no-store`）；`assets/*` 等带内容哈希的静态文件长缓存（`Cache-Control: public, max-age=31536000, immutable` 或等价）。
-- 响应头包含 CSP（示例）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://super-atoms.alfred-develop.online`。若环境回退主域 path（ADR-0004/0015），必须按安全降级文档处理（iframe `sandbox` 无 `allow-same-origin`，atomsdb 限制）。
+- 响应头包含 CSP（示例）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://super-atoms.example.com`。若环境回退主域 path（ADR-0004/0015），必须按安全降级文档处理（iframe `sandbox` 无 `allow-same-origin`，atomsdb 限制）。
 - 应用 Host **不设置** `sa_owner` Cookie；不开启 CORS；请求 `/api/projects/*` 等 owner API 因无 Cookie 返回 401（且应用域看不到工作台 Cookie）。
 - `/sdk.js` 在应用 Host 上提供（`Content-Type: application/javascript`），由构建产物 `index.html` 引用或用户自行引入；见 §3。
 

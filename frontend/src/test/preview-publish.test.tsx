@@ -39,6 +39,8 @@ interface PreviewMockState {
   publish: PublishState;
   publishError?: () => Response | undefined;
   unpublishError?: () => Response | undefined;
+  previewLinkError?: (versionId: string) => Response | undefined;
+  holdPreviewLink?: Promise<void>;
 }
 
 function parsePublishBody(value: unknown): { version_id?: string; entry_route?: string; slug?: string } {
@@ -64,19 +66,41 @@ function installPreviewApi(state: PreviewMockState) {
     }
     if (method === "POST" && /^\/api\/projects\/[^/]+\/versions\/[^/]+\/preview-link$/.test(path)) {
       const versionId = decodeURIComponent(path.split("/")[5] ?? "");
-      const target = state.versions.find((version) => version.id === versionId);
-      const previewUrl = `https://pv-${versionId}abcdef.alfred-develop.online`;
-      if (target) {
-        target.preview_url = previewUrl;
-        target.preview_enabled = true;
-        target.preview_slug = `${versionId}abcdef`;
-      }
-      return jsonResponse({
-        version_id: versionId,
-        preview_slug: `${versionId}abcdef`,
-        preview_url: previewUrl,
-        preview_enabled: true,
-      });
+      const respond = () => {
+        const linkError = state.previewLinkError?.(versionId);
+        if (linkError) return linkError;
+        const target = state.versions.find((version) => version.id === versionId);
+        const body = request.body as { rotate?: boolean } | null;
+        const rotate = Boolean(body && typeof body === "object" && body.rotate === true);
+        const keepExisting = Boolean(
+          !rotate && target?.preview_url && target.preview_slug && target.preview_enabled !== false,
+        );
+        const previewSlug = keepExisting
+          ? (target?.preview_slug as string)
+          : `${versionId}abcdef`;
+        const previewUrl = keepExisting
+          ? (target?.preview_url as string)
+          : `https://pv-${versionId}abcdef.alfred-develop.online`;
+        if (target && !keepExisting) {
+          state.versions = state.versions.map((version) =>
+            version.id === versionId
+              ? {
+                  ...version,
+                  preview_url: previewUrl,
+                  preview_enabled: true,
+                  preview_slug: previewSlug,
+                }
+              : version,
+          );
+        }
+        return jsonResponse({
+          version_id: versionId,
+          preview_slug: previewSlug,
+          preview_url: previewUrl,
+          preview_enabled: true,
+        });
+      };
+      return state.holdPreviewLink ? state.holdPreviewLink.then(respond) : respond();
     }
     if (method === "POST" && path === `/api/projects/${PROJECT_ID}/publish`) {
       const error = state.publishError?.();
@@ -172,14 +196,108 @@ describe("PreviewTab", () => {
     expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
     expect(onSelectVersion).toHaveBeenCalledWith("v_3");
 
-    // Verified version without preview_url: generate preview link first.
+    // Verified version without preview_url: switching to it auto-creates the
+    // preview link and renders the iframe inline without any manual step.
     fireEvent.change(selector, { target: { value: "v_2" } });
-    expect(await screen.findByTestId("preview-placeholder")).toHaveTextContent("预览链接尚未生成");
-    fireEvent.click(screen.getByTestId("generate-preview-link"));
     const generated = await screen.findByTestId("preview-iframe");
     expect(generated).toHaveAttribute("src", "https://pv-v_2abcdef.alfred-develop.online");
-    const generateCall = fetchCalls(fetchMock).find(([url]) => url.endsWith("/v_2/preview-link"))!;
-    expect(JSON.parse(generateCall[1].body as string)).toEqual({ rotate: false });
+    const v2Links = fetchCalls(fetchMock).filter(([url]) => url.endsWith("/v_2/preview-link"));
+    expect(v2Links).toHaveLength(1);
+    expect(JSON.parse(v2Links[0]![1].body as string)).toEqual({ rotate: false });
+    expect(screen.queryByTestId("preview-placeholder")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("generate-preview-link")).not.toBeInTheDocument();
+  });
+
+  it("shows loading while the automatic preview link is pending, then renders the iframe", async () => {
+    const { promise: holdPreviewLink, resolve: releasePreviewLink } =
+      Promise.withResolvers<void>();
+    renderPreview(
+      {},
+      {
+        project: { ...PROJECT, head_version_id: "v_2" },
+        versions: [VERSION, V2, V3],
+        publish: PUBLISH_STATE,
+        holdPreviewLink,
+      },
+    );
+    expect(await screen.findByTestId("preview-link-loading")).toHaveTextContent(
+      "正在准备应用预览",
+    );
+    expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
+    releasePreviewLink();
+    expect(await screen.findByTestId("preview-iframe")).toHaveAttribute(
+      "src",
+      "https://pv-v_2abcdef.alfred-develop.online",
+    );
+  });
+
+  it("shows the automatic preview-link error and retries on demand", async () => {
+    let attempts = 0;
+    const { fetchMock } = renderPreview(
+      {},
+      {
+        project: { ...PROJECT, head_version_id: "v_2" },
+        versions: [VERSION, V2, V3],
+        publish: PUBLISH_STATE,
+        previewLinkError: (versionId) => {
+          if (versionId === "v_2" && attempts === 0) {
+            attempts += 1;
+            return apiError(500, "internal_error", "preview link failed", "req_pl");
+          }
+          return undefined;
+        },
+      },
+    );
+    await screen.findByTestId("preview-tab");
+    const errorPanel = await screen.findByTestId("preview-link-error");
+    expect(errorPanel).toHaveTextContent("preview link failed");
+    expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
+    expect(
+      fetchCalls(fetchMock).filter(([url]) => url.endsWith("/v_2/preview-link")),
+    ).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId("retry-preview-link"));
+    expect(await screen.findByTestId("preview-iframe")).toHaveAttribute(
+      "src",
+      "https://pv-v_2abcdef.alfred-develop.online",
+    );
+    expect(
+      fetchCalls(fetchMock).filter(([url]) => url.endsWith("/v_2/preview-link")),
+    ).toHaveLength(2);
+  });
+
+  it("does not request a preview link when the verified version already has a preview URL", async () => {
+    const { fetchMock } = renderPreview();
+    await screen.findByTestId("preview-tab");
+    expect(await screen.findByTestId("preview-iframe")).toHaveAttribute(
+      "src",
+      VERSION.preview_url,
+    );
+    expect(
+      fetchCalls(fetchMock).some(([url]) => url.endsWith("/preview-link")),
+    ).toBe(false);
+  });
+
+  it("keeps the unverified notice for draft versions and never auto-creates a preview link", async () => {
+    const { fetchMock } = renderPreview(
+      {},
+      {
+        project: { ...PROJECT, head_version_id: "v_3" },
+        versions: [VERSION, V2, V3],
+        publish: PUBLISH_STATE,
+      },
+    );
+    await screen.findByTestId("preview-tab");
+    expect(await screen.findByTestId("preview-not-verified")).toHaveTextContent(
+      "该版本尚未通过验证",
+    );
+    expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("preview-link-loading")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("preview-link-error")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("preview-auto-note")).not.toBeInTheDocument();
+    expect(
+      fetchCalls(fetchMock).some(([url]) => url.endsWith("/preview-link")),
+    ).toBe(false);
   });
 
   it("never grants allow-same-origin to same-origin fallback preview URLs", () => {

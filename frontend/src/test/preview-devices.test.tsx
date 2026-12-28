@@ -158,6 +158,9 @@ describe("PreviewTab publish state machine", () => {
     expect(await screen.findByTestId("preview-not-verified")).toHaveTextContent("该版本尚未通过验证");
     expect(screen.queryByTestId("preview-iframe")).not.toBeInTheDocument();
     expect(screen.queryByTestId("preview-page-select")).not.toBeInTheDocument();
+    expect(
+      fetchCalls(fetchMock).some(([url]) => url.endsWith("/preview-link")),
+    ).toBe(false);
 
     const submit = screen.getByTestId("publish-submit") as HTMLButtonElement;
     expect(submit).toBeDisabled();

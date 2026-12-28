@@ -9,7 +9,7 @@ import { cn } from "cn";
 import { FileTree } from "@/components/ai-elements/file-tree";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { describeWorkspaceError } from "@/lib/workspace-errors";
+import { describeBuildError, describeWorkspaceError, formatUnknownValue } from "@/lib/workspace-errors";
 import {
   buildDiffViewModel,
   buildFileTree,
@@ -161,6 +161,7 @@ function BuildEvalSummary({ detail }: { detail: VersionDetail }) {
     (check) => (check.result ?? check.status ?? check.verdict) === "fail",
   );
   const pages = detail.pages ?? [];
+  const buildError = describeBuildError(build?.error);
   const buildStatus = build?.status ?? "unknown";
   const buildTone =
     buildStatus === "passed"
@@ -211,13 +212,13 @@ function BuildEvalSummary({ detail }: { detail: VersionDetail }) {
         </span>
       </div>
 
-      {build?.error && (
+      {buildError && (
         <p
           role="alert"
           data-testid="build-error"
           className="rounded-lg bg-destructive/8 px-2.5 py-2 text-[11px] text-destructive"
         >
-          构建错误：{build.error}
+          构建错误：{buildError}
         </p>
       )}
 
@@ -225,6 +226,12 @@ function BuildEvalSummary({ detail }: { detail: VersionDetail }) {
         <ul className="flex flex-col gap-1 text-[11px]">
           {checks.slice(0, 4).map((check, index) => {
             const result = check.result ?? check.status ?? check.verdict ?? "uncertain";
+            const evidenceText = Array.isArray(check.evidence)
+              ? check.evidence
+                  .map((item) => formatUnknownValue(item) ?? "")
+                  .filter(Boolean)
+                  .join("；")
+              : formatUnknownValue(check.evidence);
             return (
               <li key={`${check.item ?? check.name ?? index}`} className="flex items-start gap-1.5">
                 <span
@@ -241,10 +248,8 @@ function BuildEvalSummary({ detail }: { detail: VersionDetail }) {
                 </span>
                 <span className="min-w-0 flex-1 text-body">
                   {check.item ?? check.name ?? check.label ?? "验收项"}
-                  {check.evidence && (
-                    <span className="block text-[10px] text-muted-foreground">
-                      {Array.isArray(check.evidence) ? check.evidence.join("；") : check.evidence}
-                    </span>
+                  {evidenceText && (
+                    <span className="block text-[10px] text-muted-foreground">{evidenceText}</span>
                   )}
                 </span>
               </li>

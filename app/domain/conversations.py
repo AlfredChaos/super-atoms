@@ -10,6 +10,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.domain.canvas import ensure_bot_nodes
 from app.domain.events import append_event
 from app.domain.ids import parse_uuid
 from app.domain.locks import lock_project
@@ -55,19 +56,24 @@ def _load_project_agents(session: Session, project_id: uuid.UUID) -> list[AgentD
 
 def project_agents(session: Session, project_id: uuid.UUID) -> list[AgentDefinition]:
     agents = _load_project_agents(session, project_id)
-    if agents:
-        return agents
-    # S1-01 default projects were bootstrapped without project-level agents;
-    # heal them once here so conversations always have Milo/Nova/Pip/Scout.
-    lock_project(session, project_id)
-    project = session.get(Project, project_id)
-    if project is None:
-        return []
-    agents = _load_project_agents(session, project_id)
-    if agents:
-        return agents
-    clone_project_agents(session, project)
-    return _load_project_agents(session, project_id)
+    if not agents:
+        # S1-01 default projects were bootstrapped without project-level agents;
+        # heal them once here so conversations always have Milo/Nova/Pip/Scout.
+        lock_project(session, project_id)
+        project = session.get(Project, project_id)
+        if project is None:
+            return []
+        agents = _load_project_agents(session, project_id)
+        if not agents:
+            clone_project_agents(session, project)
+            agents = _load_project_agents(session, project_id)
+    else:
+        project = session.get(Project, project_id)
+        if project is None:
+            return agents
+    # Existing default projects also predate canvas bot projection; heal it lazily.
+    ensure_bot_nodes(session, project, agents)
+    return agents
 
 
 def _agent_not_found(raw_id: str) -> AppError:

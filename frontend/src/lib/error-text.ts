@@ -23,6 +23,18 @@ const ERROR_MESSAGES: Record<string, string> = {
   card_action_not_supported: "该卡片不支持这个动作。",
   unauthenticated: "会话已失效，请刷新页面重新建立匿名会话。",
   forbidden: "没有权限执行该操作。",
+  issue_not_found: "Issue 不存在或已被移除。",
+  issue_blocked: "依赖尚未全部完成，暂时不能派发。",
+  issue_not_assigned: "需要先把 Issue 指派给一个 Agent 才能派发。",
+  issue_has_active_ticket: "该 Issue 已有活跃 Ticket，不能重复派发。",
+  project_paused: "项目已暂停，无法派发。",
+  invalid_assignee: "负责人必须是同项目的 Agent。",
+  issue_dependency_cycle: "添加该依赖会形成循环依赖。",
+  issue_dependency_exists: "该依赖已经存在。",
+  issue_self_dependency: "Issue 不能依赖自身。",
+  issue_not_in_project: "依赖项必须属于同一项目。",
+  dependency_not_found: "依赖关系不存在。",
+  validation_error: "输入内容不符合要求，请检查后重试。",
 };
 
 /** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */

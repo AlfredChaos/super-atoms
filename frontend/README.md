@@ -35,8 +35,13 @@ VITE_API_PROXY_TARGET=http://127.0.0.1:8787 pnpm dev # dashboard on :5173 (or ne
 
 `mock/server.mjs` implements the frozen endpoints used by S1-07 (session, home,
 projects, conversations/messages/STOP, cards/requests, versions/preview,
-publish/unpublish, project SSE) and simulates the Milo → Nova → Pip → Version →
-Approval pipeline with live SSE events. It also serves a tiny
+publish/unpublish, project SSE) plus the W2-01/W2-02 issue/agent endpoints
+(`/api/projects/:id/issues`, `/api/issues/:id`, dependencies/dispatch,
+`/api/projects/:id/agents`, `set-default`) with four seeded demo issues, and
+simulates the Milo → Nova → Pip → Version → Approval pipeline with live SSE
+events. The mock does not auto-dispatch on issue create; manual dispatch creates
+a simulated Ticket and emits `ticket.created`/`ticket.updated` (stand-in for
+the Fast Path worker). It also serves a tiny
 atomsdb-compatible `/sdk.js` plus a sample app at `/preview/pv-*` (origin
 `http://127.0.0.1:8787`) and `/app/<slug>/` (origin `http://localhost:8787`) so
 the publish → open link → write → reload persistence flow can be demonstrated
@@ -60,7 +65,8 @@ their loading/error states instead of real data.
 | Route | Page | Notes |
 |---|---|---|
 | `/` | `HomePage` | Server suggestions, prompt box (Enter submit / Shift+Enter newline), `POST /api/home/messages`, new-project form, 401 recovery, 503 page |
-| `/projects` | `ProjectsPage` | `GET /api/projects`, create project, links to workspace |
+| `/projects` | `ProjectsPage` | `GET /api/projects`, tags/status/priority/updated time/issue progress, Zod-validated create (name/description/priority/tags), set-default, links to workspace + Issues |
+| `/projects/:id/issues` | `ProjectIssuesPage` | Project header (key/default/tags/current branch+version/issue distribution), 4-column kanban (`@dnd-kit`, optimistic status + rollback), dependency DAG (`@dagrejs/dagre` + `@xyflow/react`, concurrent layers), Issue drawer (edit/checklist/dependencies/tickets/dispatch), new-issue form, SSE `issue.*`/`ticket.*`; narrow view collapses to a single-column list |
 | `/projects/:id` | `WorkspacePage` | Three columns: global nav + chat + 概要/预览/画布/文件; resolves `?conversation=` or default 主聊天; owns SSE stream + preview/tab sync |
 | `/schedules` | `SchedulesPage` | Placeholder (W2-03) |
 | `/agents` | `AgentsPage` | Bot roster placeholder (W2-05) |
@@ -184,6 +190,7 @@ mock/server.mjs                # local mock API + SSE pipeline + atomsdb-shaped 
 - `events-cache.test.tsx` — SSE → Query cache mappings, store avatar mapping (run.step/ticket/request), `useProjectEventStream` reconnect/Last-Event-ID/resync and seq-gap recovery.
 - `preview-publish.test.tsx` — version selection, sandbox policy, preview-link generation/refresh/copy, publish/update/unpublish, errors/rollback.
 - `workspace.test.tsx` — default 主聊天 resolution, live SSE into store/overview/chat, card → preview tab sync, `?conversation=`, project switch resets SSE/store/query context.
+- `issue-dag.test.ts`, `issue-board.test.ts`, `issue-forms.test.ts` — dagre layer/node/edge layout, drag target mapping + grouping, Zod project/issue form validation; `issues-page.test.tsx`/`projects-page.test.tsx`/`issue-move.test.tsx`/`issues-sse.test.tsx` — page flows, optimistic rollback, SSE cache bridge.
 
 ## Bundle baseline (S1-07)
 

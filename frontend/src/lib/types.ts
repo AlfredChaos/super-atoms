@@ -546,3 +546,124 @@ export interface PostMessageBody {
   content: string;
   attachment_ids?: string[];
 }
+
+/* ------------------------------------------------------------------ */
+/* Issues & project agents (docs/api/02 §4, 04 §2)                     */
+/* ------------------------------------------------------------------ */
+
+export type IssueStatus = "todo" | "in_progress" | "in_review" | "done";
+export type IssuePriority = "low" | "medium" | "high";
+export type IssueAssigneeType = "agent" | "owner" | "none";
+
+export interface IssueChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+export interface IssueChecklistInput {
+  id?: string;
+  text: string;
+  done?: boolean;
+}
+
+export interface Issue {
+  id: string;
+  project_id: string;
+  number: number;
+  key: string;
+  title: string;
+  description: string;
+  status: IssueStatus;
+  priority: IssuePriority;
+  assignee_type: IssueAssigneeType;
+  assignee_agent_id?: string | null;
+  assignee_agent_key?: string | null;
+  labels: string[];
+  estimate?: number | null;
+  branch?: string | null;
+  acceptance_checklist: IssueChecklistInput[];
+  source_ticket_id?: string | null;
+  depends_on: string[];
+  dependents: string[];
+  blocked: boolean;
+  blocked_by: string[];
+  active_ticket_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  completed_at?: string | null;
+}
+
+export interface IssueTicketSummary {
+  id: string;
+  stage: string;
+  outcome?: string | null;
+  source_type: string;
+  created_at?: string | null;
+}
+
+export interface IssueDependencySummary {
+  id: string;
+  key: string;
+  title: string;
+  status: IssueStatus;
+}
+
+export interface IssueDetail extends Issue {
+  tickets: IssueTicketSummary[];
+  dependencies: IssueDependencySummary[];
+}
+
+export interface IssueDagEdge {
+  issue_id: string;
+  depends_on_issue_id: string;
+}
+
+export interface IssueDagResponse {
+  items: Issue[];
+  layers: string[][];
+  edges: IssueDagEdge[];
+  next_cursor: string | null;
+}
+
+export interface IssueCreateBody {
+  title: string;
+  description?: string;
+  priority?: IssuePriority;
+  assignee_type?: IssueAssigneeType;
+  assignee_agent_id?: string | null;
+  labels?: string[];
+  estimate?: number | null;
+  branch?: string | null;
+  acceptance_checklist?: IssueChecklistInput[];
+  depends_on?: string[];
+}
+
+export interface IssuePatchBody {
+  title?: string;
+  description?: string;
+  priority?: IssuePriority;
+  status?: IssueStatus;
+  assignee_type?: IssueAssigneeType;
+  assignee_agent_id?: string | null;
+  labels?: string[];
+  estimate?: number | null;
+  branch?: string | null;
+  acceptance_checklist?: IssueChecklistInput[];
+}
+
+export interface DispatchResponse {
+  event_id: string;
+  issue_id: string;
+  queued: boolean;
+}
+
+export interface AgentSummary {
+  id: string;
+  project_id?: string;
+  key: string;
+  name: string;
+  role?: string;
+  description?: string;
+  avatar?: string;
+}

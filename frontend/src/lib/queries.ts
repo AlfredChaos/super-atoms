@@ -11,15 +11,22 @@ import {
   upsertRequestInCache,
 } from "@/lib/cache-updates";
 import {
+  addIssueDependency,
   createConversation,
+  createIssue,
   createPreviewLink,
   createProject,
   deleteMessage,
+  dispatchIssue,
   getCards,
   getConversations,
   getHome,
+  getIssue,
   getMessages,
   getProject,
+  getProjectAgents,
+  getProjectIssueDag,
+  getProjectIssues,
   getProjectOverview,
   getProjects,
   getPublishState,
@@ -28,22 +35,41 @@ import {
   getVersions,
   newIdempotencyKey,
   patchConversation,
+  patchIssue,
   patchMessage,
   postCardAction,
   postHomeMessage,
   postMessage,
   publishProject,
+  removeIssueDependency,
   respondRequest,
+  setDefaultProject,
   stopConversation,
   unpublishProject,
 } from "@/lib/contract";
+import {
+  invalidateIssueQueries,
+  patchIssueInCaches,
+  restoreIssueCaches,
+  snapshotIssueCaches,
+  upsertIssueInCaches,
+  type IssueCacheSnapshot,
+} from "@/lib/issue-cache";
 import { qk } from "@/lib/query-keys";
 import type {
+  AgentSummary,
   Card,
   Conversation,
   CreateProjectBody,
+  DispatchResponse,
   HomeData,
   HomeMessageResponse,
+  Issue,
+  IssueCreateBody,
+  IssueDagResponse,
+  IssueDetail,
+  IssuePatchBody,
+  IssueStatus,
   Message,
   MessageStatus,
   PostMessageBody,
@@ -182,6 +208,38 @@ export function usePublishState(projectId: string | undefined) {
   });
 }
 
+export function useProjectIssues(projectId: string | undefined) {
+  return useQuery<Issue[]>({
+    queryKey: qk.issueBoard(projectId ?? ""),
+    queryFn: async () => (await getProjectIssues(projectId as string)).items,
+    enabled: Boolean(projectId),
+  });
+}
+
+export function useProjectIssueDag(projectId: string | undefined, enabled = true) {
+  return useQuery<IssueDagResponse>({
+    queryKey: qk.issueDag(projectId ?? ""),
+    queryFn: () => getProjectIssueDag(projectId as string),
+    enabled: Boolean(projectId) && enabled,
+  });
+}
+
+export function useIssueDetail(projectId: string | undefined, issueId: string | undefined) {
+  return useQuery<IssueDetail>({
+    queryKey: qk.issue(projectId ?? "", issueId ?? ""),
+    queryFn: () => getIssue(issueId as string),
+    enabled: Boolean(projectId && issueId),
+  });
+}
+
+export function useProjectAgents(projectId: string | undefined) {
+  return useQuery<AgentSummary[]>({
+    queryKey: qk.agents(projectId ?? ""),
+    queryFn: () => getProjectAgents(projectId as string),
+    enabled: Boolean(projectId),
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Mutations                                                            */
 /* ------------------------------------------------------------------ */
@@ -215,6 +273,119 @@ export function useCreateProject() {
       );
       void queryClient.invalidateQueries({ queryKey: qk.projects });
       void queryClient.invalidateQueries({ queryKey: qk.home });
+    },
+  });
+}
+
+export function useSetDefaultProject() {
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, { projectId: string }>({
+    mutationFn: ({ projectId }) => setDefaultProject(projectId),
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project[]>(qk.projects, (previous) =>
+        previous
+          ? previous.map((item) =>
+              item.id === project.id
+                ? { ...item, ...project, is_default: true }
+                : { ...item, is_default: false },
+            )
+          : previous,
+      );
+      patchProjectInCache(queryClient, project.id, project);
+      void queryClient.invalidateQueries({ queryKey: qk.projects });
+      void queryClient.invalidateQueries({ queryKey: qk.home });
+      void queryClient.invalidateQueries({ queryKey: qk.session });
+    },
+  });
+}
+
+/* Issues -------------------------------------------------------------- */
+
+export function useCreateIssue(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Issue, Error, IssueCreateBody>({
+    mutationFn: (body) => createIssue(projectId, body),
+    onSuccess: (issue) => {
+      upsertIssueInCaches(queryClient, projectId, issue);
+      invalidateIssueQueries(queryClient, projectId);
+    },
+  });
+}
+
+export function usePatchIssue(projectId: string, issueId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Issue, Error, IssuePatchBody>({
+    mutationFn: (body) => patchIssue(issueId, body),
+    onSuccess: (issue) => {
+      upsertIssueInCaches(queryClient, projectId, issue);
+      invalidateIssueQueries(queryClient, projectId);
+    },
+  });
+}
+
+export function useMoveIssueStatus(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    Issue,
+    Error,
+    { issueId: string; status: IssueStatus },
+    IssueCacheSnapshot
+  >({
+    mutationFn: ({ issueId, status }) => patchIssue(issueId, { status }),
+    onMutate: async ({ issueId, status }) => {
+      await queryClient.cancelQueries({ queryKey: qk.issues(projectId) });
+      await queryClient.cancelQueries({ queryKey: qk.issuePrefix(projectId) });
+      const snapshot = snapshotIssueCaches(queryClient, projectId, issueId);
+      patchIssueInCaches(queryClient, projectId, issueId, { status });
+      return snapshot;
+    },
+    onError: (_error, variables, snapshot) => {
+      if (snapshot) {
+        restoreIssueCaches(queryClient, projectId, variables.issueId, snapshot);
+      }
+    },
+    onSuccess: (issue) => {
+      upsertIssueInCaches(queryClient, projectId, issue);
+    },
+    onSettled: (_data, _error, variables) => {
+      invalidateIssueQueries(queryClient, projectId, variables.issueId);
+    },
+  });
+}
+
+export function useAddIssueDependency(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Issue, Error, { issueId: string; dependsOnIssueId: string }>({
+    mutationFn: ({ issueId, dependsOnIssueId }) => addIssueDependency(issueId, dependsOnIssueId),
+    onSuccess: (issue) => {
+      upsertIssueInCaches(queryClient, projectId, issue);
+      invalidateIssueQueries(queryClient, projectId);
+    },
+  });
+}
+
+export function useRemoveIssueDependency(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Issue, Error, { issueId: string; dependsOnIssueId: string }>({
+    mutationFn: ({ issueId, dependsOnIssueId }) => removeIssueDependency(issueId, dependsOnIssueId),
+    onSuccess: (issue) => {
+      upsertIssueInCaches(queryClient, projectId, issue);
+      invalidateIssueQueries(queryClient, projectId);
+    },
+  });
+}
+
+export function useDispatchIssue(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<
+    DispatchResponse,
+    Error,
+    { issueId: string; instruction?: string; idempotencyKey?: string }
+  >({
+    mutationFn: ({ issueId, instruction, idempotencyKey }) =>
+      dispatchIssue(issueId, instruction ? { instruction } : {}, idempotencyKey),
+    onSuccess: (_response, variables) => {
+      invalidateIssueQueries(queryClient, projectId, variables.issueId);
     },
   });
 }
@@ -397,9 +568,13 @@ export function useUnpublishProject(projectId: string) {
 
 /* Re-export types used by callers that only import from queries. */
 export type {
+  AgentSummary,
   Card,
   Conversation,
   HomeData,
+  Issue,
+  IssueDagResponse,
+  IssueDetail,
   Message,
   Project,
   ProjectOverview,

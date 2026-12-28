@@ -25,6 +25,7 @@ from app.api.conversations import router as conversations_router
 from app.api.events import router as events_router
 from app.api.health import router as health_router
 from app.api.home import router as home_router
+from app.api.issues import router as issues_router
 from app.api.messages import router as messages_router
 from app.api.middleware import OriginCheckMiddleware, RequestIdMiddleware
 from app.api.projects import router as projects_router
@@ -91,6 +92,7 @@ def create_app() -> FastAPI:
     application.include_router(session_router)
     application.include_router(home_router)
     application.include_router(projects_router)
+    application.include_router(issues_router)
     application.include_router(versions_router)
     application.include_router(publish_router)
     application.include_router(apps_router)

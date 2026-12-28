@@ -48,6 +48,10 @@ INFERRED_SOURCES = tuple(source for source in SOURCES if source not in EXPLICIT_
 TERMINAL_EVENT_STATUSES = ("processed", "ignored", "failed")
 PENDING_EVENT_STATUSES = ("received", "processing")
 MAX_DECISION_TEXT = 4000
+DEFAULT_ACCEPT_REPLY = "收到，我来安排处理。"
+DEFAULT_SMALL_TALK_REPLY = (
+    "你好，我是 Milo。告诉我你想做什么产品或要改什么，我来安排团队处理。"
+)
 
 
 @dataclass
@@ -312,6 +316,75 @@ def _create_decision_card(
     return card
 
 
+def _resolve_chat_reply(*, explicit: bool, outcome: str, reply: str | None) -> str | None:
+    if not explicit:
+        return None
+    cleaned = (reply or "").strip()
+    if cleaned:
+        return cleaned[:MAX_DECISION_TEXT]
+    if outcome == "accept":
+        return DEFAULT_ACCEPT_REPLY
+    if outcome in ("ignore", "would_accept"):
+        return DEFAULT_SMALL_TALK_REPLY
+    return None
+
+
+def _create_milo_reply(
+    session: Session,
+    *,
+    event: InboxEvent,
+    message: Message,
+    conversation: Conversation,
+    content: str,
+    ticket_id: uuid.UUID | None = None,
+) -> Message:
+    if conversation.project_id != event.project_id:
+        raise ValueError("conversation does not belong to event project")
+    existing = session.scalar(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation.id,
+            Message.role == "bot",
+            Message.agent_key == "milo",
+            Message.reply_to_message_id == message.id,
+        )
+        .order_by(Message.created_at.asc())
+        .limit(1)
+    )
+    if existing is not None:
+        return existing
+    now = datetime.now(UTC)
+    reply = Message(
+        project_id=event.project_id,
+        conversation_id=conversation.id,
+        role="bot",
+        agent_key="milo",
+        status="completed",
+        queue_order=0,
+        reply_to_message_id=message.id,
+        content=content[:MAX_DECISION_TEXT],
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(reply)
+    session.flush()
+    append_event(
+        session,
+        event.project_id,
+        "message.created",
+        conversation_id=conversation.id,
+        ticket_id=ticket_id,
+        data={"message": message_dict(session, reply), "summary": "Milo 回复"},
+    )
+    conversation.last_message_at = now
+    conversation.updated_at = now
+    project = session.get(Project, event.project_id)
+    if project is not None:
+        project.last_activity_at = now
+    session.flush()
+    return reply
+
+
 def _new_decision(
     session: Session,
     *,
@@ -368,6 +441,7 @@ def finalize_decision(
     model: str | None,
     latency_ms: int | None,
     tokens: dict[str, Any] | None,
+    reply: str | None = None,
 ) -> DecisionOutcome:
     """Persist one Milo decision and its domain effects (caller holds lock)."""
     existing_decision = existing_decision_for_event(session, event)
@@ -401,6 +475,20 @@ def finalize_decision(
     now = datetime.now(UTC)
     ensure_inbox_created_event(session, event)
     conversation_id = conversation.id if conversation is not None else _conversation_id_of(event)
+    reply_conversation = conversation
+    if reply_conversation is None and conversation_id is not None:
+        candidate = session.get(Conversation, conversation_id)
+        if candidate is not None and candidate.project_id == event.project_id:
+            reply_conversation = candidate
+    payload_now = event.payload if isinstance(event.payload, dict) else {}
+    explicit_chat = (
+        event.source in EXPLICIT_SOURCES or payload_now.get("explicit") is True
+    ) and message is not None
+    reply_text = _resolve_chat_reply(
+        explicit=explicit_chat and reply_conversation is not None,
+        outcome=outcome,
+        reply=reply,
+    )
     decision = _new_decision(
         session,
         event=event,
@@ -558,6 +646,15 @@ def finalize_decision(
                 ticket_id=ticket.id,
                 data={"message": message_dict(session, message), "summary": "消息开始处理"},
             )
+        if reply_text and message is not None and reply_conversation is not None:
+            _create_milo_reply(
+                session,
+                event=event,
+                message=message,
+                conversation=reply_conversation,
+                content=reply_text,
+                ticket_id=ticket.id,
+            )
         event.decision_id = decision.id
         event.status = "processed"
         event.processed_at = now
@@ -613,6 +710,14 @@ def finalize_decision(
             "message.updated",
             conversation_id=message.conversation_id,
             data={"message": message_dict(session, message), "summary": event_summary},
+        )
+    if reply_text and message is not None and reply_conversation is not None:
+        _create_milo_reply(
+            session,
+            event=event,
+            message=message,
+            conversation=reply_conversation,
+            content=reply_text,
         )
     event.decision_id = decision.id
     event.status = "processed"

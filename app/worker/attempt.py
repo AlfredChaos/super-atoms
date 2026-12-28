@@ -78,7 +78,7 @@ from app.worker.version_pipeline import (
 
 logger = logging.getLogger("super_atoms.worker.attempt")
 
-BOT_REPLY_LIMIT = 16000
+BOT_REPLY_LIMIT = 32000
 
 
 def _parse_uuid(value: Any) -> uuid.UUID | None:

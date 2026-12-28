@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from api_helpers import bootstrap_cookie, owner_headers
 from fastapi.testclient import TestClient
 from s1_02_helpers import create_conversation
@@ -339,3 +341,155 @@ def test_project_overview_fields_and_aggregates(provider_configured: str) -> Non
         assert by_request[standalone_request_id]["conversation_id"] is None
         assert by_request[conversation_request_id]["conversation_id"] == conversation["id"]
         assert by_request[conversation_request_id]["title"] == "会话内审批"
+
+
+def test_project_overview_run_steps_snapshot_and_isolation(
+    provider_configured: str,
+) -> None:
+    from app.api.schemas import ProjectOverviewResponse
+
+    with TestClient(create_app()) as client:
+        _, cookie_pair = bootstrap_cookie(client)
+        headers = owner_headers(cookie_pair)
+        project_a = client.post(
+            "/api/projects", headers=headers, json={"name": "Run Steps A"}
+        ).json()
+        project_b = client.post(
+            "/api/projects", headers=headers, json={"name": "Run Steps B"}
+        ).json()
+        conv_a1 = create_conversation(client, headers, project_a["id"])
+        conv_a2 = create_conversation(client, headers, project_a["id"])
+        conv_empty = create_conversation(client, headers, project_a["id"])
+        conv_b1 = create_conversation(client, headers, project_b["id"])
+
+        def insert_step(
+            project_id: str, conversation_id: str, payload: dict[str, object]
+        ) -> None:
+            execute(
+                provider_configured,
+                "INSERT INTO project_events(project_id, type, conversation_id, payload) "
+                "VALUES (%s, 'run.step', %s, %s::jsonb)",
+                (project_id, conversation_id, json.dumps(payload)),
+            )
+
+        ticket_a = "11111111-1111-1111-1111-111111111111"
+        assignment_a = "22222222-2222-2222-2222-222222222222"
+        insert_step(
+            project_a["id"],
+            conv_a1["id"],
+            {
+                "ticket_id": ticket_a,
+                "assignment_id": assignment_a,
+                "agent_key": "nova",
+                "step_index": 1,
+                "title": "读取项目",
+                "status": "working",
+                "detail": "读取中",
+            },
+        )
+        insert_step(
+            project_a["id"],
+            conv_a1["id"],
+            {
+                "ticket_id": ticket_a,
+                "assignment_id": assignment_a,
+                "agent_key": "nova",
+                "step_index": 1,
+                "title": "读取项目",
+                "status": "done",
+                "detail": "完成",
+            },
+        )
+        insert_step(
+            project_a["id"],
+            conv_a1["id"],
+            {
+                "ticket_id": ticket_a,
+                "assignment_id": assignment_a,
+                "agent_key": "pip",
+                "step_index": 2,
+                "title": "构建版本",
+                "status": "working",
+                "detail": "d" * 500,
+            },
+        )
+        ticket_a2 = "33333333-3333-3333-3333-333333333333"
+        insert_step(
+            project_a["id"],
+            conv_a2["id"],
+            {
+                "ticket_id": ticket_a2,
+                "assignment_id": "44444444-4444-4444-4444-444444444444",
+                "agent_key": "nova",
+                "step_index": 1,
+                "title": "另一个会话",
+                "status": "working",
+            },
+        )
+        ticket_b = "55555555-5555-5555-5555-555555555555"
+        insert_step(
+            project_b["id"],
+            conv_b1["id"],
+            {
+                "ticket_id": ticket_b,
+                "assignment_id": "66666666-6666-6666-6666-666666666666",
+                "agent_key": "nova",
+                "step_index": 1,
+                "title": "另一个项目",
+                "status": "working",
+            },
+        )
+
+        response = client.get(
+            f"/api/projects/{project_a['id']}/overview",
+            headers=headers,
+            params={"conversation_id": conv_a1["id"]},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        steps = body["run_steps"]
+        assert len(steps) == 2
+        assert steps[0]["ticket_id"] == ticket_a
+        assert steps[0]["assignment_id"] == assignment_a
+        assert steps[0]["agent_key"] == "nova"
+        assert steps[0]["step_index"] == 1
+        assert steps[0]["title"] == "读取项目"
+        assert steps[0]["status"] == "done"
+        assert steps[0]["detail"] == "完成"
+        assert steps[0]["created_at"]
+        assert steps[1]["step_index"] == 2
+        assert steps[1]["status"] == "working"
+        assert steps[1]["detail"] == "d" * 300
+        ProjectOverviewResponse.model_validate(body)
+
+        other_conversation = client.get(
+            f"/api/projects/{project_a['id']}/overview",
+            headers=headers,
+            params={"conversation_id": conv_a2["id"]},
+        ).json()
+        assert [
+            (step["ticket_id"], step["step_index"])
+            for step in other_conversation["run_steps"]
+        ] == [(ticket_a2, 1)]
+
+        other_project = client.get(
+            f"/api/projects/{project_b['id']}/overview",
+            headers=headers,
+            params={"conversation_id": conv_b1["id"]},
+        ).json()
+        assert [
+            (step["ticket_id"], step["step_index"])
+            for step in other_project["run_steps"]
+        ] == [(ticket_b, 1)]
+
+        empty = client.get(
+            f"/api/projects/{project_a['id']}/overview",
+            headers=headers,
+            params={"conversation_id": conv_empty["id"]},
+        ).json()
+        assert empty["run_steps"] == []
+
+        no_conversation = client.get(
+            f"/api/projects/{project_a['id']}/overview", headers=headers
+        ).json()
+        assert no_conversation["run_steps"] == []

@@ -21,7 +21,7 @@ class Features(BaseModel):
 
 
 class Limits(BaseModel):
-    message_chars: int = 16000
+    message_chars: int = 32000
     conversation_queue: int = 20
     message_attachments: int = 4
     quota_enforcement: str = "placeholder"
@@ -284,6 +284,17 @@ class ActivityItem(BaseModel):
     summary: str
 
 
+class RunStepOut(BaseModel):
+    ticket_id: str | None = None
+    assignment_id: str | None = None
+    agent_key: str | None = None
+    step_index: int
+    title: str
+    status: str
+    detail: str | None = None
+    created_at: str | None = None
+
+
 class ProjectOverviewResponse(BaseModel):
     project: OverviewProject
     head_version: OverviewVersion | None
@@ -294,6 +305,7 @@ class ProjectOverviewResponse(BaseModel):
     issue_progress: IssueProgressOut | None = None
     needs_you: list[NeedsYouItem]
     recent_activity: list[ActivityItem]
+    run_steps: list[RunStepOut] = Field(default_factory=list)
 
 
 class ErrorBody(BaseModel):

@@ -223,6 +223,7 @@ def test_openapi_contract_fields_for_session_and_projects() -> None:
         "version_tree",
         "needs_you",
         "recent_activity",
+        "run_steps",
     } <= set(overview["properties"])
 
     ready_503 = schema["paths"]["/health/ready"]["get"]["responses"]["503"]

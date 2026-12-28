@@ -672,12 +672,18 @@ def test_happy_path_verified_version_build_artifact_cards_events_pointers(env) -
         _scalar("SELECT status FROM assignments WHERE id = %s", (ids["assignment_id"],)) == "done"
     )
     assert _scalar("SELECT status FROM messages WHERE id = %s", (ids["message_id"],)) == "completed"
+    from app.domain.inbox import DEFAULT_ACCEPT_REPLY
+
     bot_rows = _rows(
         "SELECT content, agent_key, reply_to_message_id::text, role, status "
-        "FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        "FROM messages WHERE conversation_id = %s AND role = 'bot' "
+        "ORDER BY created_at, agent_key",
         (ids["conversation_id"],),
     )
-    assert bot_rows == [("页面已完成", "nova", ids["message_id"], "bot", "completed")]
+    assert bot_rows == [
+        (DEFAULT_ACCEPT_REPLY, "milo", ids["message_id"], "bot", "completed"),
+        ("页面已完成", "nova", ids["message_id"], "bot", "completed"),
+    ]
 
     events = _events(project_id)
     types = [event[0] for event in events]

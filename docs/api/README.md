@@ -75,7 +75,7 @@
 | 项 | 默认 | 说明 |
 |---|---|---|
 | JSON 请求体 | 1 MB | 上传/应用数据另有上限 |
-| 用户消息内容 | 16,000 字符 | 超过 422 `message_too_long` |
+| 用户消息内容 | 32,000 字符 | 超过 422 `message_too_long` |
 | 单会话队列 | 20 条 | 超过 409 `message_queue_full` |
 | 单消息附件 | 4 个 | 仅同项目 ready 资产；见 03 |
 | 上传单文件 | 25 MB（T0 校准） | 图片 PNG/JPEG/WebP/GIF、视频 MP4/WebM、音频 MP3/WAV、文本/Markdown；拒绝 SVG/HTML/JS |

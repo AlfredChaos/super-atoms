@@ -181,7 +181,7 @@ Body `{"agent_ids": ["a_milo", "a_nova", "a_pip"]}`。整体替换会话可调�
 
 | 字段 | 类型 | 必填 | 约束 |
 |---|---|---|---|
-| `content` | string | 是 | 去首尾空白后非空；≤16,000 字符；超长 422 `message_too_long` |
+| `content` | string | 是 | 去首尾空白后非空；≤32,000 字符；超长 422 `message_too_long` |
 | `attachment_ids` | string[] | 否 | ≤4 个；均为同项目 `assets` 且 `status=ready`、未归档；不可重复；否则 422 `invalid_attachment` / 404 `asset_not_found` |
 
 **行为**（ADR-0014）：事务内 `messages(status=queued, queue_order=next)`、`message_attachments`、`inbox_events(source=chat, source_id=message.id, dedupe_key=chat:{message.id})`；入队 Procrastinate `process_inbox`；返回 **202** Message（`status=queued`）。

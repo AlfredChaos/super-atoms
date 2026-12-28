@@ -29,7 +29,7 @@ def test_bootstrap_cookie_attributes_and_hash_only(provider_configured: str) -> 
             "aigc": "mock",
             "custom_agents": False,
         }
-        assert body["limits"]["message_chars"] == 16000
+        assert body["limits"]["message_chars"] == 32000
         assert body["limits"]["conversation_queue"] == 20
         assert body["limits"]["message_attachments"] == 4
 
@@ -292,7 +292,7 @@ def test_home_and_home_messages(provider_configured: str) -> None:
         assert empty.json()["error"]["code"] == "empty_message"
 
         too_long = client.post(
-            "/api/home/messages", headers=headers, json={"content": "x" * 16001}
+            "/api/home/messages", headers=headers, json={"content": "x" * 32001}
         )
         assert too_long.status_code == 422
         assert too_long.json()["error"]["code"] == "message_too_long"

@@ -51,7 +51,7 @@ from app.domain.tickets import (
     stop_ticket,
 )
 
-BOT_REPLY_LIMIT = 16000
+BOT_REPLY_LIMIT = 32000
 
 
 # --------------------------------------------------------------------------- #
@@ -312,6 +312,7 @@ def _ensure_bot_reply(
             .where(
                 Message.conversation_id == ticket.conversation_id,
                 Message.role == "bot",
+                Message.agent_key == "nova",
                 Message.reply_to_message_id == message.id,
             )
             .order_by(Message.created_at.asc())

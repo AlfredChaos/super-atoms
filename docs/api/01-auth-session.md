@@ -63,7 +63,7 @@
     "custom_agents": false
   },
   "limits": {
-    "message_chars": 16000,
+    "message_chars": 32000,
     "conversation_queue": 20,
     "message_attachments": 4,
     "quota_enforcement": "placeholder"
@@ -89,7 +89,7 @@
   "project_count": 1,
   "system_provider_ok": true,
   "features": {"demo_tools": false, "aigc": "mock", "custom_agents": false},
-  "limits": {"message_chars": 16000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "placeholder"}
+  "limits": {"message_chars": 32000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "placeholder"}
 }
 ```
 
@@ -136,7 +136,7 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `content` | string | 是 | 1–16,000 字符，非空 |
+| `content` | string | 是 | 1–32,000 字符，非空 |
 | `attachment_ids` | string[] | 否 | ≤4 个同项目 `ready` 资产（上传走 `POST /api/projects/{pid}/assets`） |
 | `conversation_id` | string/null | 否 | 指定默认项目下会话；缺省使用/创建标题为「主聊天」的默认会话 |
 

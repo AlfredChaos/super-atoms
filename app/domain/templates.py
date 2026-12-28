@@ -25,7 +25,7 @@ DEFAULT_ALLOWED_SOURCES: tuple[str, ...] = (
 AGENT_KEYS: tuple[str, ...] = ("milo", "nova", "pip", "scout")
 
 LIMITS: dict[str, Any] = {
-    "message_chars": 16000,
+    "message_chars": 32000,
     "conversation_queue": 20,
     "message_attachments": 4,
     "quota_enforcement": "placeholder",

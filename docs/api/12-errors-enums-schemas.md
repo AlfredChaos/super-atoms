@@ -178,7 +178,7 @@
 | 所有 Owner API | Cookie 必须有效；修改请求 Origin 必须为工作台 origin；资源必须属于 owner；跨 owner 返回 404/403（不得泄露存在性） |
 | 应用数据 API | Host 必须匹配 namespace；无 Cookie；`client_id`/key 校验；每 client 256 key/64KB value；单次 batch ≤50 |
 | 文件路径 | 沙箱/版本文件均为相对路径，禁止 `..`/绝对路径/空/反斜杠；URL 路径参数要 encode |
-| 文本长度 | 消息 16,000 字符；Issue title 200/description 4000；Issue checklist 项 500；schedule instruction 4000；memory 64KB；`note` 4000；prompt 4000；API body 1MB |
+| 文本长度 | 消息 32,000 字符；Issue title 200/description 4000；Issue checklist 项 500；schedule instruction 4000；memory 64KB；`note` 4000；prompt 4000；API body 1MB |
 | 上传 | MIME 白名单；50MB 上限按部署（默认 25MB）；拒绝 SVG/HTML/JS；图片重编码/去 EXIF；媒体不入 PostgreSQL |
 | 画布 | `base_revision` 必填；item_type P0 5 种；node `(project_id,item_type,ref_id)` 唯一；坐标/宽高/缩放范围见 06 |
 | 版本/发布 | 只有 verified 版本可预览/发布/恢复/成为 head/current；发布要求 entry_route ∈ pages；slug 全局唯一且首次发布后锁定 |

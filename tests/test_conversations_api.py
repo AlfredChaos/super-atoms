@@ -536,6 +536,34 @@ def test_home_messages_reuse_queue_and_create_main_conversation(
         assert event_count(provider_configured, default_project_id, "conversation.created") == 1
 
 
+def test_message_content_limit_is_32000(
+    provider_configured: str,
+    monkeypatch,
+) -> None:
+    recorder = QueueRecorder()
+    install_recorder(monkeypatch, recorder)
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured)
+        conversation = create_conversation(client, headers, project["id"])
+
+        at_limit = client.post(
+            f"/api/conversations/{conversation['id']}/messages",
+            headers=headers,
+            json={"content": "x" * 32000},
+        )
+        assert at_limit.status_code == 202, at_limit.text
+        assert len(at_limit.json()["content"]) == 32000
+
+        over = client.post(
+            f"/api/conversations/{conversation['id']}/messages",
+            headers=headers,
+            json={"content": "x" * 32001},
+        )
+        assert over.status_code == 422
+        assert over.json()["error"]["code"] == "message_too_long"
+
+
 def test_messages_queue_order_limits_and_attachments(
     provider_configured: str,
     monkeypatch,
@@ -579,7 +607,7 @@ def test_messages_queue_order_limits_and_attachments(
 
         for payload in (
             {"content": "   "},
-            {"content": "x" * 16001},
+            {"content": "x" * 32001},
         ):
             bad = client.post(
                 f"/api/conversations/{conversation['id']}/messages",
@@ -599,7 +627,7 @@ def test_messages_queue_order_limits_and_attachments(
             client.post(
                 f"/api/conversations/{conversation['id']}/messages",
                 headers=headers,
-                json={"content": "x" * 16001},
+                json={"content": "x" * 32001},
             ).json()["error"]["code"]
             == "message_too_long"
         )

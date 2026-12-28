@@ -496,6 +496,7 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
             model=snapshot.get("model_name"),
             latency_ms=snapshot.get("latency_ms"),
             tokens=snapshot.get("tokens"),
+            reply=decision.reply,
         )
         if finalized.ticket is not None:
             ticket_id = str(finalized.ticket.id)

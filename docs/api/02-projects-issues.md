@@ -133,6 +133,9 @@
   "needs_you": [{"request_id": "r_...", "card_id": "card_...", "conversation_id": "c_...", "kind": "approval", "title": "把预约表单接入项目数据", "created_at": "..."}],
   "recent_activity": [
     {"seq": 42, "type": "version.created", "created_at": "2026-12-28T04:12:00Z", "summary": "版本 1 通过自检 5/5"}
+  ],
+  "run_steps": [
+    {"ticket_id": "t_...", "assignment_id": "a_...", "agent_key": "nova", "step_index": 1, "title": "读取项目文件", "status": "done", "detail": null, "created_at": "2026-12-28T04:11:30Z"}
   ]
 }
 ```
@@ -140,6 +143,7 @@
 - `team` 的 `schedulable` / `status` 为当前会话（未传 `conversation_id` 时取项目级模板，`idle`）；`current` 未传会话时设为 `head_version`/默认分支或 null。
 - `needs_you[].conversation_id` 为请求归属会话（用于会话 tab 待处理徽标聚合）；无会话归属时为 `null`，有归属时为对应会话 id。
 - `issue_progress` 与 Project 对象同口径（按 `issues.status` 聚合）；`recent_activity` 最近 20 条；`version_tree` 最多 100 个版本节点。详情分别用版本/会话端点。
+- `run_steps` 仅在传 `conversation_id` 时返回（否则为 `[]`）：它是该会话 `run.step` 事件的持久快照，供刷新/晚加入后恢复运行进度。按 `(ticket_id, assignment_id, step_index)` 去重并保留最高 `seq` 的最新状态，最多回溯最近 300 条 `run.step` 事件，按对应事件 `seq` 升序返回；`detail` 截断至 300 字符。
 
 ## 3. 策略与记忆
 

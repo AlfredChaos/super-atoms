@@ -496,12 +496,18 @@ def test_chat_accept_to_done_full_pipeline(pipeline_env) -> None:
         _scalar("SELECT status FROM messages WHERE id = %s", (message_id,))
         == "completed"
     )
+    from app.domain.inbox import DEFAULT_ACCEPT_REPLY
+
     bot_rows = _rows(
         "SELECT content, agent_key, reply_to_message_id::text, role, status "
-        "FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        "FROM messages WHERE conversation_id = %s AND role = 'bot' "
+        "ORDER BY created_at, agent_key",
         (conversation_id,),
     )
-    assert bot_rows == [("页面已完成", "nova", message_id, "bot", "completed")]
+    assert bot_rows == [
+        (DEFAULT_ACCEPT_REPLY, "milo", message_id, "bot", "completed"),
+        ("页面已完成", "nova", message_id, "bot", "completed"),
+    ]
 
     events = _events(project_id)
     types = [event[0] for event in events]
@@ -576,6 +582,200 @@ def test_noise_ignore_has_no_ticket(pipeline_env) -> None:
     assert "decision.created" in types
     assert "card.created" in types
     assert "message.updated" in types
+
+
+def test_explicit_greeting_ignore_creates_milo_reply_without_ticket(pipeline_env) -> None:
+    from app.domain.inbox import DEFAULT_SMALL_TALK_REPLY
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.milo_decision = MiloDecision(
+        outcome="ignore",
+        reason="greeting",
+        confidence=0.95,
+        reply="你好!告诉我你想做什么产品或要改什么。",
+    )
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "你好")
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:ignore"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 0
+    assert _scalar("SELECT count(*) FROM assignments WHERE project_id = %s", (project_id,)) == 0
+    assert _scalar("SELECT status FROM messages WHERE id = %s", (message_id,)) == "completed"
+    bot_rows = _rows(
+        "SELECT content, agent_key, role, status, queue_order, reply_to_message_id::text "
+        "FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        (conversation_id,),
+    )
+    assert bot_rows == [
+        (
+            "你好!告诉我你想做什么产品或要改什么。",
+            "milo",
+            "bot",
+            "completed",
+            0,
+            message_id,
+        )
+    ]
+    assert (
+        _scalar(
+            "SELECT last_message_at IS NOT NULL FROM conversations WHERE id = %s",
+            (conversation_id,),
+        )
+        is True
+    )
+    events = _events(project_id)
+    assert any(
+        typ == "message.created"
+        and payload["message"]["role"] == "bot"
+        and payload["message"]["agent_key"] == "milo"
+        for typ, payload, _ in events
+    )
+    assert _rows(
+        "SELECT outcome FROM decisions WHERE event_id = %s", (event_id,)
+    ) == [("ignore",)]
+    assert (
+        _scalar(
+            "SELECT count(*) FROM cards WHERE kind = 'decision' AND conversation_id = %s",
+            (conversation_id,),
+        )
+        == 1
+    )
+
+    # Reprocessing the same event must not duplicate the reply.
+    event_count = len(events)
+    assert _out(tasks.process_inbox(None, event_id)) == "idempotent"
+    assert (
+        _scalar(
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )
+        == 1
+    )
+    assert len(_events(project_id)) == event_count
+
+    # Fallback when the model omits `reply`.
+    runtime.milo_decision = MiloDecision(outcome="ignore", reason="small talk", confidence=0.9)
+    conv2 = _create_conversation(project_id)
+    event2, _message2 = _send_message(project_id, conv2, "嗨")
+    assert _out(tasks.process_inbox(None, event2)) == "processed:ignore"
+    assert _rows(
+        "SELECT content, agent_key FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        (conv2,),
+    ) == [(DEFAULT_SMALL_TALK_REPLY, "milo")]
+
+
+def test_explicit_accept_creates_milo_ack_with_ticket_and_assignment(pipeline_env) -> None:
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.milo_decision = MiloDecision(
+        outcome="accept",
+        reason="delivery request",
+        confidence=0.95,
+        reply="收到!我会安排团队来搭建这个页面。",
+    )
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(
+        project_id, conversation_id, "做一个待办清单网页"
+    )
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+    assert _rows(
+        "SELECT content, agent_key FROM messages WHERE conversation_id = %s AND role = 'bot'",
+        (conversation_id,),
+    ) == [("收到!我会安排团队来搭建这个页面。", "milo")]
+    ticket_rows = _rows(
+        "SELECT id::text, stage FROM tickets WHERE project_id = %s", (project_id,)
+    )
+    assert len(ticket_rows) == 1
+    assert ticket_rows[0][1] == "queued"
+    assert (
+        _scalar(
+            "SELECT count(*) FROM assignments WHERE ticket_id = %s",
+            (ticket_rows[0][0],),
+        )
+        == 1
+    )
+    assert (
+        _scalar(
+            "SELECT count(*) FROM cards WHERE kind = 'decision' AND conversation_id = %s",
+            (conversation_id,),
+        )
+        == 1
+    )
+
+    assert _out(tasks.process_inbox(None, event_id)) == "idempotent"
+    assert _scalar("SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == 1
+    assert (
+        _scalar(
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )
+        == 1
+    )
+
+
+def test_non_explicit_event_does_not_create_chat_reply(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.models import Conversation, InboxEvent, Message
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.milo_decision = MiloDecision(
+        outcome="ignore",
+        reason="noise",
+        confidence=0.9,
+        reply="不应发送的回复",
+    )
+    conversation_id = _create_conversation(project_id)
+    session = get_session_factory()()
+    try:
+        conversation = session.get(Conversation, conversation_id)
+        assert conversation is not None
+        now = datetime.now(UTC)
+        message = Message(
+            project_id=project_id,
+            conversation_id=conversation.id,
+            role="user",
+            status="queued",
+            queue_order=1,
+            content="外部事件",
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(message)
+        session.flush()
+        event = InboxEvent(
+            project_id=project_id,
+            source="schedule",
+            source_id=str(message.id),
+            dedupe_key=f"schedule:{message.id}",
+            text="外部事件",
+            payload={
+                "message_id": str(message.id),
+                "conversation_id": str(conversation.id),
+            },
+            thread_key=conversation.thread_key,
+            status="received",
+        )
+        session.add(event)
+        session.commit()
+        event_id = str(event.id)
+    finally:
+        session.close()
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:ignore"
+    assert (
+        _scalar(
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )
+        == 0
+    )
 
 
 def test_observe_inferred_would_accept_and_observe_explicit_accepts(pipeline_env) -> None:
@@ -875,7 +1075,7 @@ def test_hitl_pause_resume_new_pause_and_idempotent_resume(pipeline_env) -> None
             "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
             (conversation_id,),
         )
-        == 1
+        == 2
     )
     # Duplicate resume task never calls continue_run again.
     assert _out(tasks.resume_requirement(None, request_id)) == "idempotent"

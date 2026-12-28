@@ -42,6 +42,8 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 
 > 建议流程：客户端先用 REST 拉取项目/会话/消息/卡片/画布快照（得到 `latest_seq`，可由 `GET /overview`/SSE hello），然后订阅 SSE；断线自动重连带 `Last-Event-ID`；收到 `resync` 则重新拉取快照。
 
+`run.step` 的持久快照由 `GET /api/projects/{project_id}/overview?conversation_id=<id>` 的 `run_steps` 字段提供（见 [02-projects-issues.md](02-projects-issues.md)）；刷新或晚加入时先用该快照恢复运行进度，再衔接后续 `run.step` SSE 增量。
+
 ## 2. 事件信封
 
 所有事件 `data` 为同一 JSON 信封：
@@ -94,7 +96,7 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 | `ticket.updated` | `ticket`（`stage/outcome/issue_id/issue` 等摘要变化） | 状态机推进、stop/retry、完成 |
 | `assignment.created` | `assignment`（`id,ticket_id,worker,attempt,status`） | 创建 attempt |
 | `assignment.updated` | `assignment`（状态/`run_id`/`finished_at`） | Worker 开始/结束 attempt |
-| `run.step` | `ticket_id`, `assignment_id`, `agent_key`, `step_index`, `title`, `status(working/done/failed)`, `detail?` | Nova/Pip 步骤列表（工具执行/构建/验收）增量 |
+| `run.step` | `ticket_id`, `assignment_id`, `agent_key`, `step_index`, `title`, `status(working/done/failed)`, `detail?` | Nova/Pip 步骤列表（工具执行/构建/验收）增量；持久快照见 `overview.run_steps` |
 | `bot.status` | `agent_key`, `status(idle/thinking/working/waiting/blocked/done)`, `ticket_id?` | 头像/状态行更新（映射到 open-bot-avatar） |
 
 ### 3.4 卡片与请求

@@ -289,6 +289,59 @@ def set_default_project_endpoint(
     return project_dict(session, project, settings)
 
 
+def _run_steps_snapshot(
+    session: Session,
+    *,
+    project_id: Any,
+    conversation_id: Any,
+) -> list[dict[str, Any]]:
+    events = list(
+        session.scalars(
+            select(ProjectEvent)
+            .where(
+                ProjectEvent.project_id == project_id,
+                ProjectEvent.conversation_id == conversation_id,
+                ProjectEvent.type == "run.step",
+            )
+            .order_by(ProjectEvent.seq.desc())
+            .limit(300)
+        ).all()
+    )
+    latest: dict[tuple[str | None, str | None, int], tuple[int, dict[str, Any]]] = {}
+    for event in events:
+        payload = event.payload if isinstance(event.payload, dict) else {}
+        try:
+            step_index = int(payload.get("step_index") or 0)
+        except (TypeError, ValueError):
+            step_index = 0
+        raw_ticket = payload.get("ticket_id")
+        if raw_ticket is None and event.ticket_id is not None:
+            raw_ticket = str(event.ticket_id)
+        raw_assignment = payload.get("assignment_id")
+        ticket_id = str(raw_ticket) if raw_ticket is not None else None
+        assignment_id = str(raw_assignment) if raw_assignment is not None else None
+        key = (ticket_id, assignment_id, step_index)
+        if key in latest:
+            continue
+        detail = payload.get("detail")
+        agent_key = payload.get("agent_key")
+        latest[key] = (
+            int(event.seq),
+            {
+                "ticket_id": ticket_id,
+                "assignment_id": assignment_id,
+                "agent_key": str(agent_key) if agent_key is not None else None,
+                "step_index": step_index,
+                "title": str(payload.get("title") or ""),
+                "status": str(payload.get("status") or ""),
+                "detail": str(detail)[:300] if detail is not None else None,
+                "created_at": iso(event.created_at),
+            },
+        )
+    ordered = sorted(latest.values(), key=lambda item: item[0])
+    return [row for _seq, row in ordered]
+
+
 def _ordered_agents(agents: list[AgentDefinition]) -> list[AgentDefinition]:
     def sort_key(agent: AgentDefinition) -> tuple[int, str]:
         try:
@@ -451,6 +504,16 @@ def get_project_overview(
             }
         )
 
+    run_steps = (
+        _run_steps_snapshot(
+            session,
+            project_id=project.id,
+            conversation_id=conversation.id,
+        )
+        if conversation is not None
+        else []
+    )
+
     return {
         "project": {
             "id": str(project.id),
@@ -484,4 +547,5 @@ def get_project_overview(
         "issue_progress": issue_progress_counts(session, project.id),
         "needs_you": needs_you,
         "recent_activity": recent_activity,
+        "run_steps": run_steps,
     }

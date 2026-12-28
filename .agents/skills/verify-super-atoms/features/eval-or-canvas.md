@@ -39,12 +39,12 @@ Automated driver (proven 2026-12-28 on `HEAD af52e79`; evidence in `docs/impleme
 When an eval report card exists from a generated version (requires `home-generate-preview` preconditions):
 
 - In chat wait `[data-testid="card-eval_report"]`; assert `[data-testid="eval-verdict"]` reads `结论：通过` (or `未通过`/`不确定`), `[data-testid="eval-check"]` items have `data-result` (`pass`/`fail`/`uncertain`), and `证据` expands.
-- On `[data-testid="card-preview"]` click `查看 eval_report`; wait `[data-testid="preview-eval-panel"]` and verify checks/verdict; click `打开预览` in an eval card to route to the Preview tab (blocked on S1 by the missing versions API — see below).
+- On `[data-testid="card-preview"]` click `查看 eval_report`; wait `[data-testid="preview-eval-panel"]` and verify checks/verdict; click `打开预览` in an eval card to route to the Preview tab (works on S1-09+; failed with `版本列表加载失败 / Not Found` on pre-S1-09 `af52e79`).
 
 ## Gotchas
 
 - **Both pages are placeholders in S1.** `/eval` renders only the empty state; `画布` renders static ReactFlow nodes and explicitly says `将在 W2-F1 接入`. Do not claim assets, World Canvas, Eval 2.0 runs/metrics/judge audit, or AIGC are verified from this journey. Real work is in W2-02/W2-F1 (assets/canvas) and W2-06/W2-F4 (Eval 2.0).
 - Canvas nodes are hardcoded V1/V2 placeholders in `frontend/src/components/workspace/CanvasTab.tsx`; they are not derived from project versions and do not persist.
 - The in-chat `eval_report` card is a separate S1 feature from the `/eval` page. It is only produced by a pipeline run with a real/stand-in LLM and sandbox verification.
-- Clicking `打开预览` / `预览` on version or eval cards switches to PreviewTab, which currently fails with `版本列表加载失败 / Not Found` on merged S1 because `GET /api/projects/{id}/versions` is missing. See `product-bug-missing-versions-api.md`.
-- This smoke journey proves the skill's launch/doctor/drive/evidence/cleanup mechanics on the real stack, not the GATE-S1 main chain; the main chain still needs the Version API fix and a Provider/LLM decision.
+- Clicking `打开预览` / `预览` on version or eval cards switches to PreviewTab. On pre-S1-09 (`af52e79`) that failed with `版本列表加载失败 / Not Found` because `GET /api/projects/{id}/versions` was missing; S1-09 (`b588728`) fixed it and PreviewTab loads versions. Historical evidence: `docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/product-bug-missing-versions-api.md`.
+- This smoke journey proves the skill's launch/doctor/drive/evidence/cleanup mechanics on the real stack; the main-chain preview/publish/atomsdb path is proven separately by `publish-atomsdb` (S1-09). A full `home-generate-preview` still needs a Provider/LLM decision.

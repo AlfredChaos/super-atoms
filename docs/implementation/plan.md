@@ -425,7 +425,7 @@ flowchart LR
   4. 审批/提问卡片（HITL）与 Needs you；
   5. 画布/资产上传或 Eval 页面（任选其一落 feature map，另一个 W2 补齐）。
 - **证明**：S1-08 必须真实执行一遍（launch → doctor → drive 一个 feature → evidence → cleanup），确认证据仍在；未执行的 skill 只是草稿。
-- **现状（S1-08）**：已建立于 `.agents/skills/verify-super-atoms/`（`SKILL.md`、`features/` 5 个旅程、`scripts/` 可执行 helpers）；S1 实跑证据在 `docs/implementation/evidence/s1/verify-skill/`（launch/doctor 正反例、`eval-or-canvas` 真跑与 cleanup 验证）。主链 `publish-atomsdb` 被真实产品缺陷阻断：S1 后端缺 `GET /api/projects/{id}/versions` 等版本读接口，PreviewTab 报 `版本列表加载失败 / Not Found`（复现见证据目录 `product-bug-missing-versions-api.md`）；修复后运行 `scripts/drive.sh --feature publish-atomsdb` 补主链证据。
+- **现状（S1-08 / S1-09 复核）**：已建立于 `.agents/skills/verify-super-atoms/`（`SKILL.md`、`features/` 5 个旅程、`scripts/` 可执行 helpers）；S1 实跑证据在 `docs/implementation/evidence/s1/verify-skill/`（launch/doctor 正反例、`eval-or-canvas` 与主链 `publish-atomsdb` 真跑、cleanup 验证）。S1-08 首次真跑发现 S1 后端缺 `GET /api/projects/{id}/versions` 等版本读接口导致 PreviewTab 报 `版本列表加载失败 / Not Found`；S1-09（merge `b588728`）合入版本 list/tree/detail/files/diff/restore API 后基于最新 main 复跑 `publish-atomsdb` 全 12 步通过（真实 UI 完成预览→发布→应用域→atomsdb 写入/刷新持久化→下线 404），证据与历史阻断记录见该证据目录的 `run.md` 与 `history-pre-s1-09/`。
 - **维护**：按 pstack `/maintain-verification-skill` 的建议，在每个门禁更新 feature map/选择器/证据。
 
 ### 7.2 里程碑门禁矩阵

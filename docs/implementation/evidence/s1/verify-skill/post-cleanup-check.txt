@@ -1,0 +1,40 @@
+### Post-cleanup verification for run s1-08-publish-s1-09
+date_utc=2026-12-28T01:03:40Z
+$ for p in 8123 8180 55433; do lsof -nP -iTCP:$p -sTCP:LISTEN -t; done
+port 8123 listeners: none
+port 8180 listeners: none
+port 55433 listeners: none
+$ ps aux | grep -E 'uvicorn app.main:app|app.worker|builder_sandbox.*server.js' | grep -v grep
+no leftover verify processes
+$ ls -d .tmp/verify .tmp/pgdata
+no .tmp/verify run dirs
+no .tmp/pgdata
+--- evidence still present ---
+01-home-bootstrap.png
+02-preview-iframe.png
+03-published-panel.png
+04-published-app-empty.png
+05-published-app-written.png
+06-published-app-after-reload.png
+07-unpublished-panel.png
+08-published-app-404.png
+app-after-reload.txt
+app-after-write.txt
+app-before-write.txt
+cookie-meta.json
+db-after-publish.txt
+db-after-unpublish.txt
+doctor-ok.txt
+e2e-commands.txt
+environment.txt
+history-pre-s1-09
+home-page.txt
+http-after-unpublish.txt
+http-app-host.txt
+post-cleanup-check.txt
+precondition-seed.txt
+preview-tab.txt
+publish-panel.txt
+result.json
+server-logs-tail.txt
+unpublish-panel.txt

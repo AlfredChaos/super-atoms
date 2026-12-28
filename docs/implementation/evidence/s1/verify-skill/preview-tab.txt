@@ -1,0 +1,32 @@
+preview_url=https://pv-3a34566cfea35e7a.alfred-develop.online
+iframe_sandbox=allow-scripts allow-forms allow-same-origin
+preview_heading=山野咖啡 · 本地验证应用
+--- preview tab text ---
+版本
+已验证
+V1 · 已验证 · main · 预约表单与 atomsdb 持久化（前置 seed，非被测功能）
+自检 4/4
+main
+验证于 2026-12-28 09:03
+
+预约表单与 atomsdb 持久化（前置 seed，非被测功能）
+
+页面：/
+
+应用预览
+桌面
+刷新
+新标签打开
+分享
+发布到线上
+未发布
+
+尚未发布到线上。发布后可通过公网子域链接访问；应用数据按 slug 命名空间持久化。
+
+发布版本（仅已验证）
+V1 · 预约表单与 atomsdb 持久化（前置 seed，非被测功能）
+入口路由
+/
+slug（首次发布可选，留空自动生成；首次发布后锁定）
+3–24 位小写字母/数字/连字符；保留词与 pv- 前缀不可用。
+发布 V1

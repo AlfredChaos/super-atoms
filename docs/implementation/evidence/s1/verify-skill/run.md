@@ -1,78 +1,62 @@
-# S1-08 verify-super-atoms — real-stack run evidence
+# S1 主链 `publish-atomsdb` 真实本地栈复跑（S1-09 合并后）
 
-- **日期**：2026-12-28
-- **分支 / HEAD**：`s1-08-verify-skill` @ `af52e79041fb96485ea75aa574b260c76f5631b7`（base `main@af52e79`）
-- **结论**：`verify-super-atoms` skill 已建立，并在真实本地栈上完成了 **launch → doctor → drive → evidence → cleanup** 全流程（`eval-or-canvas` journey 通过，cleanup 后无残留进程/端口，证据保留）。**主链 `publish-atomsdb` 的 UI journey 被一个真实产品缺陷阻断**：合并后的 S1 后端没有 `GET /api/projects/{project_id}/versions` / `GET /api/versions/{version_id}`（也没有 restore），S1-07 `PreviewTab` 因此显示 `版本列表加载失败 / Not Found`，无法进入发布面板。按任务边界未修改 `app/`/`frontend/`；复现与分诊证据见 `product-bug-missing-versions-api.md`。
-- **证据目录**：`docs/implementation/evidence/s1/verify-skill/`（本目录：canonical 一键流程 `s1-08-canonical` + 手工排障/负向验证运行 `s1-08-real` 的日志与 bug 证据）。
+- **日期**：2026-12-28（UTC `2026-12-28T01:03Z`）
+- **基线 / 分支**：`main@b588728affa40e79bc18195d6af3b852f55dfc12`（`b588728 Merge branch 's1-09-version-apis'`，含 S1-08 与 S1-09）；验证所在分支 `s1-08-verify-skill`（fast-forward 到最新 `main` 后提交本次证据）。
+- **结论**：**通过**。基于最新 `main` 重跑 `verify-e2e.sh --feature publish-atomsdb` 全流程（launch → doctor → drive → evidence → cleanup）exit 0；`publish-atomsdb` 全部 12 步 PASS。S1-09 合入版本读/恢复 API 后，真实 S1-07 `PreviewTab` 成功加载版本列表（`V1 · 已验证 · main`）并生成预览 iframe（不再出现 `版本列表加载失败 / Not Found`）；发布、应用域名 Host 访问、`window.atomsdb` 写入、刷新后持久化、下线后 404 且数据保留均通过真实 UI + 真实后端完成。**未调用真实 LLM（未消耗 DeepSeek 余额）**，使用明确标注的前置 seed verified version；未修改任何业务代码。
+- **证据目录**：`docs/implementation/evidence/s1/verify-skill/`（本目录；`history-pre-s1-09/` 保留 S1-08 首次跑时发现缺版本读接口的阻断证据，仅作历史记录）。
 
-## 1. 环境与启动
+## 1. 环境与启动（`environment.txt`、`e2e-commands.txt`、`doctor-ok.txt`）
 
-`environment.txt` 记录：
+- macOS arm64（Darwin 27.2.0）、Node v26.8.1、npm 11.19.0、pnpm 10.11.0、uv 0.12.13、PostgreSQL 16.16（Homebrew）。
+- Playwright module/CLI 1.63.0；Chromium headless shell 1255（`159.0.8154.6`）；1280×900；`drive.mjs` 自动发现本机 Chromium。
+- 隔离端口：web `8123`、sandbox `8180`、PostgreSQL `55433`（库 `super_atoms_verify`），避开 `5432/55432/8000/8080`；临时 `DATA_DIR` 在 `.tmp/verify/s1-08-publish-s1-09/`。
+- 启动顺序：`scripts/local_pg.sh start`（隔离端口/库）→ `python -m app.db setup`（Alembic head `0002_idempotency_keys` + Procrastinate schema + system Provider/agent templates seed）→ builder-sandbox `node lib/server.js` → worker `python -m app.worker` → web `python -m uvicorn app.main:app`（`FRONTEND_DIST_DIR=frontend/dist` 服务真实 SPA）→ owner bootstrap 探针。
+- 就绪状态：`/health/live` 200 `alive`；`/health/ready` 200 `checks: database/migrations/system_provider/asset_store = ok`（`adapter=deepseek, default_model=deepseek-chat`，key 为本地占位符 `local-verify-placeholder-not-a-real-key`）；sandbox `/healthz` 200 `chromium:"ok"`；`GET /` 200 真实 SPA；bootstrap 200 并建立匿名 owner + 默认项目 `924370af-257c-415f-b4f6-d645ab3c5d62`。
+- `doctor.sh --run-id s1-08-publish-s1-09`：13 项全 PASS，exit=0（`doctor-ok.txt`）。
 
-- macOS arm64 (Darwin 27.2.0)；GitHub repo worktree `/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill`。
-- Node v26.8.1 / npm 11.19.0 / pnpm 10.11.0 / uv 0.12.13 / PostgreSQL 16.16 (Homebrew)。
-- Playwright CLI/module 1.63.0；Chromium headless shell `chromium_headless_shell-1255`（`159.0.8154.6`）。Playwright 1.63 默认查找 `chromium_headless_shell-1243`，本机缓存只有 `1255/1228`，因此 `drive.mjs` 按缓存目录自动发现现有可执行文件（`VERIFY_CHROMIUM_PATH` 可覆盖），未下载新浏览器。
-- 隔离端口：web `8123`、sandbox `8180`、PostgreSQL `55433`（db `super_atoms_verify`）；避开 `5432/55432/8000/8080`。数据目录为 `.tmp/verify/<run-id>/data`，运行环境与 cookie jar 都在 `.tmp/verify/<run-id>/`，cleanup 删除。
-- 外部 LLM：**未调用**。`SYSTEM_LLM_API_KEY=local-verify-placeholder-not-a-real-key`（仅满足 seed/readiness 的本地占位符）。
-- 前端构建：`cd frontend && pnpm install --frozen-lockfile && pnpm build` 成功（`frontend/dist/index.html` 601 B）；`builder_sandbox/npm ci --ignore-scripts --no-audit --no-fund` 成功。`builder_sandbox/.cache/npm-cache` 未预热（见限制）。
-- Postgres 起始为仓库 `scripts/local_pg.sh`（`PGPORT=55433 PGDATABASE=super_atoms_verify`）；若 `.tmp/pgdata` 已存在则 helper 改用 run 目录内独立 `initdb` 集群，不触碰已有实例。
-
-主要命令与结果：
+## 2. 实跑命令与结果
 
 | 命令 | 退出码 / 结果 |
 |---|---|
-| `scripts/doctor.sh`（launch 前） | 1；7 项 FAIL，明确报未启动运行、默认端口无监听、无 worker/sandbox/provider/owner session（同逻辑见 `cleanup-and-post-check.txt` 末尾） |
-| `scripts/launch.sh --run-id s1-08-real` | 0；Postgres/迁移+seed/sandbox/worker/web 就绪，`/health/ready` 200、SPA 200、bootstrap 200 |
-| `scripts/doctor.sh --run-id s1-08-real` | 0；全部 PASS（`doctor-ok.txt`，`environment.txt` 含 `/health/live|ready`、sandbox `/healthz` JSON） |
-| `scripts/drive.sh --feature eval-or-canvas --run-id s1-08-real` | 0；4 步 PASS（`drive.txt`、`result.json`、`00-home-bootstrap.png`、`01-eval-placeholder.png`、`02-canvas-placeholder.png`、`eval-page.txt`、`canvas-tab.txt`、`db-evidence.txt`、`server-logs-tail.txt`） |
-| `scripts/drive.sh --feature publish-atomsdb --run-id s1-08-real` | 1；bootstrap/workspace/seed 通过，Preview tab 因 `GET /versions` 404 失败（`blocked-publish-atomsdb-*`） |
-| `scripts/verify-e2e.sh --feature eval-or-canvas --evidence-dir docs/implementation/evidence/s1/verify-skill --run-id s1-08-canonical` | 0；一键 launch→doctor→drive→cleanup，`e2e-commands.txt` 记录每条命令与 exit=0，产出 `result.json`、3 张截图、`db-evidence.txt`、`doctor-ok.txt`、`drive.txt`、`server-logs-tail.txt` |
-| `scripts/cleanup.sh --run-id s1-08-real` | 0；仅停止记录的 web/worker/sandbox PID 与本次 local_pg；第二次执行输出 nothing to clean（幂等） |
-| cleanup 后检查 | 端口 8123/8180/55433 无监听、无 uvicorn/worker/sandbox 进程、`.tmp/verify` 与 `.tmp/pgdata` 不存在；证据文件仍在（`cleanup-and-post-check.txt`） |
+| `.agents/skills/verify-super-atoms/scripts/verify-e2e.sh --feature publish-atomsdb --evidence-dir docs/implementation/evidence/s1/verify-skill --run-id s1-08-publish-s1-09` | **exit 0**；依次执行 launch → doctor → drive → cleanup，每段命令与 exit 记录在 `e2e-commands.txt`（17/40/59/70 行均 exit=0） |
+| `scripts/doctor.sh --run-id s1-08-publish-s1-09`（由 verify-e2e 调用） | exit 0；13 PASS（Postgres/migrations/web 进程与端口/health live+ready/SPA/sandbox/worker/system Provider/owner session） |
+| `scripts/drive.sh --feature publish-atomsdb`（由 verify-e2e 调用） | exit 0；12 步全 PASS（见 §3 与 `result.json`） |
+| `scripts/cleanup.sh --run-id s1-08-publish-s1-09`（由 verify-e2e 调用） | exit 0；仅停止本次记录的 web/worker/sandbox PID 与本次 `local_pg` 集群，删除 `.tmp/verify/s1-08-publish-s1-09` |
+| cleanup 后检查（`post-cleanup-check.txt`） | 端口 8123/8180/55433 无监听；无残留 uvicorn/worker/sandbox 进程；`.tmp/verify` 与 `.tmp/pgdata` 不存在；证据文件保留 |
 
-## 2. Doctor 负向验证（真实制造）
+## 3. Journey 结果（`result.json`、截图 01–08、文本/DB/HTTP 证据）
 
-均在一次性本地运行中真实制造并恢复（日志在证据目录）：
+### 3.1 真实用户路径（Playwright 无头 Chromium 驱动真实 SPA + 真实后端）
 
-1. **Provider 未 seed/不可用** — `UPDATE provider_configs SET enabled=false WHERE scope='system' AND kind='llm'`：`/health/ready` 503 `system_provider:"missing"`、bootstrap 503 `provider_not_configured`；doctor 报 `FAIL web_ready` + `FAIL system_provider (db rows=0)` 并给出 `app.db seed` 修复命令。恢复：`.venv/bin/python -m app.db seed` → doctor 全 PASS。（`doctor-provider-missing.txt`）
-2. **Health 不就绪** — 停止 PostgreSQL（`scripts/local_pg.sh stop`）：`/health/ready` 503 `database:"error"`；doctor 报 `postgres`/`migrations`/`web_ready` FAIL。恢复：重启 Postgres；注意 Procrastinate worker 因 DB 断开退出，doctor 立即报 `worker` FAIL，`scripts/start-service.sh worker` 重启后全 PASS。（`doctor-health-not-ready.txt`）
-3. **端口未起** — 只 `kill -TERM` 记录的 web PID：doctor 报 `web_process`/`web_port`/`web_live`/`web_ready`/`spa` FAIL（端口 8123 无监听）。恢复：`scripts/start-service.sh web` → doctor 全 PASS。（`doctor-port-not-up.txt`）
+| # | 步骤（step id） | 真实用户动作 / 断言 | 结果与证据 |
+|---|---|---|---|
+| 1 | `bootstrap-home` | 新浏览器 context 首访 `/`；前端 `BootstrapGate` 调用 `POST /api/session/bootstrap`，设置 HttpOnly `sa_owner`；首页渲染 | PASS；`01-home-bootstrap.png`、`home-page.txt`、`cookie-meta.json`（仅长度，不含 cookie 值） |
+| 2 | `open-workspace` | 点击 `[data-testid="nav-project-list"] a[data-project-id]` 进入 `/projects/<pid>` | PASS；`projectId=94bec1fe-8542-408d-bcf6-76c0f66a7444` |
+| 3 | `preview-tab-version` | 点击 workspace `role=tab name=预览`；等待 `[data-testid="version-selector"]`；断言列表含 `V1 · 已验证` 并选中该版本 | **PASS（S1-09 修复点）**；`preview-tab.txt` 显示 `V1 · 已验证 · main · 预约表单与 atomsdb 持久化（前置 seed，非被测功能）`、`自检 4/4`，不再出现 `版本列表加载失败 / Not Found` |
+| 4 | `preview-iframe` | 生成预览链接，等待 `[data-testid="preview-iframe"]`（sandbox `allow-scripts allow-forms allow-same-origin`），等待 iframe 内标题 | PASS；`preview_url=https://pv-3a34566cfea35e7a.alfred-develop.online`；iframe heading `山野咖啡 · 本地验证应用`；`02-preview-iframe.png` |
+| 5 | `publish-ui` | 在 `[data-testid="publish-panel"]` 填写 `slug=shanye-verify`，选择 `V1`，点击 `发布 V1`；等待 `[data-testid="published-link"]` 与 `已发布` 状态 | PASS；`https://shanye-verify.alfred-develop.online`；面板提示 `发布成功：…`；`03-published-panel.png`、`publish-panel.txt` |
+| 6 | `host-routing-check` | 本地 Host-header 请求已发布应用 `/`、`/sdk.js`，以及 dashboard Host 访问 `/api/apps/shanye-verify/state` | PASS；`/` 200（`cache-control: no-store`、CSP `connect-src 'self'`、无 `Set-Cookie`），`/sdk.js` 200 `application/javascript` 且含 `window.atomsdb`，dashboard Host 返回 404 `namespace_host_mismatch`（符合安全边界）；`http-app-host.txt` |
+| 7 | `atomsdb-write-ui` | 打开已发布应用（`<slug>` 子域），在真实表单填 `你的名字=林小满`、`预约时段=19:30`，点击 `提交预约`；等待 `#status` 与记录列表 | PASS；页面显示 `预约已保存` 与 `林小满 · 19:30`，数据经 `window.atomsdb.set` 走真实 `PUT /api/apps/shanye-verify/state/booking:…`；`04-published-app-empty.png`、`05-published-app-written.png`、`app-after-write.txt` |
+| 8 | `atomsdb-reload-persist` | 刷新已发布应用页面；断言记录仍在、`window.atomsdb.clientId`（localStorage）不变 | PASS；`atomsdb items after reload=[{"key":"booking:1798419810092","value":{"name":"林小满","time":"19:30"}}]`；`06-published-app-after-reload.png`、`app-after-reload.txt` |
+| 9 | `db-app-state` | `psql` 查询 `app_state`、`projects`、`versions`、`artifacts`、`project_events` | PASS；`app_state` 行 `shanye-verify | booking:1798419810092 | {"name": "林小满", "time": "19:30"}`；事件序列 `version.created → version.updated → preview.updated → version.updated → publish.updated → project.updated`；`db-after-publish.txt` |
+| 10 | `unpublish-ui` | 点击 `下线`，在 `确认下线` alertdialog 点击 `确认下线`；等待面板 `未发布` | PASS；`07-unpublished-panel.png`、`unpublish-panel.txt` |
+| 11 | `unpublish-404-and-data-retained` | 重新访问 `<slug>` 应用域；查询 DB | PASS；`GET https://shanye-verify.alfred-develop.online/ → 404 {"error":{"code":"app_not_found",…}}`；`projects.published_version_id=NULL`，`app_state` 行仍保留；`08-published-app-404.png`、`http-after-unpublish.txt`、`db-after-unpublish.txt` |
 
-## 3. 真实用户路径 vs 前置 seed / stand-in
+### 3.2 前置 seed / stand-in（明确标注，非被测功能）
 
-### 3.1 已通过的 journey：`eval-or-canvas`
+- **前置 seed（stand-in）**：`scripts/seed_precondition.py --project-id 94bec1fe-…` 直接按 S1-05 落库形状插入 verified V1（`versions.status=verified`、`builds.status=passed`、`artifacts` 含 `index.html` + `assets/app.js`、`projects.head_version_id`）并写 `version.created/updated` 事件；页面与脚本明确标注 `PRECONDITION SEED ARTIFACT · V1` 与 `预约表单与 atomsdb 持久化（前置 seed，非被测功能）`。仅替代 Nova/Pip LLM 生成的前置状态，不调用测试专用端点，不冒充被测功能；`precondition-seed.txt` 记录完整命令与输出。
+- **本地 app 子域 transport（stand-in）**：`drive.mjs` 用 Playwright `context.route` 把 `https://*.alfred-develop.online/**` 转发到本地 uvicorn 并保留 `Host` 头（等价 Ingress/DNS/TLS）。HTML、`/sdk.js`、`/api/apps/*` 均来自真实后端，无逻辑 mock；已在 `result.json.transport_stand_in` 标注。
+- **无外部 LLM**：未调用 DeepSeek 或任何外部模型；`SYSTEM_LLM_API_KEY` 为本地占位符。
+- **未验证 / 限制**：`builder_sandbox/.cache/npm-cache` 仍未预热（本 journey 不触发 sandbox build）；`home-generate-preview`（Milo→Nova→Pip 真实生成）与 `iterate-versions` 的界面内恢复仍需要真实/loopback LLM Provider 与前端恢复控件，未在本次范围。
+- **404 说明**：预览版本列表 / 发布链路不再有 404。证据中的 404 仅为两处预期行为：下线后访问 `<slug>` 返回 404 `app_not_found`；dashboard Host 访问 `/api/apps/<slug>/state` 返回 404 `namespace_host_mismatch`（安全边界，见 `http-app-host.txt`）。
 
-- **真实用户路径**：新浏览器 context 首访 `/` → 前端 `BootstrapGate` 真实调用 `POST /api/session/bootstrap` 建立匿名 owner（HttpOnly cookie）→ 首页渲染 → 导航到 `/eval` 验证占位页 → 点击左侧项目链接进入 `/projects/<id>` → 点击 workspace `画布` tab 验证 ReactFlow 占位。无 API 替代 UI 步骤。
-- **DB 副作用证据**：`db-evidence.txt` 查询 `owners`、`projects`（默认 `SA` 项目）、`agent_definitions WHERE is_template`（4 个模板），证明 bootstrap 真实落库。
-- **无 stand-in/mock**：此 journey 不访问外部 LLM、app 子域或 sandbox build，不需要 transport 映射。
-- **截图**：`00-home-bootstrap.png`、`01-eval-placeholder.png`、`02-canvas-placeholder.png`（1280×900 真实 Chromium）。
-- **说明**：这是 S1 现有占位页面的真实回归 smoke，证明 skill 机制可用；它不是 GATE-S1 主链证明（见 §4）。
+## 4. 历史记录：S1-08 首次跑的阻断证据
 
-### 3.2 被阻断的 journey：`publish-atomsdb`
+`history-pre-s1-09/` 保存 2026-12-28 在 `main@af52e79` 上首次运行 `publish-atomsdb` 的失败证据：真实 UI 在 PreviewTab 收到 `GET /api/projects/<id>/versions?limit=200 → 404`，页面显示 `版本列表加载失败 / Not Found`，发布面板不可达（`product-bug-missing-versions-api.md`、`blocked-publish-atomsdb-*`）；同目录还保存 `eval-or-canvas` 首跑与 doctor 三个负向演示（端口未起 / health 不就绪 / Provider 未 seed）。S1-09（`15e8954`，merge `b588728`）合入 `GET /api/projects/{id}/versions`、`/versions/tree`、`GET /api/versions/{id}`（`/files`、`/diff`）、`POST /api/projects/{project_id}/versions/{version_id}/restore` 后，本目录根部的本次复跑全部通过。
 
-- **真实 UI 部分**：新 context bootstrap → 首页 → 点击 nav 项目链接进入 `/projects/<id>` → 打开 `预览` tab → 因 `GET /api/projects/<id>/versions?limit=200` 返回 404，PreviewTab 渲染 `版本列表加载失败 / Not Found`（截图 `blocked-publish-atomsdb-preview-tab.png`、文本 `blocked-publish-atomsdb-preview-tab.txt`、`blocked-publish-atomsdb-drive.txt`）。
-- **前置 seed（stand-in，非被测功能）**：`scripts/seed_precondition.py` 直接按 S1-05 落库形状插入 verified V1 + dist artifact（静态山野咖啡预约应用，使用 `/sdk.js` + `/assets/app.js` + `window.atomsdb`）+ `builds` 行 + `projects.head_version_id`。仅作为无 LLM 时准备初始状态，不调用测试专用端点；记录在 `blocked-publish-atomsdb-precondition-seed.txt`。
-- **辅助 API 检查（不冒充 UI 证据）**：`blocked-publish-atomsdb-api-check.txt` 用 curl 验证了后端其余路径可用：preview-link 200 → publish `<slug>` 200 → app Host `/` 与 `/sdk.js` 200（CSP `connect-src 'self'`、`no-store`、无 cookie）→ atomsdb `PUT/GET /api/apps/<slug>/state` 200 → unpublish 200、app Host 404 `app_not_found`、DB `app_state` 保留；同时确认 `GET /api/projects/{id}/versions?limit=200` 与 `GET /api/versions/{vid}` 均 404，OpenAPI 仅注册了 publish/unpublish/preview-link 路由，无 restore 路由。
-- **结论**：根因是后端缺少 `docs/api/05 §2` 的版本只读接口，而非 Host 路由、发布、atomsdb 或前端构建；未修改业务代码，已写入 `product-bug-missing-versions-api.md` 供 GATE-S1 分诊。修复后运行 `scripts/drive.sh --feature publish-atomsdb` 即可补全 UI 主链证明。
+## 5. 本次改动
 
-### 3.3 其他说明
-
-- **local transport stand-in（仅 drive.mjs 用于 app 子域）**：Playwright `context.route` 把 `https://*.alfred-develop.online/**` 转发到本地 uvicorn 并保留 `Host` 头（等价 Ingress/DNS/TLS）；HTML、`/sdk.js`、`/api/apps/*` 均来自真实后端。本次通过的 `eval-or-canvas` 未触发该映射；`publish-atomsdb` 未走到 app 子域。已在 `SKILL.md` 与 feature 文件中标注。
-- **凭据**：运行目录 cookie jar 只保存在临时 run dir，cleanup 已删除；证据只记录 cookie 元数据（`cookie-meta.json`，`valueLength` 不含值）与占位 LLM key，不含真实密钥。
-
-## 4. 给 GATE-S1 的注意事项
-
-1. **Blocker：Version read APIs 缺失**（`product-bug-missing-versions-api.md`）。无 `GET /api/projects/{id}/versions`、`GET /api/versions/{id}`、restore，导致 Preview tab 报错、发布 UI 不可达、版本历史/恢复不可测；需补后端或调整 S1 范围后重跑 `drive.sh --feature publish-atomsdb`。
-2. **Restore 未实现**（后端无路由、前端无控件）：`iterate-versions` 的恢复子项必须按未实现报告，不能算通过。
-3. **LLM 成本约束**：本地 placeholder key 不能生成。GATE-S1 若要证明 `home-generate-preview`（Milo→Nova→Pip 真实 LLM 流程），需要决定使用真实 Provider（会消耗额度）或在真实 `SYSTEM_LLM_BASE_URL` 边界前挂本地 loopback mock 并在证据中标注。
-4. **Sandbox**：`builder_sandbox/.cache/npm-cache` 未预热，本次未调用 `/internal/build-and-verify`；真实构建前需 `cd builder_sandbox && npm run warm-cache`（联网，约 52s/275MB）。`/healthz` 已证明 Chromium 可用。
-5. **HITL**：卡片 UI + `/api/requests/{id}/respond` 代码已在 S1-07/S1-04 落地，但真实 paused Ticket/Request 需要 tool 审批或 mock runtime；跨 worker 重启的 pause/resume 仍以 `tests/test_pipeline_s1_04.py` / `tests/agent_runtime/test_hitl.py` 集成测试为准，本次未在本地栈制造真实 Agno pause。
-6. **环境**：Playwright 1.63 与本机 Chromium 1255 revision 不匹配，driver 已自动发现本机浏览器；Linux/CI 需安装对应 Chromium 或设置 `VERIFY_CHROMIUM_PATH`。
-
-## 5. 本次改动文件
-
-- `.agents/skills/verify-super-atoms/SKILL.md`
-- `.agents/skills/verify-super-atoms/features/{README.md,home-generate-preview.md,iterate-versions.md,publish-atomsdb.md,hitl-approval-question.md,eval-or-canvas.md}`
-- `.agents/skills/verify-super-atoms/scripts/{lib.sh,launch.sh,doctor.sh,start-service.sh,cleanup.sh,seed_precondition.py,drive.sh,drive.mjs,verify-e2e.sh}`（均 `chmod +x`）
-- `docs/implementation/evidence/s1/verify-skill/**`
-- `docs/implementation/plan.md`（仅 §7.1 现状/证据路径索引）
+- 证据：`docs/implementation/evidence/s1/verify-skill/`（根部为 S1-09 复跑证据；`history-pre-s1-09/` 为历史阻断记录）
+- skill 文档更新为 S1-09 现状：`.agents/skills/verify-super-atoms/SKILL.md`、`features/{README.md,home-generate-preview.md,iterate-versions.md,publish-atomsdb.md,eval-or-canvas.md}`
+- helper：`.agents/skills/verify-super-atoms/scripts/verify-e2e.sh` 增加 cleanup 前 `environment.txt` 快照
+- 索引：`docs/implementation/plan.md` §7.1 更新 S1-09 复核结果

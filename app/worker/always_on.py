@@ -112,12 +112,57 @@ def _job_id(context: JobContext | None) -> int | None:
     return getattr(job, "id", None)
 
 
+_LOG_RECORD_RESERVED = frozenset(
+    {
+        "name",
+        "msg",
+        "args",
+        "levelname",
+        "levelno",
+        "pathname",
+        "filename",
+        "module",
+        "exc_info",
+        "exc_text",
+        "stack_info",
+        "lineno",
+        "funcName",
+        "created",
+        "msecs",
+        "relativeCreated",
+        "thread",
+        "threadName",
+        "processName",
+        "process",
+        "taskName",
+        "message",
+        "asctime",
+    }
+)
+
+
+def _log_extra(
+    action: str, context: JobContext | None, outcome: dict[str, Any]
+) -> dict[str, Any]:
+    # Logging rejects extra keys that overwrite LogRecord attributes; the
+    # outcome's business ``created`` counter is emitted as ``created_count``.
+    extra: dict[str, Any] = {"action": action, "job_id": _job_id(context)}
+    for key, value in outcome.items():
+        if key == "created":
+            extra["created_count"] = value
+        elif key in _LOG_RECORD_RESERVED:
+            extra[f"outcome_{key}"] = value
+        else:
+            extra[key] = value
+    return extra
+
+
 @app.task(name="schedule_scan", pass_context=True)
 def schedule_scan(context: JobContext) -> dict[str, Any]:
     outcome = schedule_scan_once()
     logger.info(
         "schedule_scan completed",
-        extra={"action": "schedule_scan_completed", "job_id": _job_id(context), **outcome},
+        extra=_log_extra("schedule_scan_completed", context, outcome),
     )
     return outcome
 
@@ -127,7 +172,7 @@ def watchdog_tick(context: JobContext) -> dict[str, Any]:
     outcome = watchdog_tick_once()
     logger.info(
         "watchdog_tick completed",
-        extra={"action": "watchdog_tick_completed", "job_id": _job_id(context), **outcome},
+        extra=_log_extra("watchdog_tick_completed", context, outcome),
     )
     return outcome
 
@@ -137,7 +182,7 @@ def dispatch_outbox_task(context: JobContext) -> dict[str, Any]:
     outcome = dispatch_outbox_once()
     logger.info(
         "dispatch_outbox completed",
-        extra={"action": "dispatch_outbox_completed", "job_id": _job_id(context), **outcome},
+        extra=_log_extra("dispatch_outbox_completed", context, outcome),
     )
     return outcome
 
@@ -147,7 +192,7 @@ def look_around_task(context: JobContext, project_id: str) -> dict[str, Any]:
     outcome = look_around_project(project_id)
     logger.info(
         "look_around completed",
-        extra={"action": "look_around_completed", "job_id": _job_id(context), **outcome},
+        extra=_log_extra("look_around_completed", context, outcome),
     )
     return outcome
 
@@ -180,7 +225,7 @@ def look_around_scan_periodic(context: JobContext, timestamp: int) -> dict[str, 
     outcome = look_around_all()
     logger.info(
         "look_around_scan completed",
-        extra={"action": "look_around_scan_completed", "job_id": _job_id(context), **outcome},
+        extra=_log_extra("look_around_scan_completed", context, outcome),
     )
     return outcome
 

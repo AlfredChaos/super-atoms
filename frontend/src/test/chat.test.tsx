@@ -234,6 +234,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -336,6 +337,41 @@ describe("ChatPane messages", () => {
     expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["主聊天", "菜单改版"]);
     fireEvent.click(within(tabs).getByRole("tab", { name: "菜单改版" }));
     expect(onSelectConversation).toHaveBeenCalledWith("c_2");
+  });
+});
+
+describe("ChatPane session tabs", () => {
+  it("closes inactive tabs locally and switches away when closing the active tab", async () => {
+    window.sessionStorage.clear();
+    const onSelectConversation = vi.fn();
+    installChatApi({
+      conversations: [CONVERSATION, C2],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+    });
+    const first = renderChat({ onSelectConversation });
+    await screen.findByTestId("chat-empty");
+    const tabs = screen.getByTestId("conversation-tabs");
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
+      "主聊天",
+      "菜单改版",
+    ]);
+    fireEvent.click(screen.getByTestId("close-conversation-c_2"));
+    expect(within(tabs).getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["主聊天"]);
+    expect(screen.queryByTestId("close-conversation-c_1")).not.toBeInTheDocument();
+    first.unmount();
+
+    window.sessionStorage.clear();
+    installChatApi({
+      conversations: [CONVERSATION, C2],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+    });
+    const second = renderChat({ onSelectConversation });
+    await screen.findByTestId("chat-empty");
+    fireEvent.click(screen.getByTestId("close-conversation-c_1"));
+    expect(onSelectConversation).toHaveBeenCalledWith("c_2");
+    second.unmount();
   });
 });
 

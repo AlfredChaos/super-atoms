@@ -60,7 +60,7 @@ export default function HomePage() {
         idempotencyKey: keyRef.current,
       });
       keyRef.current = null;
-      navigate(`/projects/${response.project_id}?conversation=${response.conversation_id}`);
+      navigate(`/projects/${response.project_id}/workspace?conversation=${response.conversation_id}`);
     } catch (cause) {
       setSubmitError(cause);
     }

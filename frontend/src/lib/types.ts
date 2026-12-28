@@ -111,6 +111,9 @@ export interface Project {
   priority: ProjectPriority;
   tags?: string[];
   is_default: boolean;
+  /** Optional owner display values from API payloads; UI falls back to 匿名 Owner. */
+  owner_name?: string | null;
+  owner?: string | null;
   default_branch?: string;
   slug?: string | null;
   head_version_id?: string | null;

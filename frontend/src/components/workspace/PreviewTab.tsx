@@ -284,7 +284,7 @@ export default function PreviewTab({
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-testid="preview-tab">
-      <section className="rounded-xl border border-border bg-card p-3">
+      <section className="rounded-[16px] border border-[#EDE4DA] bg-card p-3.5 shadow-[0_10px_28px_rgba(104,62,38,0.07)]">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <label htmlFor="preview-version-select" className="text-[13px] font-semibold">
             版本
@@ -352,7 +352,7 @@ export default function PreviewTab({
         )}
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-3" data-testid="preview-stage">
+      <section className="rounded-[16px] border border-[#EDE4DA] bg-card p-3.5 shadow-[0_10px_28px_rgba(104,62,38,0.07)]" data-testid="preview-stage">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="text-[13px] font-semibold">应用预览</h2>
           <div
@@ -550,7 +550,7 @@ export default function PreviewTab({
         )}
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-3" data-testid="publish-panel">
+      <section className="rounded-[16px] border border-[#EDE4DA] bg-card p-3.5 shadow-[0_10px_28px_rgba(104,62,38,0.07)]" data-testid="publish-panel">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-[13px] font-semibold">发布到线上</h2>
           {publish?.published_version_id ? (

@@ -12,8 +12,9 @@ import type {
   IssueDependencySummary,
   IssueDetail,
   IssueTicketSummary,
+  Project,
 } from "@/lib/types";
-import { OVERVIEW, PROJECT, PROJECT_ID } from "./fixtures";
+import { CONVERSATION, CONVERSATION_ID, OVERVIEW, PROJECT, PROJECT_ID } from "./fixtures";
 import {
   fetchCalls,
   installFetch,
@@ -85,7 +86,11 @@ function dependenciesFor(issue: Issue, all: Issue[]): IssueDependencySummary[] {
     .map((dep) => ({ id: dep.id, key: dep.key, title: dep.title, status: dep.status }));
 }
 
-function installIssuesApi() {
+function installIssuesApi(options: { description?: string } = {}) {
+  let project: Project = {
+    ...PROJECT,
+    ...(options.description !== undefined ? { description: options.description } : {}),
+  };
   const state: ApiState = {
     issues: [
       baseIssue("i1", 1, {
@@ -149,13 +154,21 @@ function installIssuesApi() {
   const fetchMock = installFetch((request: MockRequest) => {
     const { method, path, search, body } = request;
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}`) {
-      return jsonResponse(PROJECT);
+      return jsonResponse(project);
+    }
+    if (method === "PATCH" && path === `/api/projects/${PROJECT_ID}`) {
+      const patch = body as Partial<Project>;
+      project = { ...project, ...patch };
+      return jsonResponse(project);
     }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/overview`) {
       return jsonResponse(OVERVIEW);
     }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/agents`) {
       return jsonResponse({ items: AGENTS });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/conversations`) {
+      return jsonResponse({ items: [CONVERSATION], next_cursor: null });
     }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/events`) {
       return sseResponse([sseHelloFrame(PROJECT_ID, 0)], { keepOpen: true });
@@ -286,9 +299,9 @@ function renderIssuesPage() {
   const queryClient = createQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}/issues`]}>
+      <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}`]}>
         <Routes>
-          <Route path="/projects/:id/issues" element={<ProjectIssuesPage />} />
+          <Route path="/projects/:id" element={<ProjectIssuesPage />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -301,15 +314,27 @@ afterEach(() => {
 });
 
 describe("ProjectIssuesPage", () => {
-  it("renders project header and board, then edits the issue, manages dependencies and dispatches with ticket feedback", async () => {
+  it("renders project detail and board, then edits the issue, manages dependencies and dispatches with ticket feedback", async () => {
     const { fetchMock } = installIssuesApi();
     renderIssuesPage();
 
-    expect(await screen.findByTestId("project-issues-header")).toHaveTextContent("SA");
-    expect(screen.getByTestId("project-issues-header")).toHaveTextContent("默认项目");
+    const header = await screen.findByTestId("project-detail-header");
+    expect(header).toHaveTextContent("SA");
+    expect(header).toHaveTextContent("默认项目");
     expect(screen.getByTestId("project-tags")).toHaveTextContent("官网");
-    expect(screen.getByTestId("project-issues-header")).toHaveTextContent("main");
-    expect(screen.getByTestId("project-issues-header")).toHaveTextContent("V1 · verified");
+    expect(screen.getByTestId("project-current-branch")).toHaveTextContent("main");
+    expect(screen.getByTestId("project-current-version")).toHaveTextContent("V1 · verified");
+    expect(screen.getByTestId("project-workspace-link")).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/workspace`,
+    );
+    expect(screen.getByTestId("project-background")).toHaveTextContent("菜单展示与到店预约");
+    const conversationLink = await screen.findByTestId(`project-conversation-${CONVERSATION_ID}`);
+    expect(conversationLink).toHaveTextContent("主聊天");
+    expect(conversationLink).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/workspace?conversation=${CONVERSATION_ID}`,
+    );
     expect(await screen.findByTestId("issues-board")).toBeInTheDocument();
     expect(screen.getByTestId("issue-progress-text")).toHaveTextContent("0/3");
     await waitFor(() => expect(screen.getByTestId("issue-distribution")).toHaveTextContent("待办2"));
@@ -391,6 +416,49 @@ describe("ProjectIssuesPage", () => {
     const dispatchedTicket = await screen.findByTestId("issue-ticket-t_dispatch_1");
     expect(dispatchedTicket).toHaveTextContent("t_dispatch_1");
     expect(screen.getByTestId("issue-tickets")).toHaveTextContent("执行中");
+  });
+
+  it("renders a long project background with expand/collapse and saves inline edits via PATCH", async () => {
+    const longDescription = Array.from(
+      { length: 7 },
+      (_, index) => `背景第 ${index + 1} 段：说明项目目标、范围、约束与交付背景。`,
+    ).join("\n");
+    const { fetchMock } = installIssuesApi({ description: longDescription });
+    renderIssuesPage();
+
+    const background = await screen.findByTestId("project-background");
+    expect(background).toHaveTextContent("背景第 1 段");
+    expect(background).toHaveTextContent("背景第 7 段");
+    const expandButton = within(background).getByRole("button", { name: "展开全文" });
+    expect(expandButton).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(expandButton);
+    expect(within(background).getByRole("button", { name: "收起" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+
+    fireEvent.click(within(background).getByRole("button", { name: "编辑" }));
+    const textarea = within(background).getByLabelText("项目背景描述");
+    expect((textarea as HTMLTextAreaElement).value).toBe(longDescription);
+    const updated = "新的项目背景：目标、范围与约束\n第二行补充说明";
+    fireEvent.change(textarea, { target: { value: updated } });
+    fireEvent.click(within(background).getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      const patchCall = fetchCalls(fetchMock).find(
+        ([url, init]) => url === `/api/projects/${PROJECT_ID}` && init.method === "PATCH",
+      );
+      expect(patchCall).toBeTruthy();
+      expect(JSON.parse(patchCall![1].body as string)).toEqual({ description: updated });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("project-background")).toHaveTextContent(
+        "新的项目背景：目标、范围与约束",
+      ),
+    );
+    expect(screen.getByText("已保存")).toBeInTheDocument();
+    expect(screen.queryByLabelText("项目背景描述")).not.toBeInTheDocument();
+    expect(screen.getByTestId("project-background")).not.toHaveTextContent("背景第 1 段");
   });
 
   it("validates the new-issue form and creates an issue assigned to Nova with a dependency", async () => {

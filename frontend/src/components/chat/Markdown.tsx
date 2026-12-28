@@ -88,7 +88,7 @@ export function Markdown({ content, streaming = false, className }: MarkdownProp
       data-streaming={streaming ? "true" : undefined}
       aria-busy={streaming || undefined}
       className={cn(
-        "markdown whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground",
+        "markdown whitespace-pre-wrap break-words text-[13.5px] leading-[1.7] text-body",
         streaming && "is-streaming",
         className,
       )}

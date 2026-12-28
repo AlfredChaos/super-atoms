@@ -34,6 +34,12 @@ function installDefaultApi() {
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/conversations`) {
       return jsonResponse({ items: [CONVERSATION], next_cursor: null });
     }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/issues`) {
+      return jsonResponse({ items: [], next_cursor: null });
+    }
+    if (method === "GET" && path === `/api/projects/${PROJECT_ID}/agents`) {
+      return jsonResponse({ items: [] });
+    }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/cards`) {
       return jsonResponse({ items: CARDS, next_cursor: null });
     }
@@ -79,7 +85,7 @@ afterEach(() => {
 describe("AppShell routing (S1 workbench)", () => {
   it("bootstraps, renders the three-column workspace shell, real overview and the four workspace tabs (no timeline tab)", async () => {
     installDefaultApi();
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("app-shell")).toBeInTheDocument();
     expect(screen.queryByTestId("narrow-shell")).not.toBeInTheDocument();
@@ -118,6 +124,23 @@ describe("AppShell routing (S1 workbench)", () => {
     );
   });
 
+  it("renders the project detail at /projects/:id and redirects the legacy issues route", async () => {
+    installDefaultApi();
+    const view = renderAt(`/projects/${PROJECT_ID}`);
+    expect(await screen.findByTestId("project-detail-page")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "山野咖啡 · 品牌官网" })).toBeInTheDocument();
+    expect(screen.getByTestId("project-workspace-link")).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/workspace`,
+    );
+    expect(screen.getByTestId("project-background")).toBeInTheDocument();
+    view.unmount();
+
+    renderAt(`/projects/${PROJECT_ID}/issues`);
+    expect(await screen.findByTestId("project-detail-page")).toBeInTheDocument();
+    await waitFor(() => expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`));
+  });
+
   it("renders the compact narrow shell and keyboard-operable slide-over nav below 1024px", async () => {
     installDefaultApi();
     mockViewport(true);
@@ -143,6 +166,8 @@ describe("AppShell routing (S1 workbench)", () => {
   it.each([
     ["/", "home-page"],
     ["/projects", "projects-page"],
+    [`/projects/${PROJECT_ID}`, "project-detail-page"],
+    [`/projects/${PROJECT_ID}/workspace`, "workspace-page"],
     ["/schedules", "schedules-page"],
     ["/agents", "agents-page"],
     ["/skills", "skills-page"],

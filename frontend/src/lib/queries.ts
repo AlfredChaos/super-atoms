@@ -43,6 +43,7 @@ import {
   patchConversation,
   patchIssue,
   patchMessage,
+  patchProject,
   postCardAction,
   postHomeMessage,
   postMessage,
@@ -293,6 +294,22 @@ export function useCreateProject() {
       );
       void queryClient.invalidateQueries({ queryKey: qk.projects });
       void queryClient.invalidateQueries({ queryKey: qk.home });
+    },
+  });
+}
+
+export function useUpdateProject(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<Project, Error, Partial<Pick<Project, "description">>>({
+    mutationFn: (body) => patchProject(projectId, body),
+    onSuccess: (project) => {
+      queryClient.setQueryData<Project>(qk.projectDetail(projectId), project);
+      queryClient.setQueryData<Project[]>(qk.projects, (previous) =>
+        previous
+          ? previous.map((item) => (item.id === project.id ? { ...item, ...project } : item))
+          : previous,
+      );
+      void queryClient.invalidateQueries({ queryKey: qk.projects });
     },
   });
 }

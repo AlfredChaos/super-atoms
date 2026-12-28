@@ -1,14 +1,20 @@
 import { useState, type SubmitEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowRightIcon, FolderKanbanIcon, PlusIcon, StarIcon } from "lucide-react";
+import { FolderKanbanIcon, PlusIcon, StarIcon } from "lucide-react";
+import { cn } from "cn";
 
+import {
+  ProjectOwnerBadge,
+  ProjectPriorityTag,
+  ProjectStatusPill,
+} from "@/components/project/ProjectBadges";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
-import { formatDateTime, PROJECT_STATUS_LABELS } from "@/lib/format";
+import { formatRelativeTime, projectOwnerName } from "@/lib/format";
 import {
   PROJECT_PRIORITY_VALUES,
   emptyProjectForm,
@@ -75,16 +81,28 @@ export default function ProjectsPage() {
 
   return (
     <div data-testid="projects-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1100px] px-4 py-6 sm:px-6 sm:py-8">
-        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">项目</h1>
-            <p className="mt-1 text-sm text-body">名称 / 描述 / 标签 / 状态 / 优先级 / Issue 进度 / 更新时间</p>
+      <div className="mx-auto max-w-[1040px] px-4 py-6 sm:px-8 sm:py-10">
+        <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div className="font-mono text-[10px] font-medium uppercase tracking-[0.12em] text-muted-foreground">
+              PROJECTS
+            </div>
+            <h1 className="mt-1 text-[24px] font-bold leading-tight tracking-tight text-foreground">
+              项目
+            </h1>
+            <p className="mt-2 max-w-[520px] text-xs leading-relaxed text-body">
+              所有产品项目：状态、优先级、负责人、时间与 Issue 进度。点进任意项目查看 Issues 看板与依赖图。
+            </p>
           </div>
-          <Button size="sm" onClick={() => toggleForm(!showForm)} aria-expanded={showForm}>
+          <button
+            type="button"
+            onClick={() => toggleForm(!showForm)}
+            aria-expanded={showForm}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full bg-foreground px-3.5 text-xs font-medium text-background outline-none transition-colors hover:bg-foreground/85 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
             <PlusIcon className="size-3.5" aria-hidden="true" />
             {showForm ? "收起新建" : "新建项目"}
-          </Button>
+          </button>
         </div>
 
         {showForm && (
@@ -206,16 +224,19 @@ export default function ProjectsPage() {
         )}
 
         {projects.length > 0 && (
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
-            <div className="hidden grid-cols-[minmax(0,2.5fr)_88px_64px_150px_120px_auto] items-center gap-3 border-b border-border bg-background/60 px-4 py-2.5 text-[11px] text-muted-foreground lg:grid">
+          <div>
+            <div
+              data-testid="projects-table-header"
+              className="hidden px-4 pb-2 font-mono text-[9.5px] uppercase tracking-[0.08em] text-muted-foreground lg:grid lg:grid-cols-[minmax(0,3fr)_110px_110px_130px_130px_150px] lg:items-center lg:gap-4"
+            >
               <span>项目</span>
               <span>状态</span>
               <span>优先级</span>
-              <span>Issue 进度</span>
-              <span>更新时间</span>
-              <span className="text-right">操作</span>
+              <span>负责人</span>
+              <span>时间</span>
+              <span>ISSUES</span>
             </div>
-            <ul className="divide-y divide-border">
+            <ul data-testid="projects-list" className="flex flex-col gap-2">
               {projects.map((project) => {
                 const progress = project.issue_progress ?? {
                   total: 0,
@@ -231,90 +252,102 @@ export default function ProjectsPage() {
                 const settingDefault =
                   setDefaultProject.isPending &&
                   setDefaultProject.variables?.projectId === project.id;
+                const name = project.name || "未命名项目";
+                const ownerName = projectOwnerName(project);
                 return (
                   <li
                     key={project.id}
                     data-testid={`project-row-${project.id}`}
-                    className="grid grid-cols-1 items-center gap-2 px-4 py-3 transition-colors hover:bg-muted/40 lg:grid-cols-[minmax(0,2.5fr)_88px_64px_150px_120px_auto] lg:gap-3"
+                    onClick={(event) => {
+                      if ((event.target as HTMLElement).closest("a,button")) return;
+                      navigate(`/projects/${project.id}`);
+                    }}
+                    className="group relative grid cursor-pointer grid-cols-1 gap-3 rounded-2xl border border-border bg-card px-4 py-3.5 transition-colors hover:border-[#e2d0be] hover:bg-muted/20 lg:grid-cols-[minmax(0,3fr)_110px_110px_130px_130px_150px] lg:items-center lg:gap-4"
                   >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
-                        <FolderKanbanIcon className="size-4" aria-hidden="true" />
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <Link
-                            to={`/projects/${project.id}`}
-                            className="truncate text-sm font-medium text-foreground hover:underline hover:underline-offset-2"
-                          >
-                            {project.name || "未命名项目"}
-                          </Link>
-                          {project.is_default && <Badge variant="secondary">默认</Badge>}
-                        </span>
-                        <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
-                          {project.key}
-                          {project.description ? ` · ${project.description}` : ""}
-                        </span>
-                        {project.tags && project.tags.length > 0 && (
-                          <span className="mt-1 flex flex-wrap gap-1">
-                            {project.tags.map((tag) => (
-                              <span
-                                key={tag}
-                                className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground"
-                              >
-                                {tag}
-                              </span>
-                            ))}
-                          </span>
-                        )}
-                      </span>
-                    </div>
-                    <span>
-                      <Badge variant="secondary">
-                        {PROJECT_STATUS_LABELS[project.status] ?? project.status}
-                      </Badge>
-                    </span>
-                    <span className="text-xs text-body">{project.priority}</span>
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                        <span className="font-mono text-foreground">
-                          {progress.done}/{progress.total}
-                        </span>
-                        <span>{percentage}%</span>
-                      </div>
-                      <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-secondary">
-                        <div
-                          className="h-full rounded-full bg-primary"
-                          style={{ width: `${percentage}%` }}
-                        />
-                      </div>
-                    </div>
-                    <span className="text-[11px] tabular-nums text-muted-foreground">
-                      {formatDateTime(project.updated_at ?? project.last_activity_at)}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-1.5 lg:justify-end">
-                      <Button size="xs" variant="outline" asChild>
-                        <Link to={`/projects/${project.id}/issues`}>Issues</Link>
-                      </Button>
-                      <Button size="xs" variant="ghost" asChild>
-                        <Link to={`/projects/${project.id}`}>
-                          工作台
-                          <ArrowRightIcon className="size-3" aria-hidden="true" />
-                        </Link>
-                      </Button>
-                      {!project.is_default && (
-                        <Button
-                          size="xs"
-                          variant="ghost"
-                          aria-label={`设 ${project.name || "未命名项目"} 为默认项目`}
-                          onClick={() => handleSetDefault(project.id)}
-                          disabled={settingDefault}
+                    <div className="min-w-0 pr-8 lg:pr-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                        <Link
+                          to={`/projects/${project.id}`}
+                          onClick={(event) => event.stopPropagation()}
+                          className="truncate text-[14px] font-semibold leading-tight text-foreground outline-none hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <StarIcon className="size-3" aria-hidden="true" />
-                          {settingDefault ? "设置中…" : "设为默认"}
-                        </Button>
+                          {name}
+                        </Link>
+                        {project.is_default && <Badge variant="secondary">默认</Badge>}
+                      </div>
+                      <p className="mt-1 line-clamp-1 text-[11.5px] leading-relaxed text-body">
+                        {project.description?.trim() || "暂无项目描述"}
+                      </p>
+                      {project.tags && project.tags.length > 0 && (
+                        <span className="mt-1.5 flex flex-wrap gap-1">
+                          {project.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="rounded-full border border-border bg-background px-1.5 py-0.5 text-[10px] text-body"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </span>
                       )}
                     </div>
+
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 lg:contents">
+                      <div>
+                        <ProjectStatusPill status={project.status} />
+                      </div>
+                      <div>
+                        <ProjectPriorityTag priority={project.priority} />
+                      </div>
+                      <div className="min-w-0">
+                        <ProjectOwnerBadge name={ownerName} />
+                      </div>
+                      <div
+                        data-testid={`project-updated-${project.id}`}
+                        className="text-[11px] tabular-nums text-muted-foreground"
+                      >
+                        {formatRelativeTime(project.updated_at ?? project.last_activity_at)}
+                      </div>
+                      <div className="min-w-0 lg:pr-8">
+                        <span className="font-mono text-[10.5px] text-foreground">
+                          {progress.done}/{progress.total} 完成
+                        </span>
+                        <div
+                          role="progressbar"
+                          aria-label={`${name} Issue 完成进度`}
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={percentage}
+                          className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-secondary"
+                        >
+                          <div
+                            className="h-full rounded-full bg-success"
+                            style={{ width: `${percentage}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {!project.is_default && (
+                      <button
+                        type="button"
+                        aria-label={`设 ${name} 为默认项目`}
+                        title="设为默认项目"
+                        disabled={settingDefault}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          handleSetDefault(project.id);
+                        }}
+                        className={cn(
+                          "absolute right-3 top-3.5 flex size-6 items-center justify-center rounded-full text-muted-foreground outline-none transition-opacity hover:bg-secondary hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 lg:right-2 lg:top-1/2 lg:-translate-y-1/2 lg:opacity-0 lg:group-hover:opacity-100",
+                        )}
+                      >
+                        <StarIcon
+                          className={cn("size-3.5", settingDefault && "animate-pulse")}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    )}
                   </li>
                 );
               })}

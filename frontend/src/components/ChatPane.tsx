@@ -7,8 +7,8 @@ import {
   PencilIcon,
   PlusIcon,
   RefreshCwIcon,
-  SquareIcon,
   Trash2Icon,
+  XIcon,
 } from "lucide-react";
 import { cn } from "cn";
 
@@ -68,6 +68,32 @@ import { useProjectEvents } from "@/lib/sse-store";
 import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
 const CHAT_POLL_INTERVAL_MS = 4000;
+const MAX_SESSION_TABS = 4;
+
+function closedTabsStorageKey(projectId: string): string {
+  return `sa.chat.closedTabs.${projectId}`;
+}
+
+function readClosedTabIds(projectId: string): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(closedTabsStorageKey(projectId));
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeClosedTabIds(projectId: string, ids: Set<string>): void {
+  try {
+    const key = closedTabsStorageKey(projectId);
+    if (ids.size === 0) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, JSON.stringify([...ids]));
+  } catch {
+    // sessionStorage may be unavailable; closing remains in-memory for this mount.
+  }
+}
 
 export interface ChatPaneProps {
   projectId: string;
@@ -154,6 +180,9 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const cards = cardsQuery.data ?? EMPTY_CARDS;
   const versions = versionsQuery.data ?? EMPTY_VERSIONS;
 
+  const [closedTabIds, setClosedTabIds] = useState<Set<string>>(() =>
+    readClosedTabIds(projectId),
+  );
   const [draft, setDraft] = useState("");
   const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -309,6 +338,17 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length, timeline.length, conversationId]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    setClosedTabIds((current) => {
+      if (!current.has(conversationId)) return current;
+      const next = new Set(current);
+      next.delete(conversationId);
+      writeClosedTabIds(projectId, next);
+      return next;
+    });
+  }, [conversationId, projectId]);
 
   function releasePreview(url?: string | null) {
     if (!url || !url.startsWith("blob:")) return;
@@ -653,6 +693,21 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     }
   }
 
+  // No DELETE /api/conversations/{id} endpoint exists (docs/api/03), so closing
+  // a tab is a local, session-scoped hide; the conversation stays in the project.
+  function closeConversationTab(target: Conversation) {
+    if (target.id === "__pending__" || tabConversations.length <= 1) return;
+    const index = tabConversations.findIndex((item) => item.id === target.id);
+    const next = new Set(closedTabIds);
+    next.add(target.id);
+    setClosedTabIds(next);
+    writeClosedTabIds(projectId, next);
+    if (target.id === conversationId) {
+      const fallback = tabConversations[index + 1] ?? tabConversations[index - 1];
+      if (fallback && fallback.id !== "__pending__") onSelectConversation(fallback.id);
+    }
+  }
+
   const cardActions: CardActions = {
     respond: (requestId, action, value) =>
       respondMutation.mutateAsync({
@@ -703,23 +758,33 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   }, [overview]);
 
   const tabConversations = useMemo<Conversation[]>(() => {
+    let all: Conversation[];
     if (conversations.length === 0) {
-      return [
+      all = [
         {
           id: conversationId ?? "__pending__",
           title: "主聊天",
           status: "active",
         },
       ];
+    } else if (
+      conversationId &&
+      !conversations.some((conversation) => conversation.id === conversationId)
+    ) {
+      all = [{ id: conversationId, title: "主聊天", status: "active" }, ...conversations];
+    } else {
+      all = conversations;
     }
-    if (conversationId && !conversations.some((conversation) => conversation.id === conversationId)) {
-      return [
-        { id: conversationId, title: "主聊天", status: "active" },
-        ...conversations,
-      ];
+    const open = all.filter(
+      (conversation) => conversation.id === conversationId || !closedTabIds.has(conversation.id),
+    );
+    if (open.length <= MAX_SESSION_TABS) return open;
+    const activeIndex = open.findIndex((conversation) => conversation.id === conversationId);
+    if (activeIndex >= 0 && activeIndex >= MAX_SESSION_TABS) {
+      return [...open.slice(0, MAX_SESSION_TABS - 1), open[activeIndex]];
     }
-    return conversations;
-  }, [conversations, conversationId]);
+    return open.slice(0, MAX_SESSION_TABS);
+  }, [conversations, conversationId, closedTabIds]);
 
   function renderMessage(message: Message) {
     const isUser = message.role === "user";
@@ -776,9 +841,14 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
           data-message-status={message.status}
           className="flex min-w-0 flex-col items-end gap-1"
         >
-          <div className="flex max-w-[88%] flex-col items-end gap-1">
+          <div
+            className={cn(
+              "flex flex-col items-end gap-1",
+              editing ? "w-full max-w-[88%] min-w-[260px]" : "max-w-[76%]",
+            )}
+          >
             {editing ? (
-              <div className="w-full min-w-[260px] rounded-2xl border border-border bg-background p-2">
+              <div className="w-full min-w-[260px] rounded-2xl border border-[#EDE4DA] bg-background p-2">
                 <textarea
                   aria-label="编辑排队消息"
                   value={editText}
@@ -836,8 +906,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 </div>
               </div>
             ) : (
-              <div className="max-w-full rounded-2xl bg-secondary px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
-                <Markdown content={message.content} />
+              <div className="max-w-full rounded-[18px_18px_6px_18px] bg-[#F8ECE2] px-3.5 py-[9px] text-[13.5px] leading-[1.6] text-foreground">
+                <Markdown
+                  content={message.content}
+                  className="text-[13.5px] leading-[1.6] text-foreground"
+                />
                 <MessageAttachmentChips attachments={message.attachments} />
               </div>
             )}
@@ -909,22 +982,29 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
           size={30}
           label={`${profile.name} avatar`}
         />
-        <div className="min-w-0 flex-1">
-          <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-            <span className="font-medium text-foreground">{profile.name}</span>
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[12px] font-bold text-foreground">{profile.name}</span>
+            {profile.role && (
+              <span className="text-[11px] font-medium text-muted-foreground">
+                {profile.role.split(" · ")[0]}
+              </span>
+            )}
             {message.status !== "completed" && (
               <span className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusTone)}>
                 {statusLabel}
               </span>
             )}
-            <span className="ml-auto tabular-nums">{formatTime(message.created_at)}</span>
+            <span className="ml-auto text-[10px] tabular-nums text-muted-foreground">
+              {formatTime(message.created_at)}
+            </span>
           </div>
           {showThinking ? (
             <div
               data-testid="message-thinking"
               role="status"
               aria-live="polite"
-              className="flex items-center gap-2 py-0.5 text-sm text-muted-foreground"
+              className="flex items-center gap-2 py-0.5 text-[13.5px] leading-[1.7] text-muted-foreground"
             >
               <span>思考中…</span>
               <span data-testid="typing-dots" className="inline-flex items-center gap-1" aria-hidden="true">
@@ -938,7 +1018,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               </span>
             </div>
           ) : (
-            <div aria-busy={isStreaming || undefined}>
+            <div className="max-w-[62ch]" aria-busy={isStreaming || undefined}>
               <Markdown content={message.content} streaming={isStreaming} />
             </div>
           )}
@@ -975,11 +1055,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       data-testid="chat-pane"
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     >
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[#EDE4DA] bg-card px-3">
         <div
           role="tablist"
           aria-label="会话标签"
-          className="scrollbar-thin flex min-w-0 items-center gap-1 overflow-x-auto"
+          className="scrollbar-thin flex min-h-0 min-w-0 items-center gap-1 overflow-x-auto"
           data-testid="conversation-tabs"
         >
           {tabConversations.map((conversation) => {
@@ -988,36 +1068,57 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 ? conversationId === null
                 : conversation.id === conversationId;
             const pendingCount = pendingByConversation.get(conversation.id) ?? 0;
+            const title = conversation.title || "主聊天";
+            const closable = conversation.id !== "__pending__" && tabConversations.length > 1;
             return (
-              <button
+              <div
                 key={conversation.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-conversation-id={conversation.id}
-                onClick={() => {
-                  if (conversation.id !== "__pending__" && conversation.id !== conversationId) {
-                    onSelectConversation(conversation.id);
-                  }
-                }}
                 className={cn(
-                  "flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[13px] transition-colors",
+                  "group/stab flex h-8 max-w-[200px] min-w-0 shrink items-center rounded-[9px] pl-[11px] pr-2 text-[12.5px] transition-colors",
                   active
-                    ? "bg-secondary font-medium text-foreground"
+                    ? "bg-[#EEE9E3] font-semibold text-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",
                 )}
               >
-                <span className="max-w-[140px] truncate">{conversation.title || "主聊天"}</span>
-                {pendingCount > 0 && (
-                  <span
-                    className="flex size-4 items-center justify-center rounded-full bg-warning-soft text-[10px] font-semibold text-warning"
-                    title={`${pendingCount} 个待处理请求`}
-                    aria-label={`${pendingCount} 个待处理请求`}
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  data-conversation-id={conversation.id}
+                  onClick={() => {
+                    if (conversation.id !== "__pending__" && conversation.id !== conversationId) {
+                      onSelectConversation(conversation.id);
+                    }
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-[7px] outline-none"
+                >
+                  <span className="truncate">{title}</span>
+                  {pendingCount > 0 && (
+                    <span
+                      className="flex size-4 shrink-0 items-center justify-center rounded-full bg-warning-soft font-mono text-[10px] font-semibold leading-none text-warning"
+                      title={`${pendingCount} 个待处理请求`}
+                      aria-label={`${pendingCount} 个待处理请求`}
+                    >
+                      ?
+                    </span>
+                  )}
+                </button>
+                {closable && (
+                  <button
+                    type="button"
+                    aria-label={`关闭会话 ${title}`}
+                    title="关闭会话"
+                    data-testid={`close-conversation-${conversation.id}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      closeConversationTab(conversation);
+                    }}
+                    className="ml-1 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] text-muted-foreground opacity-60 transition-colors hover:bg-muted hover:text-foreground group-hover/stab:opacity-95"
                   >
-                    ?
-                  </span>
+                    <XIcon className="size-3" aria-hidden="true" />
+                  </button>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
@@ -1027,14 +1128,14 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
           title="新建会话"
           disabled={createConversationMutation.isPending}
           onClick={() => void createNewConversation()}
-          className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+          className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
           <PlusIcon className="size-4" aria-hidden="true" />
         </button>
         {(runtimeRunning || stopping) && (
           <span
             data-testid={stopping ? "stopping-indicator" : "running-indicator"}
-            className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
+            className="ml-2 hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
           >
             <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden="true" />
             {stopping ? "正在停止…" : "运行中"}
@@ -1042,7 +1143,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         )}
       </header>
 
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-[26px] pb-1.5 pt-[18px]">
         <div className="mx-auto flex max-w-[640px] flex-col gap-4">
           {messagesQuery.error && (
             <div
@@ -1125,7 +1226,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         </div>
       </div>
 
-      <footer className="shrink-0 p-4">
+      <footer className="shrink-0 px-[22px] pb-4 pt-1">
         <div className="mx-auto max-w-[640px]">
           {notice && (
             <p
@@ -1156,7 +1257,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
             </p>
           )}
           <form onSubmit={handleSubmit}>
-            <div className="rounded-2xl border border-border bg-card p-2 transition-colors focus-within:border-ring">
+            <div className="rounded-[20px] border border-[#EDE4DA] bg-card px-[15px] pb-[11px] pt-[14px] shadow-[0_10px_28px_rgba(104,62,38,0.07)] transition-colors focus-within:border-primary/55">
               <label htmlFor="chat-composer" className="sr-only">
                 继续和 Milo 说
               </label>
@@ -1185,7 +1286,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 rows={2}
                 maxLength={maxChars}
                 placeholder="继续和 Milo 说…"
-                className="w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
+                className="min-h-[46px] w-full resize-none bg-transparent px-0.5 py-0.5 text-[13.5px] leading-[1.6] text-foreground outline-none placeholder:text-muted-foreground"
               />
               <input
                 ref={composerFileInputRef}
@@ -1200,36 +1301,34 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                   event.currentTarget.value = "";
                 }}
               />
-              <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+              <div className="flex items-center gap-2 px-0.5 pt-1">
                 <button
                   type="button"
                   aria-label="添加附件"
                   title={`上传图片或文本附件（最多 ${maxAttachments} 个）`}
                   disabled={sending || draftAttachments.length >= maxAttachments}
                   onClick={() => composerFileInputRef.current?.click()}
-                  className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+                  className="flex size-[29px] items-center justify-center rounded-full border border-[#EDE4DA] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
                 >
-                  <PaperclipIcon className="size-4" aria-hidden="true" />
+                  <PaperclipIcon className="size-[15px]" aria-hidden="true" />
                 </button>
                 {draftAttachments.length > 0 && (
                   <span data-testid="attachment-count" className="text-[11px] tabular-nums text-muted-foreground">
                     {draftAttachments.length}/{maxAttachments}
                   </span>
                 )}
-                <div className="ml-auto flex items-center gap-1.5">
+                <div className="ml-auto flex items-center gap-[7px]">
                   {(runtimeRunning || stopping) && (
-                    <Button
+                    <button
                       type="button"
-                      size="sm"
-                      variant="outline"
                       aria-label="停止当前运行"
                       disabled={!conversationId || stopMutation.isPending || stopping}
                       onClick={() => void stopRun()}
-                      className="gap-1"
+                      className="inline-flex h-[29px] items-center gap-1.5 rounded-full border border-[#EDE4DA] bg-white px-2.5 font-mono text-[10px] tracking-[0.06em] text-body transition-colors hover:text-foreground disabled:opacity-50"
                     >
-                      <SquareIcon className="size-3" aria-hidden="true" />
+                      <span className="size-[7px] rounded-[2px] bg-muted-foreground" aria-hidden="true" />
                       {stopping || stopMutation.isPending ? "正在停止…" : "STOP"}
-                    </Button>
+                    </button>
                   )}
                   <Button
                     type="submit"
@@ -1240,6 +1339,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                       sending ||
                       draftAttachments.some((attachment) => attachment.status !== "ready")
                     }
+                    className="size-[31px] rounded-full bg-[#2A2320] text-[#FFF8F2] hover:bg-[#2A2320]/90"
                   >
                     <ArrowUpIcon className="size-4" aria-hidden="true" />
                   </Button>

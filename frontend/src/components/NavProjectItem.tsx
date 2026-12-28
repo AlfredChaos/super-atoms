@@ -31,9 +31,12 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
 
   const label = project.name || "未命名项目";
   const projectPath = `/projects/${project.id}`;
+  const workspacePath = `${projectPath}/workspace`;
+  const onProjectDetail = location.pathname === projectPath;
   const activeProject =
     location.pathname === projectPath || location.pathname.startsWith(`${projectPath}/`);
-  const activeConversationId = activeProject
+  const activeWorkspace = location.pathname === workspacePath;
+  const activeConversationId = activeWorkspace
     ? (searchParams.get("conversation") ?? pickDefaultConversation(conversations))
     : null;
 
@@ -51,7 +54,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
       {
         onSuccess: (conversation) => {
           setExpanded(true);
-          navigate(`${projectPath}?conversation=${encodeURIComponent(conversation.id)}`);
+          navigate(`${workspacePath}?conversation=${encodeURIComponent(conversation.id)}`);
         },
         onError: (error) => setCreateError(describeError(error)),
       },
@@ -110,7 +113,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
         </button>
         <Link
           to={projectPath}
-          aria-current={activeProject ? "page" : undefined}
+          aria-current={onProjectDetail ? "page" : undefined}
           className="min-w-0 flex-1 rounded-md py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">
@@ -177,11 +180,11 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
               <span className="px-2 py-1.5 text-[11px] text-muted-foreground">还没有对话</span>
             )}
           {conversations.map((conversation) => {
-            const active = activeProject && conversation.id === activeConversationId;
+            const active = activeWorkspace && conversation.id === activeConversationId;
             return (
               <Link
                 key={conversation.id}
-                to={`${projectPath}?conversation=${encodeURIComponent(conversation.id)}`}
+                to={`${workspacePath}?conversation=${encodeURIComponent(conversation.id)}`}
                 aria-current={active ? "page" : undefined}
                 data-conversation-id={conversation.id}
                 data-active={active ? "true" : undefined}

@@ -37,7 +37,7 @@ export interface WorkspacePaneProps {
   onToggleMaximize?: () => void;
 }
 
-function PanelRightGlyph({ className }: { className?: string }) {
+export function PanelRightGlyph({ className }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 24 24"

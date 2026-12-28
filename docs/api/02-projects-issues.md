@@ -92,7 +92,7 @@
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
 | `name` | string | 否 | 空则生成「未命名项目 N」；≤120 字符 |
-| `description` | string | 否 | ≤2000 字符 |
+| `description` | string | 否 | ≤4000 字符（项目背景长文本，Agent 会读取） |
 | `priority` | enum | 否 | 默认 `P1` |
 | `tags` | string[] | 否 | 每项 ≤32 字符，≤20 个 |
 
@@ -104,7 +104,7 @@
 
 ### `PATCH /api/projects/{project_id}`
 
-请求可含 `name`、`description`、`status`、`priority`、`tags`、`slug`。不允许改 `key`、`is_default`、`head_version_id`、`published_version_id`。
+请求可含 `name`、`description`、`status`、`priority`、`tags`、`slug`（`description` ≤4000 字符）。不允许改 `key`、`is_default`、`head_version_id`、`published_version_id`。
 `slug` 规则：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`，保留词 `www,app,api,admin,super-atoms,auth,docs,help,status,assets,static,cdn,mail,preview,pv`，全局唯一；**一旦项目 `published_at` 非空（曾发布）则不可改 slug**，返回 `409 slug_locked`。首次发布前的 slug 修改不迁移任何应用数据（当前无发布数据）。
 返回更新后的 Project。
 

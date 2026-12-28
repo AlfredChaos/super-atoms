@@ -69,9 +69,10 @@ their loading/error states instead of real data.
 | Route | Page | Notes |
 |---|---|---|
 | `/` | `HomePage` | Server suggestions, prompt box (Enter submit / Shift+Enter newline), `POST /api/home/messages`, new-project form, 401 recovery, 503 page |
-| `/projects` | `ProjectsPage` | `GET /api/projects`, tags/status/priority/updated time/issue progress, Zod-validated create (name/description/priority/tags), set-default, links to workspace + Issues |
-| `/projects/:id/issues` | `ProjectIssuesPage` | Project header (key/default/tags/current branch+version/issue distribution), 4-column kanban (`@dnd-kit`, optimistic status + rollback), dependency DAG (`@dagrejs/dagre` + `@xyflow/react`, concurrent layers), Issue drawer (edit/checklist/dependencies/tickets/dispatch), new-issue form, SSE `issue.*`/`ticket.*`; narrow view collapses to a single-column list |
-| `/projects/:id` | `WorkspacePage` | Three columns: global nav + chat + 概要/预览/画布/文件; resolves `?conversation=` or default 主聊天; owns SSE stream + preview/tab sync |
+| `/projects` | `ProjectsPage` | `GET /api/projects`; prototype-aligned grid columns 项目/状态/优先级/负责人/时间/ISSUES (narrow: card list), Zod-validated create, set-default; row click opens project detail |
+| `/projects/:id` | `ProjectIssuesPage` | Project detail: breadcrumb, title/status/priority/tags/key/default, 打开工作台 link, collapsible long background with inline `PATCH /api/projects/:id {description}`, overview meta (branch/version/issue distribution/linked conversations), 4-column kanban (`@dnd-kit`, optimistic status + rollback), dependency DAG (`@dagrejs/dagre` + `@xyflow/react`, concurrent layers), Issue drawer (edit/checklist/dependencies/tickets/dispatch), new-issue form, SSE `issue.*`/`ticket.*`; narrow view collapses to a single-column list |
+| `/projects/:id/workspace` | `WorkspacePage` | Three columns: global nav + chat + 概要/预览/画布/文件; resolves `?conversation=` or default 主聊天; owns SSE stream + preview/tab sync |
+| `/projects/:id/issues` | redirect | Legacy bookmark route redirects to `/projects/:id` |
 | `/schedules` | `SchedulesPage` | Placeholder (W2-03) |
 | `/agents` | `AgentsPage` | Bot roster placeholder (W2-05) |
 | `/skills` | `SkillsPage` | Marketplace placeholder |

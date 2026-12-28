@@ -267,6 +267,7 @@ export function applyProjectEventToCache(
     case "project.updated": {
       const patch: Partial<Project> = {};
       if (typeof data.name === "string") patch.name = data.name;
+      if (typeof data.description === "string") patch.description = data.description;
       if (typeof data.status === "string") patch.status = data.status as Project["status"];
       if (typeof data.priority === "string") patch.priority = data.priority as Project["priority"];
       if (data.slug === null || typeof data.slug === "string") patch.slug = data.slug;

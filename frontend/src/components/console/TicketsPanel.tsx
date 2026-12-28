@@ -254,7 +254,7 @@ export function TicketsPanel({
                 <div className="mt-2">
                   <Button size="xs" variant="outline" asChild>
                     <Link
-                      to={`/projects/${encodeURIComponent(projectId)}?conversation=${encodeURIComponent(selectedTicket.conversation_id)}`}
+                      to={`/projects/${encodeURIComponent(projectId)}/workspace?conversation=${encodeURIComponent(selectedTicket.conversation_id)}`}
                     >
                       打开关联会话
                     </Link>

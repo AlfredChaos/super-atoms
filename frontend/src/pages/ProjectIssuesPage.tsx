@@ -2,8 +2,8 @@ import { lazy, Suspense, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeftIcon,
-  FolderKanbanIcon,
   GitBranchIcon,
+  MessageSquareIcon,
   NetworkIcon,
   PlusIcon,
   SquareKanbanIcon,
@@ -13,11 +13,17 @@ import { cn } from "cn";
 import IssueBoard from "@/components/issues/IssueBoard";
 import IssueDrawer from "@/components/issues/IssueDrawer";
 import NewIssueForm from "@/components/issues/NewIssueForm";
+import {
+  ProjectOwnerBadge,
+  ProjectPriorityTag,
+  ProjectStatusPill,
+} from "@/components/project/ProjectBadges";
+import { ProjectBackground } from "@/components/project/ProjectBackground";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { describeError } from "@/lib/error-text";
-import { formatDateTime, PROJECT_STATUS_LABELS } from "@/lib/format";
+import { formatRelativeTime, projectOwnerName } from "@/lib/format";
 import {
   ISSUE_COLUMNS,
   ISSUE_STATUS_LABELS,
@@ -25,6 +31,7 @@ import {
   type BoardDropTarget,
 } from "@/lib/issue-board";
 import {
+  useConversations,
   useMoveIssueStatus,
   useProject,
   useProjectAgents,
@@ -38,7 +45,7 @@ const IssueDag = lazy(() => import("@/components/issues/IssueDag"));
 
 type IssuesView = "board" | "dag";
 
-/** `/projects/:id/issues` — project header + kanban / DAG + issue drawer (W2-F2). */
+/** `/projects/:id` — project detail: background, overview meta, Issues board / DAG + drawer. */
 export default function ProjectIssuesPage() {
   const { id } = useParams<{ id: string }>();
   const projectId = id ?? "";
@@ -48,6 +55,7 @@ export default function ProjectIssuesPage() {
   const overviewQuery = useOverview(projectId);
   const issuesQuery = useProjectIssues(projectId);
   const agentsQuery = useProjectAgents(projectId);
+  const conversationsQuery = useConversations(projectId);
   const [view, setView] = useState<IssuesView>("board");
   const dagQuery = useProjectIssueDag(projectId, view === "dag");
   const moveIssue = useMoveIssueStatus(projectId);
@@ -57,6 +65,7 @@ export default function ProjectIssuesPage() {
 
   const issues = issuesQuery.data ?? [];
   const agents = agentsQuery.data ?? [];
+  const conversations = conversationsQuery.data ?? [];
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
   const distribution = countIssueDistribution(issues);
   const percentage =
@@ -69,7 +78,7 @@ export default function ProjectIssuesPage() {
   if (projectQuery.isLoading) {
     return (
       <div
-        data-testid="project-issues-page"
+        data-testid="project-detail-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
         <LoadingState label="正在加载项目…" className="min-h-80" />
@@ -80,7 +89,7 @@ export default function ProjectIssuesPage() {
   if (projectQuery.error) {
     return (
       <div
-        data-testid="project-issues-page"
+        data-testid="project-detail-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
         <div className="mx-auto max-w-[1100px] px-4 py-8 sm:px-6">
@@ -103,7 +112,7 @@ export default function ProjectIssuesPage() {
   if (!project) {
     return (
       <div
-        data-testid="project-issues-page"
+        data-testid="project-detail-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
         <div className="mx-auto max-w-[1100px] px-4 py-8 sm:px-6">
@@ -129,14 +138,15 @@ export default function ProjectIssuesPage() {
     : overview?.current?.version_id
       ? overview.current.version_id
       : "尚未生成版本";
+  const name = project.name || "未命名项目";
 
   return (
     <div
-      data-testid="project-issues-page"
+      data-testid="project-detail-page"
       className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
     >
-      <div className="mx-auto max-w-[1180px] px-4 py-5 sm:px-6 sm:py-7">
-        <div className="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <div className="mx-auto max-w-[1100px] px-4 py-5 sm:px-6 sm:py-7">
+        <nav aria-label="面包屑" className="mb-3 flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
           <Link
             to="/projects"
             className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-muted hover:text-foreground"
@@ -144,121 +154,190 @@ export default function ProjectIssuesPage() {
             <ArrowLeftIcon className="size-3" aria-hidden="true" />
             项目列表
           </Link>
-          <span>/</span>
-          <Link
-            to={`/projects/${project.id}`}
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <FolderKanbanIcon className="size-3" aria-hidden="true" />
-            进入工作台
-          </Link>
-        </div>
+          <span aria-hidden="true">/</span>
+          <span className="truncate text-body">{name}</span>
+        </nav>
 
-        <section
-          className="mb-4 rounded-xl border border-border bg-card p-4 sm:p-5"
-          data-testid="project-issues-header"
-        >
+        <section data-testid="project-detail-header" className="mb-5">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-secondary-foreground">
-                  {project.key}
-                </span>
-                <h1 className="text-lg font-semibold tracking-tight text-foreground">
-                  {project.name || "未命名项目"}
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-[24px] font-bold leading-tight tracking-tight text-foreground">
+                  {name}
                 </h1>
+                <ProjectStatusPill status={project.status} />
+                <ProjectPriorityTag priority={project.priority} />
                 {project.is_default && <Badge variant="secondary">默认项目</Badge>}
-                <Badge variant="outline">
-                  {PROJECT_STATUS_LABELS[project.status] ?? project.status}
-                </Badge>
-                <Badge variant="outline">{project.priority}</Badge>
               </div>
-              {project.description ? (
-                <p className="mt-1.5 max-w-[680px] break-words text-xs leading-relaxed text-body">
-                  {project.description}
-                </p>
-              ) : (
-                <p className="mt-1.5 text-xs text-muted-foreground">暂无项目简介</p>
-              )}
-              {project.tags && project.tags.length > 0 && (
-                <div className="mt-2 flex flex-wrap gap-1" data-testid="project-tags">
-                  {project.tags.map((tag) => (
-                    <span
-                      key={tag}
-                      className="rounded-full bg-secondary px-2 py-0.5 text-[10.5px] text-secondary-foreground"
-                    >
-                      {tag}
-                    </span>
-                  ))}
-                </div>
-              )}
+              <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11.5px] text-muted-foreground">
+                <code
+                  data-testid="project-key"
+                  className="rounded-md bg-primary/8 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-primary"
+                >
+                  {project.key}
+                </code>
+                {project.tags && project.tags.length > 0 && (
+                  <span data-testid="project-tags" className="flex flex-wrap gap-1">
+                    {project.tags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="rounded-md bg-primary/8 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                      >
+                        {tag}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                <ProjectOwnerBadge name={projectOwnerName(project)} />
+                {project.updated_at && <span>更新于 {formatRelativeTime(project.updated_at)}</span>}
+              </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" asChild>
+                <Link to={`/projects/${project.id}/workspace`} data-testid="project-workspace-link">
+                  打开工作台
+                </Link>
+              </Button>
               <Button
                 size="sm"
-                variant="outline"
-                asChild
+                onClick={() => setShowNewIssue((value) => !value)}
+                aria-expanded={showNewIssue}
               >
-                <Link to={`/projects/${project.id}`}>工作台</Link>
-              </Button>
-              <Button size="sm" onClick={() => setShowNewIssue((value) => !value)} aria-expanded={showNewIssue}>
                 <PlusIcon className="size-3.5" aria-hidden="true" />
                 {showNewIssue ? "收起新建" : "新建 Issue"}
               </Button>
             </div>
           </div>
+        </section>
 
-          <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-lg bg-background p-2.5">
-              <div className="text-[11px] text-muted-foreground">当前分支</div>
-              <div className="mt-0.5 flex items-center gap-1 truncate font-mono text-[12px] text-foreground">
-                <GitBranchIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <span className="truncate">{currentBranch}</span>
-              </div>
+        <ProjectBackground
+          key={project.id}
+          projectId={project.id}
+          description={project.description ?? ""}
+        />
+
+        <section
+          aria-label="项目概览"
+          data-testid="project-meta"
+          className="mb-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <div className="rounded-lg bg-secondary/50 p-2.5">
+            <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+              当前分支
             </div>
-            <div className="rounded-lg bg-background p-2.5">
-              <div className="text-[11px] text-muted-foreground">当前版本</div>
-              <div className="mt-0.5 truncate text-[12px] text-foreground">
-                {overviewQuery.isLoading ? "加载中…" : currentVersion}
-              </div>
-            </div>
-            <div className="rounded-lg bg-background p-2.5 sm:col-span-2">
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                <span>Issue 分布</span>
-                <span data-testid="issue-progress-text">
-                  {distribution.done}/{distribution.total} 完成 · {percentage}%
-                </span>
-              </div>
-              <div
-                className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-secondary"
-                role="progressbar"
-                aria-label="Issue 完成进度"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={percentage}
-              >
-                <div className="h-full rounded-full bg-primary" style={{ width: `${percentage}%` }} />
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5" data-testid="issue-distribution">
-                {ISSUE_COLUMNS.map((column) => (
-                  <span
-                    key={column.status}
-                    className="inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 text-[10.5px] text-body"
-                  >
-                    {ISSUE_STATUS_LABELS[column.status]}
-                    <b className="font-mono text-[10.5px] text-foreground">
-                      {distribution[column.status]}
-                    </b>
-                  </span>
-                ))}
-              </div>
+            <div
+              data-testid="project-current-branch"
+              className="mt-1 flex items-center gap-1 truncate font-mono text-[11.5px] text-foreground"
+            >
+              <GitBranchIcon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate">{currentBranch}</span>
             </div>
           </div>
-          {project.updated_at && (
-            <p className="mt-2 text-[10.5px] text-muted-foreground">
-              最近更新：{formatDateTime(project.updated_at)}
-            </p>
-          )}
+          <div className="rounded-lg bg-secondary/50 p-2.5">
+            <div className="font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+              当前版本
+            </div>
+            <div
+              data-testid="project-current-version"
+              className="mt-1 truncate text-[11.5px] text-foreground"
+            >
+              {overviewQuery.isLoading ? "加载中…" : currentVersion}
+            </div>
+          </div>
+          <div className="rounded-lg bg-secondary/50 p-2.5 sm:col-span-2">
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+              <span>Issue 分布</span>
+              <span
+                data-testid="issue-progress-text"
+                className="font-sans text-[10.5px] normal-case tracking-normal"
+              >
+                {distribution.done}/{distribution.total} 完成 · {percentage}%
+              </span>
+            </div>
+            <div
+              className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-background"
+              role="progressbar"
+              aria-label="Issue 完成进度"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={percentage}
+            >
+              <div className="h-full rounded-full bg-success" style={{ width: `${percentage}%` }} />
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1.5" data-testid="issue-distribution">
+              {ISSUE_COLUMNS.map((column) => (
+                <span
+                  key={column.status}
+                  className="inline-flex items-center gap-1 rounded-full bg-card px-2 py-0.5 text-[10.5px] text-body"
+                >
+                  {ISSUE_STATUS_LABELS[column.status]}
+                  <b className="font-mono text-[10.5px] text-foreground">
+                    {distribution[column.status]}
+                  </b>
+                </span>
+              ))}
+            </div>
+          </div>
+          <div
+            data-testid="project-conversations"
+            className="rounded-lg bg-secondary/50 p-2.5 sm:col-span-2 lg:col-span-4"
+          >
+            <div className="flex items-center justify-between gap-2 font-mono text-[10px] uppercase tracking-[0.08em] text-muted-foreground">
+              <span>关联会话</span>
+              {conversations.length > 0 && (
+                <span className="font-sans text-[10.5px] normal-case tracking-normal">
+                  {conversations.length} 个会话
+                </span>
+              )}
+            </div>
+            {conversationsQuery.isLoading && (
+              <p className="mt-1.5 text-[11px] text-muted-foreground">正在加载会话…</p>
+            )}
+            {conversationsQuery.error && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                <span>会话加载失败：{describeError(conversationsQuery.error)}</span>
+                <button
+                  type="button"
+                  onClick={() => void conversationsQuery.refetch()}
+                  className="rounded-full border border-border px-2 py-0.5 text-[10.5px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  重试
+                </button>
+              </div>
+            )}
+            {!conversationsQuery.isLoading &&
+              !conversationsQuery.error &&
+              conversations.length === 0 && (
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  还没有会话，
+                  <Link
+                    to={`/projects/${project.id}/workspace`}
+                    className="text-primary hover:underline"
+                  >
+                    打开工作台开始第一段对话
+                  </Link>
+                  。
+                </p>
+              )}
+            {conversations.length > 0 && (
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {conversations.map((conversation) => (
+                  <Link
+                    key={conversation.id}
+                    to={`/projects/${project.id}/workspace?conversation=${encodeURIComponent(conversation.id)}`}
+                    data-testid={`project-conversation-${conversation.id}`}
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] text-body outline-none transition-colors hover:border-primary/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <MessageSquareIcon
+                      className="size-3 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{conversation.title || "未命名对话"}</span>
+                  </Link>
+                ))}
+              </div>
+            )}
+          </div>
         </section>
 
         {showNewIssue && (

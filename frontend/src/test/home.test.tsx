@@ -21,6 +21,7 @@ function renderHome() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/projects/:id" element={<LocationProbe />} />
+          <Route path="/projects/:id/workspace" element={<LocationProbe />} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -97,7 +98,7 @@ describe("HomePage", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
 
     const probe = await screen.findByTestId("location-probe");
-    expect(probe).toHaveTextContent(`/projects/${PROJECT_ID}?conversation=c_new`);
+    expect(probe).toHaveTextContent(`/projects/${PROJECT_ID}/workspace?conversation=c_new`);
 
     const messageCall = fetchCalls(fetchMock).find(([url]) => url === "/api/home/messages")!;
     expect(messageCall[1].method).toBe("POST");
@@ -122,7 +123,7 @@ describe("HomePage", () => {
     expect(textarea).toBeDisabled();
     deferred.resolve(jsonResponse({ ...HOME_MESSAGE_RESPONSE, conversation_id: "c_new2" }, 202));
     expect(await screen.findByTestId("location-probe")).toHaveTextContent(
-      `/projects/${PROJECT_ID}?conversation=c_new2`,
+      `/projects/${PROJECT_ID}/workspace?conversation=c_new2`,
     );
   });
 

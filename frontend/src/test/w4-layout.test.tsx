@@ -239,7 +239,7 @@ describe("W4-2 layout controls", () => {
 
   it("collapses, expands and maximizes the right pane and persists the state", async () => {
     installApi();
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("chat-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("workspace-pane")).toHaveAttribute("data-state", "open");
@@ -279,7 +279,7 @@ describe("W4-2 layout controls", () => {
     );
     installApi();
     mockViewport(true);
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("narrow-shell")).toBeInTheDocument();
     expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("W4-2 layout controls", () => {
 
   it("removes the EventsBadge and 实时 badge from the workspace header in every connection state", async () => {
     installApi();
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     const pane = await screen.findByTestId("workspace-pane");
     await waitFor(() => expect(useProjectEvents.getState().connection).toBe("open"));
@@ -323,10 +323,13 @@ describe("W4-2 project conversation tree", () => {
     const mainLink = await within(group).findByRole("link", { name: "主聊天" });
     expect(mainLink).toHaveAttribute(
       "href",
-      `/projects/${PROJECT_ID}?conversation=${CONVERSATION_ID}`,
+      `/projects/${PROJECT_ID}/workspace?conversation=${CONVERSATION_ID}`,
     );
     const secondLink = within(group).getByRole("link", { name: "菜单改版" });
-    expect(secondLink).toHaveAttribute("href", `/projects/${PROJECT_ID}?conversation=c_2`);
+    expect(secondLink).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/workspace?conversation=c_2`,
+    );
 
     fireEvent.click(secondLink);
     expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
@@ -339,7 +342,7 @@ describe("W4-2 project conversation tree", () => {
 
   it("creates a conversation with POST + Idempotency-Key, refreshes the tree and navigates", async () => {
     const fetchMock = installApi({ conversations: [CONVERSATION] });
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
     const group = await screen.findByTestId(`nav-project-${PROJECT_ID}`);
@@ -355,7 +358,7 @@ describe("W4-2 project conversation tree", () => {
       expect(headers.get("Idempotency-Key")).toBeTruthy();
     });
     await waitFor(() => expect(window.location.search).toBe("?conversation=c_new"));
-    expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`);
+    expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/workspace`);
     expect(
       await within(screen.getByTestId(`nav-project-${PROJECT_ID}`)).findByRole("link", {
         name: "新会话",
@@ -365,7 +368,7 @@ describe("W4-2 project conversation tree", () => {
 
   it("surfaces conversation creation errors inline without navigating", async () => {
     installApi({ conversations: [CONVERSATION], createError: true });
-    renderAt(`/projects/${PROJECT_ID}`);
+    renderAt(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
     const group = await screen.findByTestId(`nav-project-${PROJECT_ID}`);

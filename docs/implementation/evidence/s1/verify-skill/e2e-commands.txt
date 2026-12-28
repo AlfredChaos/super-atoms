@@ -1,35 +1,102 @@
 
 ### stage: launch
+$ /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh --run-id s1-08-publish-s1-09
+[verify] run_id=s1-08-publish-s1-09 run_dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-publish-s1-09
 [verify] ports: web=8123 sandbox=8180 postgres=55433 db=super_atoms_verify
 [verify] note: builder_sandbox/.cache/npm-cache missing; /healthz works but real builds need: cd builder_sandbox && npm run warm-cache (network, ~52s/275MB)
 [verify] starting PostgreSQL via scripts/local_pg.sh (isolated port 55433 / db super_atoms_verify)
 [verify] running app.db setup (alembic upgrade head + procrastinate schema + seed)
+[verify] launched run s1-08-publish-s1-09
 [verify]   web:       http://localhost:8123  (/health/ready: ok, SPA: served)
 [verify]   sandbox:   http://127.0.0.1:8180/healthz
 [verify]   postgres:  postgresql://postgres@127.0.0.1:55433/super_atoms_verify (local_pg)
+[verify]   worker:    pid 54880
+[verify]   bootstrap: default project 924370af-257c-415f-b4f6-d645ab3c5d62 (owner cookie stored in run dir)
+[verify]   logs:      /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-publish-s1-09/logs
+[verify] next: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/doctor.sh --run-id s1-08-publish-s1-09
 exit=0
 
 ### stage: doctor
+$ /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/doctor.sh --run-id s1-08-publish-s1-09
 == verify-super-atoms doctor ==
+INFO  build: b588728affa40e79bc18195d6af3b852f55dfc12 (b588728) branch=s1-08-verify-skill
+PASS  run_state: run_id=s1-08-publish-s1-09 dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-publish-s1-09
 INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
 PASS  postgres: reachable at 127.0.0.1:55433 db=super_atoms_verify
 PASS  migrations: alembic at head (0002_idempotency_keys)
+PASS  web_process: uvicorn running (pid=54882)
+PASS  web_port: port 8123 is listening and owned by pid 54882
 PASS  web_live: GET /health/live -> 200 alive
 PASS  web_ready: GET /health/ready -> 200 ready (database/migrations/system_provider/asset_store ok)
 PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
 PASS  spa: GET / -> 200 dashboard index.html
+PASS  sandbox_process: builder-sandbox node server running (pid=54879)
+PASS  sandbox_port: port 8180 is listening and owned by pid 54879
 PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
+PASS  worker: procrastinate worker running (pid=54880)
 PASS  system_provider: system default LLM provider seeded and usable (rows=1; key env=present)
+PASS  owner_session: GET /api/session -> 200 authenticated (default_project_id=924370af-257c-415f-b4f6-d645ab3c5d62)
 doctor: all checks passed
 exit=0
+environment snapshot saved: docs/implementation/evidence/s1/verify-skill/environment.txt
 
 ### stage: drive
+$ /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.sh --feature publish-atomsdb --evidence-dir docs/implementation/evidence/s1/verify-skill --run-id s1-08-publish-s1-09
+[verify] driving feature=publish-atomsdb run=s1-08-publish-s1-09 evidence=docs/implementation/evidence/s1/verify-skill
 [drive] PASS bootstrap-home: first visit bootstrapped anonymous owner and rendered home
+[drive] PASS open-workspace: navigated to /projects/94bec1fe-8542-408d-bcf6-76c0f66a7444 via nav project list
+[drive] PASS precondition-seed: seeded verified V1 dfd7b003-847c-42e4-a9d7-229bde9103f0 + dist artifact (stand-in)
+[drive] PASS preview-tab-version: version selector lists V1 已验证 and selects dfd7b003-847c-42e4-a9d7-229bde9103f0
+[drive] PASS preview-iframe: preview link https://pv-3a34566cfea35e7a.alfred-develop.online rendered iframe heading "山野咖啡 · 本地验证应用"
+[drive] PASS publish-ui: published dfd7b003-847c-42e4-a9d7-229bde9103f0 as shanye-verify -> https://shanye-verify.alfred-develop.online
+[drive] PASS host-routing-check: app Host serves dist/sdk.js with CSP+no-store; dashboard Host rejects /api/apps with 404
+[drive] PASS atomsdb-write-ui: published app UI wrote booking: key via window.atomsdb.set and rendered 林小满 · 19:30
+[drive] PASS atomsdb-reload-persist: reloaded published app; booking record persisted via real atomsdb API + localStorage client_id
+[drive] PASS db-app-state: DB app_state row contains the booking written through the browser
+[drive] PASS unpublish-ui: clicked 下线 + 确认下线; panel shows 未发布 and published link removed
+[drive] PASS unpublish-404-and-data-retained: published host returns 404 app_not_found; app_state row retained in DB
+[drive] feature publish-atomsdb passed; evidence in /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/docs/implementation/evidence/s1/verify-skill
 exit=0
 
 ### stage: cleanup
+$ /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/cleanup.sh --run-id s1-08-publish-s1-09
+[verify] cleaning up run s1-08-publish-s1-09 (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-publish-s1-09)
+[verify] stopping web (pid=54882)
+[verify] stopping worker (pid=54880)
+[verify] stopping sandbox (pid=54879)
 [verify] stopping local_pg cluster started by this run (port 55433)
+[verify] cleanup complete for run s1-08-publish-s1-09
 [verify] evidence is left untouched: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/docs/implementation/evidence/s1/verify-skill
 exit=0
 
 evidence preserved in docs/implementation/evidence/s1/verify-skill:
+total 1472
+drwxr-xr-x  29 alfredchaos  staff     928 Dec 28 09:03 .
+drwxr-xr-x   4 alfredchaos  staff     128 Dec 28 08:26 ..
+-rw-r--r--   1 alfredchaos  staff   74858 Dec 28 09:03 01-home-bootstrap.png
+-rw-r--r--   1 alfredchaos  staff  146087 Dec 28 09:03 02-preview-iframe.png
+-rw-r--r--   1 alfredchaos  staff  142735 Dec 28 09:03 03-published-panel.png
+-rw-r--r--   1 alfredchaos  staff   44064 Dec 28 09:03 04-published-app-empty.png
+-rw-r--r--   1 alfredchaos  staff   48795 Dec 28 09:03 05-published-app-written.png
+-rw-r--r--   1 alfredchaos  staff   47171 Dec 28 09:03 06-published-app-after-reload.png
+-rw-r--r--   1 alfredchaos  staff  143319 Dec 28 09:03 07-unpublished-panel.png
+-rw-r--r--   1 alfredchaos  staff   15594 Dec 28 09:03 08-published-app-404.png
+-rw-r--r--   1 alfredchaos  staff     497 Dec 28 09:03 app-after-reload.txt
+-rw-r--r--   1 alfredchaos  staff     434 Dec 28 09:03 app-after-write.txt
+-rw-r--r--   1 alfredchaos  staff     433 Dec 28 09:03 app-before-write.txt
+-rw-r--r--   1 alfredchaos  staff     202 Dec 28 09:03 cookie-meta.json
+-rw-r--r--   1 alfredchaos  staff     692 Dec 28 09:03 db-after-publish.txt
+-rw-r--r--   1 alfredchaos  staff     292 Dec 28 09:03 db-after-unpublish.txt
+-rw-r--r--   1 alfredchaos  staff    1428 Dec 28 09:03 doctor-ok.txt
+-rw-r--r--   1 alfredchaos  staff    5837 Dec 28 09:03 e2e-commands.txt
+-rw-r--r--   1 alfredchaos  staff    1162 Dec 28 09:03 environment.txt
+drwxr-xr-x  29 alfredchaos  staff     928 Dec 28 09:02 history-pre-s1-09
+-rw-r--r--   1 alfredchaos  staff     355 Dec 28 09:03 home-page.txt
+-rw-r--r--   1 alfredchaos  staff     240 Dec 28 09:03 http-after-unpublish.txt
+-rw-r--r--   1 alfredchaos  staff     845 Dec 28 09:03 http-app-host.txt
+-rw-r--r--   1 alfredchaos  staff     862 Dec 28 09:03 precondition-seed.txt
+-rw-r--r--   1 alfredchaos  staff     912 Dec 28 09:03 preview-tab.txt
+-rw-r--r--   1 alfredchaos  staff     877 Dec 28 09:03 publish-panel.txt
+-rw-r--r--   1 alfredchaos  staff    4093 Dec 28 09:03 result.json
+-rw-r--r--   1 alfredchaos  staff    6539 Dec 28 09:03 server-logs-tail.txt
+-rw-r--r--   1 alfredchaos  staff     680 Dec 28 09:03 unpublish-panel.txt

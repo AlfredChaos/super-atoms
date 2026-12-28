@@ -1,3 +1,6 @@
+run_id=s1-08-publish-s1-09
+date_utc=2026-12-28T01:03:24Z
+git_head=b588728affa40e79bc18195d6af3b852f55dfc12
 git_branch=s1-08-verify-skill
 uname=Darwin 27.2.0 arm64
 node=v26.8.1
@@ -15,5 +18,10 @@ ports: web=8123 sandbox=8180 postgres=55433 db=super_atoms_verify pg_mode=local_
 --- /health/live ---
 {"status":"alive","service":"super-atoms"}
 --- frontend dist ---
+-rw-r--r--  1 alfredchaos  staff  601 Dec 28 08:23 /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
 --- sandbox npm cache ---
 absent (warm with: cd builder_sandbox && npm run warm-cache)
+--- runner pids (captured before cleanup) ---
+web=54882
+worker=54880
+sandbox=54879

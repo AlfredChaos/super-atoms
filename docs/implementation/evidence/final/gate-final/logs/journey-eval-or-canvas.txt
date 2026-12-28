@@ -1,0 +1,6 @@
+[verify] driving feature=eval-or-canvas run=gate-final-verify evidence=docs/implementation/evidence/final/gate-final/eval-or-canvas
+[drive] PASS bootstrap-home: first visit bootstrapped anonymous owner and rendered home
+[drive] PASS eval-page: Eval 2.0 rendered: ready suites triage-20/judge-12, planned build-5 disabled, 5 gates 未知, empty runs
+[drive] PASS world-canvas: workspace 画布 tab renders World Canvas (修订 2) with 4 projected nodes
+[drive] PASS db-side-effect: DB shows 4 owner(s), default project SA, 4 seeded agent templates, 4 canvas bot nodes
+[drive] feature eval-or-canvas passed; evidence in /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/docs/implementation/evidence/final/gate-final/eval-or-canvas

@@ -1,0 +1,56 @@
+=== tracked env files ===
+.env.example
+spikes/t0-02-procrastinate/.env.example
+=== secret patterns (tracked files, excluding lockfiles) ===
+docs/implementation/evidence/s1/gate-s1-verification.md:47:| 密钥/边界扫描 | `git grep` secret 模式；`git ls-files \| rg '(^\|/)\.env'`；检查本地栈 Respond/Host/SSE 行为 | 无真实密钥入库；`.env` 未跟踪（仅 `.env.example` 与 spike 示例）；唯一命中为 `tests/test_logging_redaction.py` 的测试夹具 `sk-abcdef1234567890`；`.env` 在 `.gitignore`；对新增证据扫描无 Cookie/token | PASS |
+docs/submission-checklist.md:32:| 云/私钥/常见 token | `git grep -nE "sk-[A-Za-z0-9]{16,}\|ghp_[A-Za-z0-9]{20,}\|github_pat_\|AIza[0-9A-Za-z_-]{20,}\|xox[baprs]-\|-----BEGIN ... PRIVATE KEY-----\|AKIA[0-9A-Z]{16}"`（排除 lockfile） | 无真实命中；唯一普通命中为 `tests/test_logging_redaction.py:17` 的测试夹具 `sk-abcdef1234567890`（脱敏测试用假值） |
+tests/test_logging_redaction.py:17:        ("Bearer sk-abcdef1234567890", ["sk-abcdef1234567890"]),
+=== cookie/bearer patterns ===
+tests/test_errors_and_middleware.py:30:            "boom Authorization: Bearer leak-token-123456 and sk-secret-123456"
+tests/test_logging_redaction.py:17:        ("Bearer sk-abcdef1234567890", ["sk-abcdef1234567890"]),
+tests/test_logging_redaction.py:64:    logger.info("auth header %s", "Authorization: Bearer secret-token-987654")
+tests/test_logging_redaction.py:66:        raise RuntimeError("upstream said Bearer another-secret-123456")
+tests/test_logging_redaction.py:88:        ("alice", "Authorization: Bearer secret-token-987654"),
+tests/test_logging_redaction.py:105:        ({"user": "bob", "auth": "Authorization: Bearer secret-dict-123456"},),
+tests/test_w3_security_host_cookie.py:57:                "/api/session", headers={"Cookie": "sa_owner=not-a-real-token"}
+=== connection string / key assignments ===
+.agents/skills/verify-super-atoms/SKILL.md:56:DATABASE_URL=postgresql://postgres@127.0.0.1:<PG_PORT>/<PG_DB>
+.agents/skills/verify-super-atoms/SKILL.md:67:SYSTEM_LLM_API_KEY=local-verify-placeholder-not-a-real-key   # placeholder; satisfies seed/readiness only
+.agents/skills/verify-super-atoms/scripts/launch.sh:149:export SYSTEM_LLM_API_KEY='$PLACEHOLDER_LLM_KEY'
+docs/eval-report.md:24:export SYSTEM_LLM_API_KEY=docs-eval-placeholder-not-real AGNO_TELEMETRY=false
+docs/implementation/deploy.md:305:  --from-literal=SYSTEM_LLM_API_KEY="$SYSTEM_LLM_API_KEY"
+docs/implementation/evidence/s0/gate-s0-verification.md:42:| 临时 PostgreSQL | `./scripts/local_pg.sh start` | PG 16.16 临时集群启动；`DATABASE_URL=postgresql://postgres@127.0.0.1:55432/super_atoms` | PASS |
+docs/implementation/evidence/s1/gate-s1-verification.md:31:| 未使用的真实外部服务 | 无真实 LLM/DeepSeek 调用、无真实 Composio/MCP、无生产集群访问；`SYSTEM_LLM_API_KEY=local-verify-placeholder-not-a-real-key` |
+docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/run.md:16:- 外部 LLM：**未调用**。`SYSTEM_LLM_API_KEY=local-verify-placeholder-not-a-real-key`（仅满足 seed/readiness 的本地占位符）。
+docs/implementation/evidence/w2/gate-w2-verification.md:56:$ DATABASE_URL=postgresql://postgres@127.0.0.1:55433/alembic_clean uv run alembic upgrade head
+docs/submission-checklist.md:34:| 连接串/密钥赋值 | `git grep -nE "DATABASE_URL=postgresql://[^U]\|SYSTEM_LLM_API_KEY=[^[:space:]]{12,}\|COMPOSIO_API_KEY=[^[:space:]]{8,}"` | 仅本地文档/验证脚本中的占位符（`local-verify-placeholder-not-a-real-key`、`127.0.0.1` 临时库）；无真实凭据 |
+tests/test_logging_redaction.py:19:        ("SYSTEM_LLM_API_KEY=supersecretvalue", ["supersecretvalue"]),
+=== personal emails ===
+(no matches)
+=== mobile / ID-like (excluding lockfiles/evidence/prototype) ===
+=== .env.example vs Settings fields ===
+settings_fields=29 env_keys=32 missing_in_env=[] env_not_settings=['ASSET_MAX_BYTES', 'BUILDER_SANDBOX_TIMEOUT_SECONDS', 'GITHUB_TOKEN']
+=== markdown relative link check (README/docs/THIRD_PARTY/skill) ===
+files=67 relative_links=277 bad=0
+=== stale delivery-doc references ===
+README.md:8:- **线上状态**：交付前只读检查 `GET /health/ready` 返回 `200`；最后记录的部署 SHA 为 `3d9324b`（见 [`docs/implementation/deploy.md`](docs/implementation/deploy.md) §13.5），本分支未重新部署，最终以负责人 W3 重部署记录为准。
+README.md:160:| 后端/迁移 | `uv run ruff check .` 通过；`pytest -q` **395 passed / 1 skipped**；干净库 `alembic upgrade head` 到 `0002_idempotency_keys` 无 schema 漂移 |
+README.md:161:| 前端 | `pnpm typecheck`、`pnpm build` 通过；**32 files / 204 tests passed**；多页面真实会话 14/14（Projects/Issues 看板+DAG+抽屉、Agents、Skills、Schedules、Connectors、Console、Eval、Workspace Canvas） |
+README.md:180:| **窄屏** | Projects 与 Project Issues 支持窄屏重排；其余页面/工作区 <1024px 仍显示“需要更宽的窗口”占位。 |
+docs/demo-script.md:8:1. **窗口**：使用 ≥ 1024px 宽桌面浏览器（推荐 1440×900）；小于 1024px 时工作区/Console/Eval 等页面显示“需要更宽的窗口”占位（仅 Projects 与 Issues 有窄屏重排）。
+docs/demo-script.md:68:| 窄屏页面显示“需要更宽的窗口” | AppShell 仅对 Projects/Issues 做窄屏重排 | 调宽浏览器 ≥1024px；或明确说明当前窄屏范围限制 |
+docs/submission-checklist.md:11:| 1 | 线上可测试链接 | <https://super-atoms.alfred-develop.online> | 本分支只读检查 `/health/ready` 返回 **200**（`database/migrations/system_provider/asset_store=ok`）；最后部署记录为 `main@3d9324b`（[`deploy.md`](implementation/deploy.md) §13.5）。最终 W3 重部署与线上验收由负责人用最终 SHA 记录，不在本分支声称已部署本分支代码。 |
+docs/submission-checklist.md:72:| 已知限制/备注 | 线上部署最后记录为 `main@3d9324b`（`docs/implementation/deploy.md` §13.5）；本分支文档提交未重新部署。真实 LLM/Composio 等需真实凭据，未配置时显式失败，不伪造成功。 |
+=== full-doc placeholder/stale checks in skill ===
+.agents/skills/verify-super-atoms/features/eval-or-canvas.md:36:- **Eval page.** Go to `/eval`; wait `[data-testid="eval-page"]` and a `[data-testid="suite-card"]`; assert text includes `评测` and `Eval 2.0` and not the stale S1 `裁判审计占位`; assert tabs `产物评测` / `Agent 评测` and `eval-mock-toggle`; artifact tab shows `judge-12` `ready` and `build-5` `planned` with its run button disabled; click agent tab and assert `triage-20` `ready`; assert all `[data-testid="gate-status"]` read `未知` and `[data-testid="runs-panel"]` includes `暂无评测运行`; save `eval-page.txt` and screenshot `01-eval-page.png`.
+.agents/skills/verify-super-atoms/features/eval-or-canvas.md:37:- **World Canvas tab.** From `/eval` click `[data-testid="nav-project-list"] a[data-project-id]` → wait `/projects/<id>` + `[data-testid="workspace-page"]` + `[data-testid="overview-tab"]`; click `role=tab name=画布`; wait `[data-testid="canvas-tab"]`, `[data-testid="canvas-revision"]` and `.react-flow__node`; click `[data-testid="canvas-fit-view"]` (适应视图) so all nodes enter the viewport; assert text includes `World Canvas`, not stale `画布占位` / `W2-F1`, `canvas-asset-tools` includes `生成（mock）`, revision badge matches `修订 <n>`, and at least 4 `.react-flow__node` elements render; save `canvas-tab.txt` and screenshot `02-canvas.png`.
+.agents/skills/verify-super-atoms/features/eval-or-canvas.md:48:- **S1 placeholder wording is gone.** Earlier gate revisions asserted `画布占位` / `W2-F1` / `裁判审计占位`; W2-02/W2-F1 and W2-06/W2-F4 replaced them. Do not re-add those assertions. `暂无评测运行` is still the legitimate empty state of the runs panel when no run exists (fresh owner); do not confuse it with the old `/eval` placeholder.
+.agents/skills/verify-super-atoms/features/pages.md:3:Every top-level dashboard route renders real backend data on the local stack, the narrow (390×844) shell uses a compact top bar + slide-over navigation instead of the old "需要更宽的窗口" placeholder, Agents lists the four project agents, and Console 待你处理 surfaces pending OAuth requests with direct authorize and connectors links (W3-02 / W2-N2).
+.agents/skills/verify-super-atoms/features/pages.md:34:- **Desktop sweep (1280×900).** Home bootstrap (`home-page` + `home-suggestions`), read default project id from `[data-testid="nav-project-list"] a[data-project-id]`, then visit `/projects`, `/projects/<pid>`, `/projects/<pid>/issues`, `/agents` (assert 4 `agent-list-item-*` keys milo/nova/pip/scout), `/skills`, `/schedules`, `/connectors`, `/console`, `/eval`. Each visit runs the in-page audit (`unnamedControls`, `unlabeledFields`, `imagesMissingAlt`, `overflow.documentOverflow`) and asserts no browser errors and no stale `需要更宽的窗口` text; screenshots `01`–`12` and `pages-audit.json` are written.
+.agents/skills/verify-super-atoms/features/pages.md:43:- **Narrow shell replaces old placeholders.** W3-02 removed the S1/W2 "需要更宽的窗口" placeholder and made every route usable at 390×844; do not assert the old placeholder. Use `narrow-shell` / `narrow-nav-toggle` / `narrow-tab-workspace` selectors.
+.agents/skills/verify-super-atoms/SKILL.md:123:| Narrow shell (W3-02) | `<1024px` (`390×844`) | `[data-testid="narrow-shell"]`, top bar `[data-testid="narrow-nav-toggle"]` (`aria-label="打开导航"` / `"关闭导航"`, `aria-expanded`), slide-over `[data-testid="narrow-nav-drawer"]` (`role=dialog`, `aria-label="全局导航面板"`, ≥9 links, Escape closes), no "需要更宽的窗口" placeholder |
+.agents/skills/verify-super-atoms/SKILL.md:229:- **Eval and Canvas are real W2 features (GATE-FINAL skill update, 2026-12-28):** `/eval` is Eval 2.0 (suites/gates/runs/disagreements/feedback, W2-06/W2-F4); workspace `画布` is World Canvas (projected bot/version/card/asset nodes, upload, mock AIGC, optimistic revision, W2-02/W2-F1). The old S1 placeholder text (`画布占位`, `W2-F1`, `裁判审计占位`) is gone; `eval-or-canvas` now drives the current pages. `pages` drives the 1280×900 page sweep + 390×844 narrow shell + connector OAuth → Console `待你处理` OAuth links. W3-02 removed the "需要更宽的窗口" placeholder in favor of the narrow shell/slide-over nav; W2-N2 added direct OAuth authorize/connectors links in Console NeedsYou.
+=== visibility/main sync ===
+{"isPrivate":false,"visibility":"PUBLIC"}
+805a10af7291053f31e1c03596aae7bd91dd67fb
+805a10af7291053f31e1c03596aae7bd91dd67fb

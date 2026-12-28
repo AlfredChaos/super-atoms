@@ -1,0 +1,18 @@
+toolkit=gmail
+oauth_href=http://localhost:8125/api/connectors/oauth/mock-authorize?state=0e20461a-5be6-4a44-83cb-5a7611d66bb4.oNTzAFEa1aQeUuZmZWqAHW9XvmTAKyP6
+--- connector auth card ---
+OAuth 授权待完成：Gmail
+connector_auth 卡片
+Mock 提供方
+
+toolkit: gmail
+
+收起
+当前为 Mock 连接器提供方：授权链接指向本地 mock OAuth，不会连接真实账号；完成后新账号会标记 is_mock=true。
+打开授权链接
+刷新账号列表
+有效期至 2026-12-28 13:47
+
+http://localhost:8125/api/connectors/oauth/mock-authorize?state=0e20461a-5be6-4a44-83cb-5a7611d66bb4.oNTzAFEa1aQeUuZmZWqAHW9XvmTAKyP6
+
+request_id: 0e20461a-5be6-4a44-83cb-5a7611d66bb4 · card_id: 73bb4518-7186-45a3-8cb1-535261caa809。授权完成后账号状态会在服务端更新； 授权成功也不会自动授予任何 Agent。

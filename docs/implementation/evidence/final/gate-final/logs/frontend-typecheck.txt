@@ -1,0 +1,4 @@
+
+> super-atoms-frontend@0.1.0 typecheck /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/frontend
+> tsc -b --pretty false
+

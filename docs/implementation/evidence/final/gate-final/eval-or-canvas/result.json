@@ -1,0 +1,51 @@
+{
+  "feature": "eval-or-canvas",
+  "status": "passed",
+  "passed": true,
+  "started_at": "2026-12-28T04:47:24.847Z",
+  "finished_at": "2026-12-28T04:47:28.851Z",
+  "web_url": "http://localhost:8125",
+  "app_domain": "alfred-develop.online",
+  "browser": {
+    "version": "159.0.8154.6",
+    "headless": true,
+    "executable_path": "/Users/alfredchaos/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "playwright_module": "/Users/alfredchaos/.local/lib/node_modules/playwright",
+    "viewport": "1280x900"
+  },
+  "transport_stand_in": "Playwright context.route maps https://*.alfred-develop.online to the local uvicorn server with the original Host header (local stand-in for Ingress/DNS/TLS).",
+  "steps": [
+    {
+      "id": "bootstrap-home",
+      "status": "passed",
+      "detail": "first visit bootstrapped anonymous owner and rendered home",
+      "at": "2026-12-28T04:47:26.210Z",
+      "cookieHttpOnly": true
+    },
+    {
+      "id": "eval-page",
+      "status": "passed",
+      "detail": "Eval 2.0 rendered: ready suites triage-20/judge-12, planned build-5 disabled, 5 gates 未知, empty runs",
+      "at": "2026-12-28T04:47:27.213Z"
+    },
+    {
+      "id": "world-canvas",
+      "status": "passed",
+      "detail": "workspace 画布 tab renders World Canvas (修订 2) with 4 projected nodes",
+      "at": "2026-12-28T04:47:28.703Z",
+      "projectId": "370193c0-3fea-4524-86e9-efb3b77d7eba",
+      "reactFlowNodes": 4
+    },
+    {
+      "id": "db-side-effect",
+      "status": "passed",
+      "detail": "DB shows 4 owner(s), default project SA, 4 seeded agent templates, 4 canvas bot nodes",
+      "at": "2026-12-28T04:47:28.831Z"
+    }
+  ],
+  "detail": {
+    "projectId": "370193c0-3fea-4524-86e9-efb3b77d7eba",
+    "reactFlowNodes": 4,
+    "botCount": 4
+  }
+}

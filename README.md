@@ -5,7 +5,7 @@
 > 项目定位：DeepWisdom AI Coding 笔试的独立实现（2026-12-28）。本文如实区分 **已实现/已验证**、**仅 mock 或部分验证**、**未实现/P1/P2**；详细证据见 [`docs/implementation/`](docs/implementation/README.md)。
 
 - **线上工作台**：<https://super-atoms.alfred-develop.online>
-- **线上状态**：交付前只读检查 `GET /health/ready` 返回 `200`；最后记录的部署 SHA 为 `3d9324b`（见 [`docs/implementation/deploy.md`](docs/implementation/deploy.md) §13.5），本分支未重新部署，最终以负责人 W3 重部署记录为准。
+- **线上状态**：GATE-FINAL（2026-12-28）只读复测 `GET /health/ready` 返回 `200`（database/migrations/system_provider/asset_store 全 `ok`）；最后部署 SHA 为 `d5457c0`（[`docs/implementation/deploy.md`](docs/implementation/deploy.md) §14，W3-04 最终部署与非 LLM 线上冒烟已完成）。真实 LLM 主链 E2E 仍未验证（待 owner item 137 决策）；GATE-FINAL 文档提交未重新部署（部署代码与当前 `main` 一致，差异仅部署记录文档）。
 - **源码**：<https://github.com/AlfredChaos/super-atoms>（public）
 - **演示脚本**：[`docs/demo-script.md`](docs/demo-script.md) · **评测报告**：[`docs/eval-report.md`](docs/eval-report.md) · **提交清单**：[`docs/submission-checklist.md`](docs/submission-checklist.md)
 
@@ -136,7 +136,7 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 | [`docs/implementation/plan.md`](docs/implementation/plan.md) | 实施计划（T0→S0→S1→W2→W3、门禁与回退矩阵） |
 | [`docs/implementation/issues.md`](docs/implementation/issues.md) | 38 个实施切片与验收标准 |
 | [`docs/implementation/spike-report.md`](docs/implementation/spike-report.md) | T0 六项 spike 实测与契约冻结 |
-| [`docs/implementation/gate-s0.md`](docs/implementation/gate-s0.md) · [`gate-s1.md`](docs/implementation/gate-s1.md) · [`gate-w2.md`](docs/implementation/gate-w2.md) | S0 / S1 / W2 门禁结论、证据与未验证项 |
+| [`docs/implementation/gate-s0.md`](docs/implementation/gate-s0.md) · [`gate-s1.md`](docs/implementation/gate-s1.md) · [`gate-w2.md`](docs/implementation/gate-w2.md) · [`gate-final.md`](docs/implementation/gate-final.md) | S0 / S1 / W2 / FINAL 门禁结论、证据与未验证项 |
 | [`docs/implementation/deploy.md`](docs/implementation/deploy.md) | Bangkok k3s 部署手册、Secret 清单、部署与回滚记录 |
 | [`docs/eval-report.md`](docs/eval-report.md) | Eval 2.0 实际运行报告（运行 ID、命令、指标、失败案例与局限） |
 | [`docs/demo-script.md`](docs/demo-script.md) | 5 分钟演示脚本与可选 2–3 分钟录屏大纲 |
@@ -145,7 +145,7 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 | [`LICENSE`](LICENSE) | 项目 MIT 许可 |
 | [`prototype/`](prototype/) | 静态高保真原型与设计说明（非运行时实现） |
 | [`.agents/skills/verify-super-atoms/SKILL.md`](.agents/skills/verify-super-atoms/SKILL.md) | 项目验证 skill（启动/诊断/真实浏览器 journey/清理） |
-| [`docs/implementation/evidence/`](docs/implementation/evidence/) | S0/S1/W2/W3 门禁与运行证据（截图、日志、JSON、DB dump） |
+| [`docs/implementation/evidence/`](docs/implementation/evidence/) | S0/S1/W2/W3/FINAL 门禁与运行证据（截图、日志、JSON、DB dump） |
 
 ---
 
@@ -153,31 +153,31 @@ builder-sandbox（Node stateless HTTP：离线 Vite 构建 + Playwright Chromium
 
 ### 5.1 已实现并通过门禁/本地验证
 
-以下数字来自 [`docs/implementation/gate-w2.md`](docs/implementation/gate-w2.md) 与 [`docs/implementation/evidence/w2/gate-w2-verification.md`](docs/implementation/evidence/w2/gate-w2-verification.md)（验证对象 `main@1f1dbff`，本分支在其后包含四个 W2 修复提交）：
+以下数字以 GATE-FINAL 终检（2026-12-28，`main@805a10a`）复跑结果为准（证据见 [`docs/implementation/gate-final.md`](docs/implementation/gate-final.md) 与 [`docs/implementation/evidence/final/gate-final-verification.md`](docs/implementation/evidence/final/gate-final-verification.md)）；W2 历史基线见 [`docs/implementation/gate-w2.md`](docs/implementation/gate-w2.md) 与 [`docs/implementation/evidence/w2/gate-w2-verification.md`](docs/implementation/evidence/w2/gate-w2-verification.md)（`main@1f1dbff`）：
 
 | 领域 | 已验证事实 |
 |---|---|
-| 后端/迁移 | `uv run ruff check .` 通过；`pytest -q` **395 passed / 1 skipped**；干净库 `alembic upgrade head` 到 `0002_idempotency_keys` 无 schema 漂移 |
-| 前端 | `pnpm typecheck`、`pnpm build` 通过；**32 files / 204 tests passed**；多页面真实会话 14/14（Projects/Issues 看板+DAG+抽屉、Agents、Skills、Schedules、Connectors、Console、Eval、Workspace Canvas） |
+| 后端/迁移 | `uv run ruff check .` 通过；`pytest -q` **422 passed / 1 skipped**（W2 基线 395/1；W3-01 新增安全测试 + W3-02 新增 1 个 N1 测试）；干净库 `alembic upgrade head` 到 `0002_idempotency_keys` 无 schema 漂移（W2 复验；GATE-FINAL 本地栈迁移 head 一致） |
+| 前端 | `pnpm install --frozen-lockfile`、`pnpm typecheck`、`pnpm test`、`pnpm build` 通过；**32 files / 207 tests passed**；入口 `index-nHXdp7Cn.js` 390.04 kB / gzip 124.56 kB；页面真实会话：W2 14/14 + GATE-FINAL `pages` 6 步/15 路由（1280×900 与 390×844，0 console/HTTP 错误、0 横向溢出、a11y 基础检查 0 问题） |
 | 构建沙箱 | `builder_sandbox` 验收 **69 passed / 0 failed**；真实离线 Vite 构建 + Chromium 页面验证（约 2s）；无 DB/密钥/外网 egress |
-| 本地真实栈 | `launch.sh` 从空数据启动 Postgres/web/worker/sandbox；`doctor.sh` 全 PASS；真实浏览器 `publish-atomsdb` **12/12**（预览 iframe → 发布 → 应用 Host → `window.atomsdb` 写入/刷新持久化 → 下线 404 且数据保留） |
+| 本地真实栈 | `launch.sh` 从空数据启动 Postgres/web/worker/sandbox；`doctor.sh` 14 项全 PASS；GATE-FINAL 真实浏览器 `publish-atomsdb` **12/12**、`eval-or-canvas` **4/4**（Eval 2.0 + World Canvas）、`pages` 6 步/15 路由；`llm_calls=0`/`tool_calls=0`；清理后端口/进程/临时目录归零 |
 | 安全/边界 | 跨 owner 项目/Issue/资产/定时/连接器/Eval 全 404；Cookie `HttpOnly/Secure/SameSite=Lax/Path=/`；写请求 Cookie + Origin 校验；应用 Host 不带 owner Cookie、CSP `connect-src 'self'`；上传 MIME/大小/路径校验；Webhook HMAC/64KB 限额；`llm_calls=0` / `tool_calls=0`（最终验证运行） |
 | API 抽查 | 80 项检查通过（Issues/资产/Canvas/Schedules/Webhook/Connector mock OAuth/Provider 权限/Eval/Console/跨 owner） |
-| W2 后修复 | #39 always-on 日志 `created` 冲突修复并已部署复验（deploy §13.5）；webhook Origin 豁免收紧 + 入站流式 64KB + `nosniff`；默认项目 Canvas 自动投影 4 个 bot 节点；内置技能 `atomsdb-client` 与市场种子固定提交并修正（均带回归测试；除 #39 外线上复验以最终重部署为准） |
-| Eval | `triage-20`（n=20, f1=1.0, explicit=1.0）与 `judge-12`（n=12, misrelease=0.0）在 mock 模式通过门禁；报告见 [`docs/eval-report.md`](docs/eval-report.md) |
+| W2 后修复 | #39 always-on 日志 `created` 冲突修复；webhook Origin 豁免收紧 + 入站流式 64KB + `nosniff`；默认项目 Canvas 自动投影 4 个 bot 节点；内置技能 `atomsdb-client` 与市场种子固定提交并修正（均带回归测试；已随 `d5457c0` 最终部署，[`deploy.md`](docs/implementation/deploy.md) §14 记录线上复验；GATE-FINAL 本地栈再次复验 `schedule_scan_periodic` Success、默认项目 4 bot 节点与 Console OAuth 链接） |
+| Eval | `triage-20`（n=20, f1=1.0, explicit=1.0）与 `judge-12`（n=12, agreement=1.0, misrelease=0.0）在 mock 模式通过门禁，GATE-FINAL 复跑结果一致；报告见 [`docs/eval-report.md`](docs/eval-report.md)；真实 LLM 未运行 |
 
 ### 5.2 已实现但仅 mock / 部分验证（不要读成“已真实接通”）
 
 | 项 | 当前口径 |
 |---|---|
-| **真实 LLM 生成主链** | Provider Registry、Agno 适配、structured output 与工具循环代码已实现，但**验收运行未调用真实 LLM**（本地使用占位 key，`llm_calls=0`）；真实 DeepSeek/其他 provider 的生成质量、修复轮次、延迟与 HITL 暂停**未验证**。`publish-atomsdb` 的 V1 是明确标注的 `seed_precondition.py` 前置数据，不是 Nova/Pip 真实产物。生产部署带 `SYSTEM_LLM_*` 配置，但本仓库没有真实调用的实测记录。 |
+| **真实 LLM 生成主链** | Provider Registry、Agno 适配、structured output 与工具循环代码已实现，但**验收运行未调用真实 LLM**（本地使用占位 key，`llm_calls=0`）；真实 DeepSeek/其他 provider 的生成质量、修复轮次、延迟与 HITL 暂停**未验证**，待 owner item 137 决策（启用并执行真实/loopback 主链 E2E，或书面接受风险）。`publish-atomsdb` 的 V1 是明确标注的 `seed_precondition.py` 前置数据，不是 Nova/Pip 真实产物。生产部署带 `SYSTEM_LLM_*` 配置，但本仓库没有真实调用的实测记录。 |
 | **loopback OpenAI-compatible 验证** | 规划用于补齐真实边界缺口，**截至本基线未完成/未验证**；不要将 mock 结果外推为真实模型表现。 |
 | **真实 HITL 暂停 run / 跨重启恢复** | 后端集成测试覆盖 `continue_run`、跨重启与并发一次性响应；真实栈**未验证**真实暂停的 Agno run 与 worker 重启恢复。UI 审批/提问卡片可用预置 request/card 或 mock OAuth 请求演示，但预置卡不能证明真实 resume。 |
 | **Composio / 真实 MCP** | 默认 `CONNECTOR_PROVIDER=mock`；真实 Composio 需要 `COMPOSIO_API_KEY` + `COMPOSIO_MCP_URL_TEMPLATE` + `COMPOSIO_OAUTH_URL_TEMPLATE`，配置不完整会显式返回 `connector_unavailable`（不伪造已连接）。**真实 Composio 未接通/未验证**；mock MCP 工具调用与写审批由 `test_w2_04_connectors_runtime.py` 覆盖，真实栈未跑 mock MCP server + 循环 LLM 的端到端审批流。 |
 | **AIGC 媒体** | 仅 `mock` adapter（图片/视频占位，标记 `is_mock=true`）；真实厂商 adapter/额度/内容安全未实现。 |
 | **技能市场** | 内置技能与种子路径修复有测试；真实 GitHub 安装受 API 限流/网络影响，**未在真实栈复验**。 |
 | **SSE** | 真实栈页面 `/events` 流可建立；完整重放/重连/15s 心跳未在真实栈全流程重跑（单测覆盖）。 |
-| **窄屏** | Projects 与 Project Issues 支持窄屏重排；其余页面/工作区 <1024px 仍显示“需要更宽的窗口”占位。 |
+| **窄屏** | W3-02 已实现全路由 <1024px 紧凑顶栏 + 滑出式导航抽屉（Esc 关闭）与工作区「聊天/工作区」切换，移除旧“需要更宽的窗口”占位；GATE-FINAL `pages` journey 在 390×844 验证 15 路由 0 横向溢出（桌面视图仍更适合画布/表格演示）。 |
 | **技能/定时/Webhook/连接器/Provider 页面** | 页面与 API 已实现并验证；真实 OAuth/Composio/Slack 发送等外部副作用未验证。 |
 
 ### 5.3 未实现 / P1 / P2（明确范围）

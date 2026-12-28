@@ -1,0 +1,12 @@
+[verify] run_id=gate-final-verify run_dir=/Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.tmp/verify/gate-final-verify
+[verify] ports: web=8125 sandbox=8182 postgres=55435 db=super_atoms_gate_final
+[verify] starting PostgreSQL via scripts/local_pg.sh (isolated port 55435 / db super_atoms_gate_final)
+[verify] running app.db setup (alembic upgrade head + procrastinate schema + seed)
+[verify] launched run gate-final-verify
+[verify]   web:       http://localhost:8125  (/health/ready: ok, SPA: served)
+[verify]   sandbox:   http://127.0.0.1:8182/healthz
+[verify]   postgres:  postgresql://postgres@127.0.0.1:55435/super_atoms_gate_final (local_pg)
+[verify]   worker:    pid 28316
+[verify]   bootstrap: default project c3509964-e6c4-4e9e-8a44-4c765740b359 (owner cookie stored in run dir)
+[verify]   logs:      /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.tmp/verify/gate-final-verify/logs
+[verify] next: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/doctor.sh --run-id gate-final-verify

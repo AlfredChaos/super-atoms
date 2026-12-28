@@ -1,0 +1,17 @@
+== verify-super-atoms doctor ==
+INFO  build: 805a10af7291053f31e1c03596aae7bd91dd67fb (805a10a) branch=gate-final
+FAIL  run_state: no launched run directory/env found (none)
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh (then doctor.sh --run-id <id>)
+FAIL  postgres: no run env; cannot verify PostgreSQL on default port 55433
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  web_port: no run env; web port 8123 is not owned by a verification run
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  worker: no worker pid recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  sandbox: no sandbox pid recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  system_provider: cannot verify provider seed without a running run
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  owner_session: no owner session/bootstrap recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.agents/skills/verify-super-atoms/scripts/launch.sh
+doctor: 7 check(s) failed

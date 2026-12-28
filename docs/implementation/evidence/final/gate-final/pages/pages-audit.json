@@ -1,0 +1,216 @@
+{
+  "viewport": "1280x900 + 390x844",
+  "routes": [
+    {
+      "name": "home",
+      "urlPath": "/",
+      "testId": "home-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "projects",
+      "urlPath": "/projects",
+      "testId": "projects-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "workspace",
+      "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6",
+      "testId": "workspace-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "issues",
+      "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6/issues",
+      "testId": "project-issues-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "agents",
+      "urlPath": "/agents",
+      "testId": "agents-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "skills",
+      "urlPath": "/skills",
+      "testId": "skills-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "schedules",
+      "urlPath": "/schedules",
+      "testId": "schedules-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "connectors",
+      "urlPath": "/connectors",
+      "testId": "connectors-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "console",
+      "urlPath": "/console",
+      "testId": "console-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "eval",
+      "urlPath": "/eval",
+      "testId": "eval-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-home",
+      "urlPath": "/",
+      "testId": "narrow-shell",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-workspace",
+      "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6",
+      "testId": "workspace-narrow-switch",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-agents",
+      "urlPath": "/agents",
+      "testId": "agents-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-console",
+      "urlPath": "/console",
+      "testId": "console-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "errors": []
+    },
+    {
+      "name": "narrow-eval",
+      "urlPath": "/eval",
+      "testId": "eval-page",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "errors": []
+    }
+  ],
+  "errors": []
+}

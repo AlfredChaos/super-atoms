@@ -1,11 +1,11 @@
 # Super Atoms 5 分钟演示脚本
 
 > **适用对象**：`https://super-atoms.alfred-develop.online` 当前工作台（路由与文案以 `frontend/src` 为准，2026-12-28）。  
-> **核心口径**：演示必须明确区分 **真实运行** 与 **mock/seed 前置数据**；不要在演示中声称“真实 DeepSeek/Composio 已接通”。真实 LLM 生成主链、真实 Composio、真实暂停 run 的浏览器 HITL 恢复与真实 GitHub 技能安装均**未在门禁中验证**（详见 [`../README.md`](../README.md) §5 与 [`implementation/gate-w2.md`](implementation/gate-w2.md)）。
+> **核心口径**：演示必须明确区分 **真实运行** 与 **mock/seed 前置数据**；不要在演示中声称“真实 DeepSeek/Composio 已接通”。真实 LLM 生成主链、真实 Composio、真实暂停 run 的浏览器 HITL 恢复与真实 GitHub 技能安装均**未在门禁中验证**（详见 [`../README.md`](../README.md) §5、[`implementation/gate-w2.md`](implementation/gate-w2.md) 与 [`implementation/gate-final.md`](implementation/gate-final.md)；真实 LLM 主链待 owner item 137 决策）。
 
 ## 0. 演示前准备（约 3 分钟，不计入 5 分钟）
 
-1. **窗口**：使用 ≥ 1024px 宽桌面浏览器（推荐 1440×900）；小于 1024px 时工作区/Console/Eval 等页面显示“需要更宽的窗口”占位（仅 Projects 与 Issues 有窄屏重排）。
+1. **窗口**：优先使用 ≥ 1024px 宽桌面浏览器（推荐 1440×900）；W3-02 起 <1024px 改为紧凑顶栏 + 滑出式导航，工作区用「聊天 / 工作区」切换，390×844 可用（已移除旧“需要更宽的窗口”占位）；画布/表格等复杂页面在桌面视图更完整。
 2. **健康检查**：打开 `https://super-atoms.alfred-develop.online/health/ready`，确认 `200` 且 `database/migrations/system_provider/asset_store=ok`。
 3. **准备一个“可发布”的项目与 V1**（二选一，务必在演示时说明是哪一种）：
    - **真实生成路径**（若当前部署的模型 Provider 可用且有额度）：提前在 `/` 输入一句话，等待 Milo→Nova→Pip 生成 `V1 · 已验证`；确认右侧 `预览` 可加载 iframe。**注意**：本仓库门禁未验证真实 LLM 主链；若 key 无效、超时或失败，会显示错误/系统问题卡，准备 fallback。
@@ -65,5 +65,5 @@
 | 发布 slug 报错 | slug 已被占用/触发保留词/格式不符 | 换一个 3–24 位小写字母数字连字符 slug；首次发布后 slug 锁定 |
 | 已发布链接打不开 | DNS/TLS/Ingress 未就绪或已下线 | 先确认 `/health/ready`；检查是否已点「下线」；本地用 `curl -H 'Host: <slug>.<app-domain>'` 辅助验证 |
 | `/eval` 无门禁通过 | 未运行或 `planned` 套件 | 勾选「使用 mock 运行」运行 `triage-20`/`judge-12`；`planned` 套件保持「未知」，不伪造通过 |
-| 窄屏页面显示“需要更宽的窗口” | AppShell 仅对 Projects/Issues 做窄屏重排 | 调宽浏览器 ≥1024px；或明确说明当前窄屏范围限制 |
+| 窄屏布局与预期不同 | W3-02 已改为紧凑顶栏/滑出导航抽屉与工作区「聊天 / 工作区」切换（无“需要更宽的窗口”占位） | 点左上角菜单打开导航抽屉（Esc 关闭）；工作区点「聊天 / 工作区」切换；演示推荐调宽到 ≥1024px 以看到完整画布/表格 |
 | 审批卡不存在 | 没有真实暂停 run，也未预置 | 不伪造“已批准恢复”；改讲 API/集成测试覆盖与 OpenAPI 契约，或使用准备 4 的 stand-in 并标注 |

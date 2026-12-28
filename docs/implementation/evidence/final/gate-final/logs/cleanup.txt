@@ -1,0 +1,7 @@
+[verify] cleaning up run gate-final-verify (/Users/alfredchaos/orca/workspaces/super-atoms/gate-final/.tmp/verify/gate-final-verify)
+[verify] stopping web (pid=28317)
+[verify] stopping worker (pid=28316)
+[verify] stopping sandbox (pid=28315)
+[verify] stopping local_pg cluster started by this run (port 55435)
+[verify] cleanup complete for run gate-final-verify
+[verify] evidence is left untouched: /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/docs/implementation/evidence/s1/verify-skill

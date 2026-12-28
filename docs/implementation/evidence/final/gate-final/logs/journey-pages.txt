@@ -1,0 +1,8 @@
+[verify] driving feature=pages run=gate-final-verify evidence=docs/implementation/evidence/final/gate-final/pages
+[drive] PASS agents-page: /agents lists 4 configured agents (milo, nova, pip, scout)
+[drive] PASS connectors-oauth: connect-toolkit-gmail created a pending mock OAuth request with auth link via real API
+[drive] PASS console-needs-you-oauth: Console 待你处理 renders OAuth item with 打开授权链接 + 去连接器页面 (W2-N2)
+[drive] PASS narrow-workspace: 390×844 workspace switches between 聊天 and 工作区 without horizontal overflow
+[drive] PASS narrow-nav-drawer: 390×844 slide-over nav opens with 11 links and closes with Escape
+[drive] PASS db-side-effect: DB shows 1 pending OAuth request and 4 canvas bot nodes
+[drive] feature pages passed; evidence in /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/docs/implementation/evidence/final/gate-final/pages

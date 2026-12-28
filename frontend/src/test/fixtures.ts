@@ -123,6 +123,7 @@ export const VERSION: VersionSummary = {
   eval_score: "5/5",
   preview_url: "https://pv-abc123.alfred-develop.online",
   preview_enabled: true,
+  preview_slug: "abc123",
   created_at: "2026-12-28T04:10:00Z",
   verified_at: "2026-12-28T04:12:00Z",
 };

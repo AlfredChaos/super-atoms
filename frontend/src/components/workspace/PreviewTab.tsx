@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
   CopyIcon,
@@ -39,9 +39,10 @@ export interface PreviewTabProps {
 }
 
 /**
- * 预览 tab: version selector + sandboxed iframe (`preview_url`), preview-link
- * generation/refresh/new-tab/copy, and publish / update / unpublish with
- * frozen error-code handling (docs/api/05-versions-preview-publish.md).
+ * 预览 tab: selecting a verified version automatically ensures a preview link
+ * and renders the app inline (iframe `preview_url`), with refresh/new-tab/copy
+ * and publish / update / unpublish with frozen error-code handling
+ * (docs/api/05-versions-preview-publish.md).
  */
 export default function PreviewTab({
   projectId,
@@ -53,6 +54,7 @@ export default function PreviewTab({
   const versionsQuery = useVersions(projectId);
   const publishQuery = usePublishState(projectId);
   const createPreviewLink = useCreatePreviewLink(projectId);
+  const { mutateAsync: createPreviewLinkAsync } = createPreviewLink;
   const publishMutation = usePublishProject(projectId);
   const unpublishMutation = useUnpublishProject(projectId);
 
@@ -70,6 +72,11 @@ export default function PreviewTab({
     error: string | null;
   }>({ key: "", loaded: false, error: null });
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [autoLinkError, setAutoLinkError] = useState<{
+    versionId: string;
+    message: string;
+  } | null>(null);
+  const autoAttemptedRef = useRef<Set<string>>(new Set());
   const [copied, setCopied] = useState<"preview" | "published" | null>(null);
   const [publishTargetId, setPublishTargetId] = useState<string | null>(null);
   const [entryRoute, setEntryRoute] = useState("/");
@@ -107,6 +114,32 @@ export default function PreviewTab({
   }
 
   const previewUrl = selectedVersion?.preview_url ?? null;
+  const selectedVersionKey = selectedVersion?.id ?? null;
+  const selectedVersionStatus = selectedVersion?.status ?? null;
+
+  // Verified versions render inline without a manual step: when no preview
+  // link exists yet, create (or re-enable) the idempotent preview link once.
+  useEffect(() => {
+    if (!selectedVersionKey || selectedVersionStatus !== "verified") return;
+    if (previewUrl) {
+      autoAttemptedRef.current.delete(selectedVersionKey);
+      setAutoLinkError((previous) =>
+        previous?.versionId === selectedVersionKey ? null : previous,
+      );
+      return;
+    }
+    if (autoAttemptedRef.current.has(selectedVersionKey)) return;
+    autoAttemptedRef.current.add(selectedVersionKey);
+    setAutoLinkError((previous) =>
+      previous?.versionId === selectedVersionKey ? null : previous,
+    );
+    void createPreviewLinkAsync({ versionId: selectedVersionKey, rotate: false }).catch(
+      (cause) => {
+        setAutoLinkError({ versionId: selectedVersionKey, message: describeError(cause) });
+      },
+    );
+  }, [selectedVersionKey, selectedVersionStatus, previewUrl, createPreviewLinkAsync]);
+
   const previewPagePaths = (selectedVersion?.pages ?? [])
     .map((page) => page.path)
     .filter(Boolean);
@@ -158,14 +191,14 @@ export default function PreviewTab({
   const pageOptions = targetPagePaths.length > 0 ? targetPagePaths : ["/"];
   const effectiveEntryRoute = pageOptions.includes(entryRoute) ? entryRoute : (pageOptions[0] ?? "/");
 
-  async function generatePreviewLink(rotate = false) {
-    if (!selectedVersion) return;
-    setPreviewError(null);
+  async function retryAutoPreviewLink() {
+    if (!selectedVersion || selectedVersion.status !== "verified") return;
+    const versionId = selectedVersion.id;
+    setAutoLinkError((previous) => (previous?.versionId === versionId ? null : previous));
     try {
-      await createPreviewLink.mutateAsync({ versionId: selectedVersion.id, rotate });
-      setFrameKey((value) => value + 1);
+      await createPreviewLinkAsync({ versionId, rotate: false });
     } catch (cause) {
-      setPreviewError(describeError(cause));
+      setAutoLinkError({ versionId, message: describeError(cause) });
     }
   }
 
@@ -243,6 +276,8 @@ export default function PreviewTab({
   }
 
   const targetVersionNumber = targetVersion?.number;
+  const autoLinkFailure =
+    selectedVersion && autoLinkError?.versionId === selectedVersion.id ? autoLinkError : null;
   const publishedVersion = publish?.published_version_id
     ? versions.find((version) => version.id === publish.published_version_id)
     : null;
@@ -440,26 +475,42 @@ export default function PreviewTab({
               只有已验证（verified）版本可以预览或发布。
             </p>
           </div>
-        ) : !previewUrl ? (
+        ) : autoLinkFailure ? (
           <div
-            data-testid="preview-placeholder"
-            className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background p-6 text-center"
+            data-testid="preview-link-error"
+            role="alert"
+            className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-destructive/40 bg-background p-6 text-center"
           >
-            <div className="flex size-10 items-center justify-center rounded-xl bg-muted text-muted-foreground">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
               <MonitorIcon className="size-5" aria-hidden="true" />
             </div>
-            <p className="text-sm font-medium">预览链接尚未生成</p>
+            <p className="text-sm font-medium">预览准备失败</p>
             <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-              首次预览会生成随机不可枚举的 pv-* 链接；预览页不携带 owner Cookie，数据与已发布版本隔离。
+              {autoLinkFailure.message}
             </p>
             <Button
               size="sm"
-              data-testid="generate-preview-link"
-              disabled={createPreviewLink.isPending}
-              onClick={() => void generatePreviewLink(false)}
+              variant="outline"
+              data-testid="retry-preview-link"
+              onClick={() => void retryAutoPreviewLink()}
             >
-              {createPreviewLink.isPending ? "生成中…" : "生成预览链接"}
+              重试
             </Button>
+          </div>
+        ) : !previewUrl ? (
+          <div
+            data-testid="preview-link-loading"
+            role="status"
+            className="flex min-h-[220px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background p-6 text-center"
+          >
+            <span
+              className="size-4 animate-spin rounded-full border-2 border-border border-t-primary"
+              aria-hidden="true"
+            />
+            <p className="text-sm font-medium">正在准备应用预览…</p>
+            <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
+              打开预览时会自动生成隔离的 pv-* 预览链接；确认无误后再单独发布上线。
+            </p>
           </div>
         ) : (
           <div data-testid="preview-frame-wrap" className="relative">
@@ -483,6 +534,14 @@ export default function PreviewTab({
               onRetry={() => setFrameKey((value) => value + 1)}
             />
           </div>
+        )}
+        {selectedVersion?.status === "verified" && (
+          <p
+            data-testid="preview-auto-note"
+            className="mt-2 text-[11px] leading-relaxed text-muted-foreground"
+          >
+            预览会自动生成不可枚举的 pv-* 链接，并使用与线上发布隔离的数据命名空间；确认无误后再在下方发布上线。
+          </p>
         )}
         {previewError && (
           <p role="alert" className="mt-2 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive">

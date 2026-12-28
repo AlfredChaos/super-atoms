@@ -1,5 +1,6 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
+import type { Extension } from "@codemirror/state";
 import { ChevronRightIcon, FileCodeIcon, XIcon } from "lucide-react";
 import { cn } from "cn";
 
@@ -10,7 +11,7 @@ import {
   languageForPath,
   languageLabel,
 } from "@/lib/files";
-import { editorExtensionsForPath } from "./editor-setup";
+import { loadEditorExtensions } from "./editor-setup";
 
 export interface CodeViewerProps {
   openTabs: string[];
@@ -35,12 +36,30 @@ export function CodeViewer({
   onRetry,
 }: CodeViewerProps) {
   const language = activePath ? languageForPath(activePath) : "text";
-  const extensions = useMemo(
-    () => (activePath ? editorExtensionsForPath(activePath) : []),
+  const [extensions, setExtensions] = useState<Extension[]>([]);
+  const breadcrumb = useMemo(
+    () => (activePath ? breadcrumbForPath(activePath) : []),
     [activePath],
   );
-  const breadcrumb = activePath ? breadcrumbForPath(activePath) : [];
   const lineCount = content ? content.split("\n").length : 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!activePath) {
+      setExtensions([]);
+      return;
+    }
+    loadEditorExtensions(activePath)
+      .then((next) => {
+        if (!cancelled) setExtensions(next);
+      })
+      .catch(() => {
+        if (!cancelled) setExtensions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePath]);
 
   return (
     <div

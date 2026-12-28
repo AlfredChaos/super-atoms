@@ -255,7 +255,11 @@ export function RunDetail({
             {run.cases.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">该运行没有用例明细。</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div>
+                <p className="mb-1 text-[10px] text-muted-foreground sm:hidden">
+                  表格可左右滑动查看全部列
+                </p>
+                <div className="overflow-x-auto">
                 <table className="w-full min-w-[720px] text-left text-[11px]" data-testid="run-cases">
                   <thead className="text-muted-foreground">
                     <tr className="border-b border-border">
@@ -330,6 +334,7 @@ export function RunDetail({
                     ))}
                   </tbody>
                 </table>
+                </div>
               </div>
             )}
           </section>

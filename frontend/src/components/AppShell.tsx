@@ -1,43 +1,96 @@
 import { Suspense, useEffect, useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { MenuIcon, XIcon } from "lucide-react";
+import { Link, Outlet, useLocation } from "react-router-dom";
 
 import { GlobalNav } from "@/components/GlobalNav";
 import { RouteLoading } from "@/components/states";
+import { useMediaQuery } from "@/lib/use-media-query";
 
 const NARROW_QUERY = "(max-width: 1023px)";
-
-function readNarrow(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  return window.matchMedia(NARROW_QUERY).matches;
-}
 
 /**
  * Three-column workbench shell (ADR-0007):
  * left global nav | center chat window | right project workspace tabs.
  * The workspace route supplies the center + right columns; global pages use
- * the full area to the right of the nav. Below 1024px the workbench degrades to
- * a placeholder; the projects list and project Issues views reflow to a single
- * column instead (W2-F2 narrow fallback).
+ * the full area to the right of the nav. Below 1024px the shell switches to a
+ * compact top bar + slide-over navigation drawer so every route stays usable
+ * at 390×844 (W3-02).
  */
 export function AppShell() {
+  const narrow = useMediaQuery(NARROW_QUERY);
   const location = useLocation();
-  const [narrow, setNarrow] = useState(readNarrow);
+  const [navOpen, setNavOpen] = useState(false);
 
   useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(NARROW_QUERY);
-    const listener = (event: MediaQueryListEvent) => setNarrow(event.matches);
-    media.addEventListener("change", listener);
-    return () => media.removeEventListener("change", listener);
-  }, []);
+    setNavOpen(false);
+  }, [location.pathname]);
 
-  const path = location.pathname;
-  const supportsNarrowLayout =
-    path === "/projects" || /^\/projects\/[^/]+\/issues\/?$/.test(path);
-  if (narrow && supportsNarrowLayout) {
+  useEffect(() => {
+    if (!narrow || !navOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [narrow, navOpen]);
+
+  if (narrow) {
     return (
-      <div className="min-h-dvh bg-background text-foreground" data-testid="narrow-shell">
-        <main className="min-h-dvh min-w-0">
+      <div
+        className="flex h-dvh flex-col bg-background text-foreground"
+        data-testid="narrow-shell"
+      >
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-[60] focus:rounded-lg focus:bg-card focus:px-3 focus:py-2 focus:text-xs focus:text-foreground focus:shadow"
+        >
+          跳到主要内容
+        </a>
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-background px-3">
+          <button
+            type="button"
+            aria-label={navOpen ? "关闭导航" : "打开导航"}
+            aria-expanded={navOpen}
+            aria-controls="narrow-nav-drawer"
+            data-testid="narrow-nav-toggle"
+            onClick={() => setNavOpen((open) => !open)}
+            className="flex size-8 items-center justify-center rounded-lg text-body outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            {navOpen ? (
+              <XIcon className="size-4" aria-hidden="true" />
+            ) : (
+              <MenuIcon className="size-4" aria-hidden="true" />
+            )}
+          </button>
+          <Link
+            to="/"
+            className="rounded-md px-1 text-[15px] font-semibold tracking-tight text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            Super Atoms
+          </Link>
+        </header>
+
+        {navOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden" data-testid="narrow-nav-overlay">
+            <div
+              className="absolute inset-0 bg-black/30"
+              aria-hidden="true"
+              onClick={() => setNavOpen(false)}
+            />
+            <div
+              id="narrow-nav-drawer"
+              role="dialog"
+              aria-modal="true"
+              aria-label="全局导航面板"
+              data-testid="narrow-nav-drawer"
+              className="absolute inset-y-0 left-0 flex w-[260px] max-w-[85vw] bg-background shadow-xl"
+            >
+              <GlobalNav className="w-full" />
+            </div>
+          </div>
+        )}
+
+        <main id="main-content" className="min-h-0 flex-1 overflow-hidden">
           <Suspense fallback={<RouteLoading label="加载页面…" />}>
             <Outlet />
           </Suspense>
@@ -48,28 +101,19 @@ export function AppShell() {
 
   return (
     <div className="h-dvh bg-background text-foreground">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-[60] focus:rounded-lg focus:bg-card focus:px-3 focus:py-2 focus:text-xs focus:text-foreground focus:shadow"
+      >
+        跳到主要内容
+      </a>
       <div className="hidden h-full min-w-0 overflow-hidden lg:flex" data-testid="app-shell">
         <GlobalNav />
-        <main className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <main id="main-content" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <Suspense fallback={<RouteLoading label="加载页面…" />}>
             <Outlet />
           </Suspense>
         </main>
-      </div>
-
-      <div
-        className="flex min-h-dvh items-center justify-center p-8 lg:hidden"
-        data-testid="narrow-fallback"
-      >
-        <div className="max-w-sm space-y-3 text-center">
-          <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-primary text-sm font-semibold text-primary-foreground">
-            SA
-          </div>
-          <h1 className="text-lg font-semibold tracking-tight">Super Atoms 工作台需要更宽的窗口</h1>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            当前是三栏桌面布局占位，请使用宽度 ≥ 1024px 的窗口。窄屏重排在 S1-07 接入。
-          </p>
-        </div>
       </div>
     </div>
   );

@@ -95,15 +95,18 @@ export function SkillMarketPanel({ onOpenLibrary }: { onOpenLibrary?: () => void
               onClick={() => setCategory(option.value)}
               className={
                 active
-                  ? "rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground"
-                  : "rounded-full border border-border px-3 py-1 text-xs text-body transition-colors hover:bg-muted"
+                  ? "rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  : "rounded-full border border-border px-3 py-1 text-xs text-body outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               }
             >
               {option.label}
             </button>
           );
         })}
-        <form onSubmit={handleSearch} className="ml-auto flex min-w-[220px] flex-1 items-center gap-1.5 sm:max-w-[320px]">
+        <form
+          onSubmit={handleSearch}
+          className="ml-auto flex min-w-0 flex-1 basis-full items-center gap-1.5 sm:basis-auto sm:min-w-[220px] sm:max-w-[320px]"
+        >
           <Input
             aria-label="搜索技能"
             placeholder="按名称 / 描述 / slug 搜索"

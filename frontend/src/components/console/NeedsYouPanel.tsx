@@ -226,9 +226,32 @@ export function NeedsYouPanel({
                 )}
 
                 {item.request_id && item.kind === "oauth" && (
-                  <p className="mt-2 text-[11px] text-muted-foreground">
-                    OAuth 授权需要在会话卡片的「连接器授权」卡片中完成或取消（跳转后自动写回请求状态）。
-                  </p>
+                  <div className="mt-2 space-y-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {item.auth_url && (
+                        <Button size="xs" asChild>
+                          <a
+                            href={item.auth_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            data-testid="needs-you-oauth-link"
+                          >
+                            打开授权链接
+                          </a>
+                        </Button>
+                      )}
+                      <Button size="xs" variant="outline" asChild>
+                        <Link to="/connectors" data-testid="needs-you-oauth-connectors">
+                          去连接器页面
+                        </Link>
+                      </Button>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {item.auth_url
+                        ? "授权完成后账号状态会在服务端更新；授权成功也不会自动授予任何 Agent 工具权限。"
+                        : "OAuth 授权需要在会话卡片的「连接器授权」卡片或连接器页面中完成或取消。"}
+                    </p>
+                  </div>
                 )}
 
                 {item.kind === "system_problem" && !item.request_id && (

@@ -273,6 +273,7 @@ class NeedsYouItem(BaseModel):
     conversation_id: str | None = None
     kind: str
     title: str
+    auth_url: str | None = None
     created_at: str | None
 
 

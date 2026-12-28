@@ -181,7 +181,7 @@ def patch_provider(
         ),
         "enabled": payload.enabled if "enabled" in fields_set else provider.enabled,
     }
-    for name in ("label", "api_key_ref", "default_model", "params", "capabilities", "enabled"):
+    for name in ("label", "default_model", "params", "capabilities", "enabled"):
         if name in fields_set and merged[name] is None:
             raise _validation_error(name, f"{name} must not be null")
     normalized = validate_provider_fields(**merged)

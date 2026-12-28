@@ -62,6 +62,19 @@ function renderAt(route: string) {
   return render(<App />);
 }
 
+function mockViewport(narrow: boolean) {
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    matches: narrow && query.includes("max-width: 1023px"),
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -73,7 +86,8 @@ describe("AppShell routing (S1 workbench)", () => {
     renderAt(`/projects/${PROJECT_ID}`);
 
     expect(await screen.findByTestId("app-shell")).toBeInTheDocument();
-    expect(screen.getByTestId("narrow-fallback")).toBeInTheDocument();
+    expect(screen.queryByTestId("narrow-shell")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("narrow-fallback")).not.toBeInTheDocument();
 
     const nav = screen.getByRole("navigation", { name: "主导航" });
     for (const label of ["首页", "项目", "定时", "智能体", "技能"]) {
@@ -105,6 +119,28 @@ describe("AppShell routing (S1 workbench)", () => {
     expect(await screen.findByTestId("preview-iframe")).toHaveAttribute(
       "src",
       VERSION.preview_url,
+    );
+  });
+
+  it("renders the compact narrow shell and keyboard-operable slide-over nav below 1024px", async () => {
+    installDefaultApi();
+    mockViewport(true);
+    renderAt("/agents");
+
+    expect(await screen.findByTestId("narrow-shell")).toBeInTheDocument();
+    expect(await screen.findByTestId("agents-page")).toBeInTheDocument();
+    const toggle = screen.getByTestId("narrow-nav-toggle");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("aria-label", "打开导航");
+
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("narrow-nav-drawer")).toBeInTheDocument();
+    expect(screen.getByRole("navigation", { name: "主导航" })).toBeInTheDocument();
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() =>
+      expect(screen.queryByTestId("narrow-nav-drawer")).not.toBeInTheDocument(),
     );
   });
 

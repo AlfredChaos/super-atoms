@@ -3,7 +3,7 @@ import { MergeView } from "@codemirror/merge";
 import { EditorState } from "@codemirror/state";
 import { EditorView, lineNumbers } from "@codemirror/view";
 
-import { editorExtensionsForPath } from "./editor-setup";
+import { loadEditorExtensions } from "./editor-setup";
 
 export interface DiffMergeViewProps {
   original: string;
@@ -21,22 +21,49 @@ export function DiffMergeView({ original, modified, path }: DiffMergeViewProps) 
   useEffect(() => {
     const parent = containerRef.current;
     if (!parent) return;
-    const extensions = [
-      lineNumbers(),
-      EditorView.lineWrapping,
-      EditorView.editable.of(false),
-      EditorState.readOnly.of(true),
-      ...editorExtensionsForPath(path),
-    ];
-    const view = new MergeView({
-      a: { doc: original, extensions },
-      b: { doc: modified, extensions },
-      parent,
-      gutter: true,
-      highlightChanges: true,
-      collapseUnchanged: { margin: 3, minSize: 4 },
-    });
-    return () => view.destroy();
+    let cancelled = false;
+    let view: MergeView | null = null;
+    void loadEditorExtensions(path)
+      .then((languageExtensions) => {
+        if (cancelled) return;
+        const extensions = [
+          lineNumbers(),
+          EditorView.lineWrapping,
+          EditorView.editable.of(false),
+          EditorState.readOnly.of(true),
+          ...languageExtensions,
+        ];
+        view = new MergeView({
+          a: { doc: original, extensions },
+          b: { doc: modified, extensions },
+          parent,
+          gutter: true,
+          highlightChanges: true,
+          collapseUnchanged: { margin: 3, minSize: 4 },
+        });
+      })
+      .catch(() => {
+        // A grammar that fails to load should not blank the diff; render plain text.
+        if (cancelled) return;
+        const extensions = [
+          lineNumbers(),
+          EditorView.lineWrapping,
+          EditorView.editable.of(false),
+          EditorState.readOnly.of(true),
+        ];
+        view = new MergeView({
+          a: { doc: original, extensions },
+          b: { doc: modified, extensions },
+          parent,
+          gutter: true,
+          highlightChanges: true,
+          collapseUnchanged: { margin: 3, minSize: 4 },
+        });
+      });
+    return () => {
+      cancelled = true;
+      view?.destroy();
+    };
   }, [original, modified, path]);
 
   return (

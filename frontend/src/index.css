@@ -118,6 +118,22 @@
     margin: 0;
     min-width: 320px;
   }
+  /* Visible keyboard focus ring for links, buttons and custom controls. */
+  :where(a, button, summary, [role="tab"], [role="button"], input, select, textarea):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* Shared scrollbars keep the paper surfaces quiet. */

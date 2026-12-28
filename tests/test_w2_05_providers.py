@@ -478,6 +478,87 @@ def test_provider_set_default_switches_and_settings_put(provider_configured: str
         assert null_with_model.json()["error"]["code"] == "validation_error"
 
 
+def test_mock_media_provider_allows_omitted_or_empty_api_key_ref(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        _bootstrap_view, _cookie, headers = _bootstrap(client)
+
+        media_base = {
+            "kind": "media",
+            "label": "Mock Media",
+            "adapter": "mock",
+            "default_model": "mock-image",
+            "capabilities": {"image": True, "video": True},
+        }
+
+        omitted = client.post("/api/providers", headers=headers, json=media_base)
+        assert omitted.status_code == 201, omitted.text
+        omitted_body = omitted.json()
+        assert omitted_body["api_key_ref"] == ""
+        assert omitted_body["adapter"] == "mock"
+        omitted_test = client.post(
+            f"/api/providers/{omitted_body['id']}/test", headers=headers
+        )
+        assert omitted_test.status_code == 200
+        assert omitted_test.json()["ok"] is True
+
+        empty = client.post(
+            "/api/providers", headers=headers, json={**media_base, "api_key_ref": ""}
+        )
+        assert empty.status_code == 201, empty.text
+        assert empty.json()["api_key_ref"] == ""
+
+        blank_patch = client.patch(
+            f"/api/providers/{omitted_body['id']}",
+            headers=headers,
+            json={"api_key_ref": "   "},
+        )
+        assert blank_patch.status_code == 200, blank_patch.text
+        assert blank_patch.json()["api_key_ref"] == ""
+
+        invalid_ref = client.post(
+            "/api/providers",
+            headers=headers,
+            json={**media_base, "api_key_ref": SECRET},
+        )
+        assert invalid_ref.status_code == 422
+        assert invalid_ref.json()["error"]["code"] == "invalid_api_key_ref"
+        assert SECRET not in invalid_ref.text
+
+        # LLM (real adapter) still requires a non-empty allowed secret ref.
+        llm_missing = client.post(
+            "/api/providers",
+            headers=headers,
+            json={
+                "kind": "llm",
+                "label": "Missing ref",
+                "adapter": "deepseek",
+                "default_model": "deepseek-chat",
+                "capabilities": {"tool_calling": True, "structured_output": True},
+            },
+        )
+        assert llm_missing.status_code == 422
+        assert llm_missing.json()["error"]["code"] == "validation_error"
+        assert llm_missing.json()["error"]["details"]["field"] == "api_key_ref"
+
+        llm_empty = client.post(
+            "/api/providers",
+            headers=headers,
+            json={
+                "kind": "llm",
+                "label": "Empty ref",
+                "adapter": "deepseek",
+                "api_key_ref": "",
+                "default_model": "deepseek-chat",
+                "capabilities": {"tool_calling": True, "structured_output": True},
+            },
+        )
+        assert llm_empty.status_code == 422
+        assert llm_empty.json()["error"]["code"] == "validation_error"
+        assert llm_empty.json()["error"]["details"]["field"] == "api_key_ref"
+
+
 def test_provider_test_endpoint_success_failure_and_no_secret_leak(
     provider_configured: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

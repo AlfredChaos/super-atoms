@@ -54,7 +54,7 @@ export default function EvalPage() {
 
   return (
     <div data-testid="eval-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1120px] space-y-4 px-6 py-8">
+      <div className="mx-auto max-w-[1120px] space-y-4 px-4 py-5 sm:px-6 sm:py-8">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">

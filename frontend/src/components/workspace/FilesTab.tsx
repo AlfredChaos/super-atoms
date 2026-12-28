@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { lazy, Suspense, useMemo, useState } from "react";
 import {
   CodeIcon,
   FileCodeIcon,
@@ -21,8 +21,14 @@ import { formatDuration, VERDICT_LABELS, VERSION_STATUS_LABELS } from "@/lib/for
 import { useProject, useVersion, useVersions } from "@/lib/queries";
 import { useVersionDiff, useVersionFile, useVersionFiles } from "@/lib/workspace-queries";
 import type { VersionDetail, VersionSummary } from "@/lib/types";
-import { CodeViewer } from "./files/CodeViewer";
-import { DiffPanel } from "./files/DiffPanel";
+// CodeMirror 6 and @codemirror/merge are heavy; keep them out of the FilesTab
+// shell chunk and load each viewer only when its mode is actually opened.
+const CodeViewer = lazy(() =>
+  import("./files/CodeViewer").then((module) => ({ default: module.CodeViewer })),
+);
+const DiffPanel = lazy(() =>
+  import("./files/DiffPanel").then((module) => ({ default: module.DiffPanel })),
+);
 
 export interface FilesTabProps {
   projectId: string;
@@ -448,17 +454,19 @@ function FilesContent({
           description="版本文件树只包含文本源文件；构建产物在 artifacts 中，不通过文件 API 读取。"
         />
       ) : mode === "diff" ? (
-        <DiffPanel
-          key={`${versionId}:${effectiveAgainst}`}
-          versionId={versionId}
-          selectedNumber={version.number}
-          againstVersionId={effectiveAgainst}
-          againstNumber={againstVersion?.number ?? null}
-          viewModel={diffViewModel}
-          loading={diffQuery.isLoading}
-          error={diffQuery.error ? describeWorkspaceError(diffQuery.error) : null}
-          onRetry={() => void diffQuery.refetch()}
-        />
+        <Suspense fallback={<LoadingState label="正在加载差异视图…" className="min-h-[220px]" />}>
+          <DiffPanel
+            key={`${versionId}:${effectiveAgainst}`}
+            versionId={versionId}
+            selectedNumber={version.number}
+            againstVersionId={effectiveAgainst}
+            againstNumber={againstVersion?.number ?? null}
+            viewModel={diffViewModel}
+            loading={diffQuery.isLoading}
+            error={diffQuery.error ? describeWorkspaceError(diffQuery.error) : null}
+            onRetry={() => void diffQuery.refetch()}
+          />
+        </Suspense>
       ) : (
         <div className="flex min-h-[360px] gap-2.5" data-testid="files-code-layout">
           <aside className="flex w-44 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
@@ -474,16 +482,18 @@ function FilesContent({
               />
             </div>
           </aside>
-          <CodeViewer
-            openTabs={openTabs}
-            activePath={effectiveActivePath}
-            onSelectTab={setActivePath}
-            onCloseTab={closeTab}
-            content={contentQuery.data?.content ?? null}
-            loading={contentQuery.isLoading}
-            error={contentQuery.error ? describeWorkspaceError(contentQuery.error) : null}
-            onRetry={() => void contentQuery.refetch()}
-          />
+          <Suspense fallback={<LoadingState label="正在加载代码视图…" className="min-h-[220px] flex-1" />}>
+            <CodeViewer
+              openTabs={openTabs}
+              activePath={effectiveActivePath}
+              onSelectTab={setActivePath}
+              onCloseTab={closeTab}
+              content={contentQuery.data?.content ?? null}
+              loading={contentQuery.isLoading}
+              error={contentQuery.error ? describeWorkspaceError(contentQuery.error) : null}
+              onRetry={() => void contentQuery.refetch()}
+            />
+          </Suspense>
         </div>
       )}
     </>

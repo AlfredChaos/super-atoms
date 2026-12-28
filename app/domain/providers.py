@@ -395,7 +395,14 @@ def validate_provider_fields(
     normalized_base_url = validate_base_url(
         base_url, required=(kind == "llm" and adapter_name == "openai_like")
     )
-    normalized_ref = validate_api_key_ref(api_key_ref)
+    if kind == "media" and adapter_name == "mock" and (
+        api_key_ref is None or (isinstance(api_key_ref, str) and not api_key_ref.strip())
+    ):
+        # The mock media adapter never calls a provider secret; allow an
+        # omitted/empty reference (W2-N1). Real adapters still require one.
+        normalized_ref = ""
+    else:
+        normalized_ref = validate_api_key_ref(api_key_ref)
     normalized_params = validate_params(params)
     normalized_capabilities = validate_capabilities(capabilities, kind=kind)
     if not isinstance(enabled, bool):

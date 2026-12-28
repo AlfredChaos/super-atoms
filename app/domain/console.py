@@ -426,6 +426,18 @@ def needs_you_payload(session: Session, project_id: uuid.UUID) -> dict[str, Any]
         if card is not None:
             linked_card_ids.add(card.id)
         fallback_title = f"{request.kind} 请求"
+        auth_url: str | None = None
+        if request.kind == "oauth":
+            request_payload = (
+                request.payload if isinstance(request.payload, dict) else {}
+            )
+            candidate = request_payload.get("auth_url")
+            if isinstance(candidate, str) and candidate.strip():
+                auth_url = candidate.strip()
+            elif card is not None and isinstance(card.payload, dict):
+                card_candidate = card.payload.get("auth_url")
+                if isinstance(card_candidate, str) and card_candidate.strip():
+                    auth_url = card_candidate.strip()
         item = {
             "request_id": str(request.id),
             "card_id": str(card.id) if card is not None else None,
@@ -439,6 +451,7 @@ def needs_you_payload(session: Session, project_id: uuid.UUID) -> dict[str, Any]
             ),
             "ticket_id": str(request.ticket_id) if request.ticket_id else None,
             "issue_id": str(request.issue_id) if request.issue_id else None,
+            "auth_url": auth_url,
             "created_at": iso(request.created_at),
         }
         entries.append((_normalize_utc(request.created_at), item))
@@ -468,6 +481,7 @@ def needs_you_payload(session: Session, project_id: uuid.UUID) -> dict[str, Any]
             "conversation_id": str(card.conversation_id) if card.conversation_id else None,
             "ticket_id": str(card.ticket_id) if card.ticket_id else None,
             "issue_id": issue_id,
+            "auth_url": None,
             "created_at": iso(card.created_at),
         }
         entries.append((_normalize_utc(card.created_at), item))

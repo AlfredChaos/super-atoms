@@ -4,6 +4,7 @@ import { cn } from "cn";
 
 import { RouteLoading } from "@/components/states";
 import type { CanvasBotInfo } from "@/components/workspace/canvas/canvas-types";
+import { useNarrowViewport } from "@/lib/use-media-query";
 import type { Card } from "@/lib/types";
 
 const OverviewTab = lazy(() => import("@/components/workspace/OverviewTab"));
@@ -51,18 +52,24 @@ export function WorkspacePane({
 }: WorkspacePaneProps) {
   const activeTab = controlledTab ?? "overview";
   const setActiveTab = onTabChange ?? (() => undefined);
+  const narrow = useNarrowViewport();
 
   return (
     <section
       aria-label="项目工作区"
       data-testid="workspace-pane"
-      className="flex h-full min-h-0 w-[42%] min-w-[430px] max-w-[600px] shrink-0 flex-col border-l border-border bg-background"
+      className={cn(
+        "flex h-full min-h-0 flex-col bg-background",
+        narrow
+          ? "w-full min-w-0"
+          : "w-[42%] min-w-[430px] max-w-[600px] shrink-0 border-l border-border",
+      )}
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
         <div
           role="tablist"
           aria-label="项目工作区"
-          className="flex items-center gap-1"
+          className="scrollbar-thin flex min-w-0 items-center gap-1 overflow-x-auto"
           data-testid="workspace-tabs"
         >
           {WORKSPACE_TABS.map((tab) => {
@@ -77,7 +84,7 @@ export function WorkspacePane({
                 data-tab={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative px-2.5 py-2 text-[13px] transition-colors",
+                  "relative shrink-0 rounded-md px-2.5 py-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "font-medium text-foreground after:absolute after:inset-x-2 after:-bottom-[9px] after:h-0.5 after:rounded-full after:bg-primary"
                     : "text-muted-foreground hover:text-foreground",

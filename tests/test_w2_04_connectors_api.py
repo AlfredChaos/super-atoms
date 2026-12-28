@@ -165,6 +165,20 @@ def test_oauth_mock_connect_callback_success_cancel_and_browser_redirect(
         assert card_row["kind"] == "connector_auth" and card_row["state"] == "pending"
         assert card_row["request_id"] == body["request_id"]
 
+        # Console NeedsYou exposes the OAuth authorization URL directly (W2-N2).
+        needs_you = client.get(
+            f"/api/projects/{request_row['project_id']}/needs-you", headers=headers
+        )
+        assert needs_you.status_code == 200, needs_you.text
+        oauth_item = next(
+            item
+            for item in needs_you.json()["items"]
+            if item["request_id"] == body["request_id"]
+        )
+        assert oauth_item["kind"] == "oauth"
+        assert oauth_item["auth_url"] == auth_url
+        assert oauth_item["conversation_id"] is None
+
         # invalid state is rejected explicitly (no internal details)
         bad = client.get(
             "/api/connectors/oauth/callback?state=bogus&code=mock-code",

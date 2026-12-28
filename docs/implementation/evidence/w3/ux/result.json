@@ -1,0 +1,850 @@
+{
+  "generated_at": "2026-12-28T04:16:43.178Z",
+  "base_url": "http://127.0.0.1:4173",
+  "stand_in": "mock: built frontend (vite preview) + frontend/mock/server.mjs API stand-in; not the real backend stack",
+  "browser": "149.0.7827.55",
+  "viewports": [
+    "1440x900",
+    "1280x800",
+    "390x844"
+  ],
+  "routes": [
+    {
+      "viewport": "1440x900",
+      "route": "/",
+      "name": "home",
+      "screenshot": "screens/1440x900-home.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/projects",
+      "name": "projects",
+      "screenshot": "screens/1440x900-projects.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/projects/p_demo/issues",
+      "name": "issues",
+      "screenshot": "screens/1440x900-issues.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/projects/p_demo",
+      "name": "workspace",
+      "screenshot": "screens/1440x900-workspace.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/agents",
+      "name": "agents",
+      "screenshot": "screens/1440x900-agents.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/skills",
+      "name": "skills",
+      "screenshot": "screens/1440x900-skills.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/schedules",
+      "name": "schedules",
+      "screenshot": "screens/1440x900-schedules.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/connectors",
+      "name": "connectors",
+      "screenshot": "screens/1440x900-connectors.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/console",
+      "name": "console",
+      "screenshot": "screens/1440x900-console.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1440x900",
+      "route": "/eval",
+      "name": "eval",
+      "screenshot": "screens/1440x900-eval.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/",
+      "name": "home",
+      "screenshot": "screens/1280x800-home.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/projects",
+      "name": "projects",
+      "screenshot": "screens/1280x800-projects.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/projects/p_demo/issues",
+      "name": "issues",
+      "screenshot": "screens/1280x800-issues.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/projects/p_demo",
+      "name": "workspace",
+      "screenshot": "screens/1280x800-workspace.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/agents",
+      "name": "agents",
+      "screenshot": "screens/1280x800-agents.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/skills",
+      "name": "skills",
+      "screenshot": "screens/1280x800-skills.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/schedules",
+      "name": "schedules",
+      "screenshot": "screens/1280x800-schedules.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/connectors",
+      "name": "connectors",
+      "screenshot": "screens/1280x800-connectors.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/console",
+      "name": "console",
+      "screenshot": "screens/1280x800-console.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "1280x800",
+      "route": "/eval",
+      "name": "eval",
+      "screenshot": "screens/1280x800-eval.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/",
+      "name": "home",
+      "screenshot": "screens/390x844-home.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/projects",
+      "name": "projects",
+      "screenshot": "screens/390x844-projects.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/projects/p_demo/issues",
+      "name": "issues",
+      "screenshot": "screens/390x844-issues.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/projects/p_demo",
+      "name": "workspace",
+      "screenshot": "screens/390x844-workspace.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/agents",
+      "name": "agents",
+      "screenshot": "screens/390x844-agents.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/skills",
+      "name": "skills",
+      "screenshot": "screens/390x844-skills.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/schedules",
+      "name": "schedules",
+      "screenshot": "screens/390x844-schedules.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/connectors",
+      "name": "connectors",
+      "screenshot": "screens/390x844-connectors.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/console",
+      "name": "console",
+      "screenshot": "screens/390x844-console.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    {
+      "viewport": "390x844",
+      "route": "/eval",
+      "name": "eval",
+      "screenshot": "screens/390x844-eval.png",
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    }
+  ],
+  "workspace": {
+    "1440x900:files": {
+      "screenshot": "screens/1440x900-workspace-files.png",
+      "lazyChunksLoadedAfterOpen": [
+        "FilesTab-C7TgC2kv.js",
+        "CodeViewer-0t3CA-aV.js",
+        "editor-setup-Tgh48-zB.js",
+        "dist-CyiQBVmV.js",
+        "dist-DDMjdLOs.js"
+      ],
+      "codeEditorRendered": true,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    "1440x900:diff": {
+      "screenshot": "screens/1440x900-workspace-diff.png",
+      "diffMergeRendered": true,
+      "console_errors": []
+    },
+    "1440x900:canvas": {
+      "screenshot": "screens/1440x900-workspace-canvas.png",
+      "seededNodesAdded": 20,
+      "clickTo20NodesRenderedMs": 965,
+      "nodeCount": 33,
+      "flowNodeCount": 33,
+      "listItemCount": 0,
+      "iframesInCanvas": 0,
+      "videosInCanvas": 0,
+      "imagesInCanvas": 1,
+      "lazyImagesInCanvas": 1,
+      "imagesWithAlt": 1,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 1,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1440,
+        "bodyScrollWidth": 1440,
+        "innerWidth": 1440,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    "1280x800:files": {
+      "screenshot": "screens/1280x800-workspace-files.png",
+      "lazyChunksLoadedAfterOpen": [
+        "FilesTab-C7TgC2kv.js",
+        "CodeViewer-0t3CA-aV.js",
+        "editor-setup-Tgh48-zB.js",
+        "dist-DDMjdLOs.js",
+        "dist-CyiQBVmV.js"
+      ],
+      "codeEditorRendered": true,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    "1280x800:canvas": {
+      "screenshot": "screens/1280x800-workspace-canvas.png",
+      "seededNodesAdded": 20,
+      "clickTo20NodesRenderedMs": 887,
+      "nodeCount": 53,
+      "flowNodeCount": 53,
+      "listItemCount": 0,
+      "iframesInCanvas": 0,
+      "videosInCanvas": 0,
+      "imagesInCanvas": 1,
+      "lazyImagesInCanvas": 1,
+      "imagesWithAlt": 1,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 1,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 1280,
+        "bodyScrollWidth": 1280,
+        "innerWidth": 1280,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    "390x844:files": {
+      "screenshot": "screens/390x844-workspace-files.png",
+      "lazyChunksLoadedAfterOpen": [
+        "FilesTab-C7TgC2kv.js",
+        "CodeViewer-0t3CA-aV.js",
+        "editor-setup-Tgh48-zB.js",
+        "dist-CyiQBVmV.js",
+        "dist-DDMjdLOs.js"
+      ],
+      "codeEditorRendered": true,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 0,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    },
+    "390x844:canvas": {
+      "screenshot": "screens/390x844-workspace-canvas.png",
+      "seededNodesAdded": 20,
+      "clickTo20NodesRenderedMs": 349,
+      "nodeCount": 72,
+      "flowNodeCount": 0,
+      "listItemCount": 72,
+      "iframesInCanvas": 0,
+      "videosInCanvas": 0,
+      "imagesInCanvas": 1,
+      "lazyImagesInCanvas": 1,
+      "imagesWithAlt": 1,
+      "unnamedControls": [],
+      "unlabeledFields": [],
+      "imagesTotal": 1,
+      "imagesMissingAlt": [],
+      "overflow": {
+        "scrollWidth": 390,
+        "bodyScrollWidth": 390,
+        "innerWidth": 390,
+        "documentOverflow": false
+      },
+      "console_errors": []
+    }
+  },
+  "narrow_nav": {
+    "screenshot": "screens/390x844-console-nav-drawer.png",
+    "openedWithEnter": true,
+    "expanded": "true",
+    "focusInsideDrawerAfterOpen": false,
+    "navLinks": 11,
+    "afterTwoTabs": {
+      "focusInsideDrawer": true,
+      "activeTag": "A",
+      "activeLabel": "Super Atoms"
+    },
+    "escapeClosed": true,
+    "console_errors": []
+  },
+  "reduced_motion": {
+    "mediaMatches": true,
+    "avatarsStill": 5,
+    "avatarsMoving": 0,
+    "sampleTransitionDuration": "1e-05s",
+    "console_errors": []
+  },
+  "error_retry": {
+    "screenshot": "screens/1440x900-agents-error-retry.png",
+    "errorStateVisible": true,
+    "retryButtonVisible": true,
+    "agentsAfterRetry": 4
+  },
+  "console_oauth": {
+    "1440x900": {
+      "visible": true,
+      "href": "https://accounts.example.com/oauth?state=demo",
+      "connectorsLink": true,
+      "screenshot": "screens/1440x900-console-oauth.png",
+      "console_errors": []
+    },
+    "1280x800": {
+      "visible": true,
+      "href": "https://accounts.example.com/oauth?state=demo",
+      "connectorsLink": true,
+      "screenshot": "screens/1280x800-console-oauth.png",
+      "console_errors": []
+    },
+    "390x844": {
+      "visible": true,
+      "href": "https://accounts.example.com/oauth?state=demo",
+      "connectorsLink": true,
+      "screenshot": "screens/390x844-console-oauth.png",
+      "console_errors": []
+    }
+  },
+  "build": {
+    "entry": {
+      "name": "index-nHXdp7Cn.js",
+      "rawBytes": 390049,
+      "gzipBytes": 123399
+    },
+    "budget": {
+      "entryRawMaxBytes": 500000,
+      "entryGzipMaxBytes": 150000
+    },
+    "entryWithinBudget": true,
+    "largestChunks": [
+      {
+        "name": "index-nHXdp7Cn.js",
+        "rawBytes": 390049,
+        "gzipBytes": 123399
+      },
+      {
+        "name": "editor-setup-Tgh48-zB.js",
+        "rawBytes": 289392,
+        "gzipBytes": 92246
+      },
+      {
+        "name": "style-jz8HU3oJ.js",
+        "rawBytes": 245682,
+        "gzipBytes": 83036
+      },
+      {
+        "name": "issue-forms-p_rDdKNT.js",
+        "rawBytes": 87441,
+        "gzipBytes": 24859
+      },
+      {
+        "name": "BotAvatar-DLNsYN8s.js",
+        "rawBytes": 86296,
+        "gzipBytes": 35121
+      },
+      {
+        "name": "dist-LRueAbvj.js",
+        "rawBytes": 84565,
+        "gzipBytes": 33436
+      },
+      {
+        "name": "ProjectIssuesPage-DSZuyXet.js",
+        "rawBytes": 79670,
+        "gzipBytes": 22896
+      },
+      {
+        "name": "WorkspacePage-CUSO1lao.js",
+        "rawBytes": 75232,
+        "gzipBytes": 21799
+      },
+      {
+        "name": "dist-DF9iiY6x.js",
+        "rawBytes": 73184,
+        "gzipBytes": 26303
+      },
+      {
+        "name": "CodeViewer-0t3CA-aV.js",
+        "rawBytes": 67857,
+        "gzipBytes": 22587
+      }
+    ],
+    "chunksOver500kB": [],
+    "filesTabChunks": [
+      {
+        "name": "editor-setup-Tgh48-zB.js",
+        "rawBytes": 289392,
+        "gzipBytes": 92246
+      },
+      {
+        "name": "dist-LRueAbvj.js",
+        "rawBytes": 84565,
+        "gzipBytes": 33436
+      },
+      {
+        "name": "dist-DF9iiY6x.js",
+        "rawBytes": 73184,
+        "gzipBytes": 26303
+      },
+      {
+        "name": "CodeViewer-0t3CA-aV.js",
+        "rawBytes": 67857,
+        "gzipBytes": 22587
+      },
+      {
+        "name": "dist-DDMjdLOs.js",
+        "rawBytes": 34933,
+        "gzipBytes": 12178
+      },
+      {
+        "name": "DiffPanel-AIjCnZ7o.js",
+        "rawBytes": 27632,
+        "gzipBytes": 9966
+      },
+      {
+        "name": "dist-BPYxBdAh.js",
+        "rawBytes": 26981,
+        "gzipBytes": 8752
+      },
+      {
+        "name": "dist-B32QTtWk.js",
+        "rawBytes": 26737,
+        "gzipBytes": 12644
+      },
+      {
+        "name": "dist-CyiQBVmV.js",
+        "rawBytes": 25853,
+        "gzipBytes": 9467
+      },
+      {
+        "name": "FilesTab-C7TgC2kv.js",
+        "rawBytes": 15814,
+        "gzipBytes": 5864
+      }
+    ]
+  },
+  "summary": {
+    "routes_checked": 30,
+    "routes_with_overflow": 0,
+    "routes_with_console_or_http_errors": 0,
+    "unnamed_controls_total": 0,
+    "unlabeled_fields_total": 0,
+    "images_missing_alt_total": 0,
+    "workspace_a11y_totals": {
+      "unnamedControls": 0,
+      "unlabeledFields": 0,
+      "imagesMissingAlt": 0
+    },
+    "workspace_checks_with_errors": [],
+    "all_page_errors": []
+  }
+}

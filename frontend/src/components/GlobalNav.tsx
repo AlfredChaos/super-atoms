@@ -34,14 +34,14 @@ const SECONDARY_NAV = [
 
 function navLinkClass({ isActive }: { isActive: boolean }): string {
   return cn(
-    "flex items-center gap-2.5 rounded-full px-3 py-1.5 text-[13px] transition-colors",
+    "flex items-center gap-2.5 rounded-full px-3 py-1.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
     isActive
       ? "bg-secondary font-medium text-foreground"
       : "text-body hover:bg-muted hover:text-foreground",
   );
 }
 
-export function GlobalNav() {
+export function GlobalNav({ className }: { className?: string } = {}) {
   const location = useLocation();
   const projectsQuery = useProjects();
   const session = useSession().data;
@@ -50,7 +50,10 @@ export function GlobalNav() {
   return (
     <aside
       aria-label="全局导航"
-      className="flex h-full w-[220px] shrink-0 flex-col border-r border-border bg-background"
+      className={cn(
+        "flex h-full shrink-0 flex-col border-r border-border bg-background",
+        className ?? "w-[220px]",
+      )}
     >
       <div className="flex h-12 items-center gap-2 px-4">
         <AtomIcon className="size-4 text-primary" aria-hidden="true" />
@@ -80,7 +83,7 @@ export function GlobalNav() {
             to="/projects?new=1"
             aria-label="新建项目"
             title="新建项目"
-            className="flex size-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            className="flex size-5 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
           >
             <PlusIcon className="size-3.5" aria-hidden="true" />
           </Link>
@@ -98,7 +101,7 @@ export function GlobalNav() {
               <button
                 type="button"
                 onClick={() => void projectsQuery.refetch()}
-                className="mt-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body hover:bg-muted"
+                className="mt-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 重试
               </button>
@@ -117,7 +120,7 @@ export function GlobalNav() {
                   aria-current={active ? "page" : undefined}
                   data-project-id={project.id}
                   className={cn(
-                    "group flex items-start gap-2 rounded-lg px-2 py-2 text-[13px] transition-colors hover:bg-muted",
+                    "group flex items-start gap-2 rounded-lg px-2 py-2 text-[13px] outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
                     active && "bg-secondary font-medium",
                   )}
                 >

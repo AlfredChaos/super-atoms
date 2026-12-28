@@ -18,7 +18,7 @@ export default function SkillsPage() {
 
   return (
     <div data-testid="skills-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1120px] px-6 py-8">
+      <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
         <div className="mb-5">
           <h1 className="text-xl font-semibold tracking-tight">技能</h1>
           <p className="mt-1 text-sm text-body">

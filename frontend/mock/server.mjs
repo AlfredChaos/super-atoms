@@ -1061,6 +1061,10 @@ function overviewView(projectId, conversationId) {
     )
     .map((request) => {
       const card = conversationCards(request.conversation_id).find((item) => item.id === request.card_id);
+      const authUrl =
+        request.kind === "oauth"
+          ? (request.payload?.auth_url ?? request.payload?.connect_url ?? card?.payload?.auth_url ?? null)
+          : null;
       return {
         request_id: request.id,
         card_id: request.card_id,
@@ -1068,6 +1072,7 @@ function overviewView(projectId, conversationId) {
         title: card?.payload?.title ?? request.kind,
         conversation_id: request.conversation_id,
         ticket_id: request.ticket_id,
+        auth_url: authUrl,
         created_at: request.created_at,
       };
     });
@@ -1937,6 +1942,7 @@ function seedConsoleForProject(projectId) {
     display_name: "Gmail（mock 授权演示）",
     status: "pending",
     connect_url: null,
+    auth_url: "https://accounts.example.com/oauth?state=demo",
   });
 
   consoleStore.ticketOrder.set(projectId, ["t_console_work", "t_console_failed", "t_console_done"]);
@@ -2401,13 +2407,6 @@ async function handleApi(req, res, url) {
       published_version_id: proj.published_version_id,
     });
     return sendJson(res, 200, projectView(proj));
-  }
-
-  match = pathname.match(/^\/api\/projects\/([^/]+)\/agents$/);
-  if (match && method === "GET") {
-    const projectId = parseBodyId(match[1]);
-    if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
-    return sendJson(res, 200, { items: projectAgents(projectId) });
   }
 
   /* Issues (mock stand-in for docs/api/02 §4) */
@@ -3611,6 +3610,10 @@ async function handleApi(req, res, url) {
           conversation_id: request.conversation_id ?? null,
           ticket_id: request.ticket_id ?? null,
           issue_id: request.issue_id ?? null,
+          auth_url:
+            request.kind === "oauth"
+              ? (request.payload?.auth_url ?? request.payload?.connect_url ?? card?.payload?.auth_url ?? null)
+              : null,
           created_at: request.created_at,
         });
       }

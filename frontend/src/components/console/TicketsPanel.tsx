@@ -327,28 +327,30 @@ export function TicketsPanel({
                 {detail.assignments.length === 0 ? (
                   <p className="text-[11px] text-muted-foreground">无</p>
                 ) : (
-                  <table className="w-full text-left text-[11px]">
-                    <thead className="text-muted-foreground">
-                      <tr>
-                        <th className="py-1 pr-2 font-normal">attempt</th>
-                        <th className="py-1 pr-2 font-normal">worker</th>
-                        <th className="py-1 pr-2 font-normal">status</th>
-                        <th className="py-1 font-normal">run</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {detail.assignments.map((assignment) => (
-                        <tr key={assignment.id} className="border-t border-border">
-                          <td className="py-1 pr-2">#{assignment.attempt}</td>
-                          <td className="py-1 pr-2">{assignment.worker}</td>
-                          <td className="py-1 pr-2">{assignment.status}</td>
-                          <td className="py-1 font-mono text-[10px] text-muted-foreground">
-                            {assignment.run_id ?? "—"}
-                          </td>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-[11px]">
+                      <thead className="text-muted-foreground">
+                        <tr>
+                          <th className="py-1 pr-2 font-normal">attempt</th>
+                          <th className="py-1 pr-2 font-normal">worker</th>
+                          <th className="py-1 pr-2 font-normal">status</th>
+                          <th className="py-1 font-normal">run</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {detail.assignments.map((assignment) => (
+                          <tr key={assignment.id} className="border-t border-border">
+                            <td className="py-1 pr-2">#{assignment.attempt}</td>
+                            <td className="py-1 pr-2">{assignment.worker}</td>
+                            <td className="py-1 pr-2">{assignment.status}</td>
+                            <td className="py-1 font-mono text-[10px] text-muted-foreground">
+                              {assignment.run_id ?? "—"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </section>
 

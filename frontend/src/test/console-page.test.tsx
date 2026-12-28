@@ -99,10 +99,13 @@ function ticketDetail(
   };
 }
 
-function consoleServer(health: HealthReadyResponse = HEALTH_READY) {
+function consoleServer(
+  health: HealthReadyResponse = HEALTH_READY,
+  overrides: { needsYou?: Array<Record<string, unknown>> } = {},
+) {
   const state = {
     health,
-    needsYou: [
+    needsYou: overrides.needsYou ?? [
       {
         request_id: "r_approve",
         card_id: "card_approve",
@@ -403,6 +406,31 @@ describe("ConsolePage", () => {
     expect(state.responses[1].body).toEqual({ action: "answer", value: "用暖色" });
     expect(state.responses[1].idempotencyKey).toBeTruthy();
     expect(requestsWith(fetchMock, "POST", "/api/requests/")).toHaveLength(2);
+  });
+
+  it("shows a direct OAuth authorization button in NeedsYou when the request has auth_url", async () => {
+    const { handler } = consoleServer(HEALTH_READY, {
+      needsYou: [
+        {
+          request_id: "r_oauth",
+          card_id: "card_oauth",
+          kind: "oauth",
+          title: "完成 Gmail 授权",
+          conversation_id: null,
+          ticket_id: null,
+          issue_id: null,
+          auth_url: "https://example.test/oauth/authorize?state=abc",
+          created_at: "2026-12-28T04:15:00Z",
+        },
+      ],
+    });
+    installFetch(handler);
+    renderConsole();
+
+    const link = await screen.findByTestId("needs-you-oauth-link");
+    expect(link).toHaveAttribute("href", "https://example.test/oauth/authorize?state=abc");
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(screen.getByTestId("needs-you-oauth-connectors")).toHaveAttribute("href", "/connectors");
   });
 
   it("shows not_ready health state with checks and error code", async () => {

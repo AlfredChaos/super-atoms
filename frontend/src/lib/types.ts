@@ -1057,6 +1057,7 @@ export interface ConsoleNeedsYouItem {
   conversation_id?: string | null;
   ticket_id?: string | null;
   issue_id?: string | null;
+  auth_url?: string | null;
   created_at?: string | null;
 }
 

@@ -195,11 +195,14 @@ Body `{"content": "..."}`；≤64 KB；返回更新后的文件；记录事件 `
       "conversation_id": "c_...",
       "ticket_id": "t_...",
       "issue_id": "i_...",
+      "auth_url": null,
       "created_at": "2026-12-28T04:12:00Z"
     }
   ]
 }
 ```
+
+`auth_url` 仅当 `kind="oauth"` 且请求/卡片 payload 带授权链接时为字符串（例如 Connectors 发起的 OAuth），其他项为 `null`；前端可据此直接显示授权按钮。
 
 ## 4. Issues
 

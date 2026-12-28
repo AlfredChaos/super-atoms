@@ -130,7 +130,7 @@ export default function HomePage() {
     return (
       <div
         data-testid="home-page"
-        className="flex h-full w-full items-center justify-center overflow-y-auto bg-background px-6 py-10"
+        className="flex h-full w-full items-center justify-center overflow-y-auto bg-background px-4 py-8 sm:px-6 sm:py-10"
       >
         <div className="w-full max-w-md space-y-3">
           {unauthenticated ? (
@@ -165,13 +165,13 @@ export default function HomePage() {
   return (
     <div
       data-testid="home-page"
-      className="scrollbar-thin flex h-full min-h-0 w-full flex-col items-center justify-center overflow-y-auto bg-background px-6 py-10"
+      className="scrollbar-thin flex h-full min-h-0 w-full flex-col items-center justify-center overflow-y-auto bg-background px-4 py-8 sm:px-6 sm:py-10"
     >
       <div className="w-full max-w-[720px]">
         <p className="text-center text-[11px] font-medium tracking-[0.18em] text-muted-foreground">
           SUPER ATOMS · 新访免登录
         </p>
-        <h1 className="mt-3 text-center text-[34px] font-semibold leading-tight tracking-tight text-foreground">
+        <h1 className="mt-3 text-center text-[26px] font-semibold leading-tight tracking-tight text-foreground sm:text-[34px]">
           不与 Bug 鏖战，只与创意同行
         </h1>
         <p className="mt-2 text-center text-sm text-body">

@@ -27,7 +27,7 @@
 ```
 
 - `kind ∈ {llm, media}`；`scope ∈ {system, owner}`；`system` 配置只读（`read_only:true`），由启动/迁移从环境变量 seed（ADR-0016）；`media` 的 capabilities 示例 `{"image": true, "video": true}`。
-- `api_key_ref` 是**运维 Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。
+- `api_key_ref` 是**运维 Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。`kind=media` 且 `adapter=mock` 时 `api_key_ref` 可省略或为空字符串（mock 不调用任何 Provider secret，响应返回 `""`）；LLM 与真实媒体 adapter 仍必须提供白名单内的引用名。
 - 解析顺序（服务端 `agent_runtime/models.py`）：Agent `model_config.provider_config_id` → owner 该 kind 默认 → system 该 kind 默认 → 错误 `provider_not_configured`。`GET /api/providers` 中 system 条目对 owner 只读可见。
 
 ### `GET /api/providers`
@@ -71,7 +71,7 @@
 }
 ```
 
-- `kind` 默认 `llm`；`label` 1–80；`adapter` 必填；`openai_like` 需要 `base_url`（https 或本地白名单）；`api_key_ref` 必须在 `/secret-refs` 中；`default_model` 必填；`capabilities` 缺省按 adapter 默认，但必须显式声明 `tool_calling` 与 `structured_output`（系统默认必须两者 true；owner 配置不满足则运行前拒绝）；`params` ≤4KB。
+- `kind` 默认 `llm`；`label` 1–80；`adapter` 必填；`openai_like` 需要 `base_url`（https 或本地白名单）；`api_key_ref` 必须在 `/secret-refs` 中（`kind=media` 且 `adapter=mock` 可省略或传空字符串，其它情况必填）；`default_model` 必填；`capabilities` 缺省按 adapter 默认，但必须显式声明 `tool_calling` 与 `structured_output`（系统默认必须两者 true；owner 配置不满足则运行前拒绝）；`params` ≤4KB。
 - **201** ProviderConfig（`scope:"owner"`, `read_only:false`, `is_default:false`）。
 
 ### `GET /api/providers/{provider_id}`
@@ -442,7 +442,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 ## 6. W2-05 Provider 实现补充
 
 - `GET /api/providers/secret-refs` 返回运维允许的 Secret 名称白名单（`SYSTEM_LLM_API_KEY` + 常见 LLM 供应商环境变量名），`configured` 仅表示当前进程环境是否设置了该变量；**不返回任何值**。
-- `POST/PATCH /api/providers` 对 `api_key` 字段与不在白名单中的 `api_key_ref` 返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；其他字段（label/base_url/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。
+- `POST/PATCH /api/providers` 对 `api_key` 字段与不在白名单中的 `api_key_ref` 返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；其他字段（label/base_url/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。`api_key_ref` 缺失/为空仅对 `kind=media` + `adapter=mock` 放行（存储为 `""`）；LLM 与真实 adapter 缺失/为空返回 **422 `validation_error`**（`details.field=api_key_ref`）。
   - LLM `adapter` 支持 Agno 原生适配名（`deepseek`/`openrouter`/`openai`/`anthropic`/`google`/`gemini`/`groq`/`mistral`/`ollama`）与 `openai_like`（必须提供 `base_url`，非本地地址强制 https）；媒体支持 `mock`。
   - `capabilities` 缺省按 adapter 默认值；显式提供时必须声明布尔 `tool_calling` 与 `structured_output`（LLM）。`params` ≤4KB 且不得包含 API key/secret 字段。
 - `PATCH /api/providers/{provider_id}` 传入 `kind`/`scope`/`adapter`/`id`/`is_default`/`read_only` 返回 **422 `readonly_field`**；system scope 一律 **403 `system_provider_read_only`**。
@@ -492,5 +492,5 @@ Owner 手动触发只读巡检（worker 可用 `look_around` 任务或每日周�
 - Webhook 端点 `enabled:false` 时入站返回 **403 `forbidden`**；删除/未知端点入站返回 **404 `webhook_not_found`**；`Content-Type` 非 `application/json` 返回 **415 `unsupported_media_type`**；body >64KB 返回 **413 `payload_too_large`**；签名/时间戳失败分别 401 `webhook_signature_invalid` / `webhook_timestamp_invalid`；重复幂等键返回 **200 `{"event_id","duplicate":true}`**，首次写入返回 **202 `{"event_id","duplicate":false}`**。入站 `inbox_events.payload` 固定标记 `{"webhook_id","label","untrusted":true,"body": <parsed JSON>}`，内容按不可信数据处理。
 - Webhook secret 以服务端主密钥（`WEBHOOK_SECRET_KEY`，缺省由部署 `DATABASE_URL` 派生）按端点 `id + 轮换 nonce` 派生 `whsec_...`；不存明文、不可从列表读取，仅创建与 `rotate-secret` 返回一次；轮换后旧 secret 立即失效。
 - Schedule `run-now` 事件 `payload={"schedule_id","triggered_by":"manual","explicit":true}`，`explicit:true` 在 policy `observe` 下仍执行为 `accept`（Fast Path 显式语义）；周期到期事件 `triggered_by:"tick"`、`explicit:false`，`dedupe_key=schedule:tick:<schedule_id>:<scheduled_for ISO>`。
-- `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`created_at`。
+- `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`auth_url`（仅 `kind=oauth` 且请求/卡片 payload 含授权链接时非空，其他为 null）、`created_at`。Console NeedsYou 用 `auth_url` 直接展示「打开授权链接」按钮，无需先跳到会话卡片。
 - Watchdog（`watchdog_tick` worker 任务）：过期 pending request → `expired`；运行中 assignment 超时 → ticket `failed/failed` + 可重试 `system_problem` 卡（`retry_target=ticket:<id>`）；排队超时 → ticket `blocked` + 可重试 `system_problem` 卡；超时阈值由 `WATCHDOG_RUN_TIMEOUT_SECONDS` / `WATCHDOG_QUEUE_TIMEOUT_SECONDS` 配置（默认 900s）。

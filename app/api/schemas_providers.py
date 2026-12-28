@@ -49,7 +49,8 @@ class ProviderCreateRequest(BaseModel):
     label: str
     adapter: str
     base_url: str | None = None
-    api_key_ref: str
+    # Optional only for kind=media + adapter=mock; real adapters still require it.
+    api_key_ref: str | None = None
     default_model: str
     params: dict[str, Any] = Field(default_factory=dict)
     capabilities: dict[str, Any] | None = None

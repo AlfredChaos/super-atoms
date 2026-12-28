@@ -256,6 +256,7 @@ class NeedsYouOut(BaseModel):
     conversation_id: str | None = None
     ticket_id: str | None = None
     issue_id: str | None = None
+    auth_url: str | None = None
     created_at: str | None = None
 
 

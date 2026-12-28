@@ -164,6 +164,19 @@ function SwitchProjectButton() {
   );
 }
 
+function mockNarrowViewport() {
+  vi.spyOn(window, "matchMedia").mockImplementation((query: string) => ({
+    matches: query.includes("max-width: 1023px"),
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
+
 function renderWorkspace(route: string) {
   const queryClient = createQueryClient();
   const view = render(
@@ -187,6 +200,26 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe("WorkspacePage narrow layout (<1024px)", () => {
+  it("stacks chat and workspace behind a 聊天/工作区 switch and keeps both mounted", async () => {
+    mockNarrowViewport();
+    installWorkspaceApi();
+    renderWorkspace(`/projects/${PROJECT_ID}`);
+
+    expect(await screen.findByTestId("workspace-narrow-switch")).toBeInTheDocument();
+    expect(screen.getByTestId("narrow-tab-chat")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("narrow-chat-panel")).toHaveAttribute("data-state", "active");
+    expect(screen.getByTestId("narrow-workspace-panel")).toHaveAttribute("data-state", "inactive");
+    expect(await screen.findByTestId("workspace-pane")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("narrow-tab-workspace"));
+    expect(screen.getByTestId("narrow-tab-workspace")).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByTestId("narrow-workspace-panel")).toHaveAttribute("data-state", "active");
+    expect(screen.getByTestId("narrow-chat-panel")).toHaveAttribute("data-state", "inactive");
+    expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
+  });
 });
 
 describe("WorkspacePage orchestration", () => {

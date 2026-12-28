@@ -256,6 +256,34 @@ def test_auto_name_never_overwrites_manual_names(
     assert _events(migrated_db, project_id, "conversation.updated") == []
 
 
+def test_auto_name_preserves_long_manual_description(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.agent_runtime import dispatch
+    from app.worker.naming import auto_name_project
+
+    long_description = "用户手写的项目长描述。" * 400
+    assert len(long_description) >= 4000
+    long_description = long_description[:4000]
+    project_id, conversation_id = _make_project(
+        project_name=None,
+        description=long_description,
+        title="新会话",
+    )
+    assert conversation_id is not None
+
+    runtime = NamingFakeRuntime()
+    monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+
+    assert auto_name_project(str(project_id), str(conversation_id)) == "renamed"
+    name, description, _key, _slug = _project_row(migrated_db, project_id)
+    assert name == "山野咖啡官网"
+    assert description == long_description
+    assert _conversation_row(migrated_db, conversation_id)[0] == "山野咖啡官网"
+    project_events = _events(migrated_db, project_id, "project.updated")
+    assert project_events[-1][1]["description"] == long_description
+
+
 def test_auto_name_only_touches_placeholder_fields(
     migrated_db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

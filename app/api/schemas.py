@@ -10,7 +10,7 @@ ProjectStatus = Literal["in_progress", "awaiting_confirm", "completed", "draft"]
 ProjectPriority = Literal["P0", "P1", "P2", "P3"]
 
 ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)]
-DescriptionText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+DescriptionText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 TagText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=32)]
 
 

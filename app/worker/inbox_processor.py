@@ -22,6 +22,7 @@ from app.agent_runtime.milo_tools import (
     set_milo_context,
 )
 from app.agent_runtime.prompts import (
+    MILO_CHAT_PROJECT_DESCRIPTION_CHARS,
     MiloDecision,
     build_milo_chat_instructions,
     build_milo_chat_prompt,
@@ -659,9 +660,10 @@ def _build_milo_snapshot(
         "id": str(project.id),
         "key": project.key,
         "name": project.name,
-        "description": project.description or "",
+        "description": (project.description or "")[:MILO_CHAT_PROJECT_DESCRIPTION_CHARS],
         "status": project.status,
         "priority": project.priority,
+        "tags": [str(tag)[:32] for tag in (project.tags or [])[:20]],
         "default_branch": project.default_branch,
         "is_default": bool(project.is_default),
     }
@@ -706,6 +708,7 @@ def _call_milo(
     prompt = build_milo_decision_prompt(
         event=snapshot["event_doc"],
         policy=snapshot["policy_doc"],
+        project=snapshot.get("project_doc"),
     )
     started = time.perf_counter()
     try:

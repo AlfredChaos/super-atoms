@@ -63,11 +63,14 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
 | `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
 | `DEMO_TOOLS_ENABLED` | `false` | 生产关闭 mock 连接器/工具 |
-| `SYSTEM_LLM_ADAPTER` | `deepseek` | 系统默认 LLM adapter |
-| `SYSTEM_LLM_MODEL` | `deepseek-chat` | 系统默认模型 |
-| `SYSTEM_LLM_BASE_URL` | `https://api.deepseek.com` | 可选；DeepSeek 官方地址 |
+| `SYSTEM_LLM_ADAPTER` | `openai_like` | 系统默认 LLM adapter（当前渠道 opencode-go-gmail，OpenAI-compatible） |
+| `SYSTEM_LLM_MODEL` | `deepseek-v4.1-flash` | 系统默认模型 |
+| `SYSTEM_LLM_BASE_URL` | `https://opencode.ai/inference/go/v1` | 可选；OpenAI-compatible 网关地址 |
+| `SYSTEM_LLM_EXTRA_HEADERS` | `{"x-opencode-session":"!uuidgen"}` | 可选 JSON 对象；网关必需的非敏感请求头 |
 | `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | 内部 builder-sandbox 地址（`Settings.builder_sandbox_url`） |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | `150` | 必须小于 worker `terminationGracePeriodSeconds: 180` |
+
+**系统 Provider 自定义请求头（`SYSTEM_LLM_EXTRA_HEADERS`）**：K8s 配置里用 YAML 单引号包住 JSON（如 `SYSTEM_LLM_EXTRA_HEADERS: '{"x-opencode-session":"!uuidgen"}'`），避免冒号/引号被 YAML 误解析。启动/迁移 seed 时，非空对象写入 `provider_configs.params.extra_headers`，空值/空对象则移除旧的 `extra_headers`（其它 `params` 保留）；upsert 幂等。模型构建（含 `/api/providers/{id}/test` 连接探测）会把 `extra_headers`（或 `default_headers`）交给 Agno；值 `"!uuidgen"` 在构建时替换为**每进程一个** UUID4（同进程复用，进程重启变化），数据库只保存字面量。限制：header 名必须是合法 HTTP token，值必须是字符串；`Authorization`、`API-Key`、`Cookie` 等敏感头会被拒绝（密钥只走 K8s Secret/`api_key_ref`）；不支持两种 header 参数的 adapter 会在构建时报 `provider_config_invalid`；错误消息会脱敏 header 值与 key，不写日志。
 
 ### 3.2 Secret（只引用，不含值）
 

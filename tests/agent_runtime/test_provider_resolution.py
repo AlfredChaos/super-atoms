@@ -233,6 +233,179 @@ def test_build_model_openai_like_requires_base_url(runtime_env, db_url) -> None:
         session.close()
 
 
+def test_build_model_passes_headers_and_expands_uuidgen(runtime_env, db_url) -> None:
+    from dataclasses import replace
+
+    from app.agent_runtime.factory import cache_key
+    from app.agent_runtime.models import build_model
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        base = resolve_provider(session, owner_token_hash="owner_hash_test")
+    finally:
+        session.close()
+
+    params = {
+        "extra_headers": {
+            "x-opencode-session": "!uuidgen",
+            "X-Static": "static-value",
+        }
+    }
+    resolved = replace(base, params=params)
+
+    model1 = build_model(resolved)
+    model2 = build_model(resolved)
+    headers1 = model1.extra_headers
+    assert headers1["X-Static"] == "static-value"
+    session_header = headers1["x-opencode-session"]
+    assert session_header != "!uuidgen"
+    assert str(uuid.UUID(session_header)) == session_header
+    assert model2.extra_headers == headers1
+    # The raw sentinel stays in params so cache keys never embed the generated UUID.
+    assert resolved.params["extra_headers"]["x-opencode-session"] == "!uuidgen"
+
+    default_model = build_model(
+        replace(base, params={"default_headers": {"x-opencode-session": "!uuidgen"}})
+    )
+    assert default_model.default_headers == {"x-opencode-session": session_header}
+
+    definition = {
+        "id": "agent-1",
+        "revision": 1,
+        "model_config": {},
+        "tools_whitelist": [],
+    }
+    key_before = cache_key(definition, owner_token_hash="owner_hash_test", resolved=resolved)
+    build_model(resolved)
+    key_after = cache_key(definition, owner_token_hash="owner_hash_test", resolved=resolved)
+    assert key_before == key_after
+    different_header = replace(
+        base, params={"extra_headers": {"x-opencode-session": "different"}}
+    )
+    no_headers = replace(base, params={})
+    assert key_before != cache_key(
+        definition,
+        owner_token_hash="owner_hash_test",
+        resolved=different_header,
+    )
+    assert key_before != cache_key(
+        definition,
+        owner_token_hash="owner_hash_test",
+        resolved=no_headers,
+    )
+
+
+def test_build_model_without_headers_keeps_defaults(runtime_env, db_url) -> None:
+    from app.agent_runtime.models import build_model
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        resolved = resolve_provider(session, owner_token_hash="owner_hash_test")
+    finally:
+        session.close()
+
+    model = build_model(resolved)
+    assert model.extra_headers is None
+    assert model.default_headers is None
+
+
+def test_build_model_rejects_sensitive_headers_and_scrubs_errors(
+    runtime_env, db_url, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dataclasses import replace
+
+    import agno.models.openai as openai_module
+
+    from app.agent_runtime.models import build_model
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        base = resolve_provider(session, owner_token_hash="owner_hash_test")
+    finally:
+        session.close()
+
+    sensitive_value = "Bearer header-secret-value-999"
+    with pytest.raises(ProviderResolutionError) as exc:
+        build_model(
+            replace(base, params={"extra_headers": {"Authorization": sensitive_value}})
+        )
+    assert exc.value.code == "provider_config_invalid"
+    assert sensitive_value not in exc.value.message
+    assert TEST_SECRET not in exc.value.message
+
+    static_header = "header-config-value-12345"
+
+    class FailingModel:
+        def __init__(self, **kwargs):
+            raise RuntimeError(
+                f"boom key={kwargs.get('api_key')} header={static_header}"
+            )
+
+    monkeypatch.setattr(openai_module, "OpenAILike", FailingModel)
+    with pytest.raises(ProviderResolutionError) as exc:
+        build_model(
+            replace(base, params={"extra_headers": {"x-custom": static_header}})
+        )
+    assert exc.value.code == "provider_config_invalid"
+    assert static_header not in exc.value.message
+    assert TEST_SECRET not in exc.value.message
+    assert "***" in exc.value.message
+
+
+def test_test_connection_sends_extra_headers_with_process_uuid(
+    runtime_env, db_url
+) -> None:
+    from dataclasses import replace
+
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        base = resolve_provider(session, owner_token_hash="owner_hash_test")
+    finally:
+        session.close()
+    resolved = replace(
+        base, params={"extra_headers": {"x-opencode-session": "!uuidgen"}}
+    )
+
+    first = asyncio.run(probe_connection(resolved, timeout=5))
+    second = asyncio.run(probe_connection(resolved, timeout=5))
+    assert first["ok"] is True
+    assert second["ok"] is True
+    headers1 = runtime_env.state.requests[0]["headers"]
+    headers2 = runtime_env.state.requests[1]["headers"]
+    session_header = headers1["x-opencode-session"]
+    assert session_header != "!uuidgen"
+    assert str(uuid.UUID(session_header)) == session_header
+    assert headers2["x-opencode-session"] == session_header
+
+
+def test_test_connection_scrubs_header_values_in_errors(runtime_env, db_url) -> None:
+    from dataclasses import replace
+
+    from app.core.db import get_session_factory
+
+    session = get_session_factory()()
+    try:
+        base = resolve_provider(session, owner_token_hash="owner_hash_test")
+    finally:
+        session.close()
+    header_value = "header-error-secret-54321"
+    resolved = replace(base, params={"extra_headers": {"x-custom": header_value}})
+    runtime_env.state.fail_status = 401
+    runtime_env.state.fail_message = f"bad header {header_value} key {TEST_SECRET}"
+    failed = asyncio.run(probe_connection(resolved, timeout=5))
+    runtime_env.state.reset()
+    assert failed["ok"] is False
+    serialized = json.dumps(failed)
+    assert header_value not in serialized
+    assert TEST_SECRET not in serialized
+    assert "***" in serialized
+
+
 def test_unsupported_adapter_and_dependency(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("SYSTEM_LLM_API_KEY", TEST_SECRET)
     from app.core.config import reset_settings_cache

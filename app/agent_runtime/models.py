@@ -19,12 +19,14 @@ import uuid
 from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, Literal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.errors import ProviderResolutionError, StructuredOutputError
+from app.core.config import normalize_extra_headers
 
 # Re-exported for callers that only import models.py.
 __all__ = [
@@ -323,6 +325,107 @@ def resolve_secret(
     return str(value)
 
 
+_HEADER_PARAM_KEYS = ("extra_headers", "default_headers")
+_UUIDGEN_SENTINEL = "!uuidgen"
+
+
+@lru_cache(maxsize=1)
+def _process_uuid() -> str:
+    """Return the stable UUID4 used for ``!uuidgen`` header values in this process."""
+    return str(uuid.uuid4())
+
+
+def _resolve_header_value(value: str) -> str:
+    if value == _UUIDGEN_SENTINEL:
+        return _process_uuid()
+    return value
+
+
+def _prepare_header_params(
+    params: Mapping[str, Any],
+    *,
+    provider_id: str,
+    adapter: str,
+) -> tuple[dict[str, Any], list[str]]:
+    """Validate header params and expand ``!uuidgen`` without mutating input."""
+    prepared = dict(params)
+    scrub_values: list[str] = []
+    for key in _HEADER_PARAM_KEYS:
+        raw = prepared.get(key)
+        if raw is None:
+            continue
+        if not isinstance(raw, Mapping):
+            raise ProviderResolutionError(
+                "provider_config_invalid",
+                f"{key} must be an object of header name/value strings.",
+                provider_config_id=provider_id,
+                adapter=adapter,
+            )
+        try:
+            validated = normalize_extra_headers(dict(raw))
+        except ValueError as exc:
+            raise ProviderResolutionError(
+                "provider_config_invalid",
+                f"Invalid {key}: {exc}",
+                provider_config_id=provider_id,
+                adapter=adapter,
+            ) from exc
+        if validated is None:
+            prepared.pop(key, None)
+            continue
+        resolved = {
+            name: _resolve_header_value(value)
+            for name, value in validated.items()
+        }
+        prepared[key] = resolved
+        scrub_values.extend(value for value in resolved.values() if len(value) >= 4)
+    return prepared, scrub_values
+
+
+def _header_params_for_model(
+    params: Mapping[str, Any],
+    model_cls: Any,
+    *,
+    provider_id: str,
+    adapter: str,
+) -> dict[str, Any]:
+    fields = getattr(model_cls, "__dataclass_fields__", None)
+    if not isinstance(fields, Mapping):
+        return dict(params)
+    extra = params.get("extra_headers")
+    default = params.get("default_headers")
+    out = {key: value for key, value in params.items() if key not in _HEADER_PARAM_KEYS}
+    supports_extra = "extra_headers" in fields
+    supports_default = "default_headers" in fields
+    if extra is not None:
+        if supports_extra:
+            out["extra_headers"] = dict(extra)
+        elif supports_default:
+            merged = dict(default or {})
+            merged.update(extra)
+            default = merged
+        else:
+            raise ProviderResolutionError(
+                "provider_config_invalid",
+                f"Adapter {adapter!r} does not support extra_headers.",
+                provider_config_id=provider_id,
+                adapter=adapter,
+            )
+    if default is not None:
+        if supports_default:
+            out["default_headers"] = dict(default)
+        elif supports_extra:
+            out["extra_headers"] = dict(default)
+        else:
+            raise ProviderResolutionError(
+                "provider_config_invalid",
+                f"Adapter {adapter!r} does not support default_headers.",
+                provider_config_id=provider_id,
+                adapter=adapter,
+            )
+    return out
+
+
 def build_model(
     resolved: ResolvedProvider,
     *,
@@ -331,6 +434,7 @@ def build_model(
 ) -> Any:
     """Construct an Agno model from a resolved provider (no silent substitution)."""
     provider = resolved.provider
+    provider_id = str(provider.id)
     model_id = model_override or resolved.model
     adapter = str(provider.adapter)
 
@@ -338,33 +442,43 @@ def build_model(
         raise ProviderResolutionError(
             "provider_adapter_unsupported",
             "The mock adapter is not an LLM execution adapter.",
-            provider_config_id=str(provider.id),
+            provider_config_id=provider_id,
             adapter=adapter,
         )
 
     key = resolve_secret(str(provider.api_key_ref), env=env)
+    prepared_params, header_scrub = _prepare_header_params(
+        resolved.params, provider_id=provider_id, adapter=adapter
+    )
+    scrub_targets = [key, *header_scrub]
     try:
         if adapter == "openai_like":
             if not provider.base_url:
                 raise ProviderResolutionError(
                     "provider_config_invalid",
                     "openai_like providers require base_url.",
-                    provider_config_id=str(provider.id),
+                    provider_config_id=provider_id,
                 )
             from agno.models.openai import OpenAILike
 
             try:
+                model_params = _header_params_for_model(
+                    prepared_params, OpenAILike, provider_id=provider_id, adapter=adapter
+                )
                 return OpenAILike(
                     id=model_id,
                     api_key=key,
                     base_url=provider.base_url,
-                    **resolved.params,
+                    **model_params,
                 )
+            except ProviderResolutionError:
+                raise
             except Exception as exc:
                 raise ProviderResolutionError(
                     "provider_config_invalid",
-                    f"Failed to construct OpenAILike model: {scrub_secrets(str(exc), [key])}",
-                    provider_config_id=str(provider.id),
+                    f"Failed to construct OpenAILike model: "
+                    f"{scrub_secrets(str(exc), scrub_targets)}",
+                    provider_config_id=provider_id,
                     adapter=adapter,
                 ) from exc
 
@@ -397,14 +511,19 @@ def build_model(
         kwargs: dict[str, Any] = {"id": model_id, "api_key": key}
         if provider.base_url:
             kwargs["base_url"] = provider.base_url
-        kwargs.update(resolved.params)
+        kwargs.update(
+            _header_params_for_model(
+                prepared_params, model_cls, provider_id=provider_id, adapter=adapter
+            )
+        )
         try:
             return model_cls(**kwargs)
         except TypeError as exc:
             raise ProviderResolutionError(
                 "provider_config_invalid",
-                f"Invalid params for adapter {adapter!r}: {scrub_secrets(str(exc), [key])}",
-                provider_config_id=str(provider.id),
+                f"Invalid params for adapter {adapter!r}: "
+                f"{scrub_secrets(str(exc), scrub_targets)}",
+                provider_config_id=provider_id,
                 adapter=adapter,
             ) from exc
     except ProviderResolutionError:
@@ -413,8 +532,8 @@ def build_model(
         raise ProviderResolutionError(
             "provider_connection_failed",
             f"Could not construct provider adapter {adapter!r}: "
-            f"{scrub_secrets(str(exc), [key])}",
-            provider_config_id=str(provider.id),
+            f"{scrub_secrets(str(exc), scrub_targets)}",
+            provider_config_id=provider_id,
             adapter=adapter,
         ) from exc
 
@@ -547,6 +666,14 @@ async def test_connection(
     raw_secret = source.get(str(resolved.provider.api_key_ref))
     if raw_secret:
         secrets.append(str(raw_secret))
+    for key in _HEADER_PARAM_KEYS:
+        raw_headers = resolved.params.get(key)
+        if isinstance(raw_headers, Mapping):
+            for value in raw_headers.values():
+                if isinstance(value, str):
+                    resolved_value = _resolve_header_value(value)
+                    if len(resolved_value) >= 4:
+                        secrets.append(resolved_value)
     adapter = resolved.adapter
     effective_model = model_override or resolved.model
 

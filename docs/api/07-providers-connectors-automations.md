@@ -29,6 +29,7 @@
 - `kind ∈ {llm, media}`；`scope ∈ {system, owner}`；`system` 配置只读（`read_only:true`），由启动/迁移从环境变量 seed（ADR-0016）；`media` 的 capabilities 示例 `{"image": true, "video": true}`。
 - `api_key_ref` 是**运维 Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。`kind=media` 且 `adapter=mock` 时 `api_key_ref` 可省略或为空字符串（mock 不调用任何 Provider secret，响应返回 `""`）；LLM 与真实媒体 adapter 仍必须提供白名单内的引用名。
 - 解析顺序（服务端 `agent_runtime/models.py`）：Agent `model_config.provider_config_id` → owner 该 kind 默认 → system 该 kind 默认 → 错误 `provider_not_configured`。`GET /api/providers` 中 system 条目对 owner 只读可见。
+- `params` 可包含 `extra_headers` 或 `default_headers`（值均为字符串的对象），构建模型时传给 Agno 适配器；字符串值 `"!uuidgen"` 会替换为每进程复用的 UUID4（数据库/响应中仍是字面量，进程重启后变化）。敏感头（`Authorization`、`API-Key`、`Cookie` 等）被拒绝，密钥只能通过 `api_key_ref`/Secret 提供；system 默认 Provider 的 `extra_headers` 来自 `SYSTEM_LLM_EXTRA_HEADERS`（JSON 对象，详见 `docs/implementation/deploy.md` §3.1）。
 
 ### `GET /api/providers`
 

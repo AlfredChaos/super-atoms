@@ -65,7 +65,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
       data-assignment-id={group.assignmentId ?? ""}
       aria-label={`${agentName} 执行进度`}
       aria-live={active ? "polite" : undefined}
-      className="overflow-hidden rounded-2xl border border-border bg-background/60"
+      className="overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-[#FCF9F6]"
     >
       <button
         type="button"
@@ -75,7 +75,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
         onClick={() => setOpen((value) => !value)}
         className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
       >
-        <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground">
+        <span className="flex shrink-0 items-center gap-1.5 text-[12px] font-bold text-foreground">
           <BotAvatar
             agent={group.agentKey}
             state={activityAvatarState(group)}
@@ -86,7 +86,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
             {agentName} {heading}
           </span>
         </span>
-        <span className="truncate text-xs text-body">· 已处理 {steps.length} 步</span>
+        <span className="truncate text-[12px] text-body">· 已处理 {steps.length} 步</span>
         <span className="ml-auto flex items-center gap-1.5">
           <span
             data-testid="activity-status"
@@ -119,7 +119,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
         </span>
       </button>
       {open && (
-        <div id={bodyId} className="border-t border-border px-3 pb-3 pt-0.5">
+        <div id={bodyId} className="border-t border-[#EDE4DA] px-3 pb-3 pt-0.5">
           <ol>
             {visibleSteps.map((step, index) => (
               <li
@@ -129,7 +129,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
                 data-step-index={step.number}
                 className={cn(
                   "flex items-start gap-2.5 py-2",
-                  index > 0 && "border-t border-dashed border-border",
+                  index > 0 && "border-t border-dashed border-[#EDE4DA]",
                 )}
               >
                 <span
@@ -139,7 +139,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
                       ? "bg-primary text-primary-foreground"
                       : step.phase === "failed"
                         ? "bg-destructive text-primary-foreground"
-                        : "bg-secondary text-muted-foreground",
+                        : "bg-[#F2EBE3] text-[#6F5D4D]",
                   )}
                   aria-hidden="true"
                 >
@@ -151,8 +151,8 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
                   </div>
                   {step.pillLabel && step.pillValue && (
                     <div className="mt-1 flex flex-wrap gap-1">
-                      <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
-                        <b className="shrink-0 font-medium text-body">{step.pillLabel}</b>
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-[5px] bg-[#F4EEE7] px-1.5 py-px font-mono text-[10px] text-[#70665D]">
+                        <b className="shrink-0 font-medium text-[#5B4636]">{step.pillLabel}</b>
                         <span className="max-w-[260px] truncate">{step.pillValue}</span>
                       </span>
                     </div>
@@ -177,10 +177,10 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
           <div
             data-testid="activity-progress"
             data-progress={active ? "indeterminate" : "complete"}
-            className="mt-2 border-t border-dashed border-border pt-2.5"
+            className="mt-2 border-t border-dashed border-[#EDE4DA] pt-2.5"
             aria-label={active ? "执行进度" : "已完成"}
           >
-            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+            <div className="h-[5px] overflow-hidden rounded-full bg-[#2A2320]/10">
               {active ? (
                 <div className="activity-bar-indeterminate h-full rounded-full bg-primary" />
               ) : (
@@ -214,7 +214,7 @@ export function ActivityPlaceholder({
       data-agent-key={agentKey}
       aria-label={label}
       aria-live="polite"
-      className="overflow-hidden rounded-2xl border border-border bg-background/60"
+      className="overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-[#FCF9F6]"
     >
       <div className="flex items-center gap-2 px-3 py-2.5">
         <BotAvatar agent={agentKey} state="thinking" size={20} label={`${agentName} avatar`} />
@@ -225,7 +225,7 @@ export function ActivityPlaceholder({
         </span>
       </div>
       <div className="px-3 pb-3">
-        <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+        <div className="h-[5px] overflow-hidden rounded-full bg-[#2A2320]/10">
           <div className="activity-bar-indeterminate h-full rounded-full bg-primary" />
         </div>
       </div>

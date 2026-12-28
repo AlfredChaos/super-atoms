@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -61,12 +61,16 @@ function installOverviewApi(overview: ProjectOverview) {
   });
 }
 
-function renderOverview() {
+function renderOverview(onOpenPreview?: () => void) {
   const queryClient = createQueryClient();
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}`]}>
-        <OverviewTab projectId={PROJECT_ID} conversationId={CONVERSATION_ID} />
+        <OverviewTab
+          projectId={PROJECT_ID}
+          conversationId={CONVERSATION_ID}
+          onOpenPreview={onOpenPreview}
+        />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -198,6 +202,31 @@ describe("OverviewTab prototype team card and version tree", () => {
     expect(screen.getByTestId("bot-flag-nova")).toHaveTextContent("按需调度");
     expect(screen.getByTestId("bot-pip")).toHaveTextContent("质检 · 验收与部署");
     expect(screen.getByTestId("bot-scout")).toHaveTextContent("调研 · 资料与参考");
+  });
+
+  it("renders team before the current project card with prototype meta, opens preview and has no publish block", async () => {
+    const onOpenPreview = vi.fn();
+    installOverviewApi(OVERVIEW_WITH_TREE);
+    renderOverview(onOpenPreview);
+
+    expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
+    const roster = screen.getByTestId("bot-roster");
+    const projectCard = screen.getByRole("region", { name: "当前项目" });
+    expect(
+      roster.compareDocumentPosition(projectCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(projectCard).toHaveTextContent("当前项目");
+    expect(projectCard).toHaveTextContent("山野咖啡 · 品牌官网");
+    expect(projectCard).toHaveTextContent("菜单展示与到店预约");
+    expect(projectCard).toHaveTextContent("进行中");
+    expect(projectCard).toHaveTextContent("P1 · 高");
+    expect(projectCard).toHaveTextContent("Alfred");
+    expect(projectCard).toHaveTextContent("1/2 Issues");
+    expect(projectCard).toHaveTextContent("GIT 树 · 附近提交");
+    expect(screen.getByTestId("overview-tab")).not.toHaveTextContent("发布状态");
+
+    fireEvent.click(screen.getByRole("button", { name: "打开预览" }));
+    expect(onOpenPreview).toHaveBeenCalledTimes(1);
   });
 
   it("keeps pending requests out of the overview on reload (needs-you lives in the conversation tab)", async () => {

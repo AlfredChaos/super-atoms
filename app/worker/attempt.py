@@ -1294,6 +1294,9 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
                     ticket_id=ticket.id,
                     data={"ticket": ticket_summary(ticket), "summary": "工单重试排队"},
                 )
+                from app.domain.issues import sync_issue_status_for_ticket
+
+                sync_issue_status_for_ticket(session, ticket)
         from app.worker import tasks
 
         tasks.enqueue_process_inbox(inbox_event_id=str(event_uuid))

@@ -155,13 +155,21 @@ def ensure_default_project(session: Session, owner_token_hash: str) -> Project:
     return project
 
 
-def ensure_demo_connectors(session: Session, owner_token_hash: str) -> list[ConnectorAccount]:
+def ensure_demo_connectors(
+    session: Session, owner_token_hash: str, *, settings: Settings | None = None
+) -> list[ConnectorAccount]:
     accounts: list[ConnectorAccount] = []
     labels = {
         "gmail": "mock.gmail@example.com",
         "google_calendar": "mock.calendar@example.com",
         "slack": "mock.slack@example.com",
     }
+    mock_metadata: dict[str, str] = {}
+    if settings is not None:
+        mock_metadata = {
+            "mcp_url": settings.mock_mcp_url,
+            "session_token": settings.mock_mcp_session_token,
+        }
     for toolkit in DEMO_CONNECTOR_TOOLKITS:
         existing = session.scalar(
             select(ConnectorAccount).where(
@@ -171,6 +179,9 @@ def ensure_demo_connectors(session: Session, owner_token_hash: str) -> list[Conn
             )
         )
         if existing is not None:
+            if mock_metadata and not (existing.metadata_json or {}).get("mcp_url"):
+                existing.metadata_json = {**(existing.metadata_json or {}), **mock_metadata}
+                session.flush()
             accounts.append(existing)
             continue
         account = ConnectorAccount(
@@ -180,7 +191,7 @@ def ensure_demo_connectors(session: Session, owner_token_hash: str) -> list[Conn
             display_name=f"{labels.get(toolkit, toolkit)} (mock)",
             status="connected",
             scopes=[],
-            metadata_json={},
+            metadata_json=dict(mock_metadata),
             is_mock=True,
         )
         session.add(account)
@@ -202,7 +213,7 @@ def ensure_owner_workspace(
     create_default_policy(session, project)
     install_builtin_skills(session, owner_token_hash, root=builtin_dir)
     if settings is not None and settings.demo_tools_enabled:
-        ensure_demo_connectors(session, owner_token_hash)
+        ensure_demo_connectors(session, owner_token_hash, settings=settings)
     session.flush()
     return project
 
@@ -240,7 +251,11 @@ def create_project(
     session.add(project)
     session.flush()
     create_default_policy(session, project)
-    clone_project_agents(session, project)
+    agents = clone_project_agents(session, project)
+    session.flush()
+    from app.domain.canvas import ensure_bot_nodes
+
+    ensure_bot_nodes(session, project, agents)
     session.flush()
     return project
 

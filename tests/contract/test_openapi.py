@@ -21,6 +21,11 @@ EXPECTED_OPERATIONS = {
     "/api/projects/{project_id}": {"get", "patch"},
     "/api/projects/{project_id}/set-default": {"post"},
     "/api/projects/{project_id}/overview": {"get"},
+    "/api/projects/{project_id}/issues": {"get", "post"},
+    "/api/issues/{issue_id}": {"get", "patch"},
+    "/api/issues/{issue_id}/dependencies": {"post"},
+    "/api/issues/{issue_id}/dependencies/{depends_on_issue_id}": {"delete"},
+    "/api/issues/{issue_id}/dispatch": {"post"},
     "/api/projects/{project_id}/conversations": {"get", "post"},
     "/api/conversations/{conversation_id}": {"get", "patch"},
     "/api/conversations/{conversation_id}/team": {"get", "put"},
@@ -56,6 +61,31 @@ EXPECTED_OPERATIONS = {
     "/api/eval/disagreements/{disagreement_id}/resolve": {"post"},
     "/api/projects/{project_id}/feedback": {"get", "post"},
     "/api/projects/{project_id}/decisions/{decision_id}/feedback": {"post"},
+    "/api/projects/{project_id}/assets": {"get", "post"},
+    "/api/projects/{project_id}/assets/generate": {"post"},
+    "/api/assets/{asset_id}": {"get", "delete"},
+    "/api/assets/{asset_id}/content": {"get"},
+    "/api/assets/{asset_id}/thumbnail": {"get"},
+    "/api/assets/{asset_id}/retry": {"post"},
+    "/api/assets/{asset_id}/cancel": {"post"},
+    "/api/projects/{project_id}/asset-jobs": {"get"},
+    "/api/asset-jobs/{job_id}": {"get"},
+    "/api/asset-jobs/{job_id}/retry": {"post"},
+    "/api/asset-jobs/{job_id}/cancel": {"post"},
+    "/api/projects/{project_id}/canvas": {"get"},
+    "/api/projects/{project_id}/canvas/viewport": {"patch"},
+    "/api/projects/{project_id}/canvas/nodes": {"post"},
+    "/api/projects/{project_id}/canvas/nodes/{node_id}": {"patch", "delete"},
+    "/api/projects/{project_id}/canvas/groups": {"post"},
+    "/api/projects/{project_id}/canvas/groups/{group_id}": {"patch", "delete"},
+    "/api/connectors/toolkits": {"get"},
+    "/api/connectors/accounts": {"get"},
+    "/api/connectors/accounts/connect": {"post"},
+    "/api/connectors/accounts/{account_id}": {"get", "delete"},
+    "/api/connectors/accounts/{account_id}/verify": {"post"},
+    "/api/connectors/oauth/callback": {"get"},
+    "/api/connectors/oauth/mock-authorize": {"get"},
+    "/api/agents/{agent_id}/tool-grants": {"get", "put"},
 }
 EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (
@@ -175,9 +205,11 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
     for path in paths:
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
-            assert f"{fragment}/" not in path, path
-    # AgentOS 3.3.6 get_app() registers 119 paths; S1 stays well below that.
-    assert len(paths) < 50
+            # AgentOS routes are mounted at the root (e.g. "/mcp"); documented
+            # product routes like "/api/mcp..." / "/api/agents/..." are ours.
+            assert not path.startswith(f"{fragment}/"), path
+    # AgentOS 3.3.6 get_app() registers 119 paths; S1+W2 stays well below that.
+    assert len(paths) < 80
     assert schema["info"]["title"] == "Super Atoms API"
 
 

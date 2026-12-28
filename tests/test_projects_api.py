@@ -78,7 +78,13 @@ def test_create_project_clones_four_agents_and_default_policies(
         assert agent_full[2] == "open-bot-avatar:nova"
         assert agent_full[3]
         assert agent_full[4] == {"provider_config_id": None, "model": None, "params": {}}
-        assert set(agent_full[5]) == {"file.list", "file.read", "file.write", "file.delete"}
+        assert set(agent_full[5]) == {
+            "file.list",
+            "file.read",
+            "file.write",
+            "file.delete",
+            "asset.use",
+        }
         assert agent_full[6] == ["ticket.assigned"]
 
         templates = query(

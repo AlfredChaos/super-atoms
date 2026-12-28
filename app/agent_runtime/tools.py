@@ -36,6 +36,7 @@ FILE_TOOL_NAMES: dict[str, str] = {
     "file_write": "file.write",
     "file_delete": "file.delete",
 }
+ASSET_TOOL_NAMES: dict[str, str] = {"use_asset": "asset.use"}
 WHITELIST_TO_FUNCTION: dict[str, str] = {value: key for key, value in FILE_TOOL_NAMES.items()}
 
 
@@ -50,6 +51,7 @@ class ToolContext:
     agent_definition_id: str | None = None
     agent_key: str | None = None
     approved_by: str | None = None
+    version_id: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -186,7 +188,11 @@ class FileToolbox:
                 run_id=self.context.run_id,
                 agent_definition_id=self.context.agent_definition_id,
                 tool_name=whitelist_name,
-                tool_kind="write" if whitelist_name in {"file.write", "file.delete"} else "read",
+                tool_kind=(
+                    "write"
+                    if whitelist_name in {"file.write", "file.delete", "asset.use"}
+                    else "read"
+                ),
                 ok=ok,
                 decision=decision,
                 approved_by=self.context.approved_by,
@@ -333,6 +339,89 @@ class FileToolbox:
             error = exc.to_dict()
             self._record("file.delete", ok=False, arguments={"path": path}, error=error)
             return {"ok": False, "error": error}
+
+    def use_asset(self, asset_id: str, target_path: str = "") -> dict[str, Any]:
+        """Pin a project asset into the current version under public/assets/..."""
+        arguments = {"asset_id": asset_id, "target_path": target_path}
+        try:
+            if not self.context.project_id or not self.context.version_id:
+                raise FileToolError(
+                    "asset_context_unavailable",
+                    "No active version context for use_asset.",
+                )
+            import uuid as _uuid
+
+            from app.core.db import session_scope
+            from app.core.errors import AppError
+            from app.domain.assets import use_asset_in_version
+
+            project_uuid = _uuid.UUID(str(self.context.project_id))
+            version_uuid = _uuid.UUID(str(self.context.version_id))
+            ticket_uuid = (
+                _uuid.UUID(str(self.context.ticket_id)) if self.context.ticket_id else None
+            )
+            try:
+                with session_scope() as session:
+                    result = use_asset_in_version(
+                        session,
+                        project_id=project_uuid,
+                        version_id=version_uuid,
+                        asset_id=str(asset_id),
+                        target_path=target_path or None,
+                        ticket_id=ticket_uuid,
+                    )
+            except AppError as exc:
+                error = {"code": exc.code, "message": exc.message}
+                self._record("asset.use", ok=False, arguments=arguments, error=error)
+                return {"ok": False, "error": error}
+            self._record(
+                "asset.use",
+                ok=True,
+                arguments=arguments,
+                result={
+                    "asset_id": result["asset_id"],
+                    "path": result["path"],
+                    "sha256": result["sha256"],
+                    "bytes": result["bytes"],
+                },
+            )
+            return result
+        except FileToolError as exc:
+            error = exc.to_dict()
+            self._record("asset.use", ok=False, arguments=arguments, error=error)
+            return {"ok": False, "error": error}
+        except (ValueError, TypeError) as exc:
+            error = {"code": "asset_invalid", "message": str(exc)[:200]}
+            self._record("asset.use", ok=False, arguments=arguments, error=error)
+            return {"ok": False, "error": error}
+
+
+def make_asset_tools() -> list[Any]:
+    """Build the Agno-facing asset tools bound to the active draft toolbox."""
+    from agno.tools import tool
+
+    @tool(name="use_asset")
+    def use_asset(asset_id: str, target_path: str = "") -> str:
+        """Bake a project asset into the current version under public/assets/...
+
+        Args:
+            asset_id: Asset id (as_...) belonging to this project.
+            target_path: Target path under public/assets/..., e.g. ``public/assets/hero.jpg``.
+        """
+        toolbox = get_active_toolbox()
+        if toolbox is None:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "error": {
+                        "code": "toolbox_unavailable",
+                        "message": "No active draft root.",
+                    },
+                }
+            )
+        return json.dumps(toolbox.use_asset(asset_id, target_path), ensure_ascii=False)
+
+    return [use_asset]
 
 
 def make_file_tools() -> list[Any]:

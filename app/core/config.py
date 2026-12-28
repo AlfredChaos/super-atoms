@@ -67,6 +67,16 @@ class Settings(BaseSettings):
     public_app_domain: str = "alfred-develop.online"
     builder_sandbox_url: str = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
     demo_tools_enabled: bool = False
+    # Connector provider: "mock" (deterministic local MCP + mock OAuth flow) or
+    # "composio" (real Composio Session MCP; requires COMPOSIO_* config or the
+    # API fails explicitly with connector_unavailable, never fakes connected).
+    connector_provider: Literal["mock", "composio"] = "mock"
+    composio_api_key: SecretStr | None = None
+    composio_mcp_url_template: str | None = None
+    composio_oauth_url_template: str | None = None
+    mock_mcp_url: str = "http://127.0.0.1:8765/mcp"
+    mock_mcp_session_token: str = "dev-mock-session"
+    connector_oauth_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
     # Forced false: the module sets AGNO_TELEMETRY=false at import time.
     agno_telemetry: bool = False
 

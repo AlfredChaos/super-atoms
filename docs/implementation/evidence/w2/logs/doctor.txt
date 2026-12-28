@@ -1,0 +1,20 @@
+== verify-super-atoms doctor ==
+INFO  build: 1f1dbffdc36ff65fccd8d0dd8b12223947cfd230 (1f1dbff) branch=gate-w2-verify
+PASS  run_state: run_id=gate-w2-verify dir=/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.tmp/verify/gate-w2-verify
+INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
+PASS  postgres: reachable at 127.0.0.1:55433 db=super_atoms_verify
+PASS  migrations: alembic at head (0002_idempotency_keys)
+PASS  web_process: uvicorn running (pid=81418)
+PASS  web_port: port 8123 is listening and owned by pid 81418
+PASS  web_live: GET /health/live -> 200 alive
+PASS  web_ready: GET /health/ready -> 200 ready (database/migrations/system_provider/asset_store ok)
+PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/frontend/dist/index.html
+PASS  spa: GET / -> 200 dashboard index.html
+PASS  sandbox_process: builder-sandbox node server running (pid=81416)
+PASS  sandbox_port: port 8180 is listening and owned by pid 81416
+PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
+PASS  worker: procrastinate worker running (pid=81417)
+PASS  system_provider: system default LLM provider seeded and usable (rows=1; key env=present)
+PASS  owner_session: GET /api/session -> 200 authenticated (default_project_id=0c2e424f-5df6-45c9-b2f5-df8ba09d31aa)
+doctor: all checks passed
+EXIT_DOCTOR=0

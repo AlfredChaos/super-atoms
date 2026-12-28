@@ -1,0 +1,62 @@
+Job schedule_scan_periodic[1](timestamp=1798427820) ended with status: Error, lasted 0.321 s
+Traceback (most recent call last):
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/worker.py", line 330, in _process_job
+    job_result.result = await middleware.compose(
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^
+        self.worker_middleware, run_job, context, self
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )()
+    ^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/worker.py", line 328, in run_job
+    return await ensure_async()
+           ^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/worker.py", line 313, in ensure_async
+    task_result = await utils.sync_to_async(
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+        middleware.compose(middlewares, run_sync_task, context, self)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/utils.py", line 111, in sync_to_async
+    return await sync.sync_to_async(func, thread_sensitive=False)(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/asgiref/sync.py", line 622, in __call__
+    ret = await asyncio.shield(exec_coro)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/concurrent/futures/thread.py", line 59, in run
+    result = self.fn(*self.args, **self.kwargs)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/asgiref/sync.py", line 682, in thread_handler
+    return func(*args, **kwargs)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/asgiref/sync.py", line 604, in func
+    return context.run(run_child)
+           ~~~~~~~~~~~^^^^^^^^^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/asgiref/sync.py", line 600, in run_child
+    return child()
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/worker.py", line 311, in run_sync_task
+    return task(*job_args, **job.task_kwargs)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/tasks.py", line 166, in __call__
+    return self.func(*args, **kwargs)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/app/worker/always_on.py", line 159, in schedule_scan_periodic
+    return schedule_scan(context)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/lib/python3.13/site-packages/procrastinate/tasks.py", line 166, in __call__
+    return self.func(*args, **kwargs)
+           ~~~~~~~~~^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/app/worker/always_on.py", line 118, in schedule_scan
+    logger.info(
+    ~~~~~~~~~~~^
+        "schedule_scan completed",
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+        extra={"action": "schedule_scan_completed", "job_id": _job_id(context), **outcome},
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    )
+    ^
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 1520, in info
+    self._log(INFO, msg, args, **kwargs)
+    ~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 1663, in _log
+    record = self.makeRecord(self.name, level, fn, lno, msg, args,
+                             exc_info, func, extra, sinfo)
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 1637, in makeRecord
+    raise KeyError("Attempt to overwrite %r in LogRecord" % key)
+KeyError: "Attempt to overwrite 'created' in LogRecord"

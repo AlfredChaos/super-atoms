@@ -1,0 +1,122 @@
+{
+  "startedAt": "2026-12-28T03:18:33.533Z",
+  "base": "http://localhost:8123",
+  "steps": [
+    {
+      "name": "projects page loads real project data",
+      "passed": true,
+      "detail": "row present; html=200"
+    },
+    {
+      "name": "project Issues board shows real issues and blocked state",
+      "passed": true,
+      "detail": "4 columns; issues real; unnamed buttons=0"
+    },
+    {
+      "name": "Issues DAG view renders dependency graph",
+      "passed": true,
+      "detail": "dag nodes=9"
+    },
+    {
+      "name": "Issue drawer shows fields, blocked banner, dependencies and dispatch",
+      "passed": true,
+      "detail": "drawer fields + blocked banner + dependencies + dispatch section"
+    },
+    {
+      "name": "Agents page loads 4 agents, effective model, grants",
+      "passed": true,
+      "detail": "effective_model=deepseek-chat"
+    },
+    {
+      "name": "Skills market shows seeded catalog; library reflects real installed count",
+      "passed": true,
+      "detail": "market cards=5; installed=0"
+    },
+    {
+      "name": "Schedules page shows real schedule + cron preview",
+      "passed": true,
+      "detail": "preview lines=10"
+    },
+    {
+      "name": "Connectors page shows mock accounts, pending account, toolkits",
+      "passed": true,
+      "detail": "accounts=4; body chars=1852"
+    },
+    {
+      "name": "Console Needs you shows pending OAuth request",
+      "passed": true,
+      "detail": "pending OAuth item visible; health panel present"
+    },
+    {
+      "name": "Console Inbox shows real webhook/manual/schedule events",
+      "passed": true,
+      "detail": "inbox items=4"
+    },
+    {
+      "name": "Console Policy & Memory shows persisted notes + policy",
+      "passed": true,
+      "detail": "policy + memory loaded"
+    },
+    {
+      "name": "Eval page shows suites, runs, mixed pass/unknown gates",
+      "passed": true,
+      "detail": "gate rows=5; statuses=通过,通过,通过,未知,未知"
+    },
+    {
+      "name": "Workspace canvas renders real asset nodes (bot nodes missing -> W2-BUG-1)",
+      "passed": true,
+      "detail": "assetNodes=4; botNodes=0; revision=修订 8"
+    },
+    {
+      "name": "Narrow screens: Projects and Issues use narrow layout without overflow",
+      "passed": true,
+      "detail": "overflow projects=0px issues=0px"
+    }
+  ],
+  "screenshots": [
+    "docs/implementation/evidence/w2/pages/01-projects.png",
+    "docs/implementation/evidence/w2/pages/02-issues-board.png",
+    "docs/implementation/evidence/w2/pages/03-issues-dag.png",
+    "docs/implementation/evidence/w2/pages/04-issue-drawer.png",
+    "docs/implementation/evidence/w2/pages/05-agents-nova.png",
+    "docs/implementation/evidence/w2/pages/06-skills-market.png",
+    "docs/implementation/evidence/w2/pages/07-skills-library.png",
+    "docs/implementation/evidence/w2/pages/08-schedules.png",
+    "docs/implementation/evidence/w2/pages/09-schedule-preview.png",
+    "docs/implementation/evidence/w2/pages/10-connectors.png",
+    "docs/implementation/evidence/w2/pages/11-console-needs-you.png",
+    "docs/implementation/evidence/w2/pages/12-console-inbox.png",
+    "docs/implementation/evidence/w2/pages/13-console-settings.png",
+    "docs/implementation/evidence/w2/pages/14-eval-overview.png",
+    "docs/implementation/evidence/w2/pages/15-eval-run-detail.png",
+    "docs/implementation/evidence/w2/pages/16-workspace-canvas.png",
+    "docs/implementation/evidence/w2/pages/17-projects-narrow.png",
+    "docs/implementation/evidence/w2/pages/18-issues-narrow.png"
+  ],
+  "textSnapshots": [
+    "docs/implementation/evidence/w2/pages/01-projects.txt",
+    "docs/implementation/evidence/w2/pages/02-issues-board.txt",
+    "docs/implementation/evidence/w2/pages/03-issues-dag.txt",
+    "docs/implementation/evidence/w2/pages/04-issue-drawer.txt",
+    "docs/implementation/evidence/w2/pages/05-agents-nova.txt",
+    "docs/implementation/evidence/w2/pages/06-skills-market.txt",
+    "docs/implementation/evidence/w2/pages/07-skills-library.txt",
+    "docs/implementation/evidence/w2/pages/08-schedules.txt",
+    "docs/implementation/evidence/w2/pages/09-schedule-preview.txt",
+    "docs/implementation/evidence/w2/pages/10-connectors.txt",
+    "docs/implementation/evidence/w2/pages/11-console-needs-you.txt",
+    "docs/implementation/evidence/w2/pages/12-console-inbox.txt",
+    "docs/implementation/evidence/w2/pages/13-console-settings.txt",
+    "docs/implementation/evidence/w2/pages/14-eval-overview.txt",
+    "docs/implementation/evidence/w2/pages/15-eval-run-detail.txt",
+    "docs/implementation/evidence/w2/pages/16-workspace-canvas.txt",
+    "docs/implementation/evidence/w2/pages/17-projects-narrow.txt",
+    "docs/implementation/evidence/w2/pages/18-issues-narrow.txt"
+  ],
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedResponses": [],
+  "passedSteps": 14,
+  "passed": true,
+  "finishedAt": "2026-12-28T03:18:45.947Z"
+}

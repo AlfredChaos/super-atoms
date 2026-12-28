@@ -1,0 +1,16 @@
+PASS projects page loads real project data :: row present; html=200
+PASS project Issues board shows real issues and blocked state :: 4 columns; issues real; unnamed buttons=0
+PASS Issues DAG view renders dependency graph :: dag nodes=9
+PASS Issue drawer shows fields, blocked banner, dependencies and dispatch :: drawer fields + blocked banner + dependencies + dispatch section
+PASS Agents page loads 4 agents, effective model, grants :: effective_model=deepseek-chat
+PASS Skills market shows seeded catalog; library reflects real installed count :: market cards=5; installed=0
+PASS Schedules page shows real schedule + cron preview :: preview lines=10
+PASS Connectors page shows mock accounts, pending account, toolkits :: accounts=4; body chars=1852
+PASS Console Needs you shows pending OAuth request :: pending OAuth item visible; health panel present
+PASS Console Inbox shows real webhook/manual/schedule events :: inbox items=4
+PASS Console Policy & Memory shows persisted notes + policy :: policy + memory loaded
+PASS Eval page shows suites, runs, mixed pass/unknown gates :: gate rows=5; statuses=通过,通过,通过,未知,未知
+PASS Workspace canvas renders real asset nodes (bot nodes missing -> W2-BUG-1) :: assetNodes=4; botNodes=0; revision=修订 8
+PASS Narrow screens: Projects and Issues use narrow layout without overflow :: overflow projects=0px issues=0px
+SUMMARY steps=14 consoleErrors=0 pageErrors=0 failedResponses=0
+PAGES_OK

@@ -1,0 +1,106 @@
+{
+  "feature": "publish-atomsdb",
+  "status": "passed",
+  "passed": true,
+  "started_at": "2026-12-28T03:07:02.339Z",
+  "finished_at": "2026-12-28T03:07:07.433Z",
+  "web_url": "http://localhost:8123",
+  "app_domain": "alfred-develop.online",
+  "browser": {
+    "version": "159.0.8154.6",
+    "headless": true,
+    "executable_path": "/Users/alfredchaos/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "playwright_module": "/Users/alfredchaos/.local/lib/node_modules/playwright",
+    "viewport": "1280x900"
+  },
+  "transport_stand_in": "Playwright context.route maps https://*.alfred-develop.online to the local uvicorn server with the original Host header (local stand-in for Ingress/DNS/TLS).",
+  "steps": [
+    {
+      "id": "bootstrap-home",
+      "status": "passed",
+      "detail": "first visit bootstrapped anonymous owner and rendered home",
+      "at": "2026-12-28T03:07:03.934Z",
+      "cookieHttpOnly": true
+    },
+    {
+      "id": "open-workspace",
+      "status": "passed",
+      "detail": "navigated to /projects/e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6 via nav project list",
+      "at": "2026-12-28T03:07:04.122Z"
+    },
+    {
+      "id": "precondition-seed",
+      "status": "passed",
+      "detail": "seeded verified V1 9fb49a4f-013d-4b0c-a032-6d5979d72fac + dist artifact (stand-in)",
+      "at": "2026-12-28T03:07:04.740Z",
+      "standIn": true,
+      "versionId": "9fb49a4f-013d-4b0c-a032-6d5979d72fac"
+    },
+    {
+      "id": "preview-tab-version",
+      "status": "passed",
+      "detail": "version selector lists V1 已验证 and selects 9fb49a4f-013d-4b0c-a032-6d5979d72fac",
+      "at": "2026-12-28T03:07:06.440Z"
+    },
+    {
+      "id": "preview-iframe",
+      "status": "passed",
+      "detail": "preview link https://pv-5d2a5539711dc13b.alfred-develop.online rendered iframe heading \"山野咖啡 · 本地验证应用\"",
+      "at": "2026-12-28T03:07:06.569Z",
+      "previewUrl": "https://pv-5d2a5539711dc13b.alfred-develop.online",
+      "sandbox": "allow-scripts allow-forms allow-same-origin"
+    },
+    {
+      "id": "publish-ui",
+      "status": "passed",
+      "detail": "published 9fb49a4f-013d-4b0c-a032-6d5979d72fac as shanye-verify -> https://shanye-verify.alfred-develop.online",
+      "at": "2026-12-28T03:07:06.692Z",
+      "publishedUrl": "https://shanye-verify.alfred-develop.online",
+      "slug": "shanye-verify"
+    },
+    {
+      "id": "host-routing-check",
+      "status": "passed",
+      "detail": "app Host serves dist/sdk.js with CSP+no-store; dashboard Host rejects /api/apps with 404",
+      "at": "2026-12-28T03:07:06.705Z"
+    },
+    {
+      "id": "atomsdb-write-ui",
+      "status": "passed",
+      "detail": "published app UI wrote booking: key via window.atomsdb.set and rendered 林小满 · 19:30",
+      "at": "2026-12-28T03:07:06.974Z"
+    },
+    {
+      "id": "atomsdb-reload-persist",
+      "status": "passed",
+      "detail": "reloaded published app; booking record persisted via real atomsdb API + localStorage client_id",
+      "at": "2026-12-28T03:07:07.036Z"
+    },
+    {
+      "id": "db-app-state",
+      "status": "passed",
+      "detail": "DB app_state row contains the booking written through the browser",
+      "at": "2026-12-28T03:07:07.143Z"
+    },
+    {
+      "id": "unpublish-ui",
+      "status": "passed",
+      "detail": "clicked 下线 + 确认下线; panel shows 未发布 and published link removed",
+      "at": "2026-12-28T03:07:07.271Z"
+    },
+    {
+      "id": "unpublish-404-and-data-retained",
+      "status": "passed",
+      "detail": "published host returns 404 app_not_found; app_state row retained in DB",
+      "at": "2026-12-28T03:07:07.408Z",
+      "publishedUrl": "https://shanye-verify.alfred-develop.online"
+    }
+  ],
+  "detail": {
+    "projectId": "e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6",
+    "versionId": "9fb49a4f-013d-4b0c-a032-6d5979d72fac",
+    "previewUrl": "https://pv-5d2a5539711dc13b.alfred-develop.online",
+    "publishedUrl": "https://shanye-verify.alfred-develop.online",
+    "slug": "shanye-verify"
+  }
+}

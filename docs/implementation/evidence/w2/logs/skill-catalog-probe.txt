@@ -1,0 +1,9 @@
+# Skill catalog real install probe (2026-12-28, main@1f1dbff)
+## raw.githubusercontent.com/anthropics/skills/main/skills/<path>/SKILL.md
+atomsdb-client -> HTTP 404
+react-vite-starter -> HTTP 404
+frontend-design -> HTTP 200
+research-digest -> HTTP 404
+sql-analytics -> HTTP 404
+## POST /api/skills/catalog/sk_community_frontend_design/install
+{"error":{"code":"skill_fetch_failed","message":"Could not fetch skill from GitHub; check the repository link or retry"},"request_id":"req_6a07b6e6fc39432e9aa3b8a7c1c7a718"}

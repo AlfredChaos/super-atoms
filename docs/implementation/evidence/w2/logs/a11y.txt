@@ -1,0 +1,8 @@
+projects {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["项目"]}
+issues {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["未命名项目"]}
+agents {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["智能体"]}
+skills {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["技能"]}
+schedules {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["定时"]}
+connectors {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["连接器"]}
+console {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["控制台"]}
+eval {"unnamedButtons":[],"unlabelledInputs":[],"imgsWithoutAlt":[],"h1":["评测"]}

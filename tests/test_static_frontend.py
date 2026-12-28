@@ -100,6 +100,16 @@ def test_static_disabled_when_frontend_dist_dir_unset(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/eval/suites",
+        "/api/eval/runs",
+        "/api/eval/runs/{run_id}",
+        "/api/eval/runs/{run_id}/report",
+        "/api/eval/runs/{run_id}/cancel",
+        "/api/eval/summary",
+        "/api/eval/disagreements",
+        "/api/eval/disagreements/{disagreement_id}/resolve",
+        "/api/projects/{project_id}/feedback",
+        "/api/projects/{project_id}/decisions/{decision_id}/feedback",
     }
 
 
@@ -250,6 +260,16 @@ def test_protected_paths_are_not_hijacked_by_static_fallback(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/eval/suites",
+        "/api/eval/runs",
+        "/api/eval/runs/{run_id}",
+        "/api/eval/runs/{run_id}/report",
+        "/api/eval/runs/{run_id}/cancel",
+        "/api/eval/summary",
+        "/api/eval/disagreements",
+        "/api/eval/disagreements/{disagreement_id}/resolve",
+        "/api/projects/{project_id}/feedback",
+        "/api/projects/{project_id}/decisions/{decision_id}/feedback",
     }
 
         for docs_path in ("/docs", "/redoc"):
@@ -404,6 +424,16 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/eval/suites",
+        "/api/eval/runs",
+        "/api/eval/runs/{run_id}",
+        "/api/eval/runs/{run_id}/report",
+        "/api/eval/runs/{run_id}/cancel",
+        "/api/eval/summary",
+        "/api/eval/disagreements",
+        "/api/eval/disagreements/{disagreement_id}/resolve",
+        "/api/projects/{project_id}/feedback",
+        "/api/projects/{project_id}/decisions/{decision_id}/feedback",
     }
 
     env = os.environ.copy()
@@ -454,4 +484,14 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/apps/{namespace}/state",
         "/api/apps/{namespace}/state/batch",
         "/api/apps/{namespace}/state/{key}",
+        "/api/eval/suites",
+        "/api/eval/runs",
+        "/api/eval/runs/{run_id}",
+        "/api/eval/runs/{run_id}/report",
+        "/api/eval/runs/{run_id}/cancel",
+        "/api/eval/summary",
+        "/api/eval/disagreements",
+        "/api/eval/disagreements/{disagreement_id}/resolve",
+        "/api/projects/{project_id}/feedback",
+        "/api/projects/{project_id}/decisions/{decision_id}/feedback",
     }

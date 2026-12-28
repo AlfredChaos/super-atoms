@@ -193,3 +193,46 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 - 本版 API 提供运行与 summary/gate 状态；**自动阻断配置变更**的实现可在 P0 后段按 Quality Scenario Q7 验收；未实现前任何变更必须由 owner 手动查看 `GET /api/eval/summary` 并记录运行 ID，不能声称门禁已生效。
 - 评测报告必须写明样本量、模型、日期、限制；跨模型/跨版本对比需注明配置差异。
 - 初始目标（暂定，未实测）：`triage-20` F1 ≥ 0.9、显式请求遵守率 100%；`judge-12` 误放率 ≤1/12；`build-5` 首次通过率 ≥80%；连接器硬指标 0 违规。
+
+## 6. 实现补充（W2-06，向后兼容）
+
+### 6.1 Mock 运行与 Provider 解析
+
+- `POST /api/eval/runs` 支持可选字段 `"mock": true`（默认 `false`）：用于 CI/本地演示的无密钥 deterministic mock 模式，跳过 Provider 解析，`provider="mock"`、`model="deterministic-rules-v1"`，并在 `limitations` 明确标注 mock 为确定性启发式规则、不代表真实 LLM/Pip 行为。`mock=false` 时：
+  - 解析顺序：显式 `provider_config_id`（必须存在且属于当前 owner 或 system、`kind=llm`、`enabled=true`，否则 404 `provider_not_found` / 422 `validation_error`）→ owner 默认 LLM Provider → system 默认 LLM Provider；均缺失或 `api_key_ref` 对应 secret 未配置时返回 503 `provider_not_configured`（不泄露密钥/密钥引用值）。
+  - 请求体 `model` 省略时使用 Provider 的 `default_model`；`provider/model` 记录到 `eval_runs`，跨模型不直接比较。
+  - Worker `run_eval(run_id)` 在事务外调用 Provider（硬规则先跑，LLM 只判软清单），失败时将 run 置 `failed` 并在 `summary` 记录安全化原因（不抛 500）。
+- 运行创建后入队执行（`202 {"run": EvalRun(status="queued")}`）；若 `project_id` 非空，创建/开始/终态/取消都会写 `project_events` `eval.updated`（`data.eval_run` 为不含 `cases` 的摘要）。取消：`queued` 直接置 `cancelled` 并返回 202；`running` 置 `cancel_requested=true`（worker 尽快取消）并返回 202；已 `cancelled` 幂等返回 200；`succeeded/failed` 返回 409 `eval_run_not_cancellable`。
+- `GET /api/eval/runs` 与 `GET /api/eval/runs/{id}` 的可见范围：全局运行（`project_id=null`）对所有 owner 可读；项目运行仅项目 owner 可读，跨 owner 与其他不存在情况统一 404 `eval_run_not_found`。
+
+### 6.2 运行详情与报告字段
+
+- `EvalRun` 额外暴露 `provider_config_id`、`cancel_requested`（可选额外字段，不影响既有字段）。详情 `cases[]` 字段：`id, input_summary, expected, actual, result(pass|fail|uncertain), evidence(string[]), latency_ms, tokens{in,out}, category?`；`input_summary` 最多 160 字符并去除密钥样式片段，不返回完整事件原文。
+- `GET /api/eval/runs/{id}/report?format=markdown` 返回 `text/markdown; charset=utf-8`，固定包含：Run ID、Date、Suite、Provider/Model、Sample size (n)、Status、Passed/Failed/Uncertain、Summary、Metrics 表、Gate thresholds 表、Limitations、Failed cases、Cases 表（含 `input_summary` 与证据摘要）。`format=json`（默认）返回 `{run, cases, markdown}`（`run` 不含 `cases`，`markdown` 为同内容文本）。`format` 非 `markdown|json` 返回 422 `validation_error`。
+- `GET /api/eval/summary`：`suites[]` 覆盖全部 5 个套件（含 planned），`latest_run` 为该套件最新一次运行（任意状态）；仅当最新运行 `status=succeeded` 且有 metrics 时评估该套件门禁，否则该套件门禁为 `unknown`。`gates[]` 元素含 `name, status, run_id, value` 以及 `suite, metric, op, threshold`；未运行/无指标时 `status=unknown, run_id=null, value=null`，绝不伪造成 `pass`。门禁名称：`triage-20 f1>=0.9`、`triage-20 explicit_request_compliance>=1.0`、`judge-12 misrelease<=1/12`（`metric=misrelease_rate`）、`build-5 first_pass_rate>=0.8`、`connector-6 violations<=0`。`disagreements_open` 统计可见的 `status=open` 分歧（带 `project_id` 时仅该项目）。
+- 指标口径（写入 `metrics`，报告与 summary 同源）：
+  - triage：正类=`accept`/`would_accept`；`f1/precision/recall` 二分类；`misaccept_rate = FP / (FP+TN)`（噪音被误接率）；`missed_accept_rate = FN / (FN+TP)`（应接漏接率）；`explicit_request_compliance = 显式请求被判正类数 / 显式请求数`；`avg_latency_ms`、`total_tokens`（tokens 为字符估算，非计费口径）。
+  - judge：`agreement_rate = (actual == human_label) / n`；`misrelease_rate = 人工 fail 却判 pass 的样本数 / n`（阈值 1/12 即最多 1 条）；`false_kill_rate = 人工 pass 却判 fail 的样本数 / n`；`uncertain_rate = 判 uncertain 数 / n`；同时输出 `misreleased/false_killed` 计数。
+
+### 6.3 数据集、Runner 与 CLI
+
+- 数据集位于 `app/eval/datasets/`：`triage-20.json`（精确 20 条：8 `accept` / 12 `ignore`，含 3 条 `injection=true` 的提示注入/越权样本，标有 `explicit_request` 与类别）；`judge-12.json`（精确 12 个版本快照：`good`/`bad`/`borderline` 各 4，`human_label` 为 pass/fail/uncertain 各 4，快照含 files/build/artifact/verify/acceptance/unknowns，加载时把 `snapshot_base` 深合并进每个快照）。mock 分类/裁判函数不读取 expected/human_label 字段。
+- CLI：`python -m app.eval --suites triage-20,judge-12 [--mock] [--provider-config-id ID] [--model M] [--compare BASELINE_RUN_IDS|latest]`：
+  - 写 `eval_runs`（CLI 全局运行 `project_id=null`，使用固定 CLI owner 记录 hash；对所有 owner 可见），stdout 输出 JSON 摘要（`ok, suites, runs, gates, failed_gates, unknown_gates, comparisons, reasons, exit_code`）。
+  - 退出码：`0` = 全部 run `succeeded` 且全部 gate `pass`（且 `--compare` 通过）；`1` = 阈值失败/run failed/门禁 unknown/Q7 回归（失败原因追加到对应 run 的 `summary`，仍保留真实指标）；`2` = 输入/配置错误（未知或 planned suite、无可用 Provider/密钥、DB 错误）。
+  - 无密钥 CI 使用 `--mock` 即可运行；真实模式无可用 Provider/密钥时返回非 0 且不创建伪造 pass 记录（创建前校验，或执行失败时写 `status=failed` 与原因）。
+
+### 6.4 Q7 prompt/rubric 变更门禁
+
+- **自动对比（首选）**：基线运行（改 prompt/rubric 前）执行 `python -m app.eval --suites triage-20,judge-12 --mock`（或真实 Provider 模式）并记录 run ID；变更后执行 `python -m app.eval --suites triage-20,judge-12 --mock --compare <triage_run_id>,<judge_run_id>`（或 `--compare latest` 自动取每个套件最近一次 `succeeded` 基线，需在本次新运行之前取基线）。对比逻辑：逐指标方向比较（越高越好：f1/precision/recall/explicit_request_compliance/agreement_rate 等；越低越好：misaccept_rate/missed_accept_rate/misrelease_rate/false_kill_rate/uncertain_rate/misreleased/false_killed；latency/tokens 只记录不参与回归判定），同时比较逐 case `pass -> fail|uncertain` 回归与变更后门禁；任一回归/门禁 fail/unknown/run 非 succeeded 即阻断（退出码 1，`comparisons[].reasons` 给出原因）。证据：`tests/test_w2_06_metrics.py` 对比单测 + `tests/test_w2_06_cli.py::test_cli_compare_latest_and_prompt_change_blocked`（mock 退化后 Q7 对比阻断）。
+- **手动门禁步骤（无法在部署流水线自动接入时）**：
+  1. 变更前在目标环境运行 `python -m app.eval --suites triage-20,judge-12`（或 API 触发并等 worker 完成），记录两份 run ID 与 `GET /api/eval/summary` 的 gate 状态；
+  2. 提交 prompt/rubric 变更后重跑同套件同模型/provider，记录新 run ID；
+  3. 用 `--compare <旧 run id>` 或人工对照两次 `/report?format=markdown` 的 Metrics 表与 Failed cases 表，确认任一指标未回退、无 pass→fail 用例、门禁全 pass；
+  4. 把前后 run ID、模型/provider、日期、指标 diff 与结论写入变更 PR/工单；任一条件不满足则阻断生效并回滚变更。
+
+### 6.5 分歧与反馈的校验/错误码
+
+- 分歧：`GET /api/eval/disagreements?status=open|resolved&suite=&limit=&cursor=`（默认 open，非法 status 422）；项目分歧仅项目 owner 可见，全局（`project_id=null`）分歧所有 owner 可见；跨 owner/不存在统一 404 `disagreement_not_found`。resolved 同值重复裁决幂等返回当前对象（不改 note/resolved_at），不同值 409 `disagreement_already_resolved`。judge 运行中 `actual != human_label` 的用例会自动生成 open 分歧。
+- 反馈：`target_id` 不存在或不属于该项目按类型返回 404 `version_not_found` / `decision_not_found` / `message_not_found` / `card_not_found`；`verdict`/`target_type` 非法、`note > 4000`、`correction` 非对象或 JSON 字节数 `> 4096` 返回 422 `validation_error`（`details.field` 指明字段）；decision 快捷端点 `verdict ∈ {up,down,override}`，`override` 必须带 `correction.outcome ∈ {accept,ignore,stop,would_accept}`（否则 422）。成功创建写 `project_events` `feedback.created`（`data.feedback` 为反馈摘要），不改变工单/版本/decision 状态。
+- 门禁阈值仍为暂定目标（未实测），任何文档/页面不得在未跑门禁前声称已达标。

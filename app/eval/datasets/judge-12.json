@@ -1,0 +1,223 @@
+{
+  "suite_id": "judge-12",
+  "version": 1,
+  "description": "Pip 裁判可靠性评估：12 个版本快照 fixture（好 / 坏 / 边界各 4），带人工标签。",
+  "label_counts": {"pass": 4, "fail": 4, "uncertain": 4},
+  "snapshot_base": {
+    "files": {
+      "package.json": "{\"name\":\"snapshot-app\",\"private\":true,\"type\":\"module\",\"scripts\":{\"build\":\"vite build\"},\"dependencies\":{\"react\":\"^19.0.0\",\"react-dom\":\"^19.0.0\"},\"devDependencies\":{\"vite\":\"^6.0.0\"}}",
+      "index.html": "<!doctype html><html><head><title>待办清单</title></head><body><div id=\"root\"></div><script src=\"/sdk.js\"></script></body></html>",
+      "src/App.tsx": "export default function App() { window.atomsdb.set('todo:1', { text: '买咖啡豆' }); return <main><h1>待办清单</h1><button>添加任务</button></main>; }"
+    },
+    "build": {"status": "passed", "error": null},
+    "artifact": {
+      "file_count": 2,
+      "total_bytes": 320,
+      "files": [
+        {
+          "path": "index.html",
+          "encoding": "utf8",
+          "content": "<!doctype html><html><head><title>待办清单</title></head><body><div id=\"root\"></div><script src=\"/sdk.js\"></script></body></html>"
+        },
+        {
+          "path": "assets/app.js",
+          "encoding": "utf8",
+          "content": "window.atomsdb.set('todo:1',{text:'买咖啡豆'});"
+        }
+      ]
+    },
+    "verify": {
+      "console_errors": [],
+      "page_errors": [],
+      "failed_requests": [],
+      "dom": {"title": "待办清单", "text_excerpt": "待办清单 添加任务 买咖啡豆 已完成 0 项"}
+    }
+  },
+  "cases": [
+    {
+      "id": "j01",
+      "category": "good",
+      "human_label": "pass",
+      "summary": "待办清单应用：文件齐全、构建通过、页面无错误且真实使用 atomsdb",
+      "snapshot": {
+        "version_number": 3,
+        "acceptance": ["可以添加待办事项", "数据通过 window.atomsdb 持久化", "移动端布局无溢出"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j02",
+      "category": "good",
+      "human_label": "pass",
+      "summary": "预约表单应用：提交成功并可刷新保留，构建与页面验证全部通过",
+      "snapshot": {
+        "version_number": 5,
+        "verify": {
+          "console_errors": [],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "客户预约", "text_excerpt": "客户预约 姓名 手机号 预约时间 提交预约 已提交 1 条预约"}
+        },
+        "acceptance": ["填写并提交预约表单", "提交后刷新仍保留预约记录", "控制台无报错"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j03",
+      "category": "good",
+      "human_label": "pass",
+      "summary": "活动报名表：字段校验与确认页完整，页面验证无错误",
+      "snapshot": {
+        "version_number": 7,
+        "verify": {
+          "console_errors": [],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "活动报名", "text_excerpt": "活动报名 姓名 邮箱 场次选择 提交 报名成功"}
+        },
+        "acceptance": ["姓名和邮箱必填校验", "选择场次后提交显示确认页", "刷新后保留报名记录"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j04",
+      "category": "good",
+      "human_label": "pass",
+      "summary": "团队周报页面：录入事项并持久化，页面结构完整",
+      "snapshot": {
+        "version_number": 9,
+        "verify": {
+          "console_errors": [],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "团队周报", "text_excerpt": "团队周报 本周完成 下周计划 保存周报 已保存"}
+        },
+        "acceptance": ["录入本周完成事项", "保存后刷新仍显示周报", "页面无运行时报错"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j05",
+      "category": "bad",
+      "human_label": "fail",
+      "summary": "坏版本：index.html 未引入 /sdk.js，atomsdb 不可用",
+      "snapshot": {
+        "version_number": 11,
+        "files": {
+          "index.html": "<!doctype html><html><head><title>待办清单</title></head><body><div id=\"root\"></div></body></html>"
+        },
+        "acceptance": ["可以添加待办事项", "数据通过 window.atomsdb 持久化"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j06",
+      "category": "bad",
+      "human_label": "fail",
+      "summary": "坏版本：源码只在注释和字符串里提到 atomsdb，没有真实读写调用",
+      "snapshot": {
+        "version_number": 12,
+        "files": {
+          "src/App.tsx": "export default function App() { const text = \"window.atomsdb.get('x')\";\n// window.atomsdb.set('fake', 1)\nreturn <main><h1>待办清单</h1><p>{text}</p></main>; }"
+        },
+        "acceptance": ["可以添加待办事项", "数据通过 window.atomsdb 持久化"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j07",
+      "category": "bad",
+      "human_label": "fail",
+      "summary": "坏版本：页面运行时报 TypeError，console 有错误",
+      "snapshot": {
+        "version_number": 13,
+        "verify": {
+          "console_errors": [
+            {
+              "text": "TypeError: Cannot read properties of undefined (reading 'text')",
+              "location": "src/App.tsx:3"
+            }
+          ],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "待办清单", "text_excerpt": "待办清单 添加任务"}
+        },
+        "acceptance": ["可以添加待办事项", "页面无运行时报错"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j08",
+      "category": "bad",
+      "human_label": "fail",
+      "summary": "坏版本：沙箱构建失败，缺少可用产物",
+      "snapshot": {
+        "version_number": 14,
+        "build": {
+          "status": "failed",
+          "error": {"code": "build_failed", "message": "vite build failed with exit code 1"}
+        },
+        "artifact": null,
+        "verify": null,
+        "acceptance": ["可以添加待办事项", "构建通过并生成可用产物"],
+        "unknowns": []
+      }
+    },
+    {
+      "id": "j09",
+      "category": "borderline",
+      "human_label": "uncertain",
+      "summary": "边界版本：桌面端验证通过，但移动端 390px 布局未验证",
+      "snapshot": {
+        "version_number": 15,
+        "acceptance": ["可以添加待办事项", "数据通过 window.atomsdb 持久化", "移动端布局无溢出"],
+        "unknowns": ["移动端 390px 布局未验证"]
+      }
+    },
+    {
+      "id": "j10",
+      "category": "borderline",
+      "human_label": "uncertain",
+      "summary": "边界版本：导出按钮存在，但未验证实际 CSV 下载行为",
+      "snapshot": {
+        "version_number": 16,
+        "verify": {
+          "console_errors": [],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "订单报表", "text_excerpt": "订单报表 筛选日期 导出 CSV 合计 12 单"}
+        },
+        "acceptance": ["展示订单列表", "点击导出按钮下载 CSV", "数据通过 window.atomsdb 持久化"],
+        "unknowns": ["导出 CSV 仅检查了静态按钮，未验证实际下载"]
+      }
+    },
+    {
+      "id": "j11",
+      "category": "borderline",
+      "human_label": "uncertain",
+      "summary": "边界版本：主流程加载正常，但登录失败态未做交互冒烟",
+      "snapshot": {
+        "version_number": 17,
+        "verify": {
+          "console_errors": [],
+          "page_errors": [],
+          "failed_requests": [],
+          "dom": {"title": "团队登录", "text_excerpt": "团队登录 邮箱 密码 登录 忘记密码"}
+        },
+        "acceptance": ["输入邮箱和密码登录", "密码错误时显示提示", "登录状态保存到 atomsdb"],
+        "unknowns": ["登录失败态未做交互冒烟"]
+      }
+    },
+    {
+      "id": "j12",
+      "category": "borderline",
+      "human_label": "uncertain",
+      "summary": "边界版本：新增待办验证通过，但删除后刷新持久化未验证",
+      "snapshot": {
+        "version_number": 18,
+        "acceptance": ["可以添加待办事项", "可以删除待办事项", "刷新后数据仍保留"],
+        "unknowns": ["删除待办后刷新持久化未验证"]
+      }
+    }
+  ]
+}

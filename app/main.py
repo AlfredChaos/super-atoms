@@ -22,6 +22,7 @@ from app.api.app_host import HostRoutingMiddleware
 from app.api.apps import router as apps_router
 from app.api.cards import router as cards_router
 from app.api.conversations import router as conversations_router
+from app.api.eval import router as eval_router
 from app.api.events import router as events_router
 from app.api.health import router as health_router
 from app.api.home import router as home_router
@@ -92,6 +93,7 @@ def create_app() -> FastAPI:
     application.include_router(home_router)
     application.include_router(projects_router)
     application.include_router(versions_router)
+    application.include_router(eval_router)
     application.include_router(publish_router)
     application.include_router(apps_router)
     application.include_router(conversations_router)

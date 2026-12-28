@@ -189,6 +189,11 @@ def test_system_llm_extra_headers_rejects_sensitive_headers(
         Settings(_env_file=None)
 
 
+def test_k8s_configmap_sets_watchdog_run_timeout() -> None:
+    configmap = (ROOT / "deploy" / "k8s" / "configmap.yaml").read_text(encoding="utf-8")
+    assert 'WATCHDOG_RUN_TIMEOUT_SECONDS: "1800"' in configmap
+
+
 def test_builder_sandbox_url_default_and_env_override(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

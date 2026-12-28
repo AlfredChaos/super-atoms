@@ -33,7 +33,7 @@ from app.domain.tickets import (
     mandate_of,
 )
 
-DEFAULT_RUN_TIMEOUT_SECONDS = 900
+DEFAULT_RUN_TIMEOUT_SECONDS = 1800
 DEFAULT_QUEUE_TIMEOUT_SECONDS = 900
 
 

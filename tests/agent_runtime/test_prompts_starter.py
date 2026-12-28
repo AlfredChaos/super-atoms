@@ -159,6 +159,23 @@ def test_prompt_builders_include_contract_markers() -> None:
     assert "file tools" in nova.lower()
 
 
+def test_nova_constraints_keep_starter_atomsdb_and_cap_tool_budget() -> None:
+    from app.worker.attempt import _nova_constraints
+
+    joined = "\n".join(_nova_constraints())
+    assert "file tools" in joined.lower()
+    assert "window.atomsdb" in joined
+    assert "/sdk.js" in joined
+    assert "minimum reasonable file set" in joined
+    assert "Do not re-read files you just wrote or already read in this run" in joined
+    assert "Write each file completely in one tool call when practical" in joined
+    assert "Budget total tool calls to <=30" in joined
+
+    feedback = "\n".join(_nova_constraints("build_failed: missing entry"))
+    assert "Previous attempt failed verification" in feedback
+    assert "build_failed: missing entry" in feedback
+
+
 def test_starter_files_dependency_whitelist_and_safety(tmp_path: Path) -> None:
     files = starter_files()
     required = {

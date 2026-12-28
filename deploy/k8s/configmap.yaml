@@ -25,3 +25,6 @@ data:
   BUILDER_SANDBOX_URL: "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
   # Must stay below worker terminationGracePeriodSeconds (180).
   WORKER_SHUTDOWN_GRACE_SECONDS: "150"
+  # Run timeout for active worker assignments. Real LLM generation (Nova) can
+  # take ~18-20 min, so leave 30 min before the watchdog marks a run failed.
+  WATCHDOG_RUN_TIMEOUT_SECONDS: "1800"

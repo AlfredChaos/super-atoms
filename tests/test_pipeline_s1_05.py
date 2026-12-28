@@ -701,7 +701,7 @@ def test_happy_path_verified_version_build_artifact_cards_events_pointers(env) -
     )
     assert bot_rows == [
         (DEFAULT_ACCEPT_REPLY, "milo", ids["message_id"], "bot", "completed"),
-        ("页面已完成", "nova", ids["message_id"], "bot", "completed"),
+        ("V1 已完成并通过自检，可以预览或发布。", "nova", ids["message_id"], "bot", "completed"),
     ]
 
     events = _events(project_id)

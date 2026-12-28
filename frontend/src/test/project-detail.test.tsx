@@ -119,7 +119,9 @@ describe("ProjectDetailPage", () => {
     expect(header).not.toHaveTextContent("默认项目");
     expect(screen.getByTestId("project-tags")).toHaveTextContent("官网");
     expect(screen.getByTestId("project-current-branch")).toHaveTextContent("main");
-    expect(screen.getByTestId("project-current-version")).toHaveTextContent("V1 · 已验证");
+    expect(screen.getByTestId("project-current-version")).toHaveTextContent(
+      "V1 · 已验证 · 自检 5/5",
+    );
     expect(screen.getByTestId("project-workspace-link")).toHaveAttribute(
       "href",
       `/projects/${PROJECT_ID}/workspace`,

@@ -51,8 +51,6 @@ from app.domain.tickets import (
     stop_ticket,
 )
 
-BOT_REPLY_LIMIT = 32000
-
 
 # --------------------------------------------------------------------------- #
 # Summaries / pipeline state
@@ -297,12 +295,17 @@ def _complete_user_message(
     return True
 
 
+def _verified_bot_reply_text(version: Version) -> str:
+    """Short user-facing completion hint; internal engineering notes stay out of chat."""
+    return f"V{version.number} 已完成并通过自检，可以预览或发布。"
+
+
 def _ensure_bot_reply(
     session: Session,
     *,
     ticket: Ticket,
     message: Message | None,
-    content: str,
+    version: Version,
 ) -> Message | None:
     if ticket.conversation_id is None:
         return None
@@ -329,7 +332,7 @@ def _ensure_bot_reply(
         status="completed",
         queue_order=0,
         reply_to_message_id=message.id if message is not None else None,
-        content=(content or "任务已完成。")[:BOT_REPLY_LIMIT],
+        content=_verified_bot_reply_text(version),
         created_at=now,
         updated_at=now,
     )
@@ -356,7 +359,6 @@ def finalize_verified_in_session(
     message: Message | None,
     version: Version,
     assessment: dict[str, Any],
-    bot_reply_text: str,
 ) -> str:
     """Mark a version verified and update pointers/cards/messages atomically."""
     if version.status == "verified":
@@ -455,9 +457,7 @@ def finalize_verified_in_session(
     if message is not None:
         mark_follow_up_status(ticket, message.id, "completed")
         _complete_user_message(session, ticket=ticket, message=message)
-    _ensure_bot_reply(
-        session, ticket=ticket, message=message, content=bot_reply_text
-    )
+    _ensure_bot_reply(session, ticket=ticket, message=message, version=version)
 
     pipeline = pipeline_of(ticket)
     pipeline["phase"] = "verified"

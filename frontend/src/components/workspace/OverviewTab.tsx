@@ -17,6 +17,7 @@ import {
   formatDateTime,
   formatTime,
   PROJECT_STATUS_LABELS,
+  projectOwnerName,
   VERSION_STATUS_LABELS,
 } from "@/lib/format";
 import { useOverview, useProject } from "@/lib/queries";
@@ -447,7 +448,7 @@ export default function OverviewTab({
             </span>
           )}
           <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-muted-foreground">
-            Alfred
+            {projectOwnerName(project ?? {})}
           </span>
           {updatedLabel && (
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[10.5px] text-muted-foreground">

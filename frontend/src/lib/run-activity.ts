@@ -222,6 +222,10 @@ export function humanizeRunStep(
   } else if (parsedDetail) {
     toolName = toolNameFrom(pickString(parsedDetail, ["tool", "name", "tool_name", "action", "type"]));
   }
+  if (!toolName) {
+    const prefixed = titleText.match(/^(?:完成|调用)工具\s+(\S+)/);
+    if (prefixed) toolName = toolNameFrom(prefixed[1]);
+  }
   if (!toolName && titleText && !/\s/.test(titleText)) {
     toolName = toolNameFrom(titleText);
   }

@@ -11,7 +11,6 @@ assignment/run ids.
 
 from __future__ import annotations
 
-import json
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -88,7 +87,6 @@ from app.worker.version_pipeline import (
 
 logger = logging.getLogger("super_atoms.worker.attempt")
 
-BOT_REPLY_LIMIT = 32000
 # In-process admission slots for active agent runs (single worker replica today;
 # multi-replica path documented in docs/engineering/limits.md).
 _WORKER_RUN_LIMITER = ConcurrencyLimiter()
@@ -177,28 +175,6 @@ def _status_from_result(
         code, message_text = error_from_result(result)
         return "error", code, message_text
     return status, "", ""
-
-
-def _result_text(result: RunResult | None) -> str:
-    content = getattr(result, "content", None)
-    if isinstance(content, str) and content.strip():
-        return content.strip()[:BOT_REPLY_LIMIT]
-    structured = getattr(result, "structured_output", None)
-    if structured is not None:
-        summary = getattr(structured, "summary", None)
-        if isinstance(summary, str) and summary.strip():
-            return summary.strip()[:BOT_REPLY_LIMIT]
-        if hasattr(structured, "model_dump"):
-            return json.dumps(
-                structured.model_dump(), ensure_ascii=False, default=str
-            )[:BOT_REPLY_LIMIT]
-        if isinstance(structured, dict):
-            return json.dumps(structured, ensure_ascii=False, default=str)[
-                :BOT_REPLY_LIMIT
-            ]
-    if isinstance(content, dict):
-        return json.dumps(content, ensure_ascii=False, default=str)[:BOT_REPLY_LIMIT]
-    return "任务已完成。"
 
 
 def _nova_task_text(ticket: Ticket, message: Message | None) -> str:
@@ -551,7 +527,6 @@ def _handle_nova_outcome(
         ticket_id=ticket_id,
         assignment_id=assignment_id,
         message_id=message_id,
-        initial_result=result,
         persister=persister,
     )
 
@@ -562,11 +537,9 @@ def _run_generation_pipeline(
     ticket_id: uuid.UUID,
     assignment_id: uuid.UUID,
     message_id: uuid.UUID | None,
-    initial_result: RunResult | None,
     persister: EventPersister,
 ) -> str:
     """Build → Pip → finalize loop with at most 2 Nova repair rounds."""
-    bot_reply_text = _result_text(initial_result)
     for _ in range(MAX_REPAIR_ROUNDS + 1):
         with session_scope() as session:
             probe = session.get(Ticket, ticket_id)
@@ -624,7 +597,6 @@ def _run_generation_pipeline(
                 message_id=message_id,
                 version_id=version_id,
                 assessment=outcome.assessment,
-                bot_reply_text=bot_reply_text,
             )
             if action in ("verified", "idempotent"):
                 return "completed"
@@ -766,8 +738,6 @@ def _run_generation_pipeline(
         )
         if action != "completed":
             return action
-        if repair_result is not None:
-            bot_reply_text = _result_text(repair_result)
     return "failed"
 
 

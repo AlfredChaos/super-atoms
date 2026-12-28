@@ -1530,7 +1530,6 @@ def finalize_verified(
     message_id: Any,
     version_id: Any,
     assessment: dict[str, Any],
-    bot_reply_text: str,
 ) -> str:
     ticket_uuid = _parse_uuid(ticket_id)
     assignment_uuid = _parse_uuid(assignment_id)
@@ -1572,7 +1571,6 @@ def finalize_verified(
             message=message,
             version=version,
             assessment=assessment,
-            bot_reply_text=bot_reply_text,
         )
 
 

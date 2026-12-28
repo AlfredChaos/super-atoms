@@ -70,6 +70,8 @@ import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
 const CHAT_POLL_INTERVAL_MS = 4000;
 const MAX_SESSION_TABS = 4;
+/** Keep following streaming output while the viewport is within this distance of the bottom. */
+const SCROLL_FOLLOW_THRESHOLD_PX = 80;
 
 function closedTabsStorageKey(projectId: string): string {
   return `sa.chat.closedTabs.${projectId}`;
@@ -261,8 +263,9 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const [stopConfirmed, setStopConfirmed] = useState(false);
   const [stoppedDraftVersionId, setStoppedDraftVersionId] = useState<string | null>(null);
   const submitKeyRef = useRef<string | null>(null);
-  const endRef = useRef<HTMLDivElement>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const followBottomRef = useRef(true);
+  const scrollConversationRef = useRef<string | null>(null);
   const reducedMotion = usePrefersReducedMotion();
   const [activeRailKey, setActiveRailKey] = useState<string | null>(null);
   const [railTipKey, setRailTipKey] = useState<string | null>(null);
@@ -359,6 +362,47 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       return a.key.localeCompare(b.key);
     });
   }, [visibleCards, messages, activityGroups]);
+
+  const scrollSignature = useMemo(() => {
+    const parts: string[] = [];
+    for (const message of messages) {
+      parts.push(
+        `m:${message.id}:${message.status}:${message.content.length}:${message.updated_at ?? ""}:${message.card_id ?? ""}`,
+      );
+    }
+    for (const card of visibleCards) {
+      parts.push(
+        `c:${card.id}:${card.state}:${card.completed_at ?? ""}:${JSON.stringify(card.payload ?? {})}`,
+      );
+    }
+    for (const group of activityGroups) {
+      parts.push(
+        `a:${group.key}:${group.status}:${group.finishedAt ?? ""}:${group.steps.length}:${group.steps
+          .map((step) => `${step.key}:${step.phase}:${step.title}`)
+          .join(",")}`,
+      );
+    }
+    return parts.join("|");
+  }, [messages, visibleCards, activityGroups]);
+
+  function handleTimelineScroll() {
+    const container = timelineScrollRef.current;
+    if (!container) return;
+    const distance =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    followBottomRef.current = distance <= SCROLL_FOLLOW_THRESHOLD_PX;
+  }
+
+  useEffect(() => {
+    const container = timelineScrollRef.current;
+    if (!container) return;
+    if (scrollConversationRef.current !== conversationId) {
+      scrollConversationRef.current = conversationId;
+      followBottomRef.current = true;
+    }
+    if (!followBottomRef.current) return;
+    container.scrollTop = container.scrollHeight;
+  }, [scrollSignature, conversationId]);
 
   const railItems = useMemo<RailItem[]>(() => {
     const items: RailItem[] = [];
@@ -543,10 +587,6 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       previews.clear();
     };
   }, []);
-
-  useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, timeline.length, conversationId]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -1355,6 +1395,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       <div
         ref={timelineScrollRef}
         data-testid="chat-timeline"
+        onScroll={handleTimelineScroll}
         className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-1.5 pl-[26px] pr-[48px] pt-[18px]"
       >
         <div className="mx-auto flex max-w-[640px] flex-col gap-4">
@@ -1441,7 +1482,6 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
           {showActivityPlaceholder && (
             <ActivityPlaceholder agentKey={placeholderAgentKey} label={placeholderLabel} />
           )}
-          <div ref={endRef} />
         </div>
       </div>
 

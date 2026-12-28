@@ -27,6 +27,14 @@ function stepTime(startedAt: number): string {
   return formatTime(new Date(startedAt).toISOString());
 }
 
+function formatElapsed(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds}s`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes}分${seconds}秒` : `${minutes}分钟`;
+}
+
 /** Activity card avatar: working only once a step runs; pending work thinks. */
 function activityAvatarState(group: ActivityGroup): AvatarState {
   if (group.status === "failed") return "blocked";
@@ -43,10 +51,25 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
   const active = group.status === "working";
   const [open, setOpen] = useState(active);
   const [showAll, setShowAll] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     if (active) setOpen(true);
   }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active]);
+
+  const durationMs = (() => {
+    if (!Number.isFinite(group.startedAt)) return null;
+    const end = active ? now : group.finishedAt;
+    if (end === null || !Number.isFinite(end)) return null;
+    return Math.max(0, end - group.startedAt);
+  })();
 
   const agentName = agentDisplayName(group.agentKey);
   const statusLabel = statusLabelFor(group);
@@ -87,6 +110,14 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
           </span>
         </span>
         <span className="truncate text-[12px] text-body">· 已处理 {steps.length} 步</span>
+        {durationMs !== null && (
+          <span
+            data-testid={active ? "activity-elapsed" : "activity-duration"}
+            className="shrink-0 font-mono text-[10.5px] tabular-nums text-muted-foreground"
+          >
+            {active ? `已用 ${formatElapsed(durationMs)}` : `耗时 ${formatElapsed(durationMs)}`}
+          </span>
+        )}
         <span className="ml-auto flex items-center gap-1.5">
           <span
             data-testid="activity-status"

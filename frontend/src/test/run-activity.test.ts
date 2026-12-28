@@ -55,6 +55,19 @@ describe("humanizeRunStep", () => {
     });
   });
 
+  it("maps prefixed raw tool step titles from run.step events", () => {
+    expect(humanizeRunStep("完成工具 file_write", null)).toEqual({
+      title: "写入文件",
+      pillLabel: "写入",
+      pillValue: null,
+    });
+    expect(humanizeRunStep("调用工具 file_read", "README.md")).toEqual({
+      title: "读取文件",
+      pillLabel: "读取",
+      pillValue: "README.md",
+    });
+  });
+
   it("parses tool JSON titles and omits raw JSON/file contents from detail", () => {
     const titleJson = JSON.stringify({ tool: "file_write", args: { path: "src/App.tsx" } });
     expect(humanizeRunStep(titleJson, JSON.stringify({ content: "SECRET".repeat(100) }))).toEqual({

@@ -1025,6 +1025,7 @@ describe("ChatPane card integration", () => {
     expect(within(card).getByText("读取文件")).toBeInTheDocument();
     expect(within(card).getByText("src/App.tsx")).toBeInTheDocument();
     expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "complete");
+    expect(within(card).getByTestId("activity-duration")).toHaveTextContent("耗时 1s");
   });
 
   it("shows a placeholder activity card while a processing message has no steps yet", async () => {
@@ -1474,5 +1475,120 @@ describe("ChatPane streaming display", () => {
     expect(within(failedMessage).getByTestId("message-failed")).toHaveTextContent("模型调用失败");
     expect(within(failedMessage).getByTestId("message-failed")).toHaveTextContent("upstream_error");
     expect(within(failedMessage).getByTestId("bot-avatar")).toHaveAttribute("data-state", "blocked");
+  });
+
+  it("follows streaming growth near the bottom and stops after scrolling up", async () => {
+    const userMessage = makeMessage({
+      id: "m_user",
+      content: "写个长回复",
+      status: "completed",
+      created_at: "2026-12-28T04:05:00Z",
+    });
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [userMessage] },
+      cards: [],
+    });
+    const { queryClient } = renderChat();
+    expect(await screen.findByText("写个长回复")).toBeInTheDocument();
+
+    const timeline = screen.getByTestId("chat-timeline");
+    let height = 1000;
+    Object.defineProperty(timeline, "scrollHeight", {
+      configurable: true,
+      get: () => height,
+    });
+    Object.defineProperty(timeline, "clientHeight", { configurable: true, value: 300 });
+    timeline.scrollTop = height;
+    fireEvent.scroll(timeline);
+
+    dispatchEvent(queryClient, 1, "message.created", {
+      message: {
+        id: "m_scroll",
+        conversation_id: CONVERSATION_ID,
+        role: "bot",
+        agent_key: "milo",
+        status: "processing",
+        content: "",
+        created_at: "2026-12-28T04:10:00Z",
+      },
+    });
+    await screen.findByTestId("message-m_scroll");
+    expect(timeline.scrollTop).toBe(1000);
+
+    height = 1200;
+    dispatchEvent(queryClient, 2, "message.delta", {
+      message_id: "m_scroll",
+      conversation_id: CONVERSATION_ID,
+      delta: "第一段流式内容",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_scroll")).toHaveTextContent("第一段流式内容"),
+    );
+    expect(timeline.scrollTop).toBe(1200);
+
+    // User scrolls up: further growth must not yank the viewport back to the bottom.
+    timeline.scrollTop = 400;
+    fireEvent.scroll(timeline);
+    height = 1400;
+    dispatchEvent(queryClient, 3, "message.delta", {
+      message_id: "m_scroll",
+      conversation_id: CONVERSATION_ID,
+      delta: "，第二段继续增长",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_scroll")).toHaveTextContent("第二段继续增长"),
+    );
+    expect(timeline.scrollTop).toBe(400);
+
+    // Returning near the bottom resumes following later growth.
+    timeline.scrollTop = 1100;
+    fireEvent.scroll(timeline);
+    height = 1700;
+    dispatchEvent(queryClient, 4, "message.delta", {
+      message_id: "m_scroll",
+      conversation_id: CONVERSATION_ID,
+      delta: "，回到近底后恢复跟随",
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_scroll")).toHaveTextContent("回到近底后恢复跟随"),
+    );
+    expect(timeline.scrollTop).toBe(1700);
+  });
+
+  it("scrolls to the bottom when switching conversations even after scrolling up", async () => {
+    installChatApi({
+      conversations: [CONVERSATION, C2],
+      messages: {
+        [CONVERSATION_ID]: [makeMessage({ id: "m_c1", content: "会话一" })],
+        c_2: [makeMessage({ id: "m_c2", conversation_id: "c_2", content: "会话二" })],
+      },
+      cards: [],
+    });
+    const { queryClient, rerender } = renderChat();
+    expect(await screen.findByText("会话一")).toBeInTheDocument();
+    const timeline = screen.getByTestId("chat-timeline");
+    let height = 1000;
+    Object.defineProperty(timeline, "scrollHeight", {
+      configurable: true,
+      get: () => height,
+    });
+    Object.defineProperty(timeline, "clientHeight", { configurable: true, value: 300 });
+    timeline.scrollTop = 100;
+    fireEvent.scroll(timeline);
+
+    height = 1500;
+    rerender(
+      <QueryClientProvider client={queryClient}>
+        <ChatPane
+          projectId={PROJECT_ID}
+          conversationId="c_2"
+          onSelectConversation={vi.fn()}
+          onOpenPreview={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("会话二")).toBeInTheDocument();
+    await waitFor(() => expect(timeline.scrollTop).toBe(1500));
   });
 });

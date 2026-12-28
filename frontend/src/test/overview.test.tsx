@@ -240,13 +240,30 @@ describe("OverviewTab prototype team card and version tree", () => {
     expect(projectCard).toHaveTextContent("菜单展示与到店预约");
     expect(projectCard).toHaveTextContent("进行中");
     expect(projectCard).toHaveTextContent("P1 · 高");
-    expect(projectCard).toHaveTextContent("Alfred");
+    expect(projectCard).toHaveTextContent("匿名 Owner");
     expect(projectCard).toHaveTextContent("1/2 Issues");
     expect(projectCard).toHaveTextContent("GIT 树 · 附近提交");
     expect(screen.getByTestId("overview-tab")).not.toHaveTextContent("发布状态");
 
     fireEvent.click(screen.getByRole("button", { name: "打开预览" }));
     expect(onOpenPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders the owner display name from project data when present", async () => {
+    installFetch((request) => {
+      if (request.method === "GET" && request.path === `/api/projects/${PROJECT_ID}`) {
+        return jsonResponse({ ...PROJECT, owner_name: "山野店长" });
+      }
+      if (request.method === "GET" && request.path === `/api/projects/${PROJECT_ID}/overview`) {
+        return jsonResponse(OVERVIEW_WITH_TREE);
+      }
+      return undefined;
+    });
+    renderOverview();
+    expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
+    const projectCard = screen.getByRole("region", { name: "当前项目" });
+    await waitFor(() => expect(projectCard).toHaveTextContent("山野店长"));
+    expect(projectCard).not.toHaveTextContent("匿名 Owner");
   });
 
   it("keeps pending requests out of the overview on reload (needs-you lives in the conversation tab)", async () => {

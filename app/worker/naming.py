@@ -7,7 +7,8 @@ project or conversation has real generated content for both chat/home and
 issue flows.
 
 The task only replaces placeholder names (project ``未命名项目`` /
-``未命名项目 N``, conversation ``新会话`` / ``新会话 N`` / empty) and re-checks
+``未命名项目 N``, conversation ``新会话`` / ``新会话 N`` / ``主聊天`` / empty)
+and re-checks
 them inside the final write transaction so a manual rename is never
 overwritten. The project ``key``/``slug`` are untouched. LLM/parse failures keep
 the placeholder names, log a redacted warning and never raise; the Procrastinate
@@ -45,7 +46,7 @@ MAX_PROJECT_SUMMARY_CHARS = 120
 MAX_CONVERSATION_TITLE_CHARS = 20
 
 _PROJECT_PLACEHOLDER_RE = re.compile(rf"^{re.escape(DEFAULT_PROJECT_NAME)}(?:\s+\d+)?$")
-_CONVERSATION_PLACEHOLDER_RE = re.compile(r"^新会话(?:\s*\d+)?$")
+_CONVERSATION_PLACEHOLDER_RE = re.compile(r"^(?:新会话(?:\s*\d+)?|主聊天)$")
 
 
 def _parse_uuid(value: Any) -> uuid.UUID | None:

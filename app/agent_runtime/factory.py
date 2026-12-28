@@ -88,6 +88,14 @@ def compose_instructions(definition: Any) -> str:
     return "\n\n".join(sections)
 
 
+def _schema_key(output_schema: Any | None) -> str:
+    if output_schema is None:
+        return ""
+    module = getattr(output_schema, "__module__", "")
+    qualname = getattr(output_schema, "__qualname__", str(output_schema))
+    return f"{module}.{qualname}"
+
+
 def cache_key(
     definition: Any,
     *,
@@ -95,8 +103,17 @@ def cache_key(
     project_id: Any = None,
     skills_hash: str = "",
     resolved: ResolvedProvider | None = None,
+    output_schema: Any | None = None,
+    use_json_mode: bool | None = None,
+    tool_choice: str | None = None,
 ) -> str:
-    """Five+ component cache key (T0-01 recommendation + owner/project isolation)."""
+    """Five+ component cache key (T0-01 recommendation + owner/project isolation).
+
+    The structured-output schema and JSON mode are part of the key: the same
+    agent definition is reused for MiloDecision triage and ProjectNaming, and a
+    cached Agno Agent built for one schema must never serve the other.
+    """
+    json_mode = bool(use_json_mode) if use_json_mode is not None else output_schema is not None
     parts: list[str] = [
         str(definition_field(definition, "id", "")),
         str(definition_field(definition, "revision", 0)),
@@ -110,6 +127,9 @@ def cache_key(
         skills_hash,
         str(owner_token_hash or ""),
         str(project_id or ""),
+        _schema_key(output_schema),
+        "json" if json_mode else "text",
+        str(tool_choice or ""),
     ]
     if resolved is not None:
         parts.extend(
@@ -324,6 +344,9 @@ class AgentFactory:
             project_id=project_id,
             skills_hash=skills_hash,
             resolved=resolved,
+            output_schema=output_schema,
+            use_json_mode=use_json_mode,
+            tool_choice=tool_choice,
         )
         can_cache = bool(cache and skills_root is None and not constructed_mcp)
         if can_cache:
@@ -352,11 +375,9 @@ class AgentFactory:
         )
 
         db = require_agno_db(self.agno_db)
-        json_mode = bool(use_json_mode) if use_json_mode is not None else False
-        if output_schema is not None and use_json_mode is None:
-            # DeepSeek / OpenAI-like providers need JSON mode + outer validation
-            # (T0-01: Agno silently degrades output_schema failures otherwise).
-            json_mode = True
+        json_mode = bool(use_json_mode) if use_json_mode is not None else output_schema is not None
+        # DeepSeek / OpenAI-like providers need JSON mode + outer validation
+        # (T0-01: Agno silently degrades output_schema failures otherwise).
 
         agent = Agent(
             id=definition_id or None,

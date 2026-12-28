@@ -232,6 +232,63 @@ def test_auto_name_replaces_numbered_placeholder_project_name(
     assert _conversation_row(migrated_db, conversation_id)[0] == "山野咖啡官网"
 
 
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("", True),
+        ("新会话", True),
+        ("新会话 3", True),
+        ("主聊天", True),
+        ("菜单改版", False),
+        ("主聊天改版", False),
+    ],
+)
+def test_is_default_conversation_title(title: str, expected: bool) -> None:
+    from app.worker.naming import is_default_conversation_title
+
+    assert is_default_conversation_title(title) is expected
+
+
+def test_auto_name_replaces_main_chat_default_title_and_reuses_it(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.agent_runtime import dispatch
+    from app.core.db import get_session_factory
+    from app.domain.conversations import ensure_main_conversation
+    from app.domain.models import Project
+    from app.worker.naming import auto_name_project
+
+    project_id, conversation_id = _make_project(
+        default=True, title="主聊天", user_message=USER_REQUEST
+    )
+    assert conversation_id is not None
+    assert _conversation_row(migrated_db, conversation_id)[0] == "主聊天"
+
+    runtime = NamingFakeRuntime()
+    monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+
+    assert auto_name_project(str(project_id), str(conversation_id)) == "renamed"
+    assert _conversation_row(migrated_db, conversation_id)[0] == "山野咖啡官网"
+
+    # Home messages still reuse the renamed main conversation (no duplicate 主聊天).
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        reused, created = ensure_main_conversation(session, project)
+        session.commit()
+        assert created is False
+        assert reused.id == conversation_id
+    finally:
+        session.close()
+    rows = query(
+        migrated_db,
+        "SELECT COUNT(*) FROM conversations WHERE project_id = %s",
+        (str(project_id),),
+    )
+    assert rows[0][0] == 1
+
+
 def test_auto_name_never_overwrites_manual_names(
     migrated_db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -380,7 +437,7 @@ def test_auto_name_rechecks_placeholders_after_llm_call(
     from app.domain.models import Conversation, Project
     from app.worker.naming import auto_name_project
 
-    project_id, conversation_id = _make_project(default=True, title=None)
+    project_id, conversation_id = _make_project(default=True, title="主聊天")
     assert conversation_id is not None
 
     def _manual_rename_during_llm() -> None:

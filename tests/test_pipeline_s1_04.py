@@ -541,7 +541,7 @@ def test_chat_accept_to_done_full_pipeline(pipeline_env) -> None:
     )
     assert bot_rows == [
         (DEFAULT_ACCEPT_REPLY, "milo", message_id, "bot", "completed"),
-        ("页面已完成", "nova", message_id, "bot", "completed"),
+        ("V1 已完成并通过自检，可以预览或发布。", "nova", message_id, "bot", "completed"),
     ]
 
     events = _events(project_id)

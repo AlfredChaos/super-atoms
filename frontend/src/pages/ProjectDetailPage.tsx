@@ -113,7 +113,9 @@ export default function ProjectDetailPage() {
   const currentBranch = overview?.current?.branch ?? project.default_branch ?? "—";
   const headVersion = overview?.head_version;
   const currentVersion = headVersion
-    ? `V${headVersion.number ?? "?"} · ${VERSION_STATUS_LABELS[headVersion.status ?? ""] ?? headVersion.status ?? "—"}`
+    ? `V${headVersion.number ?? "?"} · ${VERSION_STATUS_LABELS[headVersion.status ?? ""] ?? headVersion.status ?? "—"}${
+        headVersion.eval_score ? ` · 自检 ${headVersion.eval_score}` : ""
+      }`
     : overview?.current?.version_id
       ? overview.current.version_id
       : "尚未生成版本";

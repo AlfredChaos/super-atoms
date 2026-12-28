@@ -542,7 +542,7 @@ export default function PreviewTab({
                       readOnly={Boolean(publishedAt)}
                       disabled={publishMutation.isPending}
                       onChange={(event) => setSlugInput(event.target.value)}
-                      placeholder="shanye-coffee"
+                      placeholder="my-app"
                       className="h-7 font-mono text-xs"
                     />
                   </label>

@@ -97,6 +97,55 @@ def test_auto_name_uses_system_provider_via_runtime(
     )
 
 
+def test_auto_name_after_milo_decision_run_does_not_reuse_milo_schema(
+    runtime_env, db_url: str
+) -> None:
+    """Regression: a cached Milo agent built for MiloDecision must not serve naming."""
+    from app.agent_runtime import dispatch
+    from app.agent_runtime.prompts import MiloDecision
+    from app.worker.naming import auto_name_project
+
+    project_id, conversation_id = _make_naming_target()
+    runtime_env.state.reply_text = json.dumps(
+        {
+            "outcome": "accept",
+            "reason": "clear feature request",
+            "matched_rule": None,
+            "confidence": 0.9,
+            "needs_approval": False,
+        }
+    )
+    dispatch.reset_default_runtime()
+    try:
+        runtime = dispatch.get_default_runtime()
+        decision = runtime.start_run(
+            {"project_id": project_id, "key": "milo"},
+            "build a todo app",
+            output_schema=MiloDecision,
+            use_json_mode=True,
+        )
+        assert decision.status == "completed"
+        assert isinstance(decision.structured_output, MiloDecision)
+
+        runtime_env.state.reply_text = json.dumps(
+            {
+                "project_name": "山野咖啡官网",
+                "project_summary": "山野咖啡品牌官网，含菜单和到店预约表单。",
+                "conversation_title": "山野咖啡官网",
+            },
+            ensure_ascii=False,
+        )
+        outcome = auto_name_project(project_id, conversation_id)
+    finally:
+        dispatch.reset_default_runtime()
+    assert outcome == "renamed"
+    assert _read_names(project_id, conversation_id) == (
+        "山野咖啡官网",
+        "山野咖啡品牌官网，含菜单和到店预约表单。",
+        "山野咖啡官网",
+    )
+
+
 def test_auto_name_invalid_llm_json_keeps_placeholders(
     runtime_env,
     db_url: str,

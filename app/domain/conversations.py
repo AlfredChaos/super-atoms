@@ -163,6 +163,16 @@ def ensure_main_conversation(
     )
     if conversation is not None:
         return conversation, False
+    # Auto-naming renames the original 主聊天 once it has real content; reuse
+    # the project's earliest conversation instead of creating a duplicate.
+    conversation = session.scalar(
+        select(Conversation)
+        .where(Conversation.project_id == project.id)
+        .order_by(Conversation.created_at.asc())
+        .limit(1)
+    )
+    if conversation is not None:
+        return conversation, False
     agents = project_agents(session, project.id)
     conversation_id = uuid.uuid4()
     now = _now()

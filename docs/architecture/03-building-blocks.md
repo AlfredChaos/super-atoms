@@ -223,7 +223,7 @@ flowchart LR
 | PostgreSQL | `app/domain` + Agno PostgresDb + Procrastinate | TCP/SQL | 服务内网账号；迁移分账 | 单库；领域/Agno 表禁止互相手写；媒体二进制不存库 |
 | 资产存储 / AssetStore | `app/domain/assets`（或 `app/assets`）适配层 | P0 本地文件/PVC；P1 S3-compatible | 仅 Web/Worker 内网；目录/桶私有；项目前缀 | 媒体文件与缩略图/首帧；P0 默认本地，P1 再接 S3（ADR-0010）；不暴露公网桶 |
 | AIGC Provider | `asset_jobs` worker + media adapter | HTTPS（开发期 mock） | `provider_configs(kind=media)` 的 api_key_ref 在 Secret；异步任务；按 Agent media grant 或 owner 直接生成；审批策略 | 真实厂商验收/后续接入；mock adapter 默认；不阻塞画布/上传/版本链路 |
-| Ingress / TLS | K8s Ingress | HTTPS | 通配证书 `*.alfred-develop.online`（单级） | T0 实测；不通回退主域 path |
+| Ingress / TLS | K8s Ingress | HTTPS | 通配证书 `*.example.com`（单级） | T0 实测；不通回退主域 path |
 
 ## 5.4 数据模型
 

@@ -8,9 +8,9 @@
 
 | 用途 | 地址 | 说明 |
 |---|---|---|
-| 工作台 / API / SSE | `https://super-atoms.alfred-develop.online` | `/api/*`、`/health/*`；`sa_owner` Cookie 仅在此域 |
-| 预览 | `https://pv-<preview_slug>.alfred-develop.online` | 按版本 dist 返回；`/api/apps/{namespace}/state`；`preview_slug` 随机不可枚举 |
-| 已发布应用 | `https://<slug>.alfred-develop.online` | 按项目 `published_version_id` 返回；`/api/apps/{namespace}/state` |
+| 工作台 / API / SSE | `https://super-atoms.example.com` | `/api/*`、`/health/*`；`sa_owner` Cookie 仅在此域 |
+| 预览 | `https://pv-<preview_slug>.example.com` | 按版本 dist 返回；`/api/apps/{namespace}/state`；`preview_slug` 随机不可枚举 |
+| 已发布应用 | `https://<slug>.example.com` | 按项目 `published_version_id` 返回；`/api/apps/{namespace}/state` |
 | 应用数据 | `/api/apps/{namespace}/state` | **Host 必须匹配 namespace**（`pv-*` 或 slug）；无 owner Cookie |
 | 预览/发布页面 | `GET /{path}`（应用 Host） | SPA fallback 到 `index.html`；index `Cache-Control: no-store` |
 | 内部沙箱 | `http://builder-sandbox:PORT/internal/build-and-verify` | 仅集群内 NetworkPolicy 可达，不公网暴露（见 [11-internal-sandbox.md](11-internal-sandbox.md)） |

@@ -105,7 +105,7 @@
 |---|---|
 | 项目名 | **Super Atoms**（副标题：Always-on Super-agent App Studio） |
 | 仓库 | `AlfredChaos/super-atoms`，public；本地目录 `/Users/alfredchaos/home/code/super-atoms` |
-| 部署 | Bangkok K8s + Ingress；主域名 **`super-atoms.alfred-develop.online`**；通配 DNS 与通配证书 `*.alfred-develop.online` 已就绪（**只覆盖单级子域**，见 6.9）；T0 实测各子域 TLS |
+| 部署 | Bangkok K8s + Ingress；主域名 **`super-atoms.example.com`**；通配 DNS 与通配证书 `*.example.com` 已就绪（**只覆盖单级子域**，见 6.9）；T0 实测各子域 TLS |
 | Composio | **先按官方文档实现 Session MCP 接入**；Project key、OAuth、演示账号（Gmail / Google Calendar / Slack，Notion 可选）在最终验收阶段补；开发期用 mock MCP（同协议）验证；**owner 级账号 + 每 Agent 授权**（ADR-0008） |
 | 模型供应商（v0.4） | **Provider Registry**（ADR-0006）：不写死三渠道；Agno 原生适配优先 + `OpenAILike` 兜底；`provider_configs` 保存 adapter/base_url/api_key_ref/capabilities；每个 Agent 用 `provider_config_id + model`；默认开发期 DeepSeek；**不引 Pi / LiteLLM** |
 | 连接器 / Scout（v0.4.1） | **owner 级 `connector_accounts` + 项目 Agent 级 `agent_tool_grants`**；默认拒绝；写工具默认审批；**Scout 保留为调研 Bot**，只移除 Connector Bot 身份与连接器特权（ADR-0008） |
@@ -119,16 +119,16 @@
 | Builder 形态（v0.2） | **多文件项目 + 构建 + 预览**：Vite + React + TypeScript + Tailwind starter、依赖白名单、独立构建沙箱、隔离子域预览/发布；Pip 做构建门禁 + 无头浏览器页面验证 + LLM 清单（见 6.9） |
 | 时间与施工（v0.2） | 24 小时墙钟（48 小时提交窗口内）；契约先冻结、spike 先行、AI coding 并行 bot 施工；砍单线见 10.2 |
 | 用户自定义 Agent（v0.2.1） | 产品要支持用户创建自己的持久化 Agent（定义 + 记忆 + 触发器，归 owner 所有，共享 runtime 池隔离执行，见 6.8）；**最小形态列入 P1**（负责人 2026-12-27 定；本轮不阻塞主线） |
-| 构建沙箱与子域（v0.2.1） | 已确认：允许新增 `builder-sandbox` Deployment；允许使用 `*.alfred-develop.online` 下的单级子域做预览与发布（通配证书已就绪） |
+| 构建沙箱与子域（v0.2.1） | 已确认：允许新增 `builder-sandbox` Deployment；允许使用 `*.example.com` 下的单级子域做预览与发布（通配证书已就绪） |
 | Builder starter / 依赖白名单（v0.2.1） | 已确认：Vite + React + TypeScript + Tailwind + `lucide-react` 等；白名单外的依赖直接拒绝 |
 | 许可（v0.2.1） | **MIT**（仓库根 `LICENSE`） |
-| 发布 URL（v0.2.2 已确认） | 已发布应用用短子域 `https://<slug>.alfred-develop.online`；预览 `https://pv-<shortid>.alfred-develop.online`；不采用主域 path（理由与规则见 6.9） |
+| 发布 URL（v0.2.2 已确认） | 已发布应用用短子域 `https://<slug>.example.com`；预览 `https://pv-<shortid>.example.com`；不采用主域 path（理由与规则见 6.9） |
 | 配置后置（v0.2.3 / v0.4） | Composio / 模型供应商 / AIGC **按接口与文档先实现**；真实 key、base URL、模型 ID、OAuth/演示账号等在**最终验收阶段**再由负责人提供并补全；开发期 mock MCP + 默认 DeepSeek + mock AIGC；不阻塞开发与排期 |
 | 公开演示边界（v0.2.3） | **连接器 / Composio、定时器与 owner 设置只对 owner 生效；已发布应用 / 匿名访客不能使用**；匿名访客可创建、预览、发布自己的项目 |
 | 预算与限额（v0.2.3） | **仅保留占位**（字段、设置页入口、文档写明）；本轮不实现限流、每日 token 预算拦截、并发/调用次数强制执行 |
 | 演示视频（v0.2.3） | 暂不拍；验收阶段再决策是否补录 |
 | 开源栈（v0.3） | 按 ADR-0005：前端 **shadcn/ui + shadcn AI Elements + @xyflow/react + open-bot-avatar + CodeMirror 6（`@codemirror/merge`）/Recharts/TanStack Query/Zustand/Zod + `@dnd-kit`/`@dagrejs/dagre`**；后端 **FastAPI + SQLAlchemy/Alembic + Agno + Procrastinate + croniter + Playwright + MCP SDK**；不引 LiteLLM / tldraw / Temporal / CompanyOS 等（见 ADR-0005 不引入表；ADR-0013 Accepted 不引 Monaco/Shiki） |
-| 构建沙箱与子域（v0.2.1 / v0.3） | 已确认：允许新增 `builder-sandbox` Deployment；允许使用 `*.alfred-develop.online` 下的单级子域做预览与发布（通配证书已就绪）；**沙箱为无数据库权限的 stateless HTTP 内部服务**（worker 提交文件树，返回 dist 与验证报告） |
+| 构建沙箱与子域（v0.2.1 / v0.3） | 已确认：允许新增 `builder-sandbox` Deployment；允许使用 `*.example.com` 下的单级子域做预览与发布（通配证书已就绪）；**沙箱为无数据库权限的 stateless HTTP 内部服务**（worker 提交文件树，返回 dist 与验证报告） |
 | 架构决策记录（v0.5） | [`docs/adr/`](adr/)：ADR-0001–0016（全部 Accepted），含 ADR-0009 A2A 边界、ADR-0010 P0 本地资产存储、ADR-0011 Issues 模型、ADR-0012 Skills、ADR-0013 预览/文件、ADR-0014 会话队列/停止/附件、ADR-0015 版本/恢复/发布、ADR-0016 首访/系统 Provider |
 | 流程 | 先完成本地目录 → GitHub 仓库并关联 → Linear 项目 → 本提案；**细节未敲定前不派单、不写实现代码** |
 | Atoms 试用 | 仅用于体验研究；已消耗 2.29 积分（余额 12.71），后续不再动用 |
@@ -304,7 +304,7 @@
 | **Agent 控制台** | 回答三问：①现在要你做什么（Needs you / 批准 / 回答）②系统健康吗（当前工作、错误、队列、预算（占位））③一件工作的来龙去脉（事件→决策→工单→报告→版本→工具调用） |
 | **Eval** | 产物评测 / Agent 评测 两个 tab；评分卡、运行历史与 diff、评测集管理、裁判分歧队列 |
 | **连接器** | 工具包列表（Gmail / Calendar / Slack / Notion…）、连接状态、测试连接、授权入口、工具调用审计 |
-| **公开页** | 已发布应用直出在短子域 `https://<slug>.alfred-develop.online`；数据持久化经由 `window.atomsdb` SDK；slug 规则见 6.9 |
+| **公开页** | 已发布应用直出在短子域 `https://<slug>.example.com`；数据持久化经由 `window.atomsdb` SDK；slug 规则见 6.9 |
 | **设置 / 团队** | **Provider Registry**（`provider_configs`：adapter/base_url/api_key_ref/capabilities + 每 Agent 模型）；**连接器账号**（owner 级 OAuth）与 **Agent grants**；**Agent 定义与自定义 Bot**（P1）；额度与限额（**占位，不执行**）；AIGC provider 配置 |
 
 ---
@@ -338,7 +338,7 @@
                                          无 DB 权限、无密钥、非 root、无外网、超时/配额）
                                           │ 返回 dist + 验证报告（worker 写 artifacts）
                                           ▼
-       预览子域 pv-<shortid>.alfred-develop.online / 发布子域 <slug>.alfred-develop.online
+       预览子域 pv-<shortid>.example.com / 发布子域 <slug>.example.com
        （主服务按 Host 路由提供 dist；独立 origin、CSP、无 owner cookie；见 6.9）
   模型：Provider Registry（Agno 原生 / OpenAILike） · 连接器：owner accounts + per-agent grants · AIGC：media adapter/mock
 ```
@@ -442,7 +442,7 @@
 | `POST /api/v1/requests/:id/respond` | 回答审批/提问/OAuth 卡（幂等） |
 | `POST /api/projects/:id/decisions/:id/feedback` | “忽略错了”等用户纠偏 → 评测候选 |
 | `POST /api/projects/:id/tickets/:id/stop`｜`retry` | 停止/重试 |
-| `POST /api/projects/:id/publish` | 发布当前通过版本 → `projects.published_version_id` + 发布短域 `https://<slug>.alfred-develop.online`（slug 规则见 6.9） |
+| `POST /api/projects/:id/publish` | 发布当前通过版本 → `projects.published_version_id` + 发布短域 `https://<slug>.example.com`（slug 规则见 6.9） |
 | `GET /api/projects/:id/versions/:vid/files` | 版本文件树（代码视图） |
 | `GET/POST /api/apps/:slug/state`；`GET /sdk.js` | 生成应用数据（`window.atomsdb`） |
 | `GET/POST /api/projects/:id/schedules`；`.../run-now` | 定时任务 |
@@ -477,7 +477,7 @@
 - **记忆**：四个文件 `instructions.md` / `notes.md` / `progress.md` / `reported.md`（项目级）；Bot 级记忆 P1。组装进上下文时只放摘要 + ID 指针，大内容按需读取（P1 完整 Spill/Chain of Recall）。
 - **不可信输入**：Webhook / 邮件 / 事件文本一律视作数据而非指令；Milo 默认无执行权；连接器只能通过 owner 显式 grant 的白名单工具；写入需审批；文档强调提示注入风险与边界。
 - **构建沙箱（builder-sandbox）**：独立 Deployment 的 **stateless HTTP 内部服务**（Node + 预装 Vite/React 依赖离线缓存 + Chromium + Playwright）；**无业务密钥、无数据库连接/无 DB 权限、不访问业务 API**；只接收 worker 的内部 HTTP 请求并返回 dist 与验证报告；非 root；CPU/内存/构建超时（默认 120s）；依赖白名单；`npm install --offline --ignore-scripts`；无外网（或受限 egress）；每次临时目录清空；产物文件数/大小上限（见 6.9、ADR-0005）。
-- **预览/发布隔离**：预览 `pv-<shortid>.alfred-develop.online`、发布 `<slug>.alfred-develop.online`，都是**独立的单级子域 origin**（因 `*.alfred-develop.online` 通配只覆盖一级）；预览 tab/弹窗 iframe 的 `src` 指向预览子域（允许 scripts/forms/same-origin —— 同的是它自己的应用 origin；**不再用 `srcdoc`**）；World Canvas 节点使用缩略图/poster 而非活 iframe；dashboard 只用 host-only token/cookie（禁止共享 `.alfred-develop.online` cookie）；应用 origin 无 owner API 权限；`atomsdb` 走 `client_id`（localStorage）+ 同源 `/api/apps/:slug/state`；预览与发布命名空间隔离。
+- **预览/发布隔离**：预览 `pv-<shortid>.example.com`、发布 `<slug>.example.com`，都是**独立的单级子域 origin**（因 `*.example.com` 通配只覆盖一级）；预览 tab/弹窗 iframe 的 `src` 指向预览子域（允许 scripts/forms/same-origin —— 同的是它自己的应用 origin；**不再用 `srcdoc`**）；World Canvas 节点使用缩略图/poster 而非活 iframe；dashboard 只用 host-only token/cookie（禁止共享 `.example.com` cookie）；应用 origin 无 owner API 权限；`atomsdb` 走 `client_id`（localStorage）+ 同源 `/api/apps/:slug/state`；预览与发布命名空间隔离。
 - **自定义 Agent 隔离**：定义/记忆/工具/连接器按租户隔离，详见 6.8。
 - **资产安全**：上传 MIME 白名单；拒绝 SVG/HTML/脚本；图片重编码/去 EXIF；单文件/总大小限制；媒体文件进私有资产存储（P0 本地/PVC、P1 对象存储）；不把资产二进制写进 Postgres/JSONB；发布时烘焙进应用 dist（`version_assets` 钉住）；删除画布节点不删资产，被引用资产只能归档。
 - **`atomsdb`**：生成应用通过 `window.atomsdb.get/set` 读写数据；SDK 在浏览器生成匿名 `client_id` 存 localStorage；后端按 `(slug, client_id, key)` 存储；默认每个浏览器独立持久化（避免公众共享数据），P1 可加共享 space code。演示：新增待办 → 刷新/重开页面仍在。
@@ -569,20 +569,20 @@
 2. **构建**：`build_version`（Procrastinate 任务）→ worker 调用 **stateless 沙箱 HTTP**：依赖白名单校验 → `npm install --offline --ignore-scripts` → `npm run build`（120s 超时、CPU/内存限额、非 root、无外网、无密钥）→ 沙箱返回 dist 与构建日志；worker 写 `artifacts` 并置 `builds.status=passed`；失败写结构化 `error`。沙箱不读写数据库。
 3. **修复**：构建失败 → 结构化错误回喂 Nova（最多 2 轮）；仍失败 → 交付 warning 卡（`system_problem`）并记录 eval。
 4. **验证（Pip）**：硬规则（8.2）+ 沙箱内 Playwright 无头 Chromium 打开构建产物：console / pageerror / 失败请求、DOM 快照、可选截图（回传 worker）；LLM 清单逐项 pass/fail + 证据。失败 → Nova 修复（≤ 2 轮）；通过 → `preview` / `eval_report` 卡片。
-5. **预览**：`https://pv-<shortid>.alfred-develop.online/`（单级子域；`shortid` 随机不可枚举；每版本独立 origin；T0 验证通配证书覆盖）。
-6. **发布**：`projects.published_version_id` 指向通过版本；发布短域 `https://<slug>.alfred-develop.online` 直接服务 dist；`atomsdb` SDK 在 `index.html` 注入（同源 `/api/apps/:slug/state` + 客户端 `client_id`）。
+5. **预览**：`https://pv-<shortid>.example.com/`（单级子域；`shortid` 随机不可枚举；每版本独立 origin；T0 验证通配证书覆盖）。
+6. **发布**：`projects.published_version_id` 指向通过版本；发布短域 `https://<slug>.example.com` 直接服务 dist；`atomsdb` SDK 在 `index.html` 注入（同源 `/api/apps/:slug/state` + 客户端 `client_id`）。
 
 **发布 URL 与 slug 规则（2026-12-27 已确认）**：
 
 | 用途 | URL | 说明 |
 |---|---|---|
-| 工作台 / API | `https://super-atoms.alfred-develop.online` | 只此域有 owner token / cookie（host-only）；SSE 与 API |
-| 已发布应用（推荐） | `https://<slug>.alfred-develop.online` | 用户选的短 slug，例如 `todo.alfred-develop.online`；全局唯一 |
-| 预览（推荐） | `https://pv-<shortid>.alfred-develop.online` | 每版本一个随机短 id；不可枚举；和发布数据隔离 |
-| 备选（不推荐） | `https://super-atoms.alfred-develop.online/s/<slug>` | 与工作台同源：生成的 JS 能读同源 localStorage（含 owner token）；iframe 若为安全去 `allow-same-origin` 又拿不到 localStorage，atomsdb `client_id` 失效 |
+| 工作台 / API | `https://super-atoms.example.com` | 只此域有 owner token / cookie（host-only）；SSE 与 API |
+| 已发布应用（推荐） | `https://<slug>.example.com` | 用户选的短 slug，例如 `todo.example.com`；全局唯一 |
+| 预览（推荐） | `https://pv-<shortid>.example.com` | 每版本一个随机短 id；不可枚举；和发布数据隔离 |
+| 备选（不推荐） | `https://super-atoms.example.com/s/<slug>` | 与工作台同源：生成的 JS 能读同源 localStorage（含 owner token）；iframe 若为安全去 `allow-same-origin` 又拿不到 localStorage，atomsdb `client_id` 失效 |
 
 - **为什么用子域**：① 独立 origin 做隔离，cookie / localStorage / service worker 全不共享，owner token 不会被生成应用脚本读到；② iframe 内 `allow-same-origin` 只同到应用自己的 origin，localStorage 可用、atomsdb 同源调用，不用跨域/CORS；③ 短链更像发布产品（Atoms 发布域也是子域）；④ 路径方案把 dashboard 与任意用户代码放同一源，是安全倒退。
-- **通配证书限制**：`*.alfred-develop.online` 只匹配一级子域，`<slug>.alfred-develop.online`、`pv-xxx.alfred-develop.online` 可用；**不能**用 `<ver>.preview.alfred-develop.online` 或 `<slug>.pub.alfred-develop.online`（两级，证书不覆盖）。T0 用 `hello.alfred-develop.online` 与 `pv-test.alfred-develop.online` 实测 HTTPS。
+- **通配证书限制**：`*.example.com` 只匹配一级子域，`<slug>.example.com`、`pv-xxx.example.com` 可用；**不能**用 `<ver>.preview.example.com` 或 `<slug>.pub.example.com`（两级，证书不覆盖）。T0 用 `hello.example.com` 与 `pv-test.example.com` 实测 HTTPS。
 - **slug 规则**：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符，小写字母/数字/连字符，不能首尾连字符）；保留词：`www, app, api, admin, super-atoms, auth, docs, help, status, assets, static, cdn, mail, preview, pv`；`pv-` 前缀保留给预览；全局唯一；修改 slug 后旧链 404（如实写文档）。
 - **Host 路由**：主服务按 `Host` 分流：dashboard → 工作台/API/SSE；`pv-<id>` → 该版本 dist + 预览命名空间 data；`<slug>` → 已发布 dist + 该 slug 的 `/api/apps/:slug/state`（同源）。应用域不带 owner cookie；响应带 CSP（`connect-src 'self'` 等）；预览可被 owner 删除/过期。
 - **atomsdb**：应用内 `window.atomsdb` 走自身 origin 的 `/api/apps/:namespace/state`；预览用 `pv-<id>` 命名空间，不污染已发布数据；发布用 `<slug>`。
@@ -594,7 +594,7 @@
 **回退（写在明处）**：
 - builder Deployment 未按时就绪 → 在 worker 容器内以**无密钥子进程**跑同一构建（安全降级，文档写明）；
 - 构建 / 页面验证彻底阻塞 → **静态多文件、无构建**（`index.html` + `styles.css` + `app.js`）兜底；
-- 预览 / 发布子域 TLS / Ingress 不通 → 主域 path 路由 `https://super-atoms.alfred-develop.online/s/<slug>` + iframe `sandbox`（无 `allow-same-origin`）+ 文档写明安全与 atomsdb 限制。
+- 预览 / 发布子域 TLS / Ingress 不通 → 主域 path 路由 `https://super-atoms.example.com/s/<slug>` + iframe `sandbox`（无 `allow-same-origin`）+ 文档写明安全与 atomsdb 限制。
 
 ### 6.10 World Canvas、资产节点与 AIGC（v0.4 新增）
 
@@ -739,7 +739,7 @@
 - Eval 2.0：产物硬规则 + 构建/页面验证 + 清单 + 修复；Agent 评分卡 + `triage-20` + `judge-12` + 裁判分歧队列 + Eval 页；
 - 连接器：owner 级 `connector_accounts` + 项目 Agent `agent_tool_grants`；按官方文档实现 Session MCP 接入 + 简报 Routine → 审批卡 → Slack 发送 → 审计日志；开发期 mock MCP 验证，真实 key/账号验收阶段补；
 - 模型供应商：**Provider Registry**（`provider_configs`，Agno 原生 / OpenAILike）+ 每 Agent 覆盖 + 测试连接 + 能力校验；默认 DeepSeek，其他供应商真实配置验收阶段补；
-- 部署到 `super-atoms.alfred-develop.online`（含 `pv-*.alfred-develop.online` 预览域与 `<slug>.alfred-develop.online` 发布域、通配 TLS）；README / LICENSE（MIT）/ DESIGN / 评测报告（演示视频验收阶段再定）。
+- 部署到 `super-atoms.example.com`（含 `pv-*.example.com` 预览域与 `<slug>.example.com` 发布域、通配 TLS）；README / LICENSE（MIT）/ DESIGN / 评测报告（演示视频验收阶段再定）。
 - 开源栈落地（ADR-0005）：shadcn/ui + AI Elements、@xyflow/react、open-bot-avatar、Procrastinate、Playwright、MCP SDK、SQLAlchemy/Alembic、sse-starlette、`@dnd-kit` / `@dagrejs/dagre` 等；依赖锁版本 + 许可登记；`builder-sandbox` 为无 DB 权限的 stateless HTTP 内部服务；P0 资产存本地/PVC（P1 对象存储，ADR-0010）。
 
 ### P1（拉开差距；时间允许）
@@ -829,11 +829,11 @@
 
 **已确认（2026-12-28，负责人，延续 2026-12-27 决策）**：
 
-1. 构建沙箱与预览/发布子域允许；`*.alfred-develop.online` 通配证书已就绪（单级子域，T0 实测 TLS）。
+1. 构建沙箱与预览/发布子域允许；`*.example.com` 通配证书已就绪（单级子域，T0 实测 TLS）。
 2. Builder starter（Vite + React + TS + Tailwind + `lucide-react` 等）与依赖白名单同意。
 3. 用户自定义 Agent 最小形态放 **P1**（本轮不阻塞主线）。
 4. 仓库许可 **MIT**。
-5. 发布 URL：已发布应用用短子域 `https://<slug>.alfred-develop.online`，预览 `https://pv-<shortid>.alfred-develop.online`，不用主域 path。
+5. 发布 URL：已发布应用用短子域 `https://<slug>.example.com`，预览 `https://pv-<shortid>.example.com`，不用主域 path。
 6. **公开演示边界**：连接器 / Composio、定时器与 owner 设置**只对 owner 生效**；已发布应用 / 匿名访客不可使用；匿名访客只能创建、预览、发布自己的项目。
 7. **配置后置**：Composio / 模型供应商 / AIGC 先按官方文档与接口实现；Project API key、OAuth、演示账号、base URL、模型 ID、AIGC 厂商 key 等在**最终验收阶段**由负责人提供并补全；开发期用 mock MCP / 默认 DeepSeek / mock AIGC，不阻塞开发。
 8. **预算与限额**：仅保留占位（字段、设置页入口、文档），本轮不实现限流、每日 token 预算拦截、并发与调用次数强制执行；风险已在 §11 记录。
@@ -850,7 +850,7 @@
 - Composio：Project API key、OAuth、演示账号与真实工具集（Gmail / Google Calendar / Slack，Notion 可选）；真实连通验证与文档标注。
 - 模型供应商：Provider Registry 中各 provider 的真实 key/base URL/模型 ID、能力声明与连通验证；默认 DeepSeek 先跑通。
 - AIGC：真实厂商账号、adapter 与内容安全策略（P0 只做 mock adapter）；P0 本地/PVC 共享卷与备份；P1 再评估对象存储（MinIO/平台 bucket）与迁移。
-- （SRE）Bangkok namespace / ingress class / 数据库实例与账号；T0 验证 `super-atoms.alfred-develop.online`、`<slug>.alfred-develop.online`、`pv-<shortid>.alfred-develop.online` 三类 TLS。
+- （SRE）Bangkok namespace / ingress class / 数据库实例与账号；T0 验证 `super-atoms.example.com`、`<slug>.example.com`、`pv-<shortid>.example.com` 三类 TLS。
 - 是否录制 2–3 分钟演示视频并提交飞书副本。
 - 产品级限额/限流的真正实现（本轮不做）。
 
@@ -893,14 +893,14 @@
 
 ## 附录 B：提交前检查清单（最终提交时使用）
 
-- [ ] `https://super-atoms.alfred-develop.online` 公网可访问，无痕窗口全流程通过
+- [ ] `https://super-atoms.example.com` 公网可访问，无痕窗口全流程通过
 - [ ] 公开仓库 `AlfredChaos/super-atoms` 源码、README、DESIGN、评测报告齐全，无密钥/无敏感信息
 - [ ] 演示脚本可复现；不依赖未公开的本地环境
 - [ ] README 写明做了什么 / 取舍 / 未完成 / 后续扩展优先级
 - [ ] 复制飞书文档并改名（标注姓名），在「4. 笔试结果回收通道」填入：线上链接、GitHub 链接、说明文档链接、可选 AI 账单截图
 - [ ] 不在提交物中放入任何密钥、cookie、个人数据
 - [ ] `LICENSE`（MIT）在仓库根；README 链接到它
-- [ ] 发布链接用短域 `https://<slug>.alfred-develop.online`，预览链接用 `pv-*`（或回退 path 并写明）
+- [ ] 发布链接用短域 `https://<slug>.example.com`，预览链接用 `pv-*`（或回退 path 并写明）
 
 ---
 

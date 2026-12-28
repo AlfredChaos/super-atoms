@@ -22,7 +22,7 @@
   "entry_file": "index.html",
   "pages": [{"path": "/", "title": "山野咖啡"}],
   "eval_score": "4/4",
-  "preview_url": "https://pv-a1b2c3d4.alfred-develop.online",
+  "preview_url": "https://pv-a1b2c3d4.example.com",
   "preview_enabled": true,
   "created_at": "2026-12-28T04:12:00Z",
   "verified_at": "2026-12-28T04:13:00Z"
@@ -170,7 +170,7 @@
 {
   "version_id": "v_...",
   "preview_slug": "a1b2c3d4e5f6g7h8",
-  "preview_url": "https://pv-a1b2c3d4e5f6g7h8.alfred-develop.online",
+  "preview_url": "https://pv-a1b2c3d4e5f6g7h8.example.com",
   "preview_enabled": true
 }
 ```
@@ -196,7 +196,7 @@
   "project_id": "9d1e...",
   "slug": "shanye-coffee",
   "published_version_id": "v_...",
-  "published_url": "https://shanye-coffee.alfred-develop.online",
+  "published_url": "https://shanye-coffee.example.com",
   "published_entry_route": "/",
   "published_at": "2026-12-28T04:30:00Z",
   "head_version_id": "v_...",

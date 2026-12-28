@@ -17,7 +17,7 @@ Accepted — 2026-12-28（补完「无注册可实际使用」与首访种子缺
 
 - `POST /api/session/bootstrap`（无需认证）：
   - 若已有有效 `sa_owner` Cookie，直接返回该 owner 的会话信息；
-  - 否则生成 256-bit 随机 token，设置 `sa_owner` Cookie：`HttpOnly; Secure; SameSite=Lax; Path=/`，**不设 Domain**（host-only，只作用于 `super-atoms.alfred-develop.online`）；服务端只存 SHA-256 hash；
+  - 否则生成 256-bit 随机 token，设置 `sa_owner` Cookie：`HttpOnly; Secure; SameSite=Lax; Path=/`，**不设 Domain**（host-only，只作用于 `super-atoms.example.com`）；服务端只存 SHA-256 hash；
   - 事务内幂等执行 `ensure_owner_workspace(owner_hash)`：创建默认项目（`is_default=true`、`key='SA'`、`default_branch='main'`）、安装内置技能到 `owner_skills`（快照自内置 `skill_catalog` 条目）、创建默认 `policies`；
   - 返回 `{owner_created, default_project, projects, system_provider_ok, features}`。
 - `projects` 的唯一默认约束：部分唯一索引 `UNIQUE(owner_token_hash) WHERE is_default`；默认项目不可直接删除，需先 `POST /api/projects/{pid}/set-default` 转移。

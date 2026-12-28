@@ -60,7 +60,7 @@ FRONTEND_DIST_DIR=<repo>/frontend/dist
 BUILDER_SANDBOX_URL=http://127.0.0.1:<SANDBOX_PORT>
 PORT=<WEB_PORT>
 PUBLIC_BASE_URL=http://localhost:<WEB_PORT>
-PUBLIC_APP_DOMAIN=alfred-develop.online
+PUBLIC_APP_DOMAIN=example.com
 SYSTEM_LLM_ADAPTER=deepseek
 SYSTEM_LLM_MODEL=deepseek-chat
 SYSTEM_LLM_BASE_URL=
@@ -135,7 +135,7 @@ Waiting rules: prefer element/state waits over sleeps (`waitForSelector`, Playwr
 
 ### Local app-subdomain transport (labeled stand-in)
 
-In deployment, `pv-*` and `<slug>` are real HTTPS subdomains. Locally the backend listens on `http://127.0.0.1:<WEB_PORT>` and `app_url()` returns `https://<label>.<PUBLIC_APP_DOMAIN>`. `drive.mjs` installs a Playwright `context.route("**/*")` that forwards only `*.alfred-develop.online` requests to the local backend with the original `Host` header (same role as DNS/TLS/Ingress). All responses — app HTML, `/sdk.js`, `/api/apps/{namespace}/state` — come from the real backend; nothing about app state is mocked. This transport mapping is a **local stand-in** and must be named in evidence. Without it, use `curl -H 'Host: <slug>.alfred-develop.online' http://127.0.0.1:<WEB_PORT>/...`.
+In deployment, `pv-*` and `<slug>` are real HTTPS subdomains. Locally the backend listens on `http://127.0.0.1:<WEB_PORT>` and `app_url()` returns `https://<label>.<PUBLIC_APP_DOMAIN>`. `drive.mjs` installs a Playwright `context.route("**/*")` that forwards only `*.example.com` requests to the local backend with the original `Host` header (same role as DNS/TLS/Ingress). All responses — app HTML, `/sdk.js`, `/api/apps/{namespace}/state` — come from the real backend; nothing about app state is mocked. This transport mapping is a **local stand-in** and must be named in evidence. Without it, use `curl -H 'Host: <slug>.example.com' http://127.0.0.1:<WEB_PORT>/...`.
 
 ### API curl auxiliaries
 
@@ -161,12 +161,12 @@ curl -sS -X POST -H "Cookie: sa_owner=$TOKEN" -H "Origin: $BASE" -H 'Content-Typ
   -d '{}' "$BASE/api/projects/$PROJECT/unpublish"
 
 # app Host + atomsdb (use Host header instead of real DNS)
-curl -sS -H 'Host: my-app.alfred-develop.online' "http://127.0.0.1:$WEB_PORT/"
-curl -sS -H 'Host: my-app.alfred-develop.online' "http://127.0.0.1:$WEB_PORT/sdk.js"
-curl -sS -X PUT -H 'Host: my-app.alfred-develop.online' -H 'Content-Type: application/json' \
+curl -sS -H 'Host: my-app.example.com' "http://127.0.0.1:$WEB_PORT/"
+curl -sS -H 'Host: my-app.example.com' "http://127.0.0.1:$WEB_PORT/sdk.js"
+curl -sS -X PUT -H 'Host: my-app.example.com' -H 'Content-Type: application/json' \
   -d '{"client_id":"curl-client","value":{"name":"林小满"}}' \
   "http://127.0.0.1:$WEB_PORT/api/apps/my-app/state/booking%3A1"
-curl -sS -H 'Host: my-app.alfred-develop.online' \
+curl -sS -H 'Host: my-app.example.com' \
   "http://127.0.0.1:$WEB_PORT/api/apps/my-app/state?client_id=curl-client"
 
 # read-only DB proof
@@ -222,7 +222,7 @@ Syntax checks (run after editing scripts): `bash -n scripts/*.sh`, `python -m py
 
 - **No paid external LLM calls.** `SYSTEM_LLM_API_KEY` is a local placeholder so the provider seed and `/health/ready` work; it must not be used for real generation. Journeys that need generation (`home-generate-preview`, `iterate-versions`) require either a real Provider or a loopback OpenAI-compatible stand-in configured through the real `SYSTEM_LLM_*` boundary (document it). Verified journeys without an LLM: `eval-or-canvas` (W3/GATE-FINAL: Eval 2.0 + World Canvas), `pages` (W3/GATE-FINAL: page sweep + narrow shell + connector OAuth → Console NeedsYou) and `publish-atomsdb` (S1-09, re-run at GATE-FINAL); no external LLM was called.
 - **Precondition seed.** `seed_precondition.py` inserts the verified version + artifact the Nova/Pip pipeline would have produced (stand-in). It is not the tested feature; evidence labels it.
-- **Local app-subdomain transport.** Playwright context routing maps `https://*.alfred-develop.online` to the local backend with the original `Host` header (local stand-in for Ingress/DNS/TLS). Not a mock of app logic. Deployed targets use real DNS/TLS and need no route handler.
+- **Local app-subdomain transport.** Playwright context routing maps `https://*.example.com` to the local backend with the original `Host` header (local stand-in for Ingress/DNS/TLS). Not a mock of app logic. Deployed targets use real DNS/TLS and need no route handler.
 - **Version APIs (resolved in S1-09).** Pre-S1-09 (`af52e79`) lacked the version read APIs, so PreviewTab failed with `版本列表加载失败 / Not Found`; S1-09 (`b588728`) added `GET /api/projects/{id}/versions`, `/versions/tree`, `GET /api/versions/{id}` (`/files`, `/diff`) and `POST .../restore`. Re-run on `b588728` passed the full `publish-atomsdb` journey through the real UI. Historical blocker evidence is kept in `docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/`; never weaken a journey or patch product code from this skill.
 - **Restore UI:** `POST /api/projects/{pid}/versions/{vid}/restore` exists in the S1-09 backend, but the S1-07 frontend still has no restore control (only listens for `version.restored` SSE). Version list/selection works; see `features/iterate-versions.md`.
 - **Evidence layout:** canonical runs (`e2e-commands.txt`, `result.json`, `environment.txt`, screenshots, DB/HTTP dumps) live at the root of `docs/implementation/evidence/s1/verify-skill/`; superseded pre-S1-09 blocker evidence is under `history-pre-s1-09/`.

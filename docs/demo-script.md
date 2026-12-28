@@ -1,12 +1,12 @@
 # Super Atoms 5 分钟演示脚本
 
-> **适用对象**：`https://super-atoms.alfred-develop.online` 当前工作台（路由与文案以 `frontend/src` 为准，2026-12-28）。  
+> **适用对象**：`https://super-atoms.example.com` 当前工作台（路由与文案以 `frontend/src` 为准，2026-12-28）。  
 > **核心口径**：演示必须明确区分 **真实运行** 与 **mock/seed 前置数据**；不要声称未验证的外部服务“已接通”。生产 LLM 为 owner item 137 选定的 `opencode-go-gmail`（`openai_like` / `deepseek-v4.1-flash`，#43）；**真实 LLM 线上主链 E2E 已于 2026-12-28 在生产 `4580a4c` 通过一次**（#52：`你好` 闲聊 + 生成 276.6s → V1 已验证 10/10 → 预览/发布/atomsdb 持久；证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)），因此真实路径可用，但**只测过 1 次生成 + 1 次闲聊，模型额度/耗时有限**。仍未验证：真实 Composio OAuth/连接器、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上（仅离线测试）、`build-5`/`concierge-8`/`connector-6` 套件（详见 [`../README.md`](../README.md) §5、[`implementation/gate-w2.md`](implementation/gate-w2.md) 与 [`implementation/gate-final.md`](implementation/gate-final.md)）。
 
 ## 0. 演示前准备（约 3 分钟，不计入 5 分钟）
 
 1. **窗口**：优先使用 ≥ 1024px 宽桌面浏览器（推荐 1440×900）；W3-02 起 <1024px 改为紧凑顶栏 + 滑出式导航，工作区用「聊天 / 工作区」切换，390×844 可用（已移除旧“需要更宽的窗口”占位）；画布/表格等复杂页面在桌面视图更完整。
-2. **健康检查**：打开 `https://super-atoms.alfred-develop.online/health/ready`，确认 `200` 且 `database/migrations/system_provider/asset_store=ok`。
+2. **健康检查**：打开 `https://super-atoms.example.com/health/ready`，确认 `200` 且 `database/migrations/system_provider/asset_store=ok`。
 3. **准备一个“可发布”的项目与 V1**（二选一，务必在演示时说明是哪一种）：
    - **真实生成路径（生产已验证一次，2026-12-28）**：生产 `4580a4c` 上真实生成 `你好` 与待办应用均跑通：Nova→Pip 约 **276.6s** 产出 `V1 · 已验证`（自检 10/10），预览/发布/atomsdb 持久化通过（#52，证据见上）。**额度/耗时注意**：只测过 1 次真实生成，模型额度/限流有限，建议**提前**在 `/` 输入一句话并等待生成，不要现场等 4–5 分钟或反复重试；完成后再演示。若 key 无效、超时或失败，会显示错误/系统问题卡，准备 fallback。后续 #53 活动卡文案修复已随 `main@741543e` 部署（[`implementation/deploy.md`](implementation/deploy.md) §17）。
    - **Seed/前置数据路径（验收已用）**：本地栈用 `.agents/skills/verify-super-atoms/scripts/seed_precondition.py` 写入 `V1(verified)` + dist artifact（这是 Nova/Pip 的 stand-in，演示时明确说“这是为演示准备的前置版本，不是本次现场生成”）。线上若没有真实生成成功的版本，不要用未标注的假数据；改用本地栈演示或提前说明限制。

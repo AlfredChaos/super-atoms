@@ -76,7 +76,7 @@
 - `503 provider_not_configured`：system default Provider 缺失/停用；不设 Cookie、不返回默认项目。响应带 `error.code`，客户端展示系统错误（部署/运维问题）。
 - `500 internal_error`：事务失败；不设置 Cookie。
 
-**安全属性（验收）**：Cookie `HttpOnly`、`Secure`、`SameSite=Lax`、无 `Domain`；页面 `document.cookie` 读不到；`pv-*.alfred-develop.online` 与 `<slug>.alfred-develop.online` 收不到；重复调用不产生第二个 owner/默认项目。
+**安全属性（验收）**：Cookie `HttpOnly`、`Secure`、`SameSite=Lax`、无 `Domain`；页面 `document.cookie` 读不到；`pv-*.example.com` 与 `<slug>.example.com` 收不到；重复调用不产生第二个 owner/默认项目。
 
 ### `GET /api/session`
 
@@ -167,15 +167,15 @@
 
 ```bash
 # 1) 首次拿 Cookie（-c 保存，-b 发送）
-curl -sS -c cookies.txt -X POST https://super-atoms.alfred-develop.online/api/session/bootstrap
+curl -sS -c cookies.txt -X POST https://super-atoms.example.com/api/session/bootstrap
 
 # 2) 查看首页
-curl -sS -b cookies.txt https://super-atoms.alfred-develop.online/api/home
+curl -sS -b cookies.txt https://super-atoms.example.com/api/home
 
 # 3) 从首页发起一句话需求
 curl -sS -b cookies.txt -H 'Content-Type: application/json' \
   -d '{"content":"帮我做一个待办清单网页，数据刷新后还在"}' \
-  https://super-atoms.alfred-develop.online/api/home/messages
+  https://super-atoms.example.com/api/home/messages
 ```
 
-> 所有修改类请求需带 `Origin: https://super-atoms.alfred-develop.online`（浏览器自动带；服务端校验）；CLI 测试时手动加或由测试客户端配置。
+> 所有修改类请求需带 `Origin: https://super-atoms.example.com`（浏览器自动带；服务端校验）；CLI 测试时手动加或由测试客户端配置。

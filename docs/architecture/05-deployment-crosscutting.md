@@ -20,7 +20,7 @@
 | 资产存储（P0） | 本地目录 / 共享 PVC（`LocalDirAssetStore`） | 仅 Web / Worker 挂载/访问 | 无 | 无（文件系统权限） | **P0 默认；跨 Pod 必须共享卷，否则单副本**；备份覆盖 DATA_DIR；对象存储见 P1（ADR-0010） |
 | 对象存储（P1） | S3-compatible（MinIO / 平台 bucket） | 仅 Web / Worker 内网 | 无（或内部 MinIO） | 服务账号/凭据仅在 Web/Worker | P1 再接；私有桶，项目前缀隔离；切换只改 `AssetStore` 实现；不阻塞 P0 主流程 |
 | Secrets / ConfigMap | K8s 对象 | — | — | web / worker 挂载；sandbox 不挂载 | 轮换与命名以 T0 为准；不进镜像/日志 |
-| DNS + 证书 | 外部 DNS + Wildcard TLS `*.alfred-develop.online` | — | — | — | 证书已就绪；只覆盖一级子域（T0 实测） |
+| DNS + 证书 | 外部 DNS + Wildcard TLS `*.example.com` | — | — | — | 证书已就绪；只覆盖一级子域（T0 实测） |
 
 **部署要点**
 
@@ -35,16 +35,16 @@
 
 | Host | 路由到 | 内容 | 隔离与安全 |
 |---|---|---|---|
-| `super-atoms.alfred-develop.online` | Web `/api/*`、SSE、工作台 SPA | 控制台、聊天/画布/卡片、Eval、设置 | `sa_owner` Cookie 仅此域（HttpOnly/host-only）；CORS/CSP 限制 |
-| `pv-<shortid>.alfred-develop.online` | Web 按版本 Host 路由 | 指定版本的 dist（预览） | 随机 shortid；独立 origin；无 owner cookie；预览命名空间 `atomsdb` |
-| `<slug>.alfred-develop.online` | Web 按 slug Host 路由 | 已发布 dist + `/api/apps/:slug/state` | 独立 origin；无 owner cookie；CSP `connect-src 'self'`；匿名访客只读写应用数据 |
+| `super-atoms.example.com` | Web `/api/*`、SSE、工作台 SPA | 控制台、聊天/画布/卡片、Eval、设置 | `sa_owner` Cookie 仅此域（HttpOnly/host-only）；CORS/CSP 限制 |
+| `pv-<shortid>.example.com` | Web 按版本 Host 路由 | 指定版本的 dist（预览） | 随机 shortid；独立 origin；无 owner cookie；预览命名空间 `atomsdb` |
+| `<slug>.example.com` | Web 按 slug Host 路由 | 已发布 dist + `/api/apps/:slug/state` | 独立 origin；无 owner cookie；CSP `connect-src 'self'`；匿名访客只读写应用数据 |
 | `super-atoms.../s/<slug>`（回退） | Web path 路由 | 仅在子域 TLS/Ingress 不通时使用 | **安全降级**：iframe 需无 `allow-same-origin`；`atomsdb` 依赖限制写入文档 |
 
 **slug 与证书规则**
 
-- 通配证书 `*.alfred-develop.online` **只匹配一级子域**；禁止 `<ver>.preview.alfred-develop.online` / `<slug>.pub.alfred-develop.online` 这类两级域名。
+- 通配证书 `*.example.com` **只匹配一级子域**；禁止 `<ver>.preview.example.com` / `<slug>.pub.example.com` 这类两级域名。
 - slug：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符，小写字母/数字/连字符，首尾不能连字符）；全局唯一；保留词：`www, app, api, admin, super-atoms, auth, docs, help, status, assets, static, cdn, mail, preview, pv`；`pv-` 前缀保留给预览；修改 slug 后旧链接 404。
-- T0 验证：`hello.alfred-develop.online`、`pv-test.alfred-develop.online` 的 DNS/TLS/Ingress 与 Host 路由；不通过按 §7.3 回退。
+- T0 验证：`hello.example.com`、`pv-test.example.com` 的 DNS/TLS/Ingress 与 Host 路由；不通过按 §7.3 回退。
 
 ## 7.4 CI/CD 与发布流程
 
@@ -68,13 +68,13 @@ flowchart LR
 | 环境 | 用途 | 备注 |
 |---|---|---|
 | 本地开发 | Web + Worker + PostgreSQL + builder-sandbox + 本地资产存储（可用 mock MCP / 默认 DeepSeek / mock AIGC） | T0 固定启动脚本；不依赖真实 Composio / 模型供应商 / AIGC |
-| 线上（Bangkok K8s） | 完整部署 + 子域路由 | 域名 `super-atoms.alfred-develop.online`；T0 实测 DNS/TLS/Ingress |
+| 线上（Bangkok K8s） | 完整部署 + 子域路由 | 域名 `super-atoms.example.com`；T0 实测 DNS/TLS/Ingress |
 | CI（无密钥） | 静态检查、单测、组件/mock MCP 测试 | 无真实模型 key 时跑离线/mock 套件；真实模型 suite 在本地/部署环境跑 |
 
 | 配置类别 | 示例 / 决策 | 规则 |
 |---|---|---|
 | 数据库与队列 | `DATABASE_URL`；Procrastinate 使用同一 Postgres | 只注入 Web/Worker；沙箱无连接 |
-| 公共地址与子域 | `PUBLIC_BASE_URL=https://super-atoms.alfred-develop.online`；`pv-*` / `<slug>` 由 Host 路由 | 域名规则集中配置；不散落前端 |
+| 公共地址与子域 | `PUBLIC_BASE_URL=https://super-atoms.example.com`；`pv-*` / `<slug>` 由 Host 路由 | 域名规则集中配置；不散落前端 |
 | 模型供应商 | `provider_configs`（`kind=llm`、`scope=system|owner`、`is_default`）：adapter、base_url、`api_key_ref`、default_model、params、capabilities | 启动/迁移从 `SYSTEM_LLM_ADAPTER` / `SYSTEM_LLM_MODEL` / `SYSTEM_LLM_API_KEY`（Secret）/ 可选 `SYSTEM_LLM_BASE_URL` seed system default；agent `model_config` 解析 Agent→owner→system；首访无 owner 配置可用；`/health/ready` 校验；真实 key 不落库（ADR-0006/0016） |
 | AIGC 供应商 | `provider_configs`（`kind=media`）或独立 media adapter 配置；`api_key_ref` | 开发期 mock；真实厂商验收/后续接入；不落日志；`DEMO_TOOLS_ENABLED` 仅开发环境开 mock 连接器/工具 |
 | 会话与首访 | `sa_owner` Cookie（HttpOnly/Secure/SameSite=Lax/host-only）+ Origin 校验；`DEMO_TOOLS_ENABLED`（默认 false） | Cookie 只在工作台域；bootstrap 幂等创建默认项目/内置技能；`DEMO_TOOLS_ENABLED=true` 才创建 `is_mock=true` mock 连接器账号（ADR-0014/0016） |

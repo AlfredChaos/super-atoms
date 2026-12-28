@@ -54,7 +54,7 @@
     <rect x="756" y="392" width="60" height="30" rx="8" fill="#ffffff" stroke="#bfdbd0"/>
     <text x="786" y="411" text-anchor="middle">Connect</text>
   </g>
-  <text x="610" y="444" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#8a938c">主域 super-atoms.alfred-develop.online · 预览 / 发布走单级子域</text>
+  <text x="610" y="444" text-anchor="middle" font-family="ui-sans-serif, -apple-system, 'PingFang SC', sans-serif" font-size="10.5" fill="#8a938c">主域 super-atoms.example.com · 预览 / 发布走单级子域</text>
 
   <!-- Actors -->
   <rect x="25" y="190" width="210" height="130" rx="12" fill="#edf4f8" stroke="#3c6e91" stroke-width="1.5"/>

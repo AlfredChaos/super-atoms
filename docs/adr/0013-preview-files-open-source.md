@@ -15,7 +15,7 @@ Accepted — 2026-12-28（负责人确认）。
 
 ### 1. 预览：不引入“预览框架”，用浏览器 iframe + 我们的 Host 路由
 
-- 预览 tab 直接使用 iframe 指向 `https://pv-<shortid>.alfred-develop.online/`；桌面模式 1440×900（可自适应缩放），手机模式 **390×844**；设备切换只是 UI 状态，不改变构建产物。
+- 预览 tab 直接使用 iframe 指向 `https://pv-<shortid>.example.com/`；桌面模式 1440×900（可自适应缩放），手机模式 **390×844**；设备切换只是 UI 状态，不改变构建产物。
 - 手机模式**加纯 CSS/SVG 手机外框**：圆角机身、边框、顶部听筒/灵动岛、状态栏留白；iframe 实际宽度固定为 390px，外层按右栏空间等比缩放（`transform: scale` 或 CSS zoom），不改变 iframe 内部 CSS 视口。
 - 不引入手机框依赖；若必须引库，候选 `react-device-frameset`（MIT，但较旧）只作备选，不作为 P0 依赖。不使用 `srcdoc`、不传 owner token；phone frame 只属于 dashboard 预览 chrome，不进入发布产物。
 - Pip 页面验证使用同一组断点：桌面 1440×900、手机 390×844；截图可选；手机框本身不参与生成应用的 DOM/CSS。

@@ -35,7 +35,7 @@
 | 角色 | 关注点 |
 |---|---|
 | Owner（匿名主理人） | 说清楚需求就能得到可运行应用；关键操作可审批；结果可回滚/发布；素材可上传并复用 |
-| 应用访客 | 打开 `<slug>.alfred-develop.online` 即可使用；数据按匿名 client 持久化 |
+| 应用访客 | 打开 `<slug>.example.com` 即可使用；数据按匿名 client 持久化 |
 | 笔试卷面 / 评审 | 完成度、工程思维、用户体验、创新性、可交付性与可解释的取舍 |
 | 后端实现者 | 领域表与状态机、Agno 集成边界、Provider Registry、连接器授权、幂等、SSE 与卡片协议 |
 | 前端实现者 | 三栏工作区、聊天会话、World Canvas（含资产节点）、卡片、文件/代码、头像、SSE 重放与审批交互 |
@@ -73,7 +73,7 @@
 | Issues | `issues`/`issue_dependencies`/`conversation_agents`；Issue 是工作项，Ticket 是任意事件执行单 | ADR-0011（Accepted） |
 | 连接器 | owner 级 `connector_accounts` + 项目 Agent 级 `agent_tool_grants`；默认拒绝；Scout 保留为调研 Bot，按同一 grant 规则，无连接器特权 | ADR-0008 |
 | 协议边界 | 内部 Agent 协作走领域事件/工单，不经过 A2A；Agno A2A 仅作为跨边界可选接口，P0 不启用 | ADR-0009（Accepted） |
-| 域名与 TLS | 主域名 `super-atoms.alfred-develop.online`；通配证书 `*.alfred-develop.online` **只覆盖一级子域**；发布 `https://<slug>.alfred-develop.online`，预览 `https://pv-<shortid>.alfred-develop.online` | ADR-0004 |
+| 域名与 TLS | 主域名 `super-atoms.example.com`；通配证书 `*.example.com` **只覆盖一级子域**；发布 `https://<slug>.example.com`，预览 `https://pv-<shortid>.example.com` | ADR-0004 |
 | 部署 | Bangkok K8s + Ingress；T0 验证 namespace / IngressClass / TLS | proposal §6.9、§12 |
 | 许可 | 仓库 MIT；开源依赖优先 MIT / Apache-2.0 / BSD / ISC | ADR-0005 |
 

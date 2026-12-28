@@ -16,7 +16,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Start every journey from the baseline state unless its Preconditions say otherwise.
 - Prefer ARIA roles/accessible names and the repo's stable `data-testid` handles over CSS positions.
 - Run browser journeys through `scripts/drive.sh --feature <name>` (Playwright headless Chromium) or follow the literal steps in the feature file. `drive.sh` also accepts `--evidence-dir` and `--run-id`. Non-LLM drivers: `publish-atomsdb`, `eval-or-canvas`, `pages`.
-- For local app subdomains (`pv-*`, `<slug>`), Playwright maps `https://*.alfred-develop.online` to the local backend with the original `Host` header; curl uses `-H 'Host: <label>.alfred-develop.online' http://127.0.0.1:<WEB_PORT>/...`. This transport mapping is a labeled local stand-in for DNS/TLS/Ingress.
+- For local app subdomains (`pv-*`, `<slug>`), Playwright maps `https://*.example.com` to the local backend with the original `Host` header; curl uses `-H 'Host: <label>.example.com' http://127.0.0.1:<WEB_PORT>/...`. This transport mapping is a labeled local stand-in for DNS/TLS/Ingress.
 - API curl is for setup/cleanup or read-only side-effect checks. A journey's main path goes through the real UI; never substitute an API call for a failing UI step.
 - Take screenshots at 1280×900 plus text snapshots; record commands, exit codes, server log excerpts and DB/HTTP side-effect queries in the evidence directory.
 

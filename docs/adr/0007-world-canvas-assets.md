@@ -100,3 +100,11 @@ Accepted — 2026-12-28。保留 World Canvas；撤销“另做资产画布 / �
 6. 工作区原型（左导航 / 中间聊天 / 右四 tab）可交互；无“时间线”tab；文件 tab 与画布同级。
 
 **参考**：`docs/proposal.md` 7.1（前端设计）、6.2（数据模型）、6.8（Agno 边界）；ADR-0003（Builder 管线）；负责人 2026-12-28 原型截图与口头确认。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 导航实际为 `首页 / 项目 / 定时 / 智能体 / 技能` + 底部设置入口（`/settings`、`/settings/console|eval|connectors`）；`文件` tab 用 CodeMirror 6 + `@codemirror/merge` 只读/差异，`Shiki` 仅用于消息/代码块高亮（不用于文件 tab）。
+- 画布实现：`canvas_items`、`canvas_groups`、`projects.canvas_viewport/canvas_revision` 乐观锁；派生边由 `GET /api/projects/{pid}/canvas` 实时计算（`version_parent`、`preview_version`、`asset_version`、`card_ticket`、`bot_ticket`）；`POST/PATCH/DELETE` 节点/分组/视口均需 `base_revision`。
+- 资产：`LocalDirAssetStore` 写入 `DATA_DIR/assets/<project_id>/<asset_id>/...`；上传 MIME 白名单 + 默认 25MB（`ASSET_MAX_BYTES`）+ 拒绝 SVG/HTML/JS + 图片重编码去 EXIF；`asset_jobs` 处理上传/生成；`use_asset` 通过 `version_assets` 钉住资产并由 worker 从 `AssetStore` 读出发给沙箱烘焙进 dist。
+- 预览：预览 tab 内嵌 `pv-*` iframe；verified 版本缺少预览链接时前端自动调用幂等 `POST /api/projects/{pid}/versions/{vid}/preview-link`（失败展示错误与重试）；API 不隐式创建链接。
+

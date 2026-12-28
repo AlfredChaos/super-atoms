@@ -96,3 +96,11 @@ provider_configs (
 5. 迁移：旧的三个 `Literal` 渠道配置迁移到 `provider_configs`。
 
 **参考**：Agno provider 文档 <https://docs.agno.com/>；Agno OpenAI-like / OpenAILike 类；Pi（评估后不引入）<https://github.com/earendil-works/pi> 及 pi-ai 生态。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- `provider_configs` 实际字段：`id, kind(llm|media), scope(system|owner), owner_token_hash(nullable), is_default, adapter, label, base_url, api_key_ref, default_model, params, capabilities, enabled, created_at, updated_at`；响应额外计算 `read_only`（system scope 为 true）。`api_key_ref` 允许为空字符串仅限 `kind=media, adapter=mock`。
+- API 实际为 `POST /api/providers`、`GET /api/providers/{id}`、`PATCH /api/providers/{id}`（非决策文字中的 PUT）、`DELETE /api/providers/{id}`、`POST /api/providers/{id}/test`、`POST /api/providers/{id}/set-default`、`GET/PUT /api/settings/llm`、`GET /api/providers/secret-refs`。
+- 系统默认由 `SYSTEM_LLM_*` 环境变量幂等 seed（`SYSTEM_LLM_EXTRA_HEADERS` 可提供非敏感自定义头，值 `"!uuidgen"` 在构建模型时替换为进程级 UUID4）；owner 默认按 kind 至多一个；测试连接始终返回 200 `{ok, latency_ms, adapter, model, error}`（内部异常除外）。
+- LLM adapter 白名单：`deepseek/openrouter/openai/anthropic/google/gemini/groq/mistral/ollama/openai_like`；`openai_like` 必须 `base_url`（非本地地址强制 https）。
+

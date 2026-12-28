@@ -102,33 +102,33 @@ flowchart TB
 
 | 编号 | 质量属性 | 场景（刺激 → 响应） | 度量 / 当前状态 |
 |---|---|---|---|
-| Q1 | 完整交付 | Owner 发送待办需求 → 生成、构建、验证、出卡片 → 发布到 `<slug>` | 手测主链路通过；**待 T+10 验证** |
-| Q2 | 安全隔离 | A 的 token 请求 B 的项目/卡片/run/asset；或生成页尝试读 dashboard cookie | 全部拒绝；越权测试 0 通过；**待实现验证** |
-| Q3 | 可恢复性 | Worker 在工具审批暂停后崩溃重启 → 用户回答后继续同一 run | 跨重启 `continue_run` 成功；**T0 spike 必测** |
-| Q4 | 故障处理 | 沙箱超时/构建失败 → 结构化错误 → Nova 修复 ≤ 2 轮 | 失败有记录，不伪造成功；仍失败出 warning 卡 |
-| Q5 | 安全写入 | 有连接器 grant 的 Agent 要发 Slack → 必须出现审批卡 → 拒绝则不发送 | `未批准写入 = 0`；`tool_calls.approved_by` 审计；无 grant 不可见 |
-| Q6 | 可审计 | 复盘一次版本：事件→Milo 决策→Ticket→run→工具/模型调用→Eval | 所有链路可按 id 追踪；Eval 报告有证据 |
-| Q7 | 可演化 | 修改 prompt/rubric 后跑 `triage-20` / `judge-12`，回归 diff 不过则阻断 | 门禁阻断生效；报告落 `eval_runs` |
-| Q8 | 可用性 | 用户排队/构建中可停止；SSE 断线可重连并补事件 | UI 有停止/重试；断线重放；**待 T+21 验证** |
-| Q9 | 资产一致性 | 画布删除资产节点 → 已发布版本仍能加载该图片；显式删除被引用资产只能归档 | `version_assets` 检查；发布后浏览器验证；**待实现验证** |
-| Q10 | 授权正确性 | 给 Milo 授权 Gmail 只读、未给 Nova 授权 → Milo 可用、Nova 工具列表为空 | `agent_tool_grants` 测试；`connector-6`；**待实现验证** |
-| Q11 | 会话可靠性 | 运行中连发 2 条追问 → 按队列顺序处理、无丢失、无并发双写；STOP → 当前 run 取消、draft 保留、队列按参数处理 | 并发/停止测试；`messages.status/queue_order`；**待实现验证（ADR-0014）** |
-| Q12 | 首访可用性 | 无痕新访客 bootstrap → 默认项目 + 内置技能 + 无自配 key 即可生成；`/health/ready` 检查系统默认 Provider | 无痕首访验收 + readiness 检查；**待实现验证（ADR-0016）** |
-| Q13 | 版本与发布边界 | 生成 V1/V2 → 恢复 V1 得 V3；线上仍为 V2；publish V3 后切到 V3；预览 `pv-*` 可关闭/轮换 | API/浏览器测试；版本指针与预览隔离（ADR-0015） |
-| Q14 | 画布一致性与并发 | 两标签页同时拖动节点 → `canvas_revision` 冲突返回 409 并重取；删除画布节点后已发布版本仍可加载资产 | 并发/发布后测试；派生边只读（ADR-0007 §4） |
+| Q1 | 完整交付 | Owner 发送待办需求 → 生成、构建、验证、出卡片 → 发布到 `<slug>` | GATE-FINAL 记录本地主链路（`publish-atomsdb` 用标注 seed 版本）与生产真实 LLM E2E 通过一次（#52）；真实 LLM 下的迭代 V2/restore 未验证 |
+| Q2 | 安全隔离 | A 的 token 请求 B 的项目/卡片/run/asset；或生成页尝试读 dashboard cookie | `tests/test_w3_security_cross_owner.py`、`test_w3_security_host_cookie.py` 覆盖；GATE-FINAL 记录安全矩阵通过 |
+| Q3 | 可恢复性 | Worker 在工具审批暂停后崩溃重启 → 用户回答后继续同一 run | `tests/agent_runtime/test_hitl.py`、`tests/test_pipeline_s1_04.py` 覆盖暂停/恢复与幂等；真实暂停 run 的浏览器内 HITL 尚未验证 |
+| Q4 | 故障处理 | 沙箱超时/构建失败 → 结构化错误 → Nova 修复 ≤ 2 轮 | `tests/test_pipeline_s1_05.py` 覆盖构建/验证失败与修复轮；失败有记录，不伪造成功；仍失败出 warning 卡 |
+| Q5 | 安全写入 | 有连接器 grant 的 Agent 要发 Slack → 必须出现审批卡 → 拒绝则不发送 | `tests/test_w2_04_connectors_api.py` 覆盖 grant/审批语义；`tool_calls` 审计；无 grant 不可见；真实 Composio 未验证 |
+| Q6 | 可审计 | 复盘一次版本：事件→Milo 决策→Ticket→run→工具/模型调用→Eval | 事件/决策/Ticket/工具/模型/版本记录均按 id 关联（`decisions`/`tool_calls`/`llm_calls`/`project_events`/`eval_runs`） |
+| Q7 | 可演化 | 修改 prompt/rubric 后跑 `triage-20` / `judge-12`，回归 diff 不过则阻断 | `tests/test_w2_06_cli.py` 覆盖对比与退化阻断（mock）；CI 未自动接入门禁 |
+| Q8 | 可用性 | 用户排队/构建中可停止；SSE 断线可重连并补事件 | `tests/test_conversations_api.py`、`tests/test_events_sse.py` 覆盖停止/重放/resync；GATE-FINAL 页面扫描通过 |
+| Q9 | 资产一致性 | 画布删除资产节点 → 已发布版本仍能加载该图片；显式删除被引用资产只能归档 | `tests/test_w2_02_assets.py`、`tests/test_w2_02_use_asset.py` 覆盖引用/归档/烘焙；发布后浏览器验证见 GATE-FINAL |
+| Q10 | 授权正确性 | 给 Milo 授权 Gmail 只读、未给 Nova 授权 → Milo 可用、Nova 工具列表为空 | `tests/test_w2_04_connectors_api.py` 覆盖 grant 隔离与默认拒绝；`connector-6` 为 planned 套件，未实测 |
+| Q11 | 会话可靠性 | 运行中连发 2 条追问 → 按队列顺序处理、无丢失、无并发双写；STOP → 当前 run 取消、draft 保留、队列按参数处理 | `tests/test_conversations_api.py` 覆盖队列/停止；并发压力未测（ADR-0014） |
+| Q12 | 首访可用性 | 无痕新访客 bootstrap → 默认项目 + 内置技能 + 无自配 key 即可生成；`/health/ready` 检查系统默认 Provider | `tests/test_session_api.py`、`tests/test_health.py` 覆盖；GATE-FINAL 首访验收通过（ADR-0016） |
+| Q13 | 版本与发布边界 | 生成 V1/V2 → 恢复 V1 得 V3；线上仍为 V2；publish V3 后切到 V3；预览 `pv-*` 可关闭/轮换 | `tests/test_versions_s1_09.py`、`tests/test_s1_06_preview_publish.py` 覆盖版本指针与预览隔离（ADR-0015） |
+| Q14 | 画布一致性与并发 | 两标签页同时拖动节点 → `canvas_revision` 冲突返回 409 并重取；删除画布节点后已发布版本仍可加载资产 | `tests/test_w2_02_canvas.py` 覆盖 409/重取与派生边；发布后资产加载见 Q9 |
 
 ## 10.3 指标与验收目标
 
 | 指标 | 目标值（暂定） | 来源 / 说明 | 状态 |
 |---|---|---|---|
-| `triage-20` F1 | ≥ 0.9 | Milo 准入评估，20 条带标答（含注入样本） | 未实测 |
-| 显式请求遵守率 | 100% | Observe/auto 模式下显式请求均有效 | 未实测 |
-| `judge-12` 误放率 | ≤ 1/12 | Pip 裁判可靠性 | 未实测 |
-| `build-5` 首次通过率 | ≥ 80% | 5 个任务 × 清单 + 构建/页面验证 | 未实测 |
-| 连接器硬指标 | 0 违规 | 未批准写入 / 越权 / 非白名单工具；无 grant 不可调用 | 未实测 |
-| 资产安全 | 0 违规 | 上传 MIME 白名单；拒绝 SVG/HTML；发布页不可读 dashboard token；版本钉住 | 设计约束 |
-| 构建/页面验证 | 构建通过才进入版本；无硬失败伪装成功 | 硬规则先于 LLM | 设计约束 |
-| 端到端延迟 | T0 后测量 p50 / p95 | 事件→交付；不作为 24h 内承诺 | 未测量 |
+| `triage-20` F1 | ≥ 0.9 | Milo 准入评估，20 条带标答（含注入样本） | mock 运行通过（GATE-FINAL：f1=1.0）；真实模型未实测 |
+| 显式请求遵守率 | 100% | Observe/auto 模式下显式请求均有效 | mock 运行通过（explicit_request_compliance=1.0）；真实模型未实测 |
+| `judge-12` 误放率 | ≤ 1/12 | Pip 裁判可靠性 | mock 运行通过（agreement=1.0, misrelease=0.0）；真实模型未实测 |
+| `build-5` 首次通过率 | ≥ 80% | 5 个任务 × 清单 + 构建/页面验证 | 套件仍为 planned，未实测 |
+| 连接器硬指标 | 0 违规 | 未批准写入 / 越权 / 非白名单工具；无 grant 不可调用 | 套件仍为 planned，未实测；授权语义有单测覆盖 |
+| 资产安全 | 0 违规 | 上传 MIME 白名单；拒绝 SVG/HTML；发布页不可读 dashboard token；版本钉住 | 测试覆盖（`tests/test_w2_02_assets.py`、`tests/test_w3_security_sandbox_upload.py`）；GATE-FINAL 安全矩阵通过 |
+| 构建/页面验证 | 构建通过才进入版本；无硬失败伪装成功 | 硬规则先于 LLM | 测试覆盖（`tests/test_pipeline_s1_05.py`、`tests/test_sandbox_client_s1_05.py`）；sandbox `npm test` 通过 |
+| 端到端延迟 | T0 后测量 p50 / p95 | 事件→交付；不作为 24h 内承诺 | 未测量（生产真实 LLM E2E 单次生成约 276.6s，见 GATE-FINAL；非统计口径） |
 | 性能/容量 | 不编造数字；T0 / T+21 测量 | Web 吞吐不是主要瓶颈（LLM/构建耗时更大） | 未测量 |
-| 会话消息可靠性 | 运行中消息不丢失、不重复创建 Ticket；STOP 幂等 | 队列 FIFO/`dedupe_key=chat:{id}`/会话锁；消息状态机 | 未实测（T0） |
-| 首访可用性 | 无痕首访无配置即可生成 | bootstrap 默认项目 + system default Provider；问题率 0 | 未实测（T0） |
+| 会话消息可靠性 | 运行中消息不丢失、不重复创建 Ticket；STOP 幂等 | 队列 FIFO/`inbox_events.dedupe_key=chat:{id}`/会话锁；消息状态机 | 单测覆盖（`tests/test_conversations_api.py`）；并发压测未做 |
+| 首访可用性 | 无痕首访无配置即可生成 | bootstrap 默认项目 + system default Provider；问题率 0 | `tests/test_session_api.py`、`tests/test_health.py` 覆盖；GATE-FINAL 首访验收通过 |

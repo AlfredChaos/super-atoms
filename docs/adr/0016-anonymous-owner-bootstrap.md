@@ -67,3 +67,13 @@ Accepted — 2026-12-28（补完「无注册可实际使用」与首访种子缺
 4. `DEMO_TOOLS_ENABLED=false` 时新 owner 无 mock 连接器；开启时 mock grant 可走通且审计标 mock。
 
 **参考**：ADR-0006 Provider Registry；ADR-0008 连接器授权；API [`docs/api/01-auth-session.md`](../api/01-auth-session.md)。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- bootstrap 响应含 `owner_created, authenticated, default_project, projects, system_provider_ok, features{demo_tools,aigc:"mock",custom_agents:false}, limits{message_chars:32000, conversation_queue:20, message_attachments:4, quota_enforcement:"placeholder"}`；`GET /api/session` 返回同口径 session 状态。
+- 内置技能随镜像 4 个（`skills/builtin/`），bootstrap 时幂等安装为 `source_type="builtin"` 快照；仓库内置技能目录见 API 04 §6。
+- 首访 `GET /api/home` 返回 `suggestions`（3 个静态提示词）、`needs_you_count`（pending requests 计数）、`recent_conversations`（最近 5 个）；`POST /api/home/messages` 复用聊天入队语义（202，支持 `Idempotency-Key`）。
+- 自动命名（W5）：首个草稿版本后 Worker `auto_name` 仅替换占位项目名/会话标题；不改变本 ADR 的首访/默认工作区语义。
+- `/health/ready` 实际检查 `database/migrations/system_provider/asset_store`；系统 Provider `api_key_ref` 对应 Secret 未配置时同样 `system_provider:"missing"`（503）。
+- 限流/每日 token 配额仍**未实现**（`quota_enforcement:"placeholder"`）；若后续单独实现，以新的 API/架构变更记录为准。
+

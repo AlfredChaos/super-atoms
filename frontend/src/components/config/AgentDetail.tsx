@@ -7,6 +7,7 @@ import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import type { ToolGrantInput } from "@/lib/config-api";
@@ -44,9 +45,6 @@ const SECRET_KEYS: Record<string, true> = {
   secret: true,
   password: true,
 };
-
-const SELECT_CLASS =
-  "h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none transition-colors focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50";
 
 const MEDIA_TOOLS = [
   { name: "generate_image", kind: "write", description: "生成图片（付费/写副作用，需审批）" },
@@ -646,12 +644,11 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
               <label htmlFor="agent-provider" className="block text-xs font-medium text-foreground">
                 模型 Provider
               </label>
-              <select
+              <Select
                 id="agent-provider"
                 aria-label="模型 Provider"
-                className={SELECT_CLASS}
                 value={providerId}
-                onChange={(event) => setProviderId(event.target.value)}
+                onChange={setProviderId}
               >
                 <option value="">跟随默认（Owner 默认 → 系统默认）</option>
                 {llmProviders.map((provider) => (
@@ -661,7 +658,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                     {!provider.enabled ? "（已禁用）" : ""}
                   </option>
                 ))}
-              </select>
+              </Select>
               <p className="text-[11px] leading-relaxed text-muted-foreground">
                 系统 Provider 只读（不能在此修改），但可作为模型来源；留空时按 Owner 默认 → 系统默认解析
                 {defaultProvider ? `（当前默认：${defaultProvider.label}）` : ""}。
@@ -972,20 +969,20 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                   <div className="flex flex-wrap items-end gap-3">
                     <label className="space-y-1 text-[11px] text-muted-foreground">
                       <span className="block">写/付费策略（write_policy）</span>
-                      <select
+                      <Select
                         aria-label={`写策略 ${targetId}`}
-                        className={`${SELECT_CLASS} w-52`}
+                        className="w-52"
                         value={grant.write_policy}
-                        onChange={(event) =>
+                        onChange={(value) =>
                           updateGrant(grant.key, (current) => ({
                             ...current,
-                            write_policy: event.target.value === "deny" ? "deny" : "approval",
+                            write_policy: value === "deny" ? "deny" : "approval",
                           }))
                         }
                       >
                         <option value="approval">approval · 每次写/付费需审批</option>
                         <option value="deny">deny · 禁止写/付费调用</option>
-                      </select>
+                      </Select>
                     </label>
                     <label className="flex items-center gap-2 pb-1.5 text-xs text-foreground">
                       <input
@@ -1028,11 +1025,10 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 </p>
               ) : (
                 <>
-                  <select
+                  <Select
                     aria-label="添加连接器账号"
-                    className={SELECT_CLASS}
                     value={addConnectorId}
-                    onChange={(event) => setAddConnectorId(event.target.value)}
+                    onChange={setAddConnectorId}
                   >
                     <option value="">选择已连接账号…</option>
                     {availableConnectorAccounts.map((account) => (
@@ -1041,7 +1037,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                         {account.is_mock ? "（mock）" : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <Button
                     type="button"
                     size="sm"
@@ -1069,11 +1065,10 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 </p>
               ) : (
                 <>
-                  <select
+                  <Select
                     aria-label="添加媒体 Provider"
-                    className={SELECT_CLASS}
                     value={addMediaId}
-                    onChange={(event) => setAddMediaId(event.target.value)}
+                    onChange={setAddMediaId}
                   >
                     <option value="">选择媒体 Provider…</option>
                     {availableMediaProviders.map((provider) => (
@@ -1082,7 +1077,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                         {provider.scope === "system" ? "（系统 · 只读）" : ""}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                   <Button
                     type="button"
                     size="sm"

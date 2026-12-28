@@ -350,8 +350,8 @@ describe("WorkspacePage orchestration", () => {
 
     const previewTab = screen.getByRole("tab", { name: "预览" });
     await waitFor(() => expect(previewTab).toHaveAttribute("aria-selected", "true"));
-    const selector = (await screen.findByTestId("version-selector")) as HTMLSelectElement;
-    await waitFor(() => expect(selector.value).toBe("v_1"));
+    const selector = await screen.findByTestId("version-selector");
+    await waitFor(() => expect(selector).toHaveAttribute("data-value", "v_1"));
     expect(await screen.findByTestId("preview-iframe")).toHaveAttribute("src", VERSION.preview_url);
   });
 

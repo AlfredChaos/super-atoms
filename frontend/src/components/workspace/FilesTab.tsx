@@ -9,6 +9,7 @@ import { cn } from "cn";
 import { FileTree } from "@/components/ai-elements/file-tree";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
+import { Select } from "@/components/ui/select";
 import { describeBuildError, describeWorkspaceError, formatUnknownValue } from "@/lib/workspace-errors";
 import {
   buildDiffViewModel,
@@ -111,13 +112,13 @@ export default function FilesTab({ projectId }: FilesTabProps) {
           </div>
         ) : (
           <>
-            <select
+            <Select
               id="files-version-select"
               data-testid="files-version-selector"
               aria-label="选择版本"
+              className="mt-2 text-xs"
               value={selectedId ?? ""}
-              onChange={(event) => setSelectedVersionId(event.target.value)}
-              className="mt-2 h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
+              onChange={setSelectedVersionId}
             >
               {versions.map((version) => (
                 <option key={version.id} value={version.id}>
@@ -126,7 +127,7 @@ export default function FilesTab({ projectId }: FilesTabProps) {
                   {version.summary ? ` · ${version.summary}` : ""}
                 </option>
               ))}
-            </select>
+            </Select>
             {selectedVersion && selectedVersion.status !== "verified" && (
               <p
                 data-testid="files-unverified-note"
@@ -409,19 +410,19 @@ function FilesContent({
           {mode === "diff" && (
             <label className="ml-auto flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
               <span>对比基线</span>
-              <select
+              <Select
                 data-testid="diff-against-select"
                 aria-label="对比基线版本"
+                className="h-7 w-auto min-w-0 text-xs"
                 value={effectiveAgainst}
-                onChange={(event) => setAgainstOverride(event.target.value)}
-                className="h-7 min-w-0 rounded-lg border border-input bg-background px-1.5 text-xs text-foreground outline-none focus-visible:border-ring"
+                onChange={setAgainstOverride}
               >
                 {againstOptions.map((option) => (
                   <option key={option.value || "empty"} value={option.value}>
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
 

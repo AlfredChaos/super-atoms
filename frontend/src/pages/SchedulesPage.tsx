@@ -6,6 +6,7 @@ import { ErrorBanner, InfoBanner, SuccessBanner } from "@/components/config/ui";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   useDeleteSchedule,
@@ -17,9 +18,6 @@ import { describeError } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { useProjects, useSession } from "@/lib/queries";
 import type { Schedule } from "@/lib/types";
-
-const SELECT_CLASS =
-  "h-8 rounded-lg border border-input bg-background px-2.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 
 /** `/schedules`: project schedules CRUD, cron preview, run-now and enable toggle. */
 export default function SchedulesPage() {
@@ -146,12 +144,12 @@ export default function SchedulesPage() {
             {projects.length > 1 && (
               <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
                 项目
-                <select
+                <Select
                   aria-label="选择项目"
-                  className={SELECT_CLASS}
+                  className="w-auto"
                   value={activeProjectId ?? ""}
-                  onChange={(event) => {
-                    setSelectedProjectId(event.target.value);
+                  onChange={(value) => {
+                    setSelectedProjectId(value);
                     setFormOpen(false);
                     setEditing(null);
                     setConfirmDeleteId(null);
@@ -164,7 +162,7 @@ export default function SchedulesPage() {
                       {project.name || project.key || project.id}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
             <Button

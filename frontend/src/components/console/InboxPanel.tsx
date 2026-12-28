@@ -3,7 +3,8 @@ import { InboxIcon } from "lucide-react";
 
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Notice, PanelSection, Pill, SELECT_CLASS, type PillTone } from "@/components/status-ui";
+import { Notice, PanelSection, Pill, type PillTone } from "@/components/status-ui";
+import { Select } from "@/components/ui/select";
 import {
   CONSOLE_SOURCE_OPTIONS,
   INBOX_STATUS_OPTIONS,
@@ -42,11 +43,11 @@ export function InboxPanel({
         <>
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             来源
-            <select
+            <Select
               aria-label="来源筛选"
-              className={SELECT_CLASS}
+              className="w-auto text-xs"
               value={source}
-              onChange={(event) => setSource(event.target.value)}
+              onChange={setSource}
             >
               <option value="">全部来源</option>
               {CONSOLE_SOURCE_OPTIONS.map((option) => (
@@ -54,15 +55,15 @@ export function InboxPanel({
                   {option.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             状态
-            <select
+            <Select
               aria-label="状态筛选"
-              className={SELECT_CLASS}
+              className="w-auto text-xs"
               value={status}
-              onChange={(event) => setStatus(event.target.value)}
+              onChange={setStatus}
             >
               <option value="">全部状态</option>
               {INBOX_STATUS_OPTIONS.map((option) => (
@@ -70,7 +71,7 @@ export function InboxPanel({
                   {option.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <Button size="xs" variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>
             {query.isFetching ? "刷新中…" : "刷新"}

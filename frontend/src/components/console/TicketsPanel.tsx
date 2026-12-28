@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Notice, PanelSection, Pill, SELECT_CLASS, type PillTone } from "@/components/status-ui";
+import { Notice, PanelSection, Pill, type PillTone } from "@/components/status-ui";
+import { Select } from "@/components/ui/select";
 import {
   TICKET_OUTCOME_LABELS,
   TICKET_STAGE_OPTIONS,
@@ -112,11 +113,11 @@ export function TicketsPanel({
         actions={
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
             阶段
-            <select
+            <Select
               aria-label="阶段筛选"
-              className={SELECT_CLASS}
+              className="w-auto text-xs"
               value={stage}
-              onChange={(event) => setStage(event.target.value)}
+              onChange={setStage}
             >
               <option value="">全部阶段</option>
               {TICKET_STAGE_OPTIONS.map((option) => (
@@ -124,7 +125,7 @@ export function TicketsPanel({
                   {option.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         }
       >

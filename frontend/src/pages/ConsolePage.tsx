@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 import { EmptyState, LoadingState } from "@/components/states";
-import { SELECT_CLASS } from "@/components/status-ui";
+import { Select } from "@/components/ui/select";
 import { ConsoleHealth } from "@/components/console/ConsoleHealth";
 import { DecisionsPanel } from "@/components/console/DecisionsPanel";
 import { InboxPanel } from "@/components/console/InboxPanel";
@@ -112,11 +112,11 @@ export default function ConsolePage({ embedded = false }: { embedded?: boolean }
           )}
           <label className="flex items-center gap-2 text-xs text-muted-foreground">
             项目
-            <select
+            <Select
               aria-label="选择项目"
-              className={SELECT_CLASS}
+              className="w-auto text-xs"
               value={projectId}
-              onChange={(event) => selectProject(event.target.value)}
+              onChange={selectProject}
               disabled={projects.length === 0}
             >
               {projects.length === 0 && projectId && <option value={projectId}>{projectId}</option>}
@@ -125,7 +125,7 @@ export default function ConsolePage({ embedded = false }: { embedded?: boolean }
                   {project.name || "未命名项目"} · {project.key ?? project.id}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         </div>
 

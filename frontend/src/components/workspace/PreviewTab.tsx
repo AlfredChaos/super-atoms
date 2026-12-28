@@ -12,6 +12,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
 import { formatDateTime, VERSION_STATUS_LABELS } from "@/lib/format";
@@ -302,13 +303,13 @@ export default function PreviewTab({
           <p className="mt-2 text-xs text-muted-foreground">项目还没有版本；生成并通过验收后会出现在这里。</p>
         ) : (
           <>
-            <select
+            <Select
               id="preview-version-select"
               data-testid="version-selector"
               aria-label="选择版本"
+              className="mt-2 text-xs"
               value={selectedId ?? ""}
-              onChange={(event) => selectVersion(event.target.value)}
-              className="mt-2 h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring"
+              onChange={selectVersion}
             >
               {versions.map((version) => (
                 <option key={version.id} value={version.id}>
@@ -317,7 +318,7 @@ export default function PreviewTab({
                   {version.summary ? ` · ${version.summary}` : ""}
                 </option>
               ))}
-            </select>
+            </Select>
             {selectedVersion && (
               <div className="mt-2 space-y-1 text-xs">
                 <div className="flex flex-wrap items-center gap-2">
@@ -400,19 +401,19 @@ export default function PreviewTab({
           {selectedVersion?.status === "verified" && (
             <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
               <span>页面</span>
-              <select
+              <Select
                 data-testid="preview-page-select"
                 aria-label="选择预览页面"
+                className="h-6 w-auto text-[11px]"
                 value={effectivePreviewPage}
-                onChange={(event) => setSelectedPage(event.target.value)}
-                className="h-6 rounded-md border border-input bg-background px-1.5 text-[11px] text-foreground outline-none focus-visible:border-ring"
+                onChange={setSelectedPage}
               >
                 {previewPages.map((path) => (
                   <option key={path} value={path}>
                     {path}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <div className="ml-auto flex flex-wrap items-center gap-1">
@@ -629,16 +630,16 @@ export default function PreviewTab({
             <div className="grid gap-2 sm:grid-cols-2">
               <label className="block text-xs">
                 <span className="mb-1 block text-[11px] text-muted-foreground">发布版本（仅已验证）</span>
-                <select
+                <Select
                   data-testid="publish-version-select"
                   aria-label="发布版本"
+                  className="text-xs"
                   value={targetVersion?.id ?? ""}
-                  onChange={(event) => {
-                    setPublishTargetId(event.target.value);
+                  onChange={(value) => {
+                    setPublishTargetId(value);
                     setPublishError(null);
                   }}
                   disabled={verifiedVersions.length === 0 || publishMutation.isPending}
-                  className="h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring disabled:opacity-60"
                 >
                   {verifiedVersions.length === 0 && <option value="">没有已验证版本</option>}
                   {verifiedVersions.map((version) => (
@@ -647,24 +648,24 @@ export default function PreviewTab({
                       {version.summary ? ` · ${version.summary}` : ""}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <label className="block text-xs">
                 <span className="mb-1 block text-[11px] text-muted-foreground">入口路由</span>
-                <select
+                <Select
                   data-testid="entry-route-select"
                   aria-label="入口路由"
+                  className="text-xs"
                   value={effectiveEntryRoute}
-                  onChange={(event) => setEntryRoute(event.target.value)}
+                  onChange={setEntryRoute}
                   disabled={publishMutation.isPending}
-                  className="h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-xs text-foreground outline-none focus-visible:border-ring disabled:opacity-60"
                 >
                   {pageOptions.map((path) => (
                     <option key={path} value={path}>
                       {path}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
 

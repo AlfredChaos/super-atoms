@@ -1,0 +1,119 @@
+{
+  "steps": [
+    {
+      "name": "connectors: initial",
+      "ok": true,
+      "detail": {
+        "gmailToolkit": "Gmail\n\ngmail · oauth\n\nMock 模式（非真实 OAuth）\n可连接\n\n读取与搜索邮件（写操作按工具另行审批）\n\nGMAIL_FETCH_EMAILS\n只读\n搜索/读取邮件\nGMAIL_SEND_EMAIL\n写 · 需审批\n发送邮件（需审批）\n连接 Gmail"
+      }
+    },
+    {
+      "name": "connectors: mock connect gmail",
+      "ok": true,
+      "detail": {
+        "accountId": "ca_658afd5d430a",
+        "notice": "已创建 Mock 连接器账号：mock.gmail@example.com（mock）（is_mock=true，非真实 OAuth）。请到「智能体 → 工具授权」显式授权。"
+      }
+    },
+    {
+      "name": "connectors: oauth connect slack shows connector_auth card",
+      "ok": true,
+      "detail": {
+        "href": "http://127.0.0.1:5193/api/connectors/oauth/mock-authorize?state=mock-state-0709f610&toolkit=slack",
+        "text": "OAuth 授权待完成：Slack\nconnector_auth 卡片\nMock 提供方\n\ntoolkit: slack\n\n收起\n当前为 Mock 连接器提供方：授权链接指向本地 mock OAuth，不会连接真实账号；完成后新账号会标记 is_mock=true。\n打开授权链接\n刷新账号列表\n有效期至 2026-12-28 11:53\n\nhttp://127.0.0.1:5193/api/connectors/oauth/mock-authorize?state=mock-"
+      }
+    },
+    {
+      "name": "agents: edit Milo instructions + model, save and refresh effective_model",
+      "ok": true,
+      "detail": {
+        "before": "deepseek-chat",
+        "after": "deepseek-reasoner",
+        "source": "Agent 配置(agent_config)",
+        "success": "配置已保存（revision 4），生效模型：deepseek / deepseek-reasoner"
+      }
+    },
+    {
+      "name": "agents: bind installed skill to Milo",
+      "ok": true,
+      "detail": "技能绑定已保存（revision 5，共 1 个技能）。"
+    },
+    {
+      "name": "agents: add connector grant + media grant, save",
+      "ok": true,
+      "detail": "工具授权已保存（revision 6，共 2 条）。"
+    },
+    {
+      "name": "skills: market + install community skill",
+      "ok": true,
+      "detail": "已安装「Frontend Design Review」到技能库：2 个文件，commit mock99999999…。"
+    },
+    {
+      "name": "skills: library detail + file preview",
+      "ok": true,
+      "detail": {
+        "installedSkillId": "os_af5d924c429e",
+        "fileContentHead": "---\nname: frontend-design-review\ndescription: 前端视觉与交互评审清单 (来源: GitHub 社区技能库)\n---\n\n# Frontend Design Review\n\n> Mock stand-in snapshot installed by frontend/mock/"
+      }
+    },
+    {
+      "name": "agents: bind newly installed skill to Milo",
+      "ok": true,
+      "detail": "技能绑定已保存（revision 7，共 2 个技能）。"
+    },
+    {
+      "name": "skills: uninstall shows affected agents (Milo) then removes",
+      "ok": true,
+      "detail": {
+        "confirmText": "确认卸载「Frontend Design Review」？\n\n将从以下 1 个智能体解绑：Milo。 卸载后技能文件快照会被删除，内置技能可之后从市场重新安装。\n\n确认卸载\n取消",
+        "result": "已卸载「Frontend Design Review」。受影响智能体（已解绑）：Milo。运行中的任务不受影响，下次运行生效。"
+      }
+    },
+    {
+      "name": "schedules: create with 5-run preview then run-now",
+      "ok": true,
+      "detail": {
+        "newScheduleId": "s_bae63f433e2d",
+        "notice": "已触发「浏览器验收巡检」：写入收件箱（event ev_c9bcd33947db），默认由 Milo 接手处理。"
+      }
+    },
+    {
+      "name": "connectors: verify mock account",
+      "ok": true,
+      "detail": "验证通过 · 2026-12-28 10:53"
+    },
+    {
+      "name": "connectors: delete account lists affected grants then cascades",
+      "ok": true,
+      "detail": {
+        "confirmText": "确认删除账号「mock.gmail@example.com（mock）」？\n\n受影响的工具授权（将级联删除）：\n\nMilo：工具 GMAIL_FETCH_EMAILS, GMAIL_SEND_EMAIL · write_policy deny\n\n删除只移除本系统内的账号与授权，不会撤销外部平台（Google / Slack 等）上的授权。删除后相关 Agent 的 tool grants 会被移除。\n\n确认删除\n取消",
+        "result": "已删除连接器账号「mock.gmail@example.com（mock）」。已级联移除以下智能体的工具授权：Milo。"
+      }
+    },
+    {
+      "name": "agents: connector grant cascaded, media grant remains",
+      "ok": true,
+      "detail": {
+        "grantsText": "工具授权（默认拒绝）\n\nOwner 连接器账号 / 媒体 Provider 按 Agent 单独授权；写/付费工具默认需审批，可改为 deny。\n\n保存工具授权\n默认拒绝：没有 grant 的工具不可见、不可调用；未勾选的工具不会授予。 写/付费工具在 approval 下每次调用都需审批，deny 完全禁止；enabled=false 保留配置但不生效。\n媒体授权\nMock Media\ntoolkit: media\n\npc_media_mock\n\n移除\n\n允许的工具（至少选 1 个）\n\ngenerate_image\n写 · 需审批\n生成图片（付费/写副作用，需审批）\ngenerate_video\n写 · 需审批\n生成视频（付费/写副作用，需审批）\n写/付费策略（write_policy）\napproval · 每次写/付费需审批\ndeny · 禁止写/付费调用\n启用（enabled）\n\n添加连接器授权\n\n还没有已连接的账号。请先到 连接器页面 连接账号。\n\n添加媒体授权\n\n没有可新增的已启用媒体 Provider（kind=media）。可跳过媒体授权。"
+      }
+    }
+  ],
+  "consoleErrors": [
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 409 (Conflict)"
+  ],
+  "pageErrors": [],
+  "accountId": "ca_658afd5d430a",
+  "happyFlowConsoleErrors": [],
+  "happyFlowPageErrors": [],
+  "errorFlows": {
+    "connectorUnavailable": "连接失败\n\n当前部署没有可用的真实连接器配置（缺少 Composio key 或 OAuth 配置），无法发起连接。\n\nHTTP 503 · connector_unavailable",
+    "scheduleDisabled": "操作失败\n\n该定时任务已停用，请先启用后再立即运行。\n\nHTTP 409 · schedule_disabled"
+  },
+  "deliberateErrorConsoleErrors": [
+    "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "Failed to load resource: the server responded with a status of 409 (Conflict)"
+  ],
+  "consoleErrorCount": 0,
+  "pageErrorCount": 0
+}

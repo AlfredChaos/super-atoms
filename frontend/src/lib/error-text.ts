@@ -29,6 +29,31 @@ const ERROR_MESSAGES: Record<string, string> = {
   card_action_not_supported: "该卡片不支持这个动作。",
   unauthenticated: "会话已失效，请刷新页面重新建立匿名会话。",
   forbidden: "没有权限执行该操作。",
+  agent_not_found: "智能体不存在或已被移除。",
+  readonly_field: "这些字段是只读的，不能修改。",
+  invalid_agent: "智能体配置不合法：请检查系统提示词与模型配置（模型参数需为 ≤4KB 的 JSON 对象，且不能包含密钥字段）。",
+  invalid_api_key_ref: "不接受明文 API key；这里只使用运维配置的 Secret 引用名，不会显示或保存密钥。",
+  skill_not_installed: "该技能尚未安装到你的技能库，请先到技能市场安装后再绑定。",
+  skill_not_found: "技能目录中找不到该技能。",
+  owner_skill_not_found: "已安装的技能不存在，可能已被卸载。",
+  file_not_found: "技能文件不存在。",
+  skill_too_large: "技能快照超过大小限制（最多 100 个文件、2MB 文本）。",
+  skill_fetch_failed: "从 GitHub 拉取技能失败（网络或上游错误），请稍后重试。",
+  invalid_skill: "技能内容不符合规范：需要包含合法的 SKILL.md，且路径/编码安全。",
+  invalid_schedule: "cron 或时区不合法：cron 需为 5 段（分 时 日 月 周），时区需为 IANA 名称（如 Asia/Shanghai）。",
+  schedule_not_found: "定时任务不存在或已被删除。",
+  schedule_disabled: "该定时任务已停用，请先启用后再立即运行。",
+  connector_account_not_found: "连接器账号不存在或已被删除。",
+  connector_account_not_connected: "连接器账号尚未连接成功，不能授权给智能体。",
+  connector_unavailable: "当前部署没有可用的真实连接器配置（缺少 Composio key 或 OAuth 配置），无法发起连接。",
+  unsupported_toolkit: "不支持的连接器工具包。",
+  connector_auth_failed: "连接器验证失败，请检查账号状态或重新连接。",
+  invalid_oauth_state: "OAuth 授权状态无效或已过期，请重新发起连接。",
+  invalid_grant: "工具授权不合法：请检查账号/Provider、工具名（不能为空或使用通配符）与写策略。",
+  tool_not_allowed: "授权中包含该工具包不支持的写/读工具。",
+  provider_not_found: "Provider 配置不存在或当前账号不可用。",
+  provider_in_use: "Provider 仍被智能体或默认配置引用，不能删除。",
+  system_provider_read_only: "系统 Provider 为只读配置，不能修改或删除。",
   issue_not_found: "Issue 不存在或已被移除。",
   issue_blocked: "依赖尚未全部完成，暂时不能派发。",
   issue_not_assigned: "需要先把 Issue 指派给一个 Agent 才能派发。",
@@ -55,6 +80,7 @@ const ERROR_MESSAGES: Record<string, string> = {
 /** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */
 export function describeError(error: unknown, fallback = "操作失败，请重试"): string {
   if (error instanceof ApiError) {
+    if (error.code === "validation_error" && error.message) return error.message;
     const mapped = ERROR_MESSAGES[error.code];
     if (mapped) return mapped;
     return error.message || `${fallback}（${error.status}）`;

@@ -27,6 +27,7 @@ export const SESSION: SessionResponse = {
     message_attachments: 4,
     quota_enforcement: "placeholder",
   },
+  model_capabilities: { vision: false },
 };
 
 export const BOOTSTRAP = {

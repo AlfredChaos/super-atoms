@@ -11,33 +11,6 @@ import { Buffer } from "node:buffer";
 import crypto from "node:crypto";
 import zlib from "node:zlib";
 
-const ASSET_MAX_BYTES = 25 * 1024 * 1024;
-const ALLOWED_MIMES = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-  "video/mp4",
-  "video/webm",
-  "audio/mpeg",
-  "audio/wav",
-  "text/plain",
-  "text/markdown",
-]);
-const MIME_BY_EXT = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  webp: "image/webp",
-  gif: "image/gif",
-  mp4: "video/mp4",
-  webm: "video/webm",
-  mp3: "audio/mpeg",
-  wav: "audio/wav",
-  txt: "text/plain",
-  md: "text/markdown",
-};
-const REJECTED_EXT = new Set(["svg", "html", "htm", "js", "mjs", "cjs", "jsx", "ts", "tsx"]);
 const LANGUAGE_BY_EXT = {
   tsx: "tsx", ts: "ts", jsx: "jsx", js: "js", mjs: "js", cjs: "js",
   json: "json", css: "css", scss: "scss", html: "html", htm: "html",
@@ -634,8 +607,9 @@ export function seedWorkspaceDemo({
     created_at: now(),
     updated_at: now(),
   };
-  state.assets.set(asset.id, asset);
-  state.assetContent.set(asset.id, { data: heroPng, mime: "image/png", thumbnail: heroPng });
+  asset.latest_job_id = "aj_demo_hero";
+  asset.canvas_node_id = "cn_demo_asset";
+  state.assets.set(asset.id, { asset, bytes: heroPng });
   state.assetJobs.set(asset.id, {
     id: "aj_demo_hero",
     project_id: projectId,
@@ -668,7 +642,9 @@ export function seedWorkspaceDemo({
   };
   state.canvasItems.set(projectId, [node]);
 
-  const conversation = createConversation(projectId, "主聊天");
+  const existingConversation = projectConversationsForSeed(state, projectId);
+  const conversation = existingConversation ?? createConversation(projectId, "主聊天");
+  if (!conversation.current_version_id) conversation.current_version_id = v2.id;
   const card = {
     id: "card_demo_preview",
     project_id: projectId,
@@ -690,6 +666,15 @@ export function seedWorkspaceDemo({
   emit(projectId, "card.created", { card }, { conversation_id: conversation.id, ticket_id: card.ticket_id });
 }
 
+function projectConversationsForSeed(state, projectId) {
+  for (const conversation of state.conversations.values()) {
+    if (conversation.project_id === projectId && conversation.title === "主聊天") {
+      return conversation;
+    }
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* Helpers shared by routes                                            */
 /* ------------------------------------------------------------------ */
@@ -706,46 +691,88 @@ function groupView(group) {
   return { ...group };
 }
 
-function assetCanvasNodeId(state, assetId) {
-  for (const items of state.canvasItems.values()) {
-    const node = items.find((item) => item.item_type === "asset" && item.ref_id === assetId);
-    if (node) return node.id;
-  }
-  return null;
-}
-
-function assetView(state, asset) {
-  const job = state.assetJobs.get(asset.id);
+/** Asset record shape shared with server.mjs: `{ asset, bytes: Buffer }`. */
+function assetView(record) {
+  const asset = record?.asset ?? record;
   const thumbnailAvailable =
     (asset.kind === "image" || asset.kind === "video") &&
     ["pending", "processing", "ready", "archived"].includes(asset.status);
   return {
-    id: asset.id,
-    project_id: asset.project_id,
-    kind: asset.kind,
-    source: asset.source,
-    status: asset.status,
-    original_filename: asset.original_filename ?? null,
-    mime: asset.mime ?? null,
-    bytes: asset.bytes ?? 0,
-    sha256: asset.sha256 ?? null,
-    width: asset.width ?? null,
-    height: asset.height ?? null,
-    duration_ms: asset.duration_ms ?? null,
-    meta: asset.meta ?? {},
-    created_by: asset.created_by ?? "owner",
-    created_by_agent_id: asset.created_by_agent_id ?? null,
-    ticket_id: asset.ticket_id ?? null,
-    run_id: asset.run_id ?? null,
-    latest_job_id: job?.id ?? null,
-    canvas_node_id: assetCanvasNodeId(state, asset.id),
+    ...asset,
+    latest_job_id: asset.latest_job_id ?? null,
+    canvas_node_id: asset.canvas_node_id ?? null,
     referenced_by_versions: asset.referenced_by_versions ?? [],
     content_url: `/api/assets/${asset.id}/content`,
     thumbnail_url: thumbnailAvailable ? `/api/assets/${asset.id}/thumbnail` : null,
-    archived_at: asset.archived_at ?? null,
-    created_at: asset.created_at,
-    updated_at: asset.updated_at,
   };
+}
+
+/** Place a ready asset into the material group (idempotent); sets asset.canvas_node_id. */
+export function placeReadyAsset(state, asset, { emit, uid, now }) {
+  if (!asset || asset.status !== "ready") return null;
+  const meta = asset.meta ?? {};
+  if (meta.place_on_canvas === false || meta.purpose === "message") return null;
+  const projectId = asset.project_id;
+  const items = state.canvasItems.get(projectId) ?? [];
+  const existing = items.find(
+    (item) => item.item_type === "asset" && item.ref_id === asset.id,
+  );
+  if (existing) {
+    asset.canvas_node_id = existing.id;
+    return existing;
+  }
+  const groups = state.canvasGroups.get(projectId) ?? [];
+  let group = meta.group_id
+    ? groups.find((candidate) => candidate.id === meta.group_id)
+    : null;
+  if (!group) group = groups.find((candidate) => candidate.label === "素材") ?? null;
+  if (!group) {
+    group = {
+      id: uid("cg"),
+      project_id: projectId,
+      label: "素材",
+      x: 40,
+      y: 280,
+      width: 620,
+      height: 300,
+      z_index: 0,
+      created_at: now(),
+      updated_at: now(),
+    };
+    groups.push(group);
+    state.canvasGroups.set(projectId, groups);
+  }
+  const count = items.filter((item) => item.item_type === "asset").length;
+  const node = {
+    id: uid("cn"),
+    project_id: projectId,
+    item_type: "asset",
+    ref_id: asset.id,
+    x: 60 + (count % 4) * 190,
+    y: 316 + Math.floor(count / 4) * 125,
+    width: 180,
+    height: 110,
+    z_index: 2,
+    group_id: group.id,
+    data: {},
+    created_at: now(),
+    updated_at: now(),
+  };
+  items.push(node);
+  state.canvasItems.set(projectId, items);
+  asset.canvas_node_id = node.id;
+  const revision = (state.canvasRevision.get(projectId) ?? 0) + 1;
+  state.canvasRevision.set(projectId, revision);
+  emit(projectId, "canvas.updated", {
+    revision,
+    changed: {
+      node_ids: [node.id],
+      group_ids: [group.id],
+      change: "auto_nodes",
+      reason: "asset_ready",
+    },
+  });
+  return node;
 }
 
 function jobView(job) {
@@ -785,50 +812,6 @@ function lineDiff(path, oldText, newText) {
     lines.push(`${op.type === "add" ? "+" : op.type === "del" ? "-" : " "}${op.line}`);
   }
   return { patch: lines.join("\n") + "\n", additions, deletions };
-}
-
-function parseMultipart(buffer, contentType) {
-  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType ?? "");
-  const boundary = match?.[1] ?? match?.[2];
-  if (!boundary) return { fields: {}, file: null };
-  const raw = buffer.toString("latin1");
-  const segments = raw.split(`--${boundary}`);
-  const fields = {};
-  let file = null;
-  for (const segment of segments) {
-    if (!segment || segment === "--\r\n" || segment === "--" || segment.startsWith("--")) continue;
-    const trimmed = segment.replace(/^\r\n/, "").replace(/\r\n$/, "");
-    const headerEnd = trimmed.indexOf("\r\n\r\n");
-    if (headerEnd === -1) continue;
-    const headerText = trimmed.slice(0, headerEnd);
-    const bodyText = trimmed.slice(headerEnd + 4).replace(/\r\n$/, "");
-    const nameMatch = /name="([^"]+)"/.exec(headerText);
-    if (!nameMatch) continue;
-    const fieldName = nameMatch[1];
-    const filenameMatch = /filename="([^"]*)"/.exec(headerText);
-    if (fieldName === "file" || filenameMatch) {
-      const typeMatch = /content-type:\s*([^\r\n]+)/i.exec(headerText);
-      file = {
-        filename: filenameMatch?.[1] ?? "upload",
-        contentType: (typeMatch?.[1] ?? "").trim().toLowerCase(),
-        data: Buffer.from(bodyText, "latin1"),
-      };
-    } else {
-      fields[fieldName] = bodyText;
-    }
-  }
-  return { fields, file };
-}
-
-async function readRawBody(req, maxBytes) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxBytes) return { tooLarge: true, buffer: null };
-    chunks.push(chunk);
-  }
-  return { tooLarge: false, buffer: Buffer.concat(chunks) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -1030,8 +1013,9 @@ export function createWorkspaceApi({
         });
       }
     }
-    for (const asset of state.assets.values()) {
-      if (asset.project_id !== projectId) continue;
+    for (const record of state.assets.values()) {
+      const asset = record.asset;
+      if (!asset || asset.project_id !== projectId) continue;
       for (const ref of asset.referenced_by_versions ?? []) {
         if (!versionIds.has(ref.id)) continue;
         edges.push({
@@ -1079,67 +1063,10 @@ export function createWorkspaceApi({
     };
   }
 
-  function placeAssetOnCanvas(asset) {
-    const projectId = asset.project_id;
-    if (asset.meta?.place_on_canvas === false) return;
-    const items = state.canvasItems.get(projectId) ?? [];
-    const existing = items.find(
-      (item) => item.item_type === "asset" && item.ref_id === asset.id,
-    );
-    if (existing) return;
-    const groups = state.canvasGroups.get(projectId) ?? [];
-    let group = asset.meta?.group_id
-      ? groups.find((candidate) => candidate.id === asset.meta.group_id)
-      : null;
-    if (!group) group = groups.find((candidate) => candidate.label === "素材") ?? null;
-    if (!group) {
-      group = {
-        id: uid("cg"),
-        project_id: projectId,
-        label: "素材",
-        x: 40,
-        y: 280,
-        width: 620,
-        height: 300,
-        z_index: 0,
-        created_at: now(),
-        updated_at: now(),
-      };
-      groups.push(group);
-      state.canvasGroups.set(projectId, groups);
-    }
-    const count = items.filter((item) => item.item_type === "asset").length;
-    const node = {
-      id: uid("cn"),
-      project_id: projectId,
-      item_type: "asset",
-      ref_id: asset.id,
-      x: 60 + (count % 4) * 190,
-      y: 316 + Math.floor(count / 4) * 125,
-      width: 180,
-      height: 110,
-      z_index: 2,
-      group_id: group.id,
-      data: {},
-      created_at: now(),
-      updated_at: now(),
-    };
-    items.push(node);
-    state.canvasItems.set(projectId, items);
-    state.canvasRevision.set(projectId, (state.canvasRevision.get(projectId) ?? 0) + 1);
-    emit(projectId, "canvas.updated", {
-      revision: state.canvasRevision.get(projectId) ?? 0,
-      changed: {
-        node_ids: [node.id],
-        group_ids: [group.id],
-        change: "auto_nodes",
-        reason: "asset_ready",
-      },
-    });
-  }
-
-  function setAssetStatus(asset, status, patch = {}) {
-    Object.assign(asset, patch, { status, updated_at: now() });
+  function setAssetStatus(record, status, patch = {}) {
+    const asset = record.asset;
+    const { jobStatus, jobError, ...assetFields } = patch;
+    Object.assign(asset, assetFields, { status, updated_at: now() });
     const job = state.assetJobs.get(asset.id);
     if (job) {
       if (status === "processing") {
@@ -1150,42 +1077,42 @@ export function createWorkspaceApi({
         job.finished_at = now();
         job.error = null;
       } else if (status === "failed") {
-        job.status = patch.jobStatus ?? "failed";
+        job.status = jobStatus ?? "failed";
         job.finished_at = now();
-        job.error = patch.jobError ?? "mock provider: 生成失败，请重试";
+        job.error = jobError ?? "mock provider: 生成失败，请重试";
       }
       emit(asset.project_id, "asset_job.updated", { job: jobView(job) });
     }
     if (status === "ready") {
-      const content = state.assetContent.get(asset.id);
-      if (!content) {
+      if (!record.bytes || record.bytes.length === 0) {
         const png = makePng(320, 200, [176, 70, 25], [250, 246, 241]);
-        state.assetContent.set(asset.id, { data: png, mime: "image/png", thumbnail: png });
+        record.bytes = png;
         asset.mime = "image/png";
         asset.bytes = png.length;
         asset.sha256 = sha256Hex(png);
         asset.width = 320;
         asset.height = 200;
       }
-      placeAssetOnCanvas(asset);
+      placeReadyAsset(state, asset, { emit, uid, now });
     }
-    emit(asset.project_id, "asset.updated", { asset: assetView(state, asset) });
+    emit(asset.project_id, "asset.updated", { asset: assetView(record) });
   }
 
-  function scheduleAsset(asset, { fail = false } = {}) {
-    const token = (tokens.get(asset.id) ?? 0) + 1;
-    tokens.set(asset.id, token);
-    const active = () => tokens.get(asset.id) === token;
+  function scheduleAsset(record, { fail = false } = {}) {
+    const assetId = record.asset.id;
+    const token = (tokens.get(assetId) ?? 0) + 1;
+    tokens.set(assetId, token);
+    const active = () => tokens.get(assetId) === token;
     setTimeout(() => {
       if (!active()) return;
-      const current = state.assets.get(asset.id);
-      if (!current || current.status !== "pending") return;
+      const current = state.assets.get(assetId);
+      if (!current || current.asset.status !== "pending") return;
       setAssetStatus(current, "processing");
     }, 350);
     setTimeout(() => {
       if (!active()) return;
-      const current = state.assets.get(asset.id);
-      if (!current || current.status !== "processing") return;
+      const current = state.assets.get(assetId);
+      if (!current || current.asset.status !== "processing") return;
       if (fail) {
         setAssetStatus(current, "failed", {
           jobStatus: "failed",
@@ -1422,136 +1349,7 @@ export function createWorkspaceApi({
       });
     }
 
-    /* ------------------------- Assets ------------------------- */
-    match = pathname.match(/^\/api\/projects\/([^/]+)\/assets$/);
-    if (match && method === "GET") {
-      const projectId = parseBodyId(match[1]);
-      if (!state.projects.has(projectId)) {
-        return replyError(res, 404, "project_not_found", "project not found");
-      }
-      const kind = url.searchParams.get("kind");
-      const source = url.searchParams.get("source");
-      const status = url.searchParams.get("status");
-      const includeArchived = url.searchParams.get("include_archived") === "true";
-      const items = [...state.assets.values()]
-        .filter((asset) => asset.project_id === projectId)
-        .filter((asset) => includeArchived || asset.status !== "archived")
-        .filter((asset) => !kind || asset.kind === kind)
-        .filter((asset) => !source || asset.source === source)
-        .filter((asset) => !status || asset.status === status)
-        .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
-        .map((asset) => assetView(state, asset));
-      return replyJson(res, 200, { items, next_cursor: null });
-    }
-    if (match && method === "POST") {
-      const projectId = parseBodyId(match[1]);
-      if (!state.projects.has(projectId)) {
-        return replyError(res, 404, "project_not_found", "project not found");
-      }
-      const contentType = req.headers["content-type"] ?? "";
-      if (!String(contentType).toLowerCase().startsWith("multipart/form-data")) {
-        return replyError(res, 400, "bad_request", "multipart/form-data file is required");
-      }
-      const raw = await readRawBody(req, ASSET_MAX_BYTES + 1024 * 1024);
-      if (raw.tooLarge) return replyError(res, 413, "file_too_large", "File exceeds 25MB limit");
-      const parsed = parseMultipart(raw.buffer, String(contentType));
-      if (!parsed.file) return replyError(res, 400, "bad_request", "file is required", { field: "file" });
-      const ext = (parsed.file.filename.split(".").pop() ?? "").toLowerCase();
-      const mime = parsed.file.contentType && parsed.file.contentType !== "application/octet-stream"
-        ? parsed.file.contentType
-        : MIME_BY_EXT[ext] ?? "";
-      if (REJECTED_EXT.has(ext) || !ALLOWED_MIMES.has(mime)) {
-        return replyError(
-          res,
-          415,
-          "unsupported_media_type",
-          "Unsupported media type; SVG/HTML/JS are rejected",
-        );
-      }
-      if (parsed.file.data.length > ASSET_MAX_BYTES) {
-        return replyError(res, 413, "file_too_large", "File exceeds 25MB limit");
-      }
-      const placeOnCanvas = parsed.fields.place_on_canvas !== "false";
-      const requestedGroup = parsed.fields.group_id || null;
-      if (requestedGroup) {
-        const groupExists = (state.canvasGroups.get(projectId) ?? []).some(
-          (group) => group.id === requestedGroup,
-        );
-        if (!groupExists) {
-          return replyError(res, 404, "canvas_group_not_found", "canvas group not found");
-        }
-      }
-      const assetId = uid("as");
-      const kind =
-        mime.startsWith("image/") ? "image" :
-        mime.startsWith("video/") ? "video" :
-        mime.startsWith("audio/") ? "audio" : "text";
-      const asset = {
-        id: assetId,
-        project_id: projectId,
-        kind,
-        source: "upload",
-        status: "pending",
-        original_filename: parsed.file.filename,
-        mime,
-        bytes: parsed.file.data.length,
-        sha256: sha256Hex(parsed.file.data),
-        width: kind === "image" ? 640 : kind === "video" ? 640 : null,
-        height: kind === "image" ? 420 : kind === "video" ? 360 : null,
-        duration_ms: kind === "video" ? 12000 : kind === "audio" ? 45000 : null,
-        meta: {
-          purpose: parsed.fields.purpose || "canvas",
-          place_on_canvas: placeOnCanvas,
-          group_id: requestedGroup,
-          prompt: null,
-          provider: null,
-          model: null,
-        },
-        created_by: "owner",
-        created_by_agent_id: null,
-        ticket_id: null,
-        run_id: null,
-        referenced_by_versions: [],
-        archived_at: null,
-        created_at: now(),
-        updated_at: now(),
-      };
-      let textSnapshot = null;
-      if (kind === "text") {
-        textSnapshot = parsed.file.data.toString("utf8").slice(0, 256 * 1024);
-        asset.meta.text = textSnapshot;
-        asset.meta.has_text = parsed.file.data.length <= 256 * 1024;
-      }
-      const contentRecord = {
-        data: parsed.file.data,
-        mime,
-        thumbnail: null,
-        text: textSnapshot,
-      };
-      state.assets.set(assetId, asset);
-      const job = {
-        id: uid("aj"),
-        project_id: projectId,
-        asset_id: assetId,
-        type: "upload_process",
-        provider_config_id: null,
-        prompt: null,
-        params: {},
-        status: "queued",
-        error: null,
-        attempts: 1,
-        started_at: null,
-        finished_at: null,
-        created_at: now(),
-      };
-      state.assetJobs.set(assetId, job);
-      state.assetContent.set(assetId, contentRecord);
-      emit(projectId, "asset.created", { asset: assetView(state, asset) });
-      emit(projectId, "asset_job.created", { job: jobView(job) });
-      scheduleAsset(asset);
-      return replyJson(res, 202, { asset: assetView(state, asset), job_id: job.id });
-    }
-
+    /* ------------------------- Assets (generate/retry/cancel; list/upload/content/thumbnail live in server.mjs) ------------------------- */
     match = pathname.match(/^\/api\/projects\/([^/]+)\/assets\/generate$/);
     if (match && method === "POST") {
       const projectId = parseBodyId(match[1]);
@@ -1569,6 +1367,7 @@ export function createWorkspaceApi({
       }
       const placeOnCanvas = body.place_on_canvas !== false;
       const assetId = uid("as");
+      const jobId = uid("aj");
       const asset = {
         id: assetId,
         project_id: projectId,
@@ -1595,14 +1394,15 @@ export function createWorkspaceApi({
         created_by_agent_id: null,
         ticket_id: null,
         run_id: null,
+        latest_job_id: jobId,
+        canvas_node_id: null,
         referenced_by_versions: [],
         archived_at: null,
         created_at: now(),
         updated_at: now(),
       };
-      state.assets.set(assetId, asset);
       const job = {
-        id: uid("aj"),
+        id: jobId,
         project_id: projectId,
         asset_id: assetId,
         type: kind === "image" ? "generate_image" : "generate_video",
@@ -1616,85 +1416,21 @@ export function createWorkspaceApi({
         finished_at: null,
         created_at: now(),
       };
+      const record = { asset, bytes: Buffer.alloc(0) };
+      state.assets.set(assetId, record);
       state.assetJobs.set(assetId, job);
-      emit(projectId, "asset.created", { asset: assetView(state, asset) });
+      emit(projectId, "asset.created", { asset: assetView(record) });
       emit(projectId, "asset_job.created", { job: jobView(job) });
       const shouldFail = /fail|失败/i.test(prompt);
-      scheduleAsset(asset, { fail: shouldFail });
-      return replyJson(res, 202, { asset: assetView(state, asset), job_id: job.id });
-    }
-
-    match = pathname.match(/^\/api\/assets\/([^/]+)$/);
-    if (match && method === "GET") {
-      const asset = state.assets.get(parseBodyId(match[1]));
-      if (!asset) return replyError(res, 404, "asset_not_found", "asset not found");
-      return replyJson(res, 200, assetView(state, asset));
-    }
-
-    match = pathname.match(/^\/api\/assets\/([^/]+)\/content$/);
-    if (match && method === "GET") {
-      const assetId = parseBodyId(match[1]);
-      const asset = state.assets.get(assetId);
-      const content = state.assetContent.get(assetId);
-      if (!asset || !content) {
-        return replyError(res, 404, "asset_not_found", "asset not found");
-      }
-      const data = content.data;
-      const total = data.length;
-      const etag = `"${sha256Hex(data)}"`;
-      const headers = {
-        "Content-Type": content.mime || asset.mime || "application/octet-stream",
-        "Cache-Control": "private, max-age=3600",
-        "Accept-Ranges": "bytes",
-        ETag: etag,
-      };
-      const range = req.headers.range;
-      if (range && range.startsWith("bytes=")) {
-        const [startText, endText] = String(range).slice(6).split("-");
-        const start = startText ? Number(startText) : 0;
-        const end = endText ? Math.min(Number(endText), total - 1) : total - 1;
-        if (!Number.isFinite(start) || start < 0 || start >= total || end < start) {
-          res.writeHead(416, { "Content-Range": `bytes */${total}` });
-          res.end();
-          return true;
-        }
-        const chunk = data.subarray(start, end + 1);
-        res.writeHead(206, {
-          ...headers,
-          "Content-Range": `bytes ${start}-${end}/${total}`,
-          "Content-Length": String(chunk.length),
-        });
-        res.end(chunk);
-        return true;
-      }
-      res.writeHead(200, { ...headers, "Content-Length": String(total) });
-      res.end(data);
-      return true;
-    }
-
-    match = pathname.match(/^\/api\/assets\/([^/]+)\/thumbnail$/);
-    if (match && method === "GET") {
-      const assetId = parseBodyId(match[1]);
-      const asset = state.assets.get(assetId);
-      const content = state.assetContent.get(assetId);
-      if (!asset) return replyError(res, 404, "asset_not_found", "asset not found");
-      const thumbnail = content?.thumbnail;
-      if (!thumbnail) {
-        return replyError(res, 404, "thumbnail_not_available", "thumbnail not available");
-      }
-      res.writeHead(200, {
-        "Content-Type": "image/png",
-        "Cache-Control": "private, max-age=3600",
-        "Content-Length": String(thumbnail.length),
-      });
-      res.end(thumbnail);
-      return true;
+      scheduleAsset(record, { fail: shouldFail });
+      return replyJson(res, 202, { asset: assetView(record), job_id: job.id });
     }
 
     match = pathname.match(/^\/api\/assets\/([^/]+)\/retry$/);
     if (match && method === "POST") {
-      const asset = state.assets.get(parseBodyId(match[1]));
-      if (!asset) return replyError(res, 404, "asset_not_found", "asset not found");
+      const record = state.assets.get(parseBodyId(match[1]));
+      if (!record) return replyError(res, 404, "asset_not_found", "asset not found");
+      const asset = record.asset;
       if (asset.status !== "failed") {
         return replyError(res, 409, "asset_not_retryable", "asset is not failed");
       }
@@ -1716,26 +1452,28 @@ export function createWorkspaceApi({
       };
       state.assetJobs.set(asset.id, job);
       asset.status = "pending";
+      asset.latest_job_id = job.id;
       asset.updated_at = now();
-      emit(asset.project_id, "asset.updated", { asset: assetView(state, asset) });
+      emit(asset.project_id, "asset.updated", { asset: assetView(record) });
       emit(asset.project_id, "asset_job.created", { job: jobView(job) });
-      scheduleAsset(asset, { fail: false });
-      return replyJson(res, 202, { asset: assetView(state, asset), job_id: job.id });
+      scheduleAsset(record, { fail: false });
+      return replyJson(res, 202, { asset: assetView(record), job_id: job.id });
     }
 
     match = pathname.match(/^\/api\/assets\/([^/]+)\/cancel$/);
     if (match && method === "POST") {
-      const asset = state.assets.get(parseBodyId(match[1]));
-      if (!asset) return replyError(res, 404, "asset_not_found", "asset not found");
+      const record = state.assets.get(parseBodyId(match[1]));
+      if (!record) return replyError(res, 404, "asset_not_found", "asset not found");
+      const asset = record.asset;
       const active = asset.status === "pending" || asset.status === "processing";
       if (active) {
         tokens.set(asset.id, (tokens.get(asset.id) ?? 0) + 1);
-        setAssetStatus(asset, "failed", {
+        setAssetStatus(record, "failed", {
           jobStatus: "cancelled",
           jobError: "cancelled",
         });
       }
-      return replyJson(res, active ? 202 : 200, { asset: assetView(state, asset) });
+      return replyJson(res, active ? 202 : 200, { asset: assetView(record) });
     }
 
     /* -------------------- Version files / diff ---------------- */

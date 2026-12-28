@@ -211,3 +211,31 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 - 本版**没有** `POST /api/projects/{pid}/agents` 自定义 Agent 创建；用户自定义 Agent 放 P1（需 `features.custom_agents=true` 且另行发布端点契约）。
 - 本版没有自定义工具/任意代码/自定义 MCP 服务器注册；连接器只通过 owner 已有账号 + grant，媒体只通过 media provider + grant。
 - Agent 配置变更不自动重跑已有 Ticket；需要重新派发时使用 `POST /api/issues/{id}/dispatch` 或新消息。
+
+## 6. W2-05 实现补充（错误码与行为细化）
+
+本节补充上述契约在实现中的具体错误码与边界，保持向后兼容：
+
+- `GET /api/projects/{project_id}/agents`：若 S1-01 创建的默认项目尚无项目级 Agent，会在本次请求内一次性补齐 Milo/Nova/Pip/Scout（与聊天团队懒修复一致）。列表项省略 `tool_grants`（避免重负载），详情 `GET /api/agents/{agent_id}` 含完整 `tool_grants`。
+- `PATCH /api/agents/{agent_id}`：
+  - 只读字段（`key`/`name`/`role`/`description`/`avatar`/`tools_whitelist`/`revision`/`skills`/`tool_grants` 等）传入返回 **422 `readonly_field`**；`api_key` 返回 **422 `invalid_api_key_ref`**；`model_config` 中出现明文 key 或未知字段返回 **422 `invalid_agent`**。
+  - `model_config.provider_config_id` 不存在/跨 owner/非 llm/禁用均返回 **422 `invalid_agent`**（`details.reason` 为 `provider_not_found` / `provider_kind_invalid` / `provider_disabled`）。
+  - `instructions` 空白或超过 32,000 字符返回 **422 `invalid_agent`**；空 body 返回 **422 `invalid_agent`**。
+  - 成功 `revision += 1`，同事务写 `project_events(type=agent.updated, data={agent_id, revision, changed[]})`。
+- `PUT /api/agents/{agent_id}/skills`：
+  - `skill_ids` 去重后超过 20 个返回 **422 `validation_error`**（`details.max=20`）；任一技能不属于当前 owner 或不存在返回 **422 `skill_not_installed`**（不区分跨 owner 与不存在，防止枚举）。
+  - 成功整体替换绑定、`revision += 1` 并写 `agent.updated`（`changed=["skills"]`）。
+- 技能目录：
+  - `source_type="official"` 条目为平台官方种子（默认是 GitHub 链接；若部署镜像在 `skills/builtin/` 提供本地内置技能，则 bootstrap 时安装为 `source_type="builtin"` 快照并标记 `installed=true`）；`source_type="community"` 条目仅存 GitHub 链接与元数据。
+  - 目录详情 `files_preview` 为当前 owner 已安装该技能时的文件元数据列表（`path`/`bytes`/`sha256`），不含正文；未安装时为空数组。
+  - 列表/详情不存在的 catalog id 返回 **404 `skill_not_found`**。
+- 安装 `POST /api/skills/catalog/{skill_id}/install`：
+  - 只抓取技能子目录内的 `SKILL.md`、`references/**`、`scripts/**` 文本；其他目录/文件忽略。必须含合法 `SKILL.md` frontmatter（`name` 匹配 `^[a-z0-9]+(?:-[a-z0-9]+)*$` 且 ≤64，`description` 1–1024 字符）。
+  - 文件数 >100 或总文本 >2MB 返回 **413 `skill_too_large`**；路径穿越/绝对路径/隐藏文件/非法 frontmatter/二进制（含 NUL）返回 **422 `invalid_skill`**；GitHub/传输失败返回 **502 `skill_fetch_failed`**。
+  - 快照记录 `source={repo_url, path, ref, commit}`（commit 为解析后的 40/64 位 SHA）、各文件 `sha256`/`bytes`、整体 `content_sha256` 与 `license`（优先源仓库 license，缺失时回退 catalog license）。
+  - 已安装返回 **200** 且响应带 `already_installed: true`（不再抓取）；新安装 **201** 且 `already_installed: false`。内置技能卸载后可通过同一端点从本地内置快照重新安装。
+- 已安装技能读取：
+  - `GET /api/skills/installed/{owner_skill_id}` 默认仅返回元数据；`include_content=true` 时 `files[].content` 附带文本（总量受 2MB 上限约束）。
+  - 文件读取路径需 URL 编码（含 `/`），路径遍历/不存在统一 **404 `file_not_found`**。
+  - 跨 owner 的 `owner_skill_id` 统一 **404 `owner_skill_not_found`**。
+  - `DELETE /api/skills/installed/{owner_skill_id}` 删除快照与绑定，逐一对受影响 Agent `revision += 1` 并写 `agent.updated`，返回 `affected_agents`（按 Milo/Nova/Pip/Scout 顺序）；下一次 run 的 materializer 不再加载该技能。

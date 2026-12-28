@@ -435,7 +435,62 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 `outcome ∈ {accept, ignore, stop, would_accept}`；`mode ∈ {observe, auto}`。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`）。
 
 ## 6. 相关限制与未在本版
-
 - 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
 - 预算/限额/并发/每日 token 拦截**未实现**；`quota_enforcement:"placeholder"`；只保留 `llm_calls`/`asset_jobs` 记账。
 - 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。
+
+## 6. W2-05 Provider 实现补充
+
+- `GET /api/providers/secret-refs` 返回运维允许的 Secret 名称白名单（`SYSTEM_LLM_API_KEY` + 常见 LLM 供应商环境变量名），`configured` 仅表示当前进程环境是否设置了该变量；**不返回任何值**。
+- `POST/PATCH /api/providers` 对 `api_key` 字段与不在白名单中的 `api_key_ref` 返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；其他字段（label/base_url/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。
+  - LLM `adapter` 支持 Agno 原生适配名（`deepseek`/`openrouter`/`openai`/`anthropic`/`google`/`gemini`/`groq`/`mistral`/`ollama`）与 `openai_like`（必须提供 `base_url`，非本地地址强制 https）；媒体支持 `mock`。
+  - `capabilities` 缺省按 adapter 默认值；显式提供时必须声明布尔 `tool_calling` 与 `structured_output`（LLM）。`params` ≤4KB 且不得包含 API key/secret 字段。
+- `PATCH /api/providers/{provider_id}` 传入 `kind`/`scope`/`adapter`/`id`/`is_default`/`read_only` 返回 **422 `readonly_field`**；system scope 一律 **403 `system_provider_read_only`**。
+- `DELETE /api/providers/{provider_id}` 被引用（任一 owner Agent 的 `model_config.provider_config_id`、任一 owner Agent 的 media `agent_tool_grants`、或 owner 默认）返回 **409 `provider_in_use`**，`details.reasons` 列出原因；system scope **403**。
+- `POST /api/providers/{provider_id}/test` 始终返回 **200**（内部异常除外）：成功 `{ok:true, latency_ms, adapter, model, error:null}`，失败 `{ok:false, latency_ms, adapter, model, error:{code,message}}`。错误消息经过密钥脱敏，不返回完整 prompt/密钥；媒体 `adapter=mock` 恒成功。
+- `PUT /api/settings/llm`：`default_provider_id=null` 清除 owner 默认并回退 system 默认；非 null 必须为当前 owner 的、`kind=llm` 且 enabled 的 Provider（system → **403**，跨 owner → **404 `provider_not_found`**，media/disabled → **422 `validation_error`**）。若同时提供非空 `default_model`，会更新该 Provider 的 `default_model`。
+
+## 7. Outbox 通知与 Look around（W2-03 契约补充）
+
+> 与 04 §6.4/§6.8 对齐：`outbox_messages` 是通知发件箱；`ui` 通道即时可用，`email`/`composio` 为明确占位（不调用外部服务，不伪造已发送）。Look around 只读巡检仅写 `suggestion_chips` 卡片与 `project_events`，不改业务表。
+
+### OutboxMessage
+
+```json
+{
+  "id": "ob_...",
+  "project_id": "9d1e...",
+  "channel": "ui",
+  "payload": {"title": "版本已通过验收", "level": "info"},
+  "status": "sent",
+  "created_at": "2026-12-28T04:00:00Z",
+  "sent_at": "2026-12-28T04:00:00Z",
+  "placeholder": false
+}
+```
+
+- `channel ∈ {ui, email, composio}`；`status ∈ {pending, sent, failed}`。
+- `ui`：创建即 `status:"sent"`、`sent_at` 非空，并写 `system.notice` 事件供 UI 通知流消费；`placeholder:false`。
+- `email` / `composio`：记录为 `status:"pending"`、`sent_at:null`、`placeholder:true`（真实通道配置后置，**不代表已发送**；worker `dispatch_outbox` 仅处理 `ui` 通道）。
+
+### `GET /api/projects/{project_id}/outbox-messages`
+
+查询 `channel`、`status`、`limit`、`cursor`；返回 `{items: OutboxMessage[], next_cursor}`（最新在前）。
+
+### `POST /api/projects/{project_id}/outbox-messages`
+
+Body `{"channel": "ui", "payload": {"title": "..."}}`；`payload` 为对象且 ≤64KB；非法通道 422 `validation_error`；超限 413 `payload_too_large`；**201** OutboxMessage。写 `ui` 通道同时产生 `system.notice` 事件（`data.outbox_message` 为 OutboxMessage 摘要）。
+
+### Look around
+
+#### `POST /api/projects/{project_id}/look-around`
+
+Owner 手动触发只读巡检（worker 可用 `look_around` 任务或每日周期扫描）。读取项目当前版本/Issue/工单/卡片/定时摘要，生成一张 `suggestion_chips` 卡（`state:"pending"`，payload：`title`、`summary`、`suggestions:[{label,prompt}]`、`read_only:true`），写 `card.created` 事件。不修改 Issue/Ticket/Version/Schedule/Policy/Memory/Asset 等业务表。**201** `{"card": Card, "read_only": true}`。
+
+## 8. 错误与实现补充（W2-03）
+
+- Webhook 端点 `enabled:false` 时入站返回 **403 `forbidden`**；删除/未知端点入站返回 **404 `webhook_not_found`**；`Content-Type` 非 `application/json` 返回 **415 `unsupported_media_type`**；body >64KB 返回 **413 `payload_too_large`**；签名/时间戳失败分别 401 `webhook_signature_invalid` / `webhook_timestamp_invalid`；重复幂等键返回 **200 `{"event_id","duplicate":true}`**，首次写入返回 **202 `{"event_id","duplicate":false}`**。入站 `inbox_events.payload` 固定标记 `{"webhook_id","label","untrusted":true,"body": <parsed JSON>}`，内容按不可信数据处理。
+- Webhook secret 以服务端主密钥（`WEBHOOK_SECRET_KEY`，缺省由部署 `DATABASE_URL` 派生）按端点 `id + 轮换 nonce` 派生 `whsec_...`；不存明文、不可从列表读取，仅创建与 `rotate-secret` 返回一次；轮换后旧 secret 立即失效。
+- Schedule `run-now` 事件 `payload={"schedule_id","triggered_by":"manual","explicit":true}`，`explicit:true` 在 policy `observe` 下仍执行为 `accept`（Fast Path 显式语义）；周期到期事件 `triggered_by:"tick"`、`explicit:false`，`dedupe_key=schedule:tick:<schedule_id>:<scheduled_for ISO>`。
+- `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`created_at`。
+- Watchdog（`watchdog_tick` worker 任务）：过期 pending request → `expired`；运行中 assignment 超时 → ticket `failed/failed` + 可重试 `system_problem` 卡（`retry_target=ticket:<id>`）；排队超时 → ticket `blocked` + 可重试 `system_problem` 卡；超时阈值由 `WATCHDOG_RUN_TIMEOUT_SECONDS` / `WATCHDOG_QUEUE_TIMEOUT_SECONDS` 配置（默认 900s）。

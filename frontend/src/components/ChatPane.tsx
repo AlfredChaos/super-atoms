@@ -16,10 +16,29 @@ import { BotAvatar } from "@/components/BotAvatar";
 import { CardView } from "@/components/cards/CardView";
 import { RunStepRow } from "@/components/cards/RunStepCard";
 import type { CardActions } from "@/components/cards/types";
+import {
+  DraftAttachmentChips,
+  MessageAttachmentChips,
+} from "@/components/chat/AttachmentChips";
 import { Button } from "@/components/ui/button";
 import { botProfileFor } from "@/lib/agent";
 import { ApiError } from "@/lib/api";
-import { getVersion, newIdempotencyKey } from "@/lib/contract";
+import {
+  CHAT_ATTACHMENT_ACCEPT,
+  draftFromMessageAttachments,
+  isAcceptedAttachment,
+  kindForMime,
+  MAX_MESSAGE_ATTACHMENTS,
+  type DraftAttachment,
+} from "@/lib/attachments";
+import { upsertRequestInCache } from "@/lib/cache-updates";
+import {
+  getRequest,
+  getVersion,
+  newIdempotencyKey,
+  uploadAsset,
+  waitForAssetReady,
+} from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
 import { formatTime, MESSAGE_STATUS_LABELS } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
@@ -102,18 +121,34 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const versions = versionsQuery.data ?? EMPTY_VERSIONS;
 
   const [draft, setDraft] = useState("");
+  const [draftAttachments, setDraftAttachments] = useState<DraftAttachment[]>([]);
   const [composerError, setComposerError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [editAttachments, setEditAttachments] = useState<DraftAttachment[]>([]);
+  const [editInitialAssetIds, setEditInitialAssetIds] = useState<string[]>([]);
   const [messageError, setMessageError] = useState<{ id: string; text: string } | null>(null);
   const [busyMessageId, setBusyMessageId] = useState<string | null>(null);
+  const [stopRequested, setStopRequested] = useState(false);
+  const [stopConfirmed, setStopConfirmed] = useState(false);
+  const [stoppedDraftVersionId, setStoppedDraftVersionId] = useState<string | null>(null);
   const submitKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const composerFileInputRef = useRef<HTMLInputElement>(null);
+  const editFileInputRef = useRef<HTMLInputElement>(null);
+  const uploadCounterRef = useRef(0);
+  const attachmentControllersRef = useRef<Map<string, AbortController>>(new Map());
+  const previewUrlsRef = useRef<Set<string>>(new Set());
 
   const maxChars = session?.limits?.message_chars ?? 16000;
   const queueLimit = session?.limits?.conversation_queue ?? 20;
+  const maxAttachments = Math.min(
+    session?.limits?.message_attachments ?? MAX_MESSAGE_ATTACHMENTS,
+    MAX_MESSAGE_ATTACHMENTS,
+  );
+  const visionSupported = session?.model_capabilities?.vision === true;
 
   const conversationSteps = useMemo(
     () =>
@@ -172,24 +207,194 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     });
   }, [cards, messages, conversationId]);
 
-  const runtimeRunning =
-    messages.some(
-      (message) =>
-        message.role === "user" && (message.status === "queued" || message.status === "processing"),
-    ) ||
-    conversationSteps.some((step) => step.status === "working" || step.status === "running");
-  const queuedCount = messages.filter(
+  const activeUserMessages = messages.filter(
     (message) =>
       message.role === "user" && (message.status === "queued" || message.status === "processing"),
-  ).length;
+  );
+  const runtimeRunning =
+    activeUserMessages.length > 0 ||
+    conversationSteps.some((step) => step.status === "working" || step.status === "running");
+  const queuedCount = activeUserMessages.length;
+  // 正在停止 intermediate state: stays visible from STOP until the server
+  // confirms (response + cancelled messages) or the run is no longer active.
+  const stopping = stopRequested && (runtimeRunning || !stopConfirmed);
+
+  useEffect(() => {
+    const controllers = attachmentControllersRef.current;
+    const previews = previewUrlsRef.current;
+    return () => {
+      for (const controller of controllers.values()) controller.abort();
+      controllers.clear();
+      for (const url of previews) {
+        if (!url.startsWith("blob:")) continue;
+        try {
+          URL.revokeObjectURL?.(url);
+        } catch {
+          // ignore blob URL cleanup failures in constrained environments
+        }
+      }
+      previews.clear();
+    };
+  }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
   }, [messages.length, cards.length, conversationSteps.length, conversationId]);
 
-  async function sendMessage(content: string, idempotencyKey?: string) {
+  function releasePreview(url?: string | null) {
+    if (!url || !url.startsWith("blob:")) return;
+    try {
+      URL.revokeObjectURL?.(url);
+    } catch {
+      // jsdom/Vitest may not support blob URL revocation; previews are optional.
+    }
+    previewUrlsRef.current.delete(url);
+  }
+
+  function abortAttachmentUpload(localId: string) {
+    const controller = attachmentControllersRef.current.get(localId);
+    if (controller) {
+      controller.abort();
+      attachmentControllersRef.current.delete(localId);
+    }
+  }
+
+  function clearDraftAttachments() {
+    for (const attachment of draftAttachments) {
+      abortAttachmentUpload(attachment.localId);
+      releasePreview(attachment.previewUrl);
+    }
+    setDraftAttachments([]);
+  }
+
+  function removeDraftAttachment(target: "composer" | "edit", localId: string) {
+    abortAttachmentUpload(localId);
+    const update = (current: DraftAttachment[]) => {
+      const item = current.find((attachment) => attachment.localId === localId);
+      releasePreview(item?.previewUrl);
+      return current.filter((attachment) => attachment.localId !== localId);
+    };
+    if (target === "edit") setEditAttachments(update);
+    else setDraftAttachments(update);
+  }
+
+  function readyAttachmentIds(items: DraftAttachment[]): string[] {
+    return items
+      .filter((attachment) => attachment.status === "ready" && attachment.assetId)
+      .map((attachment) => attachment.assetId as string);
+  }
+
+  async function addFiles(target: "composer" | "edit", fileList: FileList | File[] | null) {
+    const files = Array.from(fileList ?? []);
+    if (files.length === 0) return;
+    setComposerError(null);
+    const current = target === "edit" ? editAttachments : draftAttachments;
+    const remaining = maxAttachments - current.length;
+    if (remaining <= 0) {
+      setComposerError(`最多只能附加 ${maxAttachments} 个附件。`);
+      return;
+    }
+    const accepted: File[] = [];
+    let rejectedNote: string | null = null;
+    for (const file of files) {
+      if (!isAcceptedAttachment(file)) {
+        rejectedNote = `不支持的附件类型：${file.name}（仅支持图片 PNG/JPEG/WebP/GIF 与文本/Markdown）`;
+        continue;
+      }
+      if (file.size > 25 * 1024 * 1024) {
+        rejectedNote = `附件过大：${file.name}（单个上限 25MB）`;
+        continue;
+      }
+      accepted.push(file);
+    }
+    if (rejectedNote) setComposerError(rejectedNote);
+    const batch = accepted.slice(0, remaining);
+    if (accepted.length > remaining) {
+      setComposerError(`最多只能附加 ${maxAttachments} 个附件，多余的 ${accepted.length - remaining} 个已忽略。`);
+    }
+    const setter = target === "edit" ? setEditAttachments : setDraftAttachments;
+    for (const file of batch) {
+      const localId = `att_${Date.now().toString(36)}_${uploadCounterRef.current++}`;
+      const mime = (file.type || (file.name.toLowerCase().endsWith(".md") ? "text/markdown" : file.name.toLowerCase().endsWith(".txt") ? "text/plain" : "")).toLowerCase();
+      const kind = kindForMime(mime);
+      let previewUrl: string | null = null;
+      if (kind === "image" && typeof URL.createObjectURL === "function") {
+        try {
+          previewUrl = URL.createObjectURL(file);
+        } catch {
+          previewUrl = null;
+        }
+      }
+      if (previewUrl) previewUrlsRef.current.add(previewUrl);
+      const controller = new AbortController();
+      attachmentControllersRef.current.set(localId, controller);
+      const draftItem: DraftAttachment = {
+        localId,
+        filename: file.name,
+        mime,
+        kind: kind === "other" ? "text" : kind,
+        status: "uploading",
+        previewUrl,
+      };
+      setter((items) => (items.length >= maxAttachments ? items : [...items, draftItem]));
+      void (async () => {
+        const patch = (update: Partial<DraftAttachment>) => {
+          if (controller.signal.aborted) return;
+          setter((items) =>
+            items.map((item) => (item.localId === localId ? { ...item, ...update } : item)),
+          );
+        };
+        try {
+          const uploaded = await uploadAsset(projectId, file, {
+            purpose: "message",
+            placeOnCanvas: false,
+          });
+          if (controller.signal.aborted) return;
+          const initial = uploaded.asset;
+          patch({
+            assetId: initial.id,
+            kind: initial.kind || draftItem.kind,
+            mime: initial.mime || mime,
+            status: initial.status === "ready" ? "ready" : "processing",
+            thumbnailUrl: initial.thumbnail_url ?? null,
+            contentUrl: initial.content_url ?? `/api/assets/${encodeURIComponent(initial.id)}/content`,
+            width: initial.width,
+            height: initial.height,
+            textPreview: typeof initial.meta?.text === "string" ? initial.meta.text.slice(0, 280) : null,
+          });
+          if (initial.status === "ready") return;
+          const ready = await waitForAssetReady(initial.id, { signal: controller.signal });
+          patch({
+            assetId: ready.id,
+            kind: ready.kind || draftItem.kind,
+            mime: ready.mime || mime,
+            status: "ready",
+            thumbnailUrl: ready.thumbnail_url ?? null,
+            contentUrl: ready.content_url ?? `/api/assets/${encodeURIComponent(ready.id)}/content`,
+            width: ready.width,
+            height: ready.height,
+            textPreview: typeof ready.meta?.text === "string" ? ready.meta.text.slice(0, 280) : null,
+          });
+        } catch (cause) {
+          if (controller.signal.aborted || (cause instanceof DOMException && cause.name === "AbortError")) return;
+          patch({ status: "failed", error: describeError(cause) });
+        } finally {
+          attachmentControllersRef.current.delete(localId);
+        }
+      })();
+    }
+  }
+
+  function versionLabelFor(versionId: string): string | null {
+    const version = versions.find((item) => item.id === versionId);
+    return version ? `V${version.number}` : null;
+  }
+
+  async function sendMessage(content: string, idempotencyKey?: string, attachmentIds?: string[]) {
     const trimmed = content.trim();
     if (!trimmed) throw new Error("消息内容不能为空");
+    setStopRequested(false);
+    setStopConfirmed(false);
     let cid = conversationId;
     if (!cid) {
       const created = await createConversationMutation.mutateAsync({ title: "主聊天" });
@@ -199,6 +404,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     await sendMessageMutation.mutateAsync({
       conversationId: cid,
       content: trimmed,
+      ...(attachmentIds && attachmentIds.length > 0 ? { attachment_ids: attachmentIds } : {}),
       idempotencyKey: idempotencyKey ?? newIdempotencyKey(),
     });
   }
@@ -207,13 +413,19 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     if (sending) return;
     const content = draft.trim();
     if (!content) return;
+    if (draftAttachments.some((attachment) => attachment.status !== "ready")) {
+      setComposerError("附件尚未就绪，请稍候或移除失败附件后再发送。");
+      return;
+    }
     setSending(true);
     setComposerError(null);
     setNotice(null);
     submitKeyRef.current ??= newIdempotencyKey();
     try {
-      await sendMessage(content, submitKeyRef.current);
+      await sendMessage(content, submitKeyRef.current, readyAttachmentIds(draftAttachments));
       setDraft("");
+      clearDraftAttachments();
+      setStoppedDraftVersionId(null);
       submitKeyRef.current = null;
     } catch (cause) {
       setComposerError(describeError(cause));
@@ -236,22 +448,41 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   }
 
   async function stopRun() {
-    if (!conversationId) return;
+    if (!conversationId || stopping) return;
     setComposerError(null);
     setNotice(null);
+    setStopRequested(true);
+    setStopConfirmed(false);
     try {
       const response = await stopMutation.mutateAsync({ conversationId, cancel_queued: true });
       if (!response.stopped) {
+        setStopRequested(false);
+        setStopConfirmed(false);
         setNotice({ tone: "success", text: "当前没有运行中的任务。" });
-      } else if (response.cancelled_message_ids.length > 0) {
+        return;
+      }
+      setStopRequested(true);
+      setStopConfirmed(true);
+      const draftId = response.preserved_draft_version_id ?? null;
+      setStoppedDraftVersionId(draftId);
+      const draftNumber = draftId ? versionLabelFor(draftId) : null;
+      const draftSuffix = draftId
+        ? ` 草稿版本${draftNumber ? ` ${draftNumber} ` : " "}已保留（${draftId}），可在版本列表中查看。`
+        : "";
+      if (response.cancelled_message_ids.length > 0) {
         setNotice({
           tone: "success",
-          text: `已请求停止，并取消 ${response.cancelled_message_ids.length} 条排队消息。`,
+          text: `已请求停止，并取消 ${response.cancelled_message_ids.length} 条排队消息。${draftSuffix}`,
         });
       } else {
-        setNotice({ tone: "success", text: "已请求停止，正在收尾并保留已生成内容…" });
+        setNotice({
+          tone: "success",
+          text: `已请求停止，正在收尾并保留已生成内容…${draftSuffix}`,
+        });
       }
     } catch (cause) {
+      setStopRequested(false);
+      setStopConfirmed(false);
       setComposerError(describeError(cause));
     }
   }
@@ -259,7 +490,21 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   async function beginEdit(message: Message) {
     setEditingId(message.id);
     setEditText(message.content);
+    const initial = draftFromMessageAttachments(message.attachments);
+    setEditAttachments(initial);
+    setEditInitialAssetIds(initial.map((item) => item.assetId ?? ""));
     setMessageError(null);
+  }
+
+  function cancelEdit() {
+    for (const attachment of editAttachments) {
+      abortAttachmentUpload(attachment.localId);
+      releasePreview(attachment.previewUrl);
+    }
+    setEditingId(null);
+    setEditText("");
+    setEditAttachments([]);
+    setEditInitialAssetIds([]);
   }
 
   async function saveEdit(message: Message) {
@@ -269,6 +514,14 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       setMessageError({ id: message.id, text: "消息内容不能为空。" });
       return;
     }
+    if (editAttachments.some((attachment) => attachment.status !== "ready")) {
+      setMessageError({ id: message.id, text: "附件尚未就绪，请稍候或移除失败附件后再保存。" });
+      return;
+    }
+    const assetIds = readyAttachmentIds(editAttachments);
+    const attachmentsChanged =
+      assetIds.length !== editInitialAssetIds.length ||
+      assetIds.some((id, index) => id !== editInitialAssetIds[index]);
     setBusyMessageId(message.id);
     setMessageError(null);
     try {
@@ -276,9 +529,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         conversationId,
         messageId: message.id,
         content,
+        ...(attachmentsChanged || editInitialAssetIds.length > 0 || assetIds.length > 0
+          ? { attachment_ids: assetIds }
+          : {}),
       });
-      setEditingId(null);
-      setEditText("");
+      cancelEdit();
     } catch (cause) {
       setMessageError({ id: message.id, text: describeError(cause) });
     } finally {
@@ -307,7 +562,8 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     setComposerError(null);
     setNotice(null);
     try {
-      await sendMessage(message.content);
+      const attachmentIds = (message.attachments ?? []).map((attachment) => attachment.asset_id);
+      await sendMessage(message.content, undefined, attachmentIds);
       setNotice({ tone: "success", text: "已重新发送该消息。" });
     } catch (cause) {
       setComposerError(describeError(cause));
@@ -338,6 +594,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       }),
     cardAction: (cardId, action, payload) =>
       cardActionMutation.mutateAsync({ cardId, action, payload }),
+    refreshRequest: async (requestId) => {
+      const request = await getRequest(requestId);
+      upsertRequestInCache(queryClient, projectId, request);
+      return request;
+    },
     sendMessage: async (content) => {
       await sendMessage(content);
     },
@@ -444,42 +705,58 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                   maxLength={maxChars}
                   className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none"
                 />
-                <div className="mt-1 flex items-center justify-end gap-1.5">
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    onClick={() => {
-                      setEditingId(null);
-                      setEditText("");
-                    }}
+                {editAttachments.length > 0 && (
+                  <div className="mt-1">
+                    <DraftAttachmentChips
+                      items={editAttachments}
+                      onRemove={(localId) => removeDraftAttachment("edit", localId)}
+                      disabled={busyMessageId === message.id}
+                      label="编辑消息附件"
+                    />
+                  </div>
+                )}
+                <input
+                  ref={editFileInputRef}
+                  data-testid="edit-attachment-input"
+                  type="file"
+                  multiple
+                  accept={CHAT_ATTACHMENT_ACCEPT}
+                  className="hidden"
+                  aria-label="为排队消息添加附件"
+                  onChange={(event) => {
+                    void addFiles("edit", event.currentTarget.files);
+                    event.currentTarget.value = "";
+                  }}
+                />
+                <div className="mt-1 flex items-center justify-between gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busyMessageId === message.id || editAttachments.length >= maxAttachments}
+                    onClick={() => editFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-body hover:bg-muted disabled:opacity-50"
                   >
-                    取消
-                  </Button>
-                  <Button
-                    size="xs"
-                    disabled={busyMessageId === message.id}
-                    onClick={() => void saveEdit(message)}
-                  >
-                    <CheckIcon className="size-3" aria-hidden="true" />
-                    保存
-                  </Button>
+                    <PaperclipIcon className="size-3" aria-hidden="true" />
+                    添加附件（{editAttachments.length}/{maxAttachments}）
+                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <Button size="xs" variant="ghost" onClick={cancelEdit}>
+                      取消
+                    </Button>
+                    <Button
+                      size="xs"
+                      disabled={busyMessageId === message.id}
+                      onClick={() => void saveEdit(message)}
+                    >
+                      <CheckIcon className="size-3" aria-hidden="true" />
+                      保存
+                    </Button>
+                  </div>
                 </div>
               </div>
             ) : (
               <div className="max-w-full rounded-2xl bg-secondary px-3.5 py-2.5 text-sm leading-relaxed text-foreground">
                 <p className="whitespace-pre-wrap break-words">{message.content}</p>
-                {(message.attachments ?? []).length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {(message.attachments ?? []).map((attachment, index) => (
-                      <span
-                        key={`${attachment.asset_id}-${index}`}
-                        className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[11px] text-body"
-                      >
-                        {attachment.filename ?? attachment.kind ?? "附件"}
-                      </span>
-                    ))}
-                  </div>
-                )}
+                <MessageAttachmentChips attachments={message.attachments} />
               </div>
             )}
             <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
@@ -653,10 +930,13 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         >
           <PlusIcon className="size-4" aria-hidden="true" />
         </button>
-        {runtimeRunning && (
-          <span className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex">
+        {(runtimeRunning || stopping) && (
+          <span
+            data-testid={stopping ? "stopping-indicator" : "running-indicator"}
+            className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
+          >
             <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden="true" />
-            运行中
+            {stopping ? "正在停止…" : "运行中"}
           </span>
         )}
       </header>
@@ -779,6 +1059,16 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               {notice.text}
             </p>
           )}
+          {stoppedDraftVersionId && (
+            <p
+              data-testid="stopped-draft"
+              className="mb-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning"
+            >
+              已停止：草稿版本
+              {versionLabelFor(stoppedDraftVersionId) ? ` ${versionLabelFor(stoppedDraftVersionId)} ` : " "}
+              已保留（{stoppedDraftVersionId}），可在版本列表或画布中查看。
+            </p>
+          )}
           {composerError && (
             <p role="alert" className="mb-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive">
               {composerError}
@@ -789,6 +1079,23 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               <label htmlFor="chat-composer" className="sr-only">
                 继续和 Milo 说
               </label>
+              {draftAttachments.length > 0 && (
+                <div className="mb-1.5 px-1">
+                  <DraftAttachmentChips
+                    items={draftAttachments}
+                    onRemove={(localId) => removeDraftAttachment("composer", localId)}
+                    disabled={sending}
+                  />
+                </div>
+              )}
+              {!visionSupported && draftAttachments.some((attachment) => attachment.kind === "image") && (
+                <p
+                  data-testid="vision-warning"
+                  className="mb-1.5 rounded-lg bg-warning-soft px-2.5 py-1.5 text-[11px] leading-relaxed text-warning"
+                >
+                  当前模型不支持图片理解（vision=false）：图片会作为素材引用并附带文件名/尺寸等元数据，不会被当作图像理解结果。
+                </p>
+              )}
               <textarea
                 id="chat-composer"
                 value={draft}
@@ -799,30 +1106,51 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 placeholder="继续和 Milo 说…（Enter 发送，Shift+Enter 换行）"
                 className="w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
               />
+              <input
+                ref={composerFileInputRef}
+                data-testid="composer-attachment-input"
+                type="file"
+                multiple
+                accept={CHAT_ATTACHMENT_ACCEPT}
+                className="hidden"
+                aria-label="选择附件文件"
+                onChange={(event) => {
+                  void addFiles("composer", event.currentTarget.files);
+                  event.currentTarget.value = "";
+                }}
+              />
               <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
                 <button
                   type="button"
-                  disabled
-                  aria-label="添加附件（暂未开放）"
-                  title="附件上传不在 S1 前端范围（attachment_ids 预留）"
-                  className="flex size-7 items-center justify-center rounded-full text-muted-foreground opacity-50"
+                  aria-label="添加附件"
+                  title={`上传图片或文本附件（最多 ${maxAttachments} 个）`}
+                  disabled={sending || draftAttachments.length >= maxAttachments}
+                  onClick={() => composerFileInputRef.current?.click()}
+                  className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
                 >
                   <PaperclipIcon className="size-4" aria-hidden="true" />
                 </button>
-                {runtimeRunning && (
+                {draftAttachments.length > 0 && (
+                  <span data-testid="attachment-count" className="text-[11px] tabular-nums text-muted-foreground">
+                    {draftAttachments.length}/{maxAttachments}
+                  </span>
+                )}
+                {(runtimeRunning || stopping) && (
                   <>
-                    <span className="text-[11px] text-muted-foreground">运行中 · 新消息会排队</span>
+                    <span data-testid="queue-hint" className="text-[11px] text-muted-foreground">
+                      {stopping ? "正在停止…" : "运行中 · 新消息会排队"}
+                    </span>
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
                       aria-label="停止当前运行"
-                      disabled={!conversationId || stopMutation.isPending}
+                      disabled={!conversationId || stopMutation.isPending || stopping}
                       onClick={() => void stopRun()}
                       className="gap-1"
                     >
                       <SquareIcon className="size-3" aria-hidden="true" />
-                      {stopMutation.isPending ? "停止中…" : "STOP"}
+                      {stopping || stopMutation.isPending ? "正在停止…" : "STOP"}
                     </Button>
                   </>
                 )}
@@ -833,7 +1161,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                   type="submit"
                   size="icon-sm"
                   aria-label="发送消息"
-                  disabled={!draft.trim() || sending}
+                  disabled={
+                    !draft.trim() ||
+                    sending ||
+                    draftAttachments.some((attachment) => attachment.status !== "ready")
+                  }
                 >
                   <ArrowUpIcon className="size-4" aria-hidden="true" />
                 </Button>

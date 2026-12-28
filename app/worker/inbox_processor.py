@@ -502,6 +502,7 @@ def _build_milo_snapshot(
     truncated: bool,
 ) -> dict[str, Any]:
     event_payload = dict(event.payload) if isinstance(event.payload, dict) else {}
+    explicit = event.source in EXPLICIT_SOURCES or event_payload.get("explicit") is True
     policy_doc = {
         "accept_mode": policy.accept_mode,
         "allowed_sources": list(policy.allowed_sources)
@@ -515,7 +516,7 @@ def _build_milo_snapshot(
         "source": event.source,
         "source_id": event.source_id,
         "thread_key": thread_key,
-        "explicit": event.source in EXPLICIT_SOURCES,
+        "explicit": explicit,
         "text": text,
         "truncated": bool(truncated or event_payload.get("truncated")),
         "message_id": str(message.id) if message is not None else None,
@@ -531,7 +532,7 @@ def _build_milo_snapshot(
         "owner_token_hash": project.owner_token_hash,
         "event_id": str(event.id),
         "mode": policy.accept_mode,
-        "explicit": event.source in EXPLICIT_SOURCES,
+        "explicit": explicit,
         "conversation_id": str(conversation.id) if conversation is not None else None,
         "message_id": str(message.id) if message is not None else None,
         "event_doc": event_doc,

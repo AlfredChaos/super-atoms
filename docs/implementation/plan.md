@@ -6,7 +6,8 @@
 > **DAG 与并行波次**：见本文 §6 与本目录 [README](README.md)。  
 > **跟踪状态（2026-12-28）**：Linear 工作区免费版 issue 配额已满（275/250），仅创建 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；负责人选择 **GitHub Issues** 作为其余 36 个切片的跟踪方式，已全部导入 [AlfredChaos/super-atoms Issues](https://github.com/AlfredChaos/super-atoms/issues)（#1–#36，映射见附录 A）。  
 > **T0 门禁（2026-12-28）**：GATE-T0 已完成并通过（6/6 PASS，无回退触发），契约冻结清单与汇总见 [`spike-report.md`](spike-report.md)。  
-> **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。
+> **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。  
+> **执行终态（2026-12-28）**：本计划已执行完毕；生产站点 `https://super-atoms.alfred-develop.online` 运行 `main@741543e`（[`deploy.md`](deploy.md) §17；前置 `4580a4c` §16），仓库 `main`/`origin/main` 为 `d000458`（仅合并部署记录，代码与 `741543e` 相同）。LLM Provider 由 owner item 137 选定为 `opencode-go-gmail`（`openai_like` / `deepseek-v4.1-flash`，#43 / `03b0701`）；真实 LLM 线上主链 E2E 已于 2026-12-28 在生产 `4580a4c` 通过一次（#52：[`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)：`你好` 闲聊 + Nova→Pip 276.6s → V1 `已验证` 10/10 → 预览/发布/atomsdb 持久；D2/D3 通过）。#50/#51（D1/D2/D3）随 `4580a4c`、#53 活动卡文案随 `741543e` 部署，#47 watchdog 1800s 与 Nova 提示预算收紧。最终门禁结论 **GO（带残余风险）** 与剩余未验证项（真实 Composio、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级线上、真实 LLM Eval 套件/`planned` 套件）见 [`gate-final.md`](gate-final.md) §9；本文 §1–§8 保留原规划与历史过程，**附录 A 的状态列为导入时快照（后续已推进，最终状态以 gate-final.md 与 deploy.md 为准）**。
 
 ---
 
@@ -548,4 +549,4 @@ flowchart LR
 | W3-02 | GitHub | [#33](https://github.com/AlfredChaos/super-atoms/issues/33) | open |
 | W3-03 | GitHub | [#34](https://github.com/AlfredChaos/super-atoms/issues/34) | open |
 | W3-04 | GitHub | [#35](https://github.com/AlfredChaos/super-atoms/issues/35) | open |
-| GATE-FINAL | GitHub | [#36](https://github.com/AlfredChaos/super-atoms/issues/36) | open |
+| GATE-FINAL | GitHub | [#36](https://github.com/AlfredChaos/super-atoms/issues/36) | open（规划导入时快照；最终结论见 [`gate-final.md`](gate-final.md) §9：GO 带残余风险） |

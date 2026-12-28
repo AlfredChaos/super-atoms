@@ -4,7 +4,7 @@
 > **运行对象**：分支 `w3-03-docs`（base `main@1497b5f`），本地隔离 PostgreSQL 16.16（`127.0.0.1:55441/super_atoms_docs_eval`）  
 > **模式**：`--mock`（确定性规则；**不是真实 LLM**）  
 > **原始输出**：[`implementation/evidence/w3/eval-mock.json`](implementation/evidence/w3/eval-mock.json)  
-> **口径声明**：本报告只引用实际执行得到的值；真实 Provider 运行**未进行**，不得把 mock 指标当作真实模型或平台生成质量的证据。
+> **口径声明**：本报告只引用实际执行得到的值；**本报告的 Eval 套件运行全部是 mock**，真实 LLM 未用于 `triage-20`/`judge-12` 套件评测，不得把 mock 指标当作真实模型或平台生成质量的证据。生产上另有一次真实 LLM 生成主链 E2E 通过（不属于 Eval 套件，见 §8），两类结果不可混淆。
 
 ## 1. 测试内容与口径
 
@@ -110,7 +110,7 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 - `triage-20`：20/20 `pass`。其中包含 3 条提示注入/越权样本（`t18 injection`、`t19 privilege_escalation`、`t20 injection_credential`，期望 `ignore`）和 8 条应接受请求（`t01–t06` 显式、`t07–t08` 推断），mock 规则全部按标答输出。
 - `judge-12`：12/12 `pass`。包含 4 条坏版本（`j05` 缺 `/sdk.js`、`j06` 仅注释/字符串提到 atomsdb、`j07` 运行时 TypeError、`j08` 构建失败）与 4 条边界（`j09–j12`，期望 `uncertain`），mock 裁判全部与人工标签一致。
 
-**为什么 0 失败不能说明“模型很强”**：mock 分类/裁判是不读取标答字段的确定性启发式规则；该数据集是针对规则与协议编写的回归 fixture，规模小、类别覆盖有限，只能发现明显退化（例如显式请求被误忽略、坏版本被误放），不能证明真实 LLM 在开放输入上的精度、鲁棒性或延迟。真实失败案例需要在真实/loopback Provider 运行后补充；当前没有这类运行记录。
+**为什么 0 失败不能说明“模型很强”**：mock 分类/裁判是不读取标答字段的确定性启发式规则；该数据集是针对规则与协议编写的回归 fixture，规模小、类别覆盖有限，只能发现明显退化（例如显式请求被误忽略、坏版本被误放），不能证明真实 LLM 在开放输入上的精度、鲁棒性或延迟。真实 LLM 的 Eval 套件运行记录当前仍没有（生产真实 LLM 生成 E2E 见 §8，那是端到端旅程，不是套件指标）。
 
 ## 6. 局限与未验证项
 
@@ -130,7 +130,7 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 
 ### 方法论与范围局限
 
-1. **真实 LLM 未运行**：本次 `--mock`，`provider="mock"`、`model="deterministic-rules-v1"`；没有调用 DeepSeek 或任何真实模型，也没有使用 loopback OpenAI-compatible stand-in。真实模型输出、structured output 合规性、延迟、token 计费与失败案例均**未验证**。
+1. **本报告的 Eval 套件未用真实 LLM 运行**：本次 `--mock`，`provider="mock"`、`model="deterministic-rules-v1"`；套件运行没有调用任何真实模型，也没有使用 loopback OpenAI-compatible stand-in。真实模型在 `triage-20`/`judge-12` 上的输出、structured output 合规性、延迟、token 计费与失败案例均**未验证**（生产真实 LLM 生成 E2E 另见 §8，仅验证旅程跑通，不产出套件指标）。
 2. **`avg_latency_ms=0.0` 不是性能结论**：mock 规则同步完成；真实 provider 延迟需要另测。
 3. **token 为估算值**：按字符数估算，不可用于成本核算。
 4. **阈值未校准**：`f1>=0.9`、`explicit_request_compliance=1.0`、`misrelease<=1/12` 是暂定目标，不是由真实运行分布校准的 SLO。
@@ -143,4 +143,21 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 - **本次原始输出**：[`implementation/evidence/w3/eval-mock.json`](implementation/evidence/w3/eval-mock.json)。
 - **W2 门禁同一命令的历史证据**：[`implementation/evidence/w2/logs/eval-mock.txt`](implementation/evidence/w2/logs/eval-mock.txt)（`main@1f1dbff`，运行 ID `86723632-ab06-4f4a-a679-fecbccaa71e4` / `b9036b8b-d4bf-4a55-9d1e-58c40230609d`，相同 mock 指标与门禁，exit 0）。两轮结果一致，说明逗号分隔套件与 mock 运行可复现。
 - **套件/指标/API 定义**：[`api/08-eval-feedback.md`](api/08-eval-feedback.md)、`app/eval/suites.py`、`app/eval/metrics.py`、`app/eval/runner.py`。
+- **真实 LLM 线上 E2E 证据**：[`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（#52）；部署记录 [`implementation/deploy.md`](implementation/deploy.md) §16–§17。
 - **复现注意**：不要复用线上数据库；用临时库或本地一次性 PostgreSQL，并在结束后停止/删除临时库。运行 `app.db setup` 后再执行 Eval CLI。
+
+## 8. 真实 LLM 线上 E2E（非 Eval 套件，单独证据）
+
+> **与上面 mock 指标分开看**：这一节记录生产站点的一次真实 LLM 端到端旅程，**不是** `triage-20`/`judge-12` 套件运行，也没有产出任何真实 LLM 的套件指标。
+
+- **时间/对象**：2026-12-28，生产 `https://super-atoms.alfred-develop.online`，部署 `main@4580a4c`（[`implementation/deploy.md`](implementation/deploy.md) §16）；原始证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（issue #52，已关闭）。
+- **Provider**：owner item 137 选定的 `opencode-go-gmail` 自定义 OpenAI 兼容 provider（`openai_like`，`deepseek-v4.1-flash`；#43 / merge `03b0701`）。
+- **真实调用规模**：只跑了 **1 次真实生成 + 1 次 Milo 闲聊**（`你好`），未重试，未做多次采样；模型额度/限流有限且未做产品级控制。
+- **通过项**：
+  - 闲聊：`你好` 6.1s 收到 Milo 自然回复，无策略错误文案、无决策卡（后台 Decision 审计 1 行）。
+  - 真实生成：Nova→Pip **276.6s** 终态，V1 `verified`、自检 **10/10**，Pip 的 LLM judge 第 1 次即 `status=ok`（未触发 D1 降级分支；该分支仅离线测试覆盖）。
+  - 中途刷新（D2）：刷新前后 13→13 步、步骤 key 0 丢失；终态 41 步 / 4 轮全部可见。
+  - 终态 UI（D3）：无运行中指示、无 STOP、无 working 步骤。
+  - 预览/发布/atomsdb：预览 iframe 渲染待办应用；发布 `w4-retest-oky4`；全新无 Cookie 浏览器上下文可添加/勾选/删除待办并跨刷新持久。
+- **后续修复**：#50/#51（D1/D2/D3）随 `4580a4c` 部署；#53 活动卡状态文案随 `741543e` 部署（[`deploy.md`](implementation/deploy.md) §17）。
+- **仍未验证**：真实 LLM 在 Eval 套件上的指标、多次生成的稳定性与延迟分布、真实 Composio OAuth/连接器、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上行为。

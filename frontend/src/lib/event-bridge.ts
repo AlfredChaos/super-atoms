@@ -23,6 +23,7 @@ import type {
   Project,
   PublishState,
   RequestSummary,
+  VersionBuild,
   VersionDetail,
   VersionSummary,
 } from "@/lib/types";
@@ -130,12 +131,18 @@ export function applyProjectEventToCache(
       if (versionId) {
         const detail = queryClient.getQueryData<VersionDetail>(qk.version(versionId));
         if (detail) {
+          const rawError = data.error;
+          const buildError: VersionBuild["error"] =
+            typeof rawError === "string" ||
+            (typeof rawError === "object" && rawError !== null)
+              ? (rawError as VersionBuild["error"])
+              : null;
           queryClient.setQueryData<VersionDetail>(qk.version(versionId), {
             ...detail,
             build: {
               id: typeof data.build_id === "string" ? data.build_id : detail.build?.id,
               status: typeof data.status === "string" ? data.status : detail.build?.status,
-              error: typeof data.error === "string" ? data.error : null,
+              error: buildError,
             },
           });
         }

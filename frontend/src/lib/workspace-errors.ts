@@ -16,6 +16,54 @@ const WORKSPACE_ERROR_MESSAGES: Record<string, string> = {
   version_not_found: "版本不存在或已被移除。",
 };
 
+function safeStringify(value: unknown): string | null {
+  try {
+    const json = JSON.stringify(value);
+    if (!json || json === "{}" || json === "[]") return null;
+    return json.replace(/\s*\r?\n\s*/g, " ");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Render any server-provided value (string, object, array, number) as one
+ * displayable string, or null when there is nothing meaningful to show.
+ * JSX must never receive a raw object (React error #31).
+ */
+export function formatUnknownValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "string") {
+    const text = value.trim();
+    return text.length > 0 ? text : null;
+  }
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    if (Object.keys(record).length === 0) return null;
+    const message = typeof record.message === "string" ? record.message.trim() : "";
+    const code = typeof record.code === "string" ? record.code.trim() : "";
+    if (message) {
+      if (code && code !== message && !message.startsWith(code)) return `${code}: ${message}`;
+      return message;
+    }
+    if (code) return code;
+    const details = typeof record.details === "string" ? record.details.trim() : "";
+    if (details) return details;
+    return safeStringify(value) ?? String(value);
+  }
+  return String(value);
+}
+
+/**
+ * `builds.error` is a `{code, details, message}` object on build failures
+ * (app/domain/builds.py). Prefer its message, fall back to a single-line
+ * stringify, and hide empty values.
+ */
+export function describeBuildError(error: unknown): string | null {
+  return formatUnknownValue(error);
+}
+
 /** Workspace-only (canvas/assets/files) error copy, kept out of the entry chunk. */
 export function describeWorkspaceError(error: unknown, fallback = "操作失败，请重试"): string {
   if (error instanceof ApiError) {

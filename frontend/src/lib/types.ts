@@ -551,11 +551,17 @@ export interface EvalDetail {
   checks?: EvalCheck[];
 }
 
+export interface VersionBuildError {
+  code?: string;
+  message?: string;
+  details?: unknown;
+}
+
 export interface VersionBuild {
   id?: string;
   status?: string;
   duration_ms?: number;
-  error?: string | null;
+  error?: string | VersionBuildError | null;
 }
 
 export interface VersionDetail extends VersionSummary {

@@ -16,6 +16,13 @@
  */
 import http from "node:http";
 import crypto from "node:crypto";
+import {
+  createWorkspaceApi,
+  initWorkspaceState,
+  placeReadyAsset,
+  registerVersionFiles,
+  seedWorkspaceDemo,
+} from "./workspace.mjs";
 
 const PORT = Number(process.env.MOCK_PORT ?? 8787);
 const HOST = process.env.MOCK_HOST ?? "0.0.0.0";
@@ -64,6 +71,12 @@ const state = {
   activity: new Map(), // projectId -> [{seq,type,created_at,summary}]
   issues: new Map(), // issueId -> issue record
   assets: new Map(), // assetId -> { asset, bytes: Buffer }
+  assetJobs: new Map(), // assetId -> AssetJob (mock AIGC jobs)
+  canvasItems: new Map(), // projectId -> CanvasNode[]
+  canvasGroups: new Map(), // projectId -> CanvasGroup[]
+  canvasViewport: new Map(), // projectId -> {x,y,zoom}
+  canvasRevision: new Map(), // projectId -> number
+  versionFiles: new Map(), // versionId -> Record<path, content>
 };
 
 function defaultProject() {
@@ -104,6 +117,7 @@ state.publishes.set(project.id, {
 state.botStates.set(project.id, { milo: "idle", nova: "idle", pip: "idle", scout: "idle" });
 state.runSteps.set(project.id, {});
 state.activity.set(project.id, []);
+initWorkspaceState(state, project.id);
 
 const PROJECT_AGENTS = [
   { id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", avatar: "open-bot-avatar:milo" },
@@ -509,6 +523,10 @@ const ALLOWED_ASSET_MIMES = new Set([
   "image/jpeg",
   "image/webp",
   "image/gif",
+  "video/mp4",
+  "video/webm",
+  "audio/mpeg",
+  "audio/wav",
   "text/plain",
   "text/markdown",
 ]);
@@ -517,6 +535,10 @@ const ASSET_MIME_EXT = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
   "image/gif": "gif",
+  "video/mp4": "mp4",
+  "video/webm": "webm",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
   "text/plain": "txt",
   "text/markdown": "md",
 };
@@ -534,9 +556,14 @@ function assetView(record) {
   const { asset } = record;
   return {
     ...asset,
+    latest_job_id: asset.latest_job_id ?? null,
+    canvas_node_id: asset.canvas_node_id ?? null,
+    referenced_by_versions: asset.referenced_by_versions ?? [],
     content_url: `/api/assets/${asset.id}/content`,
     thumbnail_url:
-      asset.kind === "image" && asset.status !== "failed" ? `/api/assets/${asset.id}/thumbnail` : null,
+      (asset.kind === "image" || asset.kind === "video") && asset.status !== "failed"
+        ? `/api/assets/${asset.id}/thumbnail`
+        : null,
   };
 }
 
@@ -597,7 +624,7 @@ async function readMultipart(req) {
   return request.formData();
 }
 
-function createUploadedAsset(projectId, filename, mime, bytes) {
+function createUploadedAsset(projectId, filename, mime, bytes, options = {}) {
   const normalizedMime = String(mime ?? "").split(";")[0].trim().toLowerCase();
   if (!ALLOWED_ASSET_MIMES.has(normalizedMime)) {
     return { error: { status: 415, code: "unsupported_media_type", message: "unsupported file type" } };
@@ -605,7 +632,22 @@ function createUploadedAsset(projectId, filename, mime, bytes) {
   if (bytes.length > UPLOAD_MAX_BYTES) {
     return { error: { status: 413, code: "file_too_large", message: "file exceeds 25MB" } };
   }
+  const purpose = options.purpose ?? "canvas";
+  const placeOnCanvas =
+    options.placeOnCanvas === undefined ? purpose !== "message" : Boolean(options.placeOnCanvas);
+  const groupId = options.groupId ?? null;
+  if (groupId) {
+    const groupExists = (state.canvasGroups.get(projectId) ?? []).some(
+      (group) => group.id === groupId,
+    );
+    if (!groupExists) {
+      return {
+        error: { status: 404, code: "canvas_group_not_found", message: "canvas group not found" },
+      };
+    }
+  }
   const id = uid("as");
+  const jobId = uid("aj");
   const kind = assetKindForMime(normalizedMime);
   const cleanName = String(filename ?? "").trim() || `upload.${ASSET_MIME_EXT[normalizedMime] ?? "bin"}`;
   const asset = {
@@ -620,7 +662,16 @@ function createUploadedAsset(projectId, filename, mime, bytes) {
     sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
     width: null,
     height: null,
-    meta: {},
+    duration_ms: null,
+    meta: {
+      purpose,
+      place_on_canvas: placeOnCanvas,
+      group_id: groupId,
+    },
+    created_by: "owner",
+    latest_job_id: jobId,
+    canvas_node_id: null,
+    referenced_by_versions: [],
     created_at: now(),
     updated_at: now(),
     archived_at: null,
@@ -632,7 +683,8 @@ function createUploadedAsset(projectId, filename, mime, bytes) {
     }
   } else if (kind === "text") {
     const text = bytes.toString("utf8");
-    asset.meta = { text: text.length <= 256 * 1024 ? text : undefined, has_text: text.length <= 256 * 1024 };
+    asset.meta.text = text.length <= 256 * 1024 ? text : undefined;
+    asset.meta.has_text = text.length <= 256 * 1024;
   }
   const record = { asset, bytes };
   state.assets.set(id, record);
@@ -641,9 +693,10 @@ function createUploadedAsset(projectId, filename, mime, bytes) {
     if (!state.assets.has(id)) return;
     record.asset.status = "ready";
     record.asset.updated_at = now();
+    placeReadyAsset(state, record.asset, { emit, uid, now });
     emit(projectId, "asset.updated", { asset: assetView(record) }, { conversation_id: null });
   }, 150);
-  return { record, error: null };
+  return { record, jobId, error: null };
 }
 
 function publishView(projectId) {
@@ -1175,8 +1228,6 @@ function startPipeline(cid, userMessage) {
       preview_enabled: true,
       created_at: now(),
       verified_at: now(),
-      file_count: 6,
-      total_bytes: 24810,
       build: { id: uid("b"), status: "passed", duration_ms: 18400, error: null },
       eval_detail: {
         verdict: "pass",
@@ -1189,6 +1240,7 @@ function startPipeline(cid, userMessage) {
         ],
       },
     };
+    registerVersionFiles(state, version);
     versions.push(version);
     state.versions.set(projectId, versions);
     proj.head_version_id = versionId;
@@ -1841,6 +1893,17 @@ function evalMockCases(suiteId, mock) {
 /* Request handlers                                                    */
 /* ------------------------------------------------------------------ */
 
+const workspaceApi = createWorkspaceApi({
+  state,
+  sendJson,
+  sendError,
+  readJson,
+  emit,
+  now,
+  uid,
+  parseBodyId,
+});
+
 async function handleApi(req, res, url) {
   const { pathname } = url;
   const method = req.method ?? "GET";
@@ -1879,6 +1942,8 @@ async function handleApi(req, res, url) {
   if (!authed(req)) {
     return sendError(res, 401, "unauthenticated", "missing or invalid sa_owner cookie");
   }
+
+  if (await workspaceApi(req, res, url)) return;
 
   /* Session + home */
   if (method === "GET" && pathname === "/api/session") {
@@ -1979,6 +2044,7 @@ async function handleApi(req, res, url) {
     state.botStates.set(id, { milo: "idle", nova: "idle", pip: "idle", scout: "idle" });
     state.runSteps.set(id, {});
     state.activity.set(id, []);
+    initWorkspaceState(state, id);
     return sendJson(res, 201, projectView(proj));
   }
 
@@ -2448,9 +2514,21 @@ async function handleApi(req, res, url) {
       return sendError(res, 400, "bad_request", "file is required");
     }
     const bytes = Buffer.from(await file.arrayBuffer());
-    const created = createUploadedAsset(projectId, file.name, file.type, bytes);
+    const purposeValue = form.get("purpose");
+    const purpose =
+      typeof purposeValue === "string" && purposeValue ? purposeValue : "canvas";
+    const placeValue = form.get("place_on_canvas");
+    const placeOnCanvas =
+      placeValue === null ? purpose !== "message" : String(placeValue) !== "false";
+    const groupValue = form.get("group_id");
+    const groupId = typeof groupValue === "string" && groupValue ? groupValue : null;
+    const created = createUploadedAsset(projectId, file.name, file.type, bytes, {
+      purpose,
+      placeOnCanvas,
+      groupId,
+    });
     if (created.error) return sendError(res, created.error.status, created.error.code, created.error.message);
-    return sendJson(res, 202, { asset: assetView(created.record), job_id: uid("aj") });
+    return sendJson(res, 202, { asset: assetView(created.record), job_id: created.jobId });
   }
 
   match = pathname.match(/^\/api\/assets\/([^/]+)\/(content|thumbnail)$/);
@@ -2459,7 +2537,7 @@ async function handleApi(req, res, url) {
     const variant = match[2];
     const record = state.assets.get(assetId);
     if (!record) return sendError(res, 404, "asset_not_found", "asset not found");
-    if (variant === "thumbnail" && record.asset.kind !== "image") {
+    if (variant === "thumbnail" && record.asset.kind !== "image" && record.asset.kind !== "video") {
       return sendError(res, 404, "thumbnail_not_available", "thumbnail not available");
     }
     res.writeHead(200, {
@@ -3917,6 +3995,18 @@ function handleStatic(req, res, url) {
 }
 
 seedConsoleForProject(project.id);
+
+if (process.env.MOCK_SEED_DEMO === "1") {
+  seedWorkspaceDemo({
+    state,
+    createConversation,
+    emit,
+    now,
+    uid,
+    previewOrigin: PREVIEW_ORIGIN,
+  });
+  console.log("[mock] MOCK_SEED_DEMO=1: seeded V1/V2 files, material asset, preview card");
+}
 
 const server = http.createServer(async (req, res) => {
   try {

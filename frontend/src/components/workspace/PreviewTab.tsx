@@ -6,6 +6,7 @@ import {
   EyeIcon,
   MonitorIcon,
   RefreshCwIcon,
+  SmartphoneIcon,
 } from "lucide-react";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +15,13 @@ import { Input } from "@/components/ui/input";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
 import { formatDateTime, VERSION_STATUS_LABELS } from "@/lib/format";
-import { previewSandboxFor } from "@/lib/preview";
+import {
+  PREVIEW_DEVICE_DIMENSIONS,
+  previewSandboxFor,
+  previewUrlForPage,
+  type PreviewDevice,
+} from "@/lib/preview";
+import { DevicePreview } from "@/components/workspace/preview/DevicePreview";
 import {
   useCreatePreviewLink,
   useProject,
@@ -54,6 +61,8 @@ export default function PreviewTab({
   const publish = publishQuery.data;
 
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
+  const [device, setDevice] = useState<PreviewDevice>("desktop");
+  const [selectedPage, setSelectedPage] = useState("/");
   const [frameKey, setFrameKey] = useState(0);
   const [frameState, setFrameState] = useState<{
     key: string;
@@ -91,21 +100,30 @@ export default function PreviewTab({
   function selectVersion(versionId: string) {
     setInternalSelected(versionId);
     onSelectVersion?.(versionId);
+    setSelectedPage("/");
     setFrameKey((value) => value + 1);
     setPreviewError(null);
     setCopied(null);
   }
 
   const previewUrl = selectedVersion?.preview_url ?? null;
-  const sandbox = previewSandboxFor(previewUrl);
-  // Frame load/error state is keyed by URL + reload counter so a new frame
-  // starts loading without synchronously resetting state in an effect.
-  const frameIdentity = `${previewUrl ?? ""}#${frameKey}`;
+  const previewPagePaths = (selectedVersion?.pages ?? [])
+    .map((page) => page.path)
+    .filter(Boolean);
+  const previewPages = previewPagePaths.length > 0 ? previewPagePaths : ["/"];
+  const effectivePreviewPage = previewPages.includes(selectedPage)
+    ? selectedPage
+    : (previewPages[0] ?? "/");
+  const previewFrameUrl = previewUrlForPage(previewUrl, effectivePreviewPage);
+  const sandbox = previewSandboxFor(previewFrameUrl ?? previewUrl);
+  // Frame load/error state is keyed by URL + device + reload counter so a new
+  // frame starts loading without synchronously resetting state in an effect.
+  const frameIdentity = `${previewFrameUrl ?? ""}#${device}#${frameKey}`;
   const frameLoaded = frameState.key === frameIdentity && frameState.loaded;
   const frameError = frameState.key === frameIdentity ? frameState.error : null;
 
   useEffect(() => {
-    if (!previewUrl) return;
+    if (!previewFrameUrl) return;
     const identity = frameIdentity;
     const timer = window.setTimeout(() => {
       setFrameState((previous) =>
@@ -115,7 +133,7 @@ export default function PreviewTab({
       );
     }, 12_000);
     return () => window.clearTimeout(timer);
-  }, [previewUrl, frameIdentity]);
+  }, [previewFrameUrl, frameIdentity]);
 
   useEffect(() => {
     if (!copied) return;
@@ -128,20 +146,16 @@ export default function PreviewTab({
   const lockedSlug = publishedAt ? publish?.slug ?? "" : "";
   const slugValue = publishedAt ? lockedSlug : slugInput;
 
-  const targetVersion = useMemo(() => {
-    if (publishTargetId) {
-      const found = verifiedVersions.find((version) => version.id === publishTargetId);
-      if (found) return found;
-    }
-    if (selectedVersion?.status === "verified") return selectedVersion;
-    return verifiedVersions[0] ?? null;
-  }, [publishTargetId, verifiedVersions, selectedVersion]);
-
-  const pageOptions = useMemo(() => {
-    const pages = targetVersion?.pages ?? [];
-    const paths = pages.map((page) => page.path).filter(Boolean);
-    return paths.length > 0 ? paths : ["/"];
-  }, [targetVersion]);
+  const explicitTarget = publishTargetId
+    ? verifiedVersions.find((version) => version.id === publishTargetId) ?? null
+    : null;
+  const targetVersion =
+    explicitTarget ??
+    (selectedVersion?.status === "verified" ? selectedVersion : (verifiedVersions[0] ?? null));
+  const targetPagePaths = (targetVersion?.pages ?? [])
+    .map((page) => page.path)
+    .filter(Boolean);
+  const pageOptions = targetPagePaths.length > 0 ? targetPagePaths : ["/"];
   const effectiveEntryRoute = pageOptions.includes(entryRoute) ? entryRoute : (pageOptions[0] ?? "/");
 
   async function generatePreviewLink(rotate = false) {
@@ -306,10 +320,66 @@ export default function PreviewTab({
       <section className="rounded-xl border border-border bg-card p-3" data-testid="preview-stage">
         <div className="mb-2 flex flex-wrap items-center gap-2">
           <h2 className="text-[13px] font-semibold">应用预览</h2>
-          <span className="inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-0.5 text-[11px] text-foreground">
-            <MonitorIcon className="size-3" aria-hidden="true" />
-            桌面
+          <div
+            role="group"
+            aria-label="预览设备"
+            className="inline-flex rounded-lg border border-border bg-background p-0.5"
+          >
+            <button
+              type="button"
+              aria-pressed={device === "desktop"}
+              data-testid="preview-device-desktop"
+              onClick={() => setDevice("desktop")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors ${
+                device === "desktop"
+                  ? "bg-card font-medium text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <MonitorIcon className="size-3" aria-hidden="true" />
+              桌面
+            </button>
+            <button
+              type="button"
+              aria-pressed={device === "mobile"}
+              data-testid="preview-device-mobile"
+              onClick={() => setDevice("mobile")}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors ${
+                device === "mobile"
+                  ? "bg-card font-medium text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <SmartphoneIcon className="size-3" aria-hidden="true" />
+              手机
+            </button>
+          </div>
+          <span
+            data-testid="preview-device-size"
+            className="text-[10px] tabular-nums text-muted-foreground"
+          >
+            {device === "desktop"
+              ? `${PREVIEW_DEVICE_DIMENSIONS.desktop.width} × ${PREVIEW_DEVICE_DIMENSIONS.desktop.height}`
+              : `${PREVIEW_DEVICE_DIMENSIONS.mobile.width} × ${PREVIEW_DEVICE_DIMENSIONS.mobile.height}`}
           </span>
+          {selectedVersion?.status === "verified" && (
+            <label className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+              <span>页面</span>
+              <select
+                data-testid="preview-page-select"
+                aria-label="选择预览页面"
+                value={effectivePreviewPage}
+                onChange={(event) => setSelectedPage(event.target.value)}
+                className="h-6 rounded-md border border-input bg-background px-1.5 text-[11px] text-foreground outline-none focus-visible:border-ring"
+              >
+                {previewPages.map((path) => (
+                  <option key={path} value={path}>
+                    {path}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="ml-auto flex flex-wrap items-center gap-1">
             {previewUrl && (
               <>
@@ -325,7 +395,7 @@ export default function PreviewTab({
                 </Button>
                 <Button size="xs" variant="outline" asChild>
                   <a
-                    href={previewUrl}
+                    href={previewFrameUrl ?? previewUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="open-preview-new-tab"
@@ -392,52 +462,26 @@ export default function PreviewTab({
             </Button>
           </div>
         ) : (
-          <div
-            data-testid="preview-frame-wrap"
-            className="relative overflow-hidden rounded-lg border border-border bg-white"
-          >
-            {!frameLoaded && !frameError && (
-              <div
-                role="status"
-                className="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-background/85 py-2 text-xs text-muted-foreground"
-              >
-                <span className="size-3 animate-spin rounded-full border-2 border-border border-t-primary" aria-hidden="true" />
-                正在加载预览…
-              </div>
-            )}
-            {frameError ? (
-              <div role="alert" className="flex flex-col items-center gap-2 p-6 text-center">
-                <p className="text-sm font-medium">预览加载失败</p>
-                <p className="text-xs text-muted-foreground">{frameError}</p>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setFrameKey((value) => value + 1)}
-                >
-                  重试加载
-                </Button>
-              </div>
-            ) : (
-              <iframe
-                key={`${previewUrl}-${frameKey}`}
-                data-testid="preview-iframe"
-                title="应用预览"
-                src={previewUrl}
-                sandbox={sandbox}
-                referrerPolicy="no-referrer"
-                onLoad={() =>
-                  setFrameState({ key: frameIdentity, loaded: true, error: null })
-                }
-                onError={() =>
-                  setFrameState({
-                    key: frameIdentity,
-                    loaded: false,
-                    error: "无法加载预览页面，请检查预览链接或稍后重试。",
-                  })
-                }
-                className="block h-[420px] w-full border-0 bg-white"
-              />
-            )}
+          <div data-testid="preview-frame-wrap" className="relative">
+            <DevicePreview
+              url={previewFrameUrl ?? previewUrl}
+              device={device}
+              frameKey={frameKey}
+              sandbox={sandbox}
+              loaded={frameLoaded}
+              error={frameError}
+              onLoad={() =>
+                setFrameState({ key: frameIdentity, loaded: true, error: null })
+              }
+              onError={() =>
+                setFrameState({
+                  key: frameIdentity,
+                  loaded: false,
+                  error: "无法加载预览页面，请检查预览链接或稍后重试。",
+                })
+              }
+              onRetry={() => setFrameKey((value) => value + 1)}
+            />
           </div>
         )}
         {previewError && (
@@ -589,6 +633,7 @@ export default function PreviewTab({
                 size="sm"
                 data-testid="publish-submit"
                 disabled={!targetVersion || publishMutation.isPending}
+                title={!targetVersion ? "没有已验证版本，无法发布" : undefined}
                 onClick={() => void submitPublish()}
               >
                 {publishMutation.isPending
@@ -656,6 +701,14 @@ export default function PreviewTab({
                 className="mt-2 rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive"
               >
                 {publishError}
+              </p>
+            )}
+            {verifiedVersions.length === 0 && (
+              <p
+                data-testid="publish-disabled-reason"
+                className="mt-2 rounded-lg bg-secondary px-2.5 py-2 text-[11px] leading-relaxed text-muted-foreground"
+              >
+                发布不可用：项目还没有已验证（verified）版本。草稿/失败版本可以查看，但不能预览或发布；请先在聊天中完成构建与验收。
               </p>
             )}
             {conversationId && (

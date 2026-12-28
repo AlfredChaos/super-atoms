@@ -643,3 +643,66 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/`，建议纳入轮转。
 - **回滚参考**：上一已知良好 SHA `3d9324b728bb396bb59af57e0500cdc6379438bd`（§13.5）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚即可（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:3d9324b…`，worker/sandbox 同步替换并 `rollout status`）；备份见 §14.2。
 
+## 15. W4 部署记录（2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要与 HTTP/UI 结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret，未改业务代码；仅使用现有系统 Provider 做一次 `你好` 对话校验，未跑完整 Nova 生成。浏览器证据见 `docs/implementation/evidence/w4/deploy/`（`README.md`、`checks.json` 与 9 张截图）。
+
+### 15.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `502c14da0ccb303faa92c8829ad3118837d23995`（合并 W4-1 Milo 回复/run_steps/32k 上限、W4-2 设置中心/折叠面板/项目对话树、W4-3 原型团队头像/隐藏准入卡/干净输入区、W4-4 watchdog 1800s + Nova 工具预算） |
+| main push CI | [`52249781706`](https://github.com/AlfredChaos/super-atoms/actions/runs/52249781706)（`push`，2026-12-28T07:40:16Z 创建）：首轮 `backend` 失败于 `tests/test_w2_03_webhooks.py::test_webhook_inbound_signature_timestamp_size_dedupe_and_untrusted`（`future_ts=ts+301` 在请求耗时 >1s 后落入 300s 容差返回 202，属时间戳边界 flaky）；`gh run rerun 52249781706 --failed` 后 `backend` ✓（07:57:50→08:03:39Z），`frontend` ✓（07:40:46→07:41:24Z）、`sandbox` ✓（07:40:39→07:42:40Z），run 最终结论 **success**；`images` 按设计 skipped |
+| 按需发布 run | [`52250804157`](https://github.com/AlfredChaos/super-atoms/actions/runs/52250804157)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T07:47:29Z → 07:57:02Z，结论 **success**）：`frontend` ✓（07:47:36→07:48:09Z）、`sandbox` ✓（07:47:46→07:49:19Z）、`backend` ✓（07:47:38→07:55:03Z）、`images` ✓（07:55:08→07:57:02Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:502c14da0ccb303faa92c8829ad3118837d23995` → `sha256:5c8fee571898a836bd2fd5c9ac895b4877cd693958382cf2ec729eedfb439dfc`；`ghcr.io/alfredchaos/super-atoms-sandbox:502c14da0ccb303faa92c8829ad3118837d23995` → `sha256:5aaedde60d464be1955301f10d42e2f02b95a749b76bf5214f5b73ee0a7c2615`；两包匿名 manifest 拉取均 **HTTP 200** |
+| 相对上一部署（`1e9c696`）清单差异 | `deploy/k8s/configmap.yaml` 新增 `WATCHDOG_RUN_TIMEOUT_SECONDS: "1800"`（+3 行含注释）；`deploy/k8s/` 其余文件、`Dockerfile`、`alembic/`、`.github/` 无改动 → 无需新迁移；未修改任何 Secret |
+
+### 15.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w4-20261228T074808Z.dump`（`pg_dump -Fc -d super_atoms`，**947,139 B**，`sha256:1161107e01a7f9029c77d879572c983e0772b1ed8012055bac6be8d399df541e`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 先 `delete job migrate` 并用 `502c14d…` 镜像重建；`job/migrate` **Complete 1/1**（pod `migrate-nr7lw`，07:58:13Z 启动，约 11s）；日志 `alembic: head; procrastinate: already-present`；迁移后 `alembic_version=0002_idempotency_keys`（无变化） |
+| apply 清单 | 用 `kubectl kustomize deploy/k8s` 经 `sed s/__IMAGE_TAG__/502c14d…/` 渲染后 apply（07:58:24Z）：`configmap/web-config configured`、`deployment.apps/{web,worker,builder-sandbox} configured`、`networkpolicy/builder-sandbox-deny-all configured`、`namespace/service/pvc/job/ingress/allow-worker unchanged`；ConfigMap 生效值 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800` |
+| Rollout | `rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（07:58:24Z → 07:58:43Z，约 19s，旧 Pod 正常终止） |
+| 最终 Pod（07:59Z 后） | `web-68f47db7c-7sgpz`、`worker-5b48c96fd7-6xrpf`、`builder-sandbox-54d78875bb-vmg7d` 均 **Running 1/1、RESTARTS 0**，镜像 tag 均为 `502c14d…`；`migrate-nr7lw` Completed；三个 Deployment 1/1 Ready |
+| worker 环境 | `kubectl exec deploy/worker`：`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`、`DATA_DIR=/data` |
+| 沙箱内部 | `builder-sandbox` 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` Pod 经 Service `builder-sandbox:8080/healthz` **200** |
+| Worker 日志（启动 07:58:27Z，`worker_id=9`，观察至 08:03Z） | 全量 tail 中 `Traceback`=**0**、`"level":"ERROR"`=**0**；`schedule_scan_periodic[625]/[627]/[630]/[632]/[635]`、`watchdog_tick_periodic[628]`、`dispatch_outbox_periodic[626]/…` 均 `Success`；`process_inbox[634]`（`你好` 事件）**Success**（4.585s，`processed:ignore`） |
+| DB `procrastinate_jobs` 复核 | `id >= 620` 的周期/收件任务全部 `succeeded`：`schedule_scan_periodic` 7、`dispatch_outbox_periodic` 8、`watchdog_tick_periodic` 1、`process_inbox` 1；无新增 failed |
+| Web 日志（新 Pod） | `Traceback`=**0**、`"level":"ERROR"`=**0** |
+
+### 15.3 线上非 LLM 冒烟
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"adapter":"openai_like","default_model":"deepseek-v4.1-flash",...}}`（`provider_id` 为内部 UUID，此处脱敏不展开） |
+| `/` | **200** `text/html; charset=utf-8` 601 B，入口 `/assets/index--18RepyS.js`（新前端 bundle） |
+
+### 15.4 线上 UI 验证（Playwright，真实 HTTPS 站点）
+
+用 Playwright 1.63.0 + Chromium headless，1440×900，全新 browser context 打开 `https://super-atoms.alfred-develop.online/`（自动 bootstrap owner），全程无 mock。完整断言与机器可读结果见 `docs/implementation/evidence/w4/deploy/README.md` 与 `checks.json`。
+
+| 验收项 | 结果 |
+|---|---|
+| Console / page 错误 | `consoleErrors=[]`、`pageErrors=[]`、`failedRequests=[]`（均 0） |
+| 左导航 | 无 `工作区` 分区（主导航 `首页/项目/定时/智能体/技能`）；折叠为 64px 图标轨、可展开，`sa.layout.sidebarCollapsed` 刷新后仍生效 |
+| 设置中心 | owner 齿轮 → `/settings`，含 `控制台/评测/连接器` 三个 tab；`/console` 重定向到 `/settings/console`（截图 `06-settings-console.png`） |
+| 项目分组与新建会话 | 项目分组可折叠/展开；点击 `新建会话` 后 URL 变为 `/projects/<id>?conversation=<uuid>`，新对话出现在导航分组（`03-project-expanded.png`） |
+| 右侧工作区面板 | 有折叠/最大化按钮；折叠隐藏面板并显示 `展开侧栏`（`sa.layout.rightPaneState=collapsed`，`04-right-collapsed.png`）；最大化/还原正常（`data-state=maximized→open`，`还原工作区↔最大化工作区`）；左右 resize separator 的 aria 属性存在，键盘 resize 宽度 `232→248` / `540→556` |
+| 概要右栏 | 无 `Needs you` 区块/徽标；连接状态下 header 无 `实时` 徽标；团队卡四徽标为原型裸 SVG（Milo `#f8a01c`、Nova `#1f7cf2`、Pip `#1fbf68`、Scout `#8b5cf6`，直接挂在 `a[data-testid=bot-*]` 下、无圆角容器） |
+| 输入区 | footer 无顶部分隔线（`border-top-width: 0px`）；聊天区无 `排队`/`0/20`/`0/32000`；placeholder `继续和 Milo 说…`；textarea `maxLength=32000`（`08-composer.png`） |
+| `你好` 对话（真实 LLM 单次） | 新会话发送 `你好`，收到 Milo bot 回复（`status=completed`，内容 `你好！我是 Milo，Super Atoms 的项目管家。有什么需要我帮忙安排或跟进的，随时告诉我。`；`07-hello-milo-reply.png`）；聊天区无 `Milo 准入决策`/`准入决策`/`当前策略没有匹配规则`，决策卡片数 0 |
+| Decision 后台审计 | API `/api/projects/<id>/decisions` **200**，`count=1`（`outcome=ignore`, `mode=observe`, `model=deepseek-v4.1-flash`）；DB `decisions` 1 行、`messages` `user/completed` + `bot/milo/completed`，worker `process_inbox[634]` `Success` |
+| 画布 | 画布 tab 不显示决策卡片/文案（`[data-testid=card-decision]=0`，`09-canvas-no-decision.png`） |
+
+限制：新 owner 的默认项目初始对话数为 0，因此分组内「显示对话」为 `新建会话` 创建后的 `新会话` 节点；本次未执行完整 Nova 生成（单独 E2E）；未修改 Secret。
+
+### 15.5 未决项与回滚
+
+- **未发现线上代码阻塞缺陷**：W4 全部 UI 验证项与 `你好` Milo 回复/后台 Decision 审计通过；无 Secret 变更。
+- **观察（非阻塞，需后续修复测试）**：`tests/test_w2_03_webhooks.py` 的未来时间戳用例 `future_ts=ts+301` 与 300s 容差只差 1s，在 CI 慢机上请求处理超过 1s 即误判为可接受（202），导致 push run 首轮 `backend` 失败；重跑通过。建议把该用例的边界留足余量（或改用可控时钟）。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份在 bangkok `~/backups/super-atoms-pre-w4-20261228T074808Z.dump`，建议纳入轮转。
+- **回滚参考**：上一线上版本 SHA `1e9c696bb801f8baaac77ce195776a4430701d4a`（部署前集群正在运行的镜像）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:1e9c696…`，worker/sandbox 同步替换并 `rollout status`）；ConfigMap 的 `WATCHDOG_RUN_TIMEOUT_SECONDS` 为增量键，回滚镜像可保留或按 §9 回退；备份见 §15.2。
+

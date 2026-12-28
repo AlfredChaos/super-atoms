@@ -1,4 +1,12 @@
-import { apiFetch, deleteJson, getJson, patchJson, postJson, type ApiRequestOptions } from "@/lib/api";
+import {
+  apiFetch,
+  deleteJson,
+  getJson,
+  patchJson,
+  postJson,
+  putJson,
+  type ApiRequestOptions,
+} from "@/lib/api";
 import type {
   Asset,
   AssetUploadResponse,
@@ -6,10 +14,23 @@ import type {
   Card,
   Conversation,
   CreateProjectBody,
+  Decision,
+  EvalDisagreement,
+  EvalRun,
+  EvalRunDetail,
+  EvalSuite,
+  EvalSummary,
+  Feedback,
+  HealthReadyResponse,
   HomeData,
   HomeMessageResponse,
+  InboxEvent,
+  MemoryFile,
   Message,
+  NeedsYouResponse,
   Page,
+  Policy,
+  PolicyPatch,
   PostMessageBody,
   PreviewLinkResponse,
   Project,
@@ -20,6 +41,9 @@ import type {
   RespondResponse,
   SessionResponse,
   StopResponse,
+  Ticket,
+  TicketDetail,
+  TicketStopResult,
   VersionDetail,
   VersionSummary,
 } from "@/lib/types";
@@ -332,5 +356,209 @@ export function unpublishProject(projectId: string, idempotencyKey?: string): Pr
     `/api/projects/${encodeURIComponent(projectId)}/unpublish`,
     {},
     idempotent(idempotencyKey),
+  );
+}
+
+/* Console: policy, memory, needs-you, inbox, tickets, decisions ------ */
+
+export function getHealthReady(): Promise<HealthReadyResponse> {
+  // `/health/ready` answers 503 with `{status:"not_ready", checks, error}`;
+  // both branches are valid health payloads, so bypass the error-envelope path.
+  return fetch("/health/ready", {
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+    .then(async (response) => {
+      const payload = (await response.json().catch(() => null)) as HealthReadyResponse | null;
+      if (payload && typeof payload.status === "string") return payload;
+      throw new Error(`健康检查返回异常（HTTP ${response.status}）`);
+    })
+    .catch((cause) => {
+      if (cause instanceof Error && cause.message.startsWith("健康检查")) throw cause;
+      throw new Error("无法连接健康检查接口，请检查网络后重试");
+    });
+}
+
+export function getProjectPolicy(projectId: string): Promise<Policy> {
+  return getJson<Policy>(`/api/projects/${encodeURIComponent(projectId)}/policy`);
+}
+
+export function patchProjectPolicy(projectId: string, body: PolicyPatch): Promise<Policy> {
+  return patchJson<Policy>(`/api/projects/${encodeURIComponent(projectId)}/policy`, body);
+}
+
+export function getProjectMemory(projectId: string): Promise<{ files: MemoryFile[] }> {
+  return getJson<{ files: MemoryFile[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/memory`,
+  );
+}
+
+export function putProjectMemoryFile(
+  projectId: string,
+  file: string,
+  content: string,
+): Promise<MemoryFile> {
+  return putJson<MemoryFile>(
+    `/api/projects/${encodeURIComponent(projectId)}/memory/${encodeURIComponent(file)}`,
+    { content },
+  );
+}
+
+export function getProjectNeedsYou(projectId: string): Promise<NeedsYouResponse> {
+  return getJson<NeedsYouResponse>(
+    `/api/projects/${encodeURIComponent(projectId)}/needs-you`,
+  );
+}
+
+export function getProjectInboxEvents(
+  projectId: string,
+  params: { source?: string; status?: string; limit?: number; cursor?: string } = {},
+): Promise<Page<InboxEvent>> {
+  return getJson<Page<InboxEvent>>(
+    `/api/projects/${encodeURIComponent(projectId)}/inbox-events${query({
+      ...params,
+      limit: params.limit ?? 50,
+    })}`,
+  );
+}
+
+export function getProjectTickets(
+  projectId: string,
+  params: { stage?: string; outcome?: string; issue_id?: string; limit?: number; cursor?: string } = {},
+): Promise<Page<Ticket>> {
+  return getJson<Page<Ticket>>(
+    `/api/projects/${encodeURIComponent(projectId)}/tickets${query({
+      ...params,
+      limit: params.limit ?? 50,
+    })}`,
+  );
+}
+
+export function getTicket(ticketId: string): Promise<TicketDetail> {
+  return getJson<TicketDetail>(`/api/tickets/${encodeURIComponent(ticketId)}`);
+}
+
+export function stopTicket(
+  ticketId: string,
+  body: { cancel_queued?: boolean } = { cancel_queued: true },
+): Promise<TicketStopResult> {
+  return postJson<TicketStopResult>(`/api/tickets/${encodeURIComponent(ticketId)}/stop`, body);
+}
+
+export function retryTicket(ticketId: string): Promise<Ticket> {
+  return postJson<Ticket>(`/api/tickets/${encodeURIComponent(ticketId)}/retry`, {});
+}
+
+export function getProjectDecisions(
+  projectId: string,
+  params: { limit?: number; cursor?: string } = {},
+): Promise<Page<Decision>> {
+  return getJson<Page<Decision>>(
+    `/api/projects/${encodeURIComponent(projectId)}/decisions${query({
+      ...params,
+      limit: params.limit ?? 50,
+    })}`,
+  );
+}
+
+/* Eval 2.0, disagreements, feedback ---------------------------------- */
+
+export function getEvalSuites(): Promise<{ items: EvalSuite[] }> {
+  return getJson<{ items: EvalSuite[] }>("/api/eval/suites");
+}
+
+export function getEvalRuns(
+  params: { suite?: string; status?: string; project_id?: string; limit?: number; cursor?: string } = {},
+): Promise<Page<EvalRun>> {
+  return getJson<Page<EvalRun>>(
+    `/api/eval/runs${query({ ...params, limit: params.limit ?? 50 })}`,
+  );
+}
+
+export function createEvalRun(body: {
+  suite: string;
+  project_id?: string | null;
+  provider_config_id?: string | null;
+  model?: string | null;
+  version_id?: string | null;
+  sample_ids?: string[] | null;
+  mock?: boolean;
+}): Promise<{ run: EvalRun }> {
+  return postJson<{ run: EvalRun }>("/api/eval/runs", body);
+}
+
+export function getEvalRun(runId: string): Promise<EvalRunDetail> {
+  return getJson<EvalRunDetail>(`/api/eval/runs/${encodeURIComponent(runId)}`);
+}
+
+export function getEvalRunReportMarkdown(runId: string): Promise<string> {
+  return apiFetch<string>(
+    `/api/eval/runs/${encodeURIComponent(runId)}/report${query({ format: "markdown" })}`,
+    { headers: { Accept: "text/markdown" } },
+  );
+}
+
+export function cancelEvalRun(runId: string): Promise<{ run: EvalRun }> {
+  return postJson<{ run: EvalRun }>(
+    `/api/eval/runs/${encodeURIComponent(runId)}/cancel`,
+    {},
+  );
+}
+
+export function getEvalSummary(projectId?: string | null): Promise<EvalSummary> {
+  return getJson<EvalSummary>(`/api/eval/summary${query({ project_id: projectId })}`);
+}
+
+export function getEvalDisagreements(
+  params: { status?: string; suite?: string; limit?: number; cursor?: string } = {},
+): Promise<Page<EvalDisagreement>> {
+  return getJson<Page<EvalDisagreement>>(
+    `/api/eval/disagreements${query({ ...params, limit: params.limit ?? 50 })}`,
+  );
+}
+
+export function resolveEvalDisagreement(
+  disagreementId: string,
+  body: { resolved_label: string; note?: string | null },
+): Promise<EvalDisagreement> {
+  return postJson<EvalDisagreement>(
+    `/api/eval/disagreements/${encodeURIComponent(disagreementId)}/resolve`,
+    body,
+  );
+}
+
+export function getProjectFeedback(
+  projectId: string,
+  params: { target_type?: string; target_id?: string; limit?: number; cursor?: string } = {},
+): Promise<Page<Feedback>> {
+  return getJson<Page<Feedback>>(
+    `/api/projects/${encodeURIComponent(projectId)}/feedback${query({
+      ...params,
+      limit: params.limit ?? 50,
+    })}`,
+  );
+}
+
+export function createProjectFeedback(
+  projectId: string,
+  body: {
+    target_type: string;
+    target_id: string;
+    verdict: string;
+    correction?: Record<string, unknown> | null;
+    note?: string | null;
+  },
+): Promise<Feedback> {
+  return postJson<Feedback>(`/api/projects/${encodeURIComponent(projectId)}/feedback`, body);
+}
+
+export function createDecisionFeedback(
+  projectId: string,
+  decisionId: string,
+  body: { verdict: string; correction?: Record<string, unknown> | null; note?: string | null },
+): Promise<Feedback> {
+  return postJson<Feedback>(
+    `/api/projects/${encodeURIComponent(projectId)}/decisions/${encodeURIComponent(decisionId)}/feedback`,
+    body,
   );
 }

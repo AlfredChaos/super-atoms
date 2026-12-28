@@ -29,6 +29,17 @@ const ERROR_MESSAGES: Record<string, string> = {
   card_action_not_supported: "该卡片不支持这个动作。",
   unauthenticated: "会话已失效，请刷新页面重新建立匿名会话。",
   forbidden: "没有权限执行该操作。",
+  ticket_not_found: "工单不存在或已被移除。",
+  ticket_not_retryable: "只有 failed / blocked 状态的工单可以重试。",
+  request_not_found: "请求不存在或已被移除。",
+  suite_not_ready: "该评测套件尚未就绪（planned），暂时不能运行。",
+  provider_not_configured: "未配置可用的模型 Provider，无法运行评测。",
+  eval_run_not_found: "评测运行不存在或不可见。",
+  eval_run_not_cancellable: "该评测运行已结束，不能取消。",
+  disagreement_not_found: "分歧记录不存在。",
+  disagreement_already_resolved: "该分歧已用不同结论裁决，请刷新查看最新结果。",
+  payload_too_large: "内容超过大小限制（记忆文件上限 64 KB）。",
+  project_paused: "项目已暂停自动处理（paused=true）。",
 };
 
 /** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */

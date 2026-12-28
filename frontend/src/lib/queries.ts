@@ -311,6 +311,7 @@ export function useCardAction(projectId: string) {
     onSuccess: (card) => {
       upsertCardInCache(queryClient, projectId, card);
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
     },
   });
 }
@@ -333,6 +334,7 @@ export function useRespondRequest(projectId: string) {
         });
       }
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
     },
   });
 }

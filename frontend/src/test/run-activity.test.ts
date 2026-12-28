@@ -175,4 +175,67 @@ describe("groupRunSteps", () => {
     expect(byTicket.t_working.status).toBe("working");
     expect(byTicket.t_working.steps[0].phase).toBe("working");
   });
+
+  it("keeps historical failed rounds visible without failing a completed final round", () => {
+    const steps = [
+      step({ key: "p0a", agent_key: "pip", round_index: 0, step_index: 0, status: "failed", started_at: base, finished_at: base + 100 }),
+      step({ key: "p0b", agent_key: "pip", round_index: 0, step_index: 1, status: "failed", started_at: base + 50, finished_at: base + 100 }),
+      step({ key: "p1a", agent_key: "pip", round_index: 1, step_index: 0, status: "done", started_at: base + 200, finished_at: base + 300 }),
+      step({ key: "p1b", agent_key: "pip", round_index: 1, step_index: 1, status: "done", started_at: base + 250, finished_at: base + 300 }),
+    ];
+
+    const [withoutTicket] = groupRunSteps(steps);
+    expect(withoutTicket.status).toBe("done");
+    expect(withoutTicket.steps.map((item) => item.phase)).toEqual(["failed", "failed", "done", "done"]);
+
+    const [withTicket] = groupRunSteps(steps, { t_1: { stage: "done", outcome: "delivered" } });
+    expect(withTicket.status).toBe("done");
+  });
+
+  it("keeps an all-done group working while the ticket or conversation run is active", () => {
+    const steps = [
+      step({ key: "n0", agent_key: "nova", round_index: 0, step_index: 0, status: "done", started_at: base, finished_at: base + 100 }),
+      step({ key: "n1", agent_key: "nova", round_index: 1, step_index: 0, status: "done", started_at: base + 200, finished_at: base + 300 }),
+    ];
+
+    const [ticketWorking] = groupRunSteps(steps, { t_1: { stage: "working", outcome: null } });
+    expect(ticketWorking.status).toBe("working");
+    expect(ticketWorking.finishedAt).toBeNull();
+
+    const [conversationActive] = groupRunSteps(steps, undefined, { runActive: true });
+    expect(conversationActive.status).toBe("working");
+    expect(conversationActive.finishedAt).toBeNull();
+
+    const [conversationIdle] = groupRunSteps(steps, undefined, { runActive: false });
+    expect(conversationIdle.status).toBe("done");
+  });
+
+  it("only marks failed from the terminal ticket state or a failed final round", () => {
+    const mixedRounds = [
+      step({ key: "f0", round_index: 0, step_index: 0, status: "failed", started_at: base, finished_at: base + 100 }),
+      step({ key: "f1", round_index: 1, step_index: 0, status: "done", started_at: base + 200, finished_at: base + 300 }),
+    ];
+    const [terminalFailed] = groupRunSteps(mixedRounds, { t_1: { stage: "failed", outcome: "failed" } });
+    expect(terminalFailed.status).toBe("failed");
+
+    const [finalRoundFailed] = groupRunSteps([
+      step({ key: "g0", round_index: 0, step_index: 0, status: "done", started_at: base, finished_at: base + 100 }),
+      step({ key: "g1", round_index: 1, step_index: 0, status: "failed", started_at: base + 200, finished_at: base + 300 }),
+    ]);
+    expect(finalRoundFailed.status).toBe("failed");
+  });
+
+  it("does not revive older tickets when a newer conversation run is active", () => {
+    const groups = groupRunSteps(
+      [
+        step({ key: "old", ticket_id: "t_old", agent_key: "pip", status: "done", started_at: base, finished_at: base + 100 }),
+        step({ key: "new", ticket_id: "t_new", agent_key: "nova", status: "done", started_at: base + 1000, finished_at: base + 1100 }),
+      ],
+      undefined,
+      { runActive: true },
+    );
+    const byTicket = Object.fromEntries(groups.map((group) => [group.ticketId, group]));
+    expect(byTicket.t_old.status).toBe("done");
+    expect(byTicket.t_new.status).toBe("working");
+  });
 });

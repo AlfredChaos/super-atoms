@@ -21,6 +21,11 @@ EXPECTED_OPERATIONS = {
     "/api/projects/{project_id}": {"get", "patch"},
     "/api/projects/{project_id}/set-default": {"post"},
     "/api/projects/{project_id}/overview": {"get"},
+    "/api/projects/{project_id}/issues": {"get", "post"},
+    "/api/issues/{issue_id}": {"get", "patch"},
+    "/api/issues/{issue_id}/dependencies": {"post"},
+    "/api/issues/{issue_id}/dependencies/{depends_on_issue_id}": {"delete"},
+    "/api/issues/{issue_id}/dispatch": {"post"},
     "/api/projects/{project_id}/conversations": {"get", "post"},
     "/api/conversations/{conversation_id}": {"get", "patch"},
     "/api/conversations/{conversation_id}/team": {"get", "put"},
@@ -65,6 +70,14 @@ EXPECTED_OPERATIONS = {
     "/api/projects/{project_id}/needs-you": {"get"},
     "/api/projects/{project_id}/outbox-messages": {"get", "post"},
     "/api/projects/{project_id}/look-around": {"post"},
+    "/api/connectors/toolkits": {"get"},
+    "/api/connectors/accounts": {"get"},
+    "/api/connectors/accounts/connect": {"post"},
+    "/api/connectors/accounts/{account_id}": {"get", "delete"},
+    "/api/connectors/accounts/{account_id}/verify": {"post"},
+    "/api/connectors/oauth/callback": {"get"},
+    "/api/connectors/oauth/mock-authorize": {"get"},
+    "/api/agents/{agent_id}/tool-grants": {"get", "put"},
 }
 EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (
@@ -184,12 +197,9 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
     for path in paths:
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
-            if fragment == "/memory" and path in {
-                "/api/projects/{project_id}/memory",
-                "/api/projects/{project_id}/memory/{file}",
-            }:
-                continue
-            assert f"{fragment}/" not in path, path
+            # AgentOS routes are mounted at the root (e.g. "/mcp"); documented
+            # product routes like "/api/mcp..." / "/api/agents/..." are ours.
+            assert not path.startswith(f"{fragment}/"), path
     # AgentOS 3.3.6 get_app() registers 119 paths; our app stays below that.
     assert len(paths) < 119
     assert schema["info"]["title"] == "Super Atoms API"

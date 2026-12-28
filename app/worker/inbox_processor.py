@@ -113,6 +113,9 @@ def process_inbox_event(inbox_event_id: str) -> str:
             else None
         )
         project_id = event.project_id
+        issue_source = event.source in W2_01_SOURCES
+    if issue_source:
+        return _process_issue_event(str(event_uuid))
     if queue_conversation_id is not None:
         return _process_conversation_queue(
             project_id=project_id,
@@ -120,6 +123,65 @@ def process_inbox_event(inbox_event_id: str) -> str:
             given_event_id=event_uuid,
         )
     return _process_single_event(str(event_uuid))
+
+
+def _process_issue_event(event_id: str) -> str:
+    """Deterministic Fast Path for source=issue|dependency|manual (no Milo LLM)."""
+    event_uuid = _parse_uuid(event_id)
+    if event_uuid is None:
+        return "invalid_event_id"
+    from app.domain.issues import process_issue_inbox_event
+
+    ticket_id: str | None = None
+    assignment_id: str | None = None
+    outcome_kind = "idempotent"
+    with _event_lock(str(event_uuid)):
+        with session_scope() as session:
+            event = session.get(InboxEvent, event_uuid)
+            if event is None:
+                return "not_found"
+            if event.status in TERMINAL_EVENT_STATUSES:
+                return "idempotent"
+            lock_project(session, event.project_id)
+            event = session.scalar(
+                select(InboxEvent)
+                .where(InboxEvent.id == event_uuid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if event is None:
+                return "not_found"
+            if event.status in TERMINAL_EVENT_STATUSES:
+                return "idempotent"
+            project = session.get(Project, event.project_id)
+            if project is None:
+                return "project_not_found"
+            ensure_inbox_created_event(session, event)
+            if not project.owner_token_hash:
+                mark_ignored(session, event, reason="owner_invalid")
+                return "ignored"
+            policy = ensure_policy(session, project)
+            allowed = (
+                list(policy.allowed_sources)
+                if isinstance(policy.allowed_sources, list)
+                else []
+            )
+            if event.source not in allowed:
+                mark_ignored(session, event, reason="source_not_allowed")
+                return "ignored"
+            outcome = process_issue_inbox_event(
+                session, event=event, project=project, policy=policy
+            )
+            outcome_kind = outcome.kind
+            ticket_id = outcome.ticket_id
+            assignment_id = outcome.assignment_id
+        if ticket_id is not None:
+            _enqueue_run_attempt(ticket_id, assignment_id)
+    if outcome_kind == "ignored":
+        return "ignored"
+    if outcome_kind == "processed":
+        return "processed:issue"
+    return "idempotent"
 
 
 def _process_conversation_queue(
@@ -264,9 +326,6 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
         )
         if event.source not in allowed:
             mark_ignored(session, event, reason="source_not_allowed", message=message)
-            return "ignored"
-        if event.source in W2_01_SOURCES:
-            mark_ignored(session, event, reason="source_not_wired", message=message)
             return "ignored"
         if policy.paused:
             mark_ignored(session, event, reason="policy_paused", message=message)

@@ -141,7 +141,7 @@
 }
 ```
 
-P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。
+P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。W2-04 实现：每项额外返回 `is_mock`（`true` 表示当前由内置 mock MCP 提供，不是真实账号）；`CONNECTOR_PROVIDER=composio` 未完整配置（`COMPOSIO_API_KEY` + MCP/OAuth URL 模板）时 `available:false` 且 connect 返回 503 `connector_unavailable`。
 
 ### ConnectorAccount
 
@@ -190,6 +190,7 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 ```
 
 - 前端打开 `auth_url`；OAuth 回调更新账号与请求状态（SSE `request.updated`/`card.updated`）。真实 Composio 配置缺失返回 503 `connector_unavailable`；未知 toolkit 422 `unsupported_toolkit`。
+- OAuth 模式由 `CONNECTOR_PROVIDER` 选择：`mock`（默认，本地确定性流程，`auth_url` 指向 `GET /api/connectors/oauth/mock-authorize?state=...` 并 302 到回调；仅开发/测试）或 `composio`（需真实配置）。Secrets 只来自环境变量，不写入 `connector_accounts`/响应/日志；mock 账号 metadata 中的内部 `mcp_url`/`session_token` 不出现在 API 响应。
 
 ### `GET /api/connectors/oauth/callback`
 
@@ -198,7 +199,7 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 - 成功：校验 state、完成交换（Composio/自管 token 存服务端），`connector_accounts.status=connected`（或更新 pending 记录）；`requests.status=answered`、卡片 `completed`；写 `project_events`；重定向到工作台或返回 JSON：
   - 浏览器：`302 Location: https://super-atoms.alfred-develop.online/?connector=gmail&status=connected`
   - `Accept: application/json`：`200 {"ok":true,"account": ConnectorAccount}`
-- 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。
+- 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。W2-04 实现：`Accept: application/json` 失败返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied",...}}`（缺 code 为 400 `invalid_oauth_callback`），浏览器失败重定向 `?connector=<toolkit>&status=error`；state 单次有效，重放/过期/篡改均 400 `invalid_oauth_state`。
 - 过期/无效 state：400 `invalid_oauth_state`；不泄露内部错误细节。
 
 ### `POST /api/connectors/accounts/{account_id}/verify`
@@ -437,48 +438,48 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 - 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
 - 预算/限额/并发/每日 token 拦截**未实现**；`quota_enforcement:"placeholder"`；只保留 `llm_calls`/`asset_jobs` 记账。
 - 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。
-+
-+## 7. Outbox 通知与 Look around（W2-03 契约补充）
-+
-+> 与 04 §6.4/§6.8 对齐：`outbox_messages` 是通知发件箱；`ui` 通道即时可用，`email`/`composio` 为明确占位（不调用外部服务，不伪造已发送）。Look around 只读巡检仅写 `suggestion_chips` 卡片与 `project_events`，不改业务表。
-+
-+### OutboxMessage
-+
-+```json
-+{
-+  "id": "ob_...",
-+  "project_id": "9d1e...",
-+  "channel": "ui",
-+  "payload": {"title": "版本已通过验收", "level": "info"},
-+  "status": "sent",
-+  "created_at": "2026-12-28T04:00:00Z",
-+  "sent_at": "2026-12-28T04:00:00Z",
-+  "placeholder": false
-+}
-+```
-+
-+- `channel ∈ {ui, email, composio}`；`status ∈ {pending, sent, failed}`。
-+- `ui`：创建即 `status:"sent"`、`sent_at` 非空，并写 `system.notice` 事件供 UI 通知流消费；`placeholder:false`。
-+- `email` / `composio`：记录为 `status:"pending"`、`sent_at:null`、`placeholder:true`（真实通道配置后置，**不代表已发送**；worker `dispatch_outbox` 仅处理 `ui` 通道）。
-+
-+### `GET /api/projects/{project_id}/outbox-messages`
-+
-+查询 `channel`、`status`、`limit`、`cursor`；返回 `{items: OutboxMessage[], next_cursor}`（最新在前）。
-+
-+### `POST /api/projects/{project_id}/outbox-messages`
-+
-+Body `{"channel": "ui", "payload": {"title": "..."}}`；`payload` 为对象且 ≤64KB；非法通道 422 `validation_error`；超限 413 `payload_too_large`；**201** OutboxMessage。写 `ui` 通道同时产生 `system.notice` 事件（`data.outbox_message` 为 OutboxMessage 摘要）。
-+
-+### Look around
-+
-+#### `POST /api/projects/{project_id}/look-around`
-+
-+Owner 手动触发只读巡检（worker 可用 `look_around` 任务或每日周期扫描）。读取项目当前版本/Issue/工单/卡片/定时摘要，生成一张 `suggestion_chips` 卡（`state:"pending"`，payload：`title`、`summary`、`suggestions:[{label,prompt}]`、`read_only:true`），写 `card.created` 事件。不修改 Issue/Ticket/Version/Schedule/Policy/Memory/Asset 等业务表。**201** `{"card": Card, "read_only": true}`。
-+
-+## 8. 错误与实现补充（W2-03）
-+
-+- Webhook 端点 `enabled:false` 时入站返回 **403 `forbidden`**；删除/未知端点入站返回 **404 `webhook_not_found`**；`Content-Type` 非 `application/json` 返回 **415 `unsupported_media_type`**；body >64KB 返回 **413 `payload_too_large`**；签名/时间戳失败分别 401 `webhook_signature_invalid` / `webhook_timestamp_invalid`；重复幂等键返回 **200 `{"event_id","duplicate":true}`**，首次写入返回 **202 `{"event_id","duplicate":false}`**。入站 `inbox_events.payload` 固定标记 `{"webhook_id","label","untrusted":true,"body": <parsed JSON>}`，内容按不可信数据处理。
-+- Webhook secret 以服务端主密钥（`WEBHOOK_SECRET_KEY`，缺省由部署 `DATABASE_URL` 派生）按端点 `id + 轮换 nonce` 派生 `whsec_...`；不存明文、不可从列表读取，仅创建与 `rotate-secret` 返回一次；轮换后旧 secret 立即失效。
-+- Schedule `run-now` 事件 `payload={"schedule_id","triggered_by":"manual","explicit":true}`，`explicit:true` 在 policy `observe` 下仍执行为 `accept`（Fast Path 显式语义）；周期到期事件 `triggered_by:"tick"`、`explicit:false`，`dedupe_key=schedule:tick:<schedule_id>:<scheduled_for ISO>`。
-+- `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`created_at`。
-+- Watchdog（`watchdog_tick` worker 任务）：过期 pending request → `expired`；运行中 assignment 超时 → ticket `failed/failed` + 可重试 `system_problem` 卡（`retry_target=ticket:<id>`）；排队超时 → ticket `blocked` + 可重试 `system_problem` 卡；超时阈值由 `WATCHDOG_RUN_TIMEOUT_SECONDS` / `WATCHDOG_QUEUE_TIMEOUT_SECONDS` 配置（默认 900s）。
+
+## 7. Outbox 通知与 Look around（W2-03 契约补充）
+
+> 与 04 §6.4/§6.8 对齐：`outbox_messages` 是通知发件箱；`ui` 通道即时可用，`email`/`composio` 为明确占位（不调用外部服务，不伪造已发送）。Look around 只读巡检仅写 `suggestion_chips` 卡片与 `project_events`，不改业务表。
+
+### OutboxMessage
+
+```json
+{
+  "id": "ob_...",
+  "project_id": "9d1e...",
+  "channel": "ui",
+  "payload": {"title": "版本已通过验收", "level": "info"},
+  "status": "sent",
+  "created_at": "2026-12-28T04:00:00Z",
+  "sent_at": "2026-12-28T04:00:00Z",
+  "placeholder": false
+}
+```
+
+- `channel ∈ {ui, email, composio}`；`status ∈ {pending, sent, failed}`。
+- `ui`：创建即 `status:"sent"`、`sent_at` 非空，并写 `system.notice` 事件供 UI 通知流消费；`placeholder:false`。
+- `email` / `composio`：记录为 `status:"pending"`、`sent_at:null`、`placeholder:true`（真实通道配置后置，**不代表已发送**；worker `dispatch_outbox` 仅处理 `ui` 通道）。
+
+### `GET /api/projects/{project_id}/outbox-messages`
+
+查询 `channel`、`status`、`limit`、`cursor`；返回 `{items: OutboxMessage[], next_cursor}`（最新在前）。
+
+### `POST /api/projects/{project_id}/outbox-messages`
+
+Body `{"channel": "ui", "payload": {"title": "..."}}`；`payload` 为对象且 ≤64KB；非法通道 422 `validation_error`；超限 413 `payload_too_large`；**201** OutboxMessage。写 `ui` 通道同时产生 `system.notice` 事件（`data.outbox_message` 为 OutboxMessage 摘要）。
+
+### Look around
+
+#### `POST /api/projects/{project_id}/look-around`
+
+Owner 手动触发只读巡检（worker 可用 `look_around` 任务或每日周期扫描）。读取项目当前版本/Issue/工单/卡片/定时摘要，生成一张 `suggestion_chips` 卡（`state:"pending"`，payload：`title`、`summary`、`suggestions:[{label,prompt}]`、`read_only:true`），写 `card.created` 事件。不修改 Issue/Ticket/Version/Schedule/Policy/Memory/Asset 等业务表。**201** `{"card": Card, "read_only": true}`。
+
+## 8. 错误与实现补充（W2-03）
+
+- Webhook 端点 `enabled:false` 时入站返回 **403 `forbidden`**；删除/未知端点入站返回 **404 `webhook_not_found`**；`Content-Type` 非 `application/json` 返回 **415 `unsupported_media_type`**；body >64KB 返回 **413 `payload_too_large`**；签名/时间戳失败分别 401 `webhook_signature_invalid` / `webhook_timestamp_invalid`；重复幂等键返回 **200 `{"event_id","duplicate":true}`**，首次写入返回 **202 `{"event_id","duplicate":false}`**。入站 `inbox_events.payload` 固定标记 `{"webhook_id","label","untrusted":true,"body": <parsed JSON>}`，内容按不可信数据处理。
+- Webhook secret 以服务端主密钥（`WEBHOOK_SECRET_KEY`，缺省由部署 `DATABASE_URL` 派生）按端点 `id + 轮换 nonce` 派生 `whsec_...`；不存明文、不可从列表读取，仅创建与 `rotate-secret` 返回一次；轮换后旧 secret 立即失效。
+- Schedule `run-now` 事件 `payload={"schedule_id","triggered_by":"manual","explicit":true}`，`explicit:true` 在 policy `observe` 下仍执行为 `accept`（Fast Path 显式语义）；周期到期事件 `triggered_by:"tick"`、`explicit:false`，`dedupe_key=schedule:tick:<schedule_id>:<scheduled_for ISO>`。
+- `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`created_at`。
+- Watchdog（`watchdog_tick` worker 任务）：过期 pending request → `expired`；运行中 assignment 超时 → ticket `failed/failed` + 可重试 `system_problem` 卡（`retry_target=ticket:<id>`）；排队超时 → ticket `blocked` + 可重试 `system_problem` 卡；超时阈值由 `WATCHDOG_RUN_TIMEOUT_SECONDS` / `WATCHDOG_QUEUE_TIMEOUT_SECONDS` 配置（默认 900s）。

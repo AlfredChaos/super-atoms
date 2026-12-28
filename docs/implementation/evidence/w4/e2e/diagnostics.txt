@@ -1,0 +1,111 @@
+# W4-E2E sanitized diagnostics (no cookies / tokens / API keys / DB URLs)
+
+## Environment
+
+- Site: https://super-atoms.alfred-develop.online
+- Deployment (Bangkok namespace super-atoms, checked 2026-12-28T08:14Z):
+  - web image: ghcr.io/alfredchaos/super-atoms-web:502c14da0ccb303faa92c8829ad3118837d23995
+  - worker image: ghcr.io/alfredchaos/super-atoms-web:502c14da0ccb303faa92c8829ad3118837d23995
+  - builder-sandbox image: ghcr.io/alfredchaos/super-atoms-sandbox:502c14da0ccb303faa92c8829ad3118837d23995
+  - repo docs base: main@0d6a509
+- ConfigMap web-config (non-secret, relevant): WATCHDOG_RUN_TIMEOUT_SECONDS=1800, WORKER_SHUTDOWN_GRACE_SECONDS=150
+- GET /health/ready (2026-12-28T08:09Z): 200
+  {"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"779b2350-4dfc-5716-8dfa-8a1483657c68","adapter":"openai_like","default_model":"deepseek-v4.1-flash"}}
+- Browser: Playwright 1.63.0 + Chromium headless shell 1255 (Chrome for Testing), viewport 1440x900, fresh browser context.
+
+## Section B (`你好`) DB proof (project db2a779d-a7ee-40ba-883f-9a79c64e8cd7)
+
+messages:
+- 404f6c06-e2b0-4b17-991c-2c3bc2e938a7 | user | completed | 你好 | 2026-12-28 08:11:52.655529+00
+- bd531527-4117-417a-a71d-ad1622640214 | bot | milo | completed | 你好！我是 Milo，Super Atoms 的项目管家。有什么项目上的事情需要我帮忙安排或跟进吗？ | 2026-12-28 08:11:55.019112+00
+
+decisions:
+- 3f93120c-71e1-4912-99fa-a530a94bb7b2 | db2a779d-a7ee-40ba-883f-9a79c64e8cd7 | outcome=ignore | mode=observe | model=deepseek-v4.1-flash | 2026-12-28 08:11:55.004733+00
+- No tickets created for this project (admission outcome=ignore).
+
+## Section C real generation run
+
+IDs:
+- project_id: 8aa26094-68b3-4c48-8fb1-1dc41bc944dc
+- conversation_id: 51ed8dd8-3f6c-46cc-9a87-025c588aad10
+- ticket_id: f6a889e6-69ce-4d95-8c84-ca859ae3a7a5
+- assignment_id: 57452973-ff4a-49b3-bc9d-203dba87a2c2 (worker=nova, attempt=1)
+- version_id: dbd22201-4251-42fd-9875-466a4320698f (V1)
+- prompt: 做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。
+
+Timeline (UTC):
+- 08:14:56.530 submitted on Home (POST /api/home/messages, 202)
+- 08:14:56.836 worker process_inbox[662] started
+- 08:15:00.550 ticket created; 08:15:00.652 process_inbox completed outcome=processed:accept
+- 08:15:00.649 run_ticket_attempt[666] started (assignment started_at 08:15:00.744)
+- 08:15:01.174 first live activity card visible in UI (4.64s after submit; Nova card, 1 step, collapsed)
+- 08:15:50.255 build #1 created (status=passed, verify failed)
+- 08:15:58.179 builder-sandbox /internal/build-and-verify 200 (round 1 verify_failed)
+- 08:16:04.463 Nova repair round 1 starts (LLM calls)
+- 08:16:06.878 mid-run browser reload performed; overview.run_steps returned 9 rows
+- 08:17:19.610 build #2 created (status=failed, npm run build exit 2)
+- 08:17:24.993 builder-sandbox /internal/build-and-verify 200 (round 2 failed)
+- 08:19:08.692 build #3 created (status=passed, verify passed)
+- 08:19:15.583 builder-sandbox /internal/build-and-verify 200 (round 3 hard checks all pass)
+- 08:19:17.819 Pip judge LLM call failed (structured output validation error, see llm_calls below)
+- 08:19:17.850 ticket closed stage=failed outcome=failed; assignment status=failed
+- 08:19:17.877 worker: run_ticket_attempt[666] completed outcome=failed, job lasted 257.230 s
+- 08:19:45.460 UI final poll (elapsed 289s from submit); 08:19:46 script finished
+
+Totals:
+- wall time submit -> ticket closed: 261.3s (4m21s)
+- assignment duration: 257.23s (well under WATCHDOG_RUN_TIMEOUT_SECONDS=1800)
+- poll-observed wall time: 289s (4m49s)
+- LLM calls for project: 19 total, 18 ok, 1 failed
+- run.step raw events: nova 80 events (3 rounds; each round restarts step_index at 1: round1 max idx 9, repair1 max idx 13, repair2 max idx 19 -> 9+13+19 = 41 Nova steps executed); pip 21 events / 6 distinct step_index (3 verification rounds reuse indices 1-6)
+- durable snapshot overview.run_steps at completion: 19 rows (agent_key nova=13, pip=6) -- collapses rounds and collides with Pip on (ticket_id, assignment_id, step_index) (defect D2)
+- Builds: 3 (passed+verify_failed, build_failed npm exit 2, passed with all hard checks pass)
+
+Final ticket/assignment/message:
+- tickets: f6a889e6-... | stage=failed | outcome=failed | created_at 08:15:00.550451+00 | closed_at 08:19:17.850695+00
+- assignments: 57452973-... | worker=nova | status=failed | attempt=1 | started_at 08:15:00.74413+00 | finished_at 08:19:17.850695+00
+- messages (user 72f3e542-4d47-43f1-a30d-23441edcb631): status=failed, error={"code":"eval_uncertain","message":"Pip judge invalid：Pip 运行状态异常：error"}
+- system_problem card (e6c61270-1c67-4020-8ab4-e0d55a817a14): state=pending, title=版本验收未通过, detail=Pip judge invalid：Pip 运行状态异常：error, retryable=true, retry_target=ticket:f6a889e6-...
+- eval_report card (03b00ce3-30fb-43c7-bc2b-34e4674179a7): state=completed, verdict=uncertain, eval_score=6/7
+
+versions:
+- dbd22201-4251-42fd-9875-466a4320698f | number=1 | status=failed | eval_score=6/7 | verified_at=NULL
+- hard checks (all_passed=true): manifest_ok, files/paths_ok, build_passed, dist_ok, page_ok (console_errors=0, page_errors=0, failed_requests=0), atomsdb_ok, sdk_script_ok, source_limits_ok, artifact_ok
+- judge: {"error":{"code":"pip_judge_invalid","message":"Pip 运行状态异常：error"},"checks":[],"status":"invalid","verdict":"uncertain","evidence":[]}
+
+builds:
+- 08:15:50.255 | passed | error={"code":"verify_failed","message":"page verification reported hard errors","details":{"page_errors":0,"console_errors":1,"failed_requests":2}}
+- 08:17:19.610 | failed | error={"code":"build_failed","message":"npm run build failed (exit 2)","details":{"stage":"build","exit_code":2}}
+- 08:19:08.692 | passed | error=NULL
+
+llm_calls (failing judge call, only failing call of 19):
+- created_at=2026-12-28 08:19:17.819459+00 | provider=OpenAI-compatible | adapter=openai_like | model=deepseek-v4.1-flash | ok=f | latency_ms=2175 | tokens_in=3015 | tokens_out=91 | run_id=ae1ce937-a3f7-408c-baa5-5698e4479c5d
+- error=expected PipVerdict, got invalid JSON string: checks: List should have at least 1 item after validation, not 0
+
+Worker log excerpt (kubectl -n super-atoms logs deploy/worker, sanitized; no env/secrets):
+- 08:14:56.836Z Starting job process_inbox[662](inbox_event_id='8b5c3bef-28ee-4a3e-9c2b-f7b98223e9e4')
+- 08:15:00.527Z httpx2 HTTP Request: POST https://opencode.ai/inference/go/v1/chat/completions "HTTP/1.1 200 OK"
+- 08:15:00.650Z process_inbox[662] ... Result: process_inbox:8b5c3bef-...:processed:accept
+- 08:15:00.649Z Starting job run_ticket_attempt[666](ticket_id='f6a889e6-69ce-4d95-8c84-ca859ae3a7a5', assignment_id='57452973-ff4a-49b3-bc9d-203dba87a2c2')
+- 08:15:58.179Z httpx HTTP Request: POST http://builder-sandbox.super-atoms.svc.cluster.local:8080/internal/build-and-verify "HTTP/1.1 200 OK"
+- 08:17:24.993Z httpx HTTP Request: POST .../internal/build-and-verify "HTTP/1.1 200 OK"
+- 08:19:15.583Z httpx HTTP Request: POST .../internal/build-and-verify "HTTP/1.1 200 OK"
+- 08:19:17.795Z httpx2 HTTP Request: POST https://opencode.ai/inference/go/v1/chat/completions "HTTP/1.1 200 OK"
+- 08:19:17.877Z super_atoms.worker.tasks "run_ticket_attempt completed" outcome="failed"
+- 08:19:17.879Z Job run_ticket_attempt[666] ended with status: Success, lasted 257.230 s - Result: run_ticket_attempt:f6a889e6-...:failed
+
+## Defects observed
+
+D1 (blocker for full E2E): Pip LLM judge structured output validation failure fails the whole delivery.
+- Stage: Pip judge (round 3), after build/hard checks all passed.
+- Error: llm_calls error `expected PipVerdict, got invalid JSON string: checks: List should have at least 1 item after validation, not 0`
+- Result: version status=failed eval_score=6/7, ticket stage=failed outcome=failed, user message failed eval_uncertain, system_problem card pending.
+- Repro: submit a normal generation prompt on Home or a conversation; pipeline runs 3 build/verify rounds; on round 3 hard checks pass but Pip judge output has empty checks -> fail.
+
+D2 (data/UI consistency): overview.run_steps dedup key omits agent_key, so Pip and Nova steps collide (same ticket_id + assignment_id + step_index).
+- At mid-run reload (08:16:06.878): raw events had Nova 9 distinct steps (idx 1-9) + Pip 6 distinct steps (idx 1-6); /api/projects/<id>/overview?conversation_id=<cid> returned run_steps=9 rows instead of 15 because Pip's idx 1-6 overwrite Nova's idx 1-6; after reload UI showed `Nova 已完成 · 已处理 3 步` + `Pip 正在工作 · 已处理 6 步`, while before reload live UI showed `Nova 已完成 · 已处理 8 步` (screenshot 12 vs screenshot 13).
+- At completion durable snapshot: nova=13, pip=6 (raw Nova then had 41 executed steps across 3 rounds, indices 1-9 / 1-13 / 1-19; all three Nova rounds plus 3 Pip verification rounds collapse into 19 snapshot rows).
+
+D3 (UI state): after ticket failed at 08:19:17, chat UI still showed `运行中` + STOP button and Pip activity card stuck `正在工作`.
+- Evidence screenshot 14b-eval-report-card.png / 14c-final-chat.png (header `● 运行中`, footer `STOP`).
+- Root-cause hypothesis: run.step step_index 4 (`Pip 清单判断（第 3 轮）`) remains status=working; failure recorded as step_index 5 (`验收未通过`). ChatPane runtimeRunning uses conversationSteps.some(isActiveStepStatus), so it stays true; activity group status stays working. Persists after reload because overview.run_steps snapshot keeps the working row.

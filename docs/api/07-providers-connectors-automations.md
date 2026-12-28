@@ -141,7 +141,7 @@
 }
 ```
 
-P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。
+P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。W2-04 实现：每项额外返回 `is_mock`（`true` 表示当前由内置 mock MCP 提供，不是真实账号）；`CONNECTOR_PROVIDER=composio` 未完整配置（`COMPOSIO_API_KEY` + MCP/OAuth URL 模板）时 `available:false` 且 connect 返回 503 `connector_unavailable`。
 
 ### ConnectorAccount
 
@@ -190,6 +190,7 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 ```
 
 - 前端打开 `auth_url`；OAuth 回调更新账号与请求状态（SSE `request.updated`/`card.updated`）。真实 Composio 配置缺失返回 503 `connector_unavailable`；未知 toolkit 422 `unsupported_toolkit`。
+- OAuth 模式由 `CONNECTOR_PROVIDER` 选择：`mock`（默认，本地确定性流程，`auth_url` 指向 `GET /api/connectors/oauth/mock-authorize?state=...` 并 302 到回调；仅开发/测试）或 `composio`（需真实配置）。Secrets 只来自环境变量，不写入 `connector_accounts`/响应/日志；mock 账号 metadata 中的内部 `mcp_url`/`session_token` 不出现在 API 响应。
 
 ### `GET /api/connectors/oauth/callback`
 
@@ -198,7 +199,7 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 - 成功：校验 state、完成交换（Composio/自管 token 存服务端），`connector_accounts.status=connected`（或更新 pending 记录）；`requests.status=answered`、卡片 `completed`；写 `project_events`；重定向到工作台或返回 JSON：
   - 浏览器：`302 Location: https://super-atoms.alfred-develop.online/?connector=gmail&status=connected`
   - `Accept: application/json`：`200 {"ok":true,"account": ConnectorAccount}`
-- 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。
+- 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。W2-04 实现：`Accept: application/json` 失败返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied",...}}`（缺 code 为 400 `invalid_oauth_callback`），浏览器失败重定向 `?connector=<toolkit>&status=error`；state 单次有效，重放/过期/篡改均 400 `invalid_oauth_state`。
 - 过期/无效 state：400 `invalid_oauth_state`；不泄露内部错误细节。
 
 ### `POST /api/connectors/accounts/{account_id}/verify`

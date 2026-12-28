@@ -36,6 +36,7 @@ from app.domain.models import (
 from app.domain.publishing import validate_slug
 from app.domain.serialize import (
     iso,
+    issue_progress_counts,
     project_dict,
     project_published_url,
 )
@@ -480,6 +481,7 @@ def get_project_overview(
             for agent in _ordered_agents(agents)
         ],
         "version_tree": {"nodes": nodes, "edges": edges},
+        "issue_progress": issue_progress_counts(session, project.id),
         "needs_you": needs_you,
         "recent_activity": recent_activity,
     }

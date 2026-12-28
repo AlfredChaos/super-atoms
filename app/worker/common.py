@@ -73,6 +73,8 @@ class EventPersister:
         assignment_id: uuid.UUID | str | None,
         agent_key: str = "nova",
         message_id: uuid.UUID | str | None = None,
+        run_id: uuid.UUID | str | None = None,
+        round_index: int | None = None,
     ) -> None:
         self.project_id = project_id
         self.conversation_id = conversation_id
@@ -80,11 +82,58 @@ class EventPersister:
         self.assignment_id = str(assignment_id) if assignment_id is not None else None
         self.agent_key = agent_key
         self.message_id = str(message_id) if message_id is not None else None
+        self.run_id = str(run_id) if run_id is not None else None
+        self.round_index = round_index
         self.raw_events: list[DomainEvent] = []
         self._seen: set[str] = set()
         self.bot_statuses: set[str] = set()
         self.step_statuses: set[str] = set()
         self.max_step_index = 0
+        self._external_step_indices: dict[tuple[str | None, int], int] = {}
+
+    def _next_step_index(self) -> int:
+        self.max_step_index += 1
+        return self.max_step_index
+
+    def emit_step(
+        self,
+        *,
+        title: str,
+        status: str = "working",
+        detail: str | None = None,
+        step_index: int | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> int:
+        """Emit a pipeline-authored step and return its allocated step_index.
+
+        Pass the returned ``step_index`` back to update the same logical step
+        (working -> done/failed). Runtime-mapped step indices are translated in
+        ``_data_for`` so repeated rounds/agents never collide.
+        """
+        if step_index is None:
+            index = self._next_step_index()
+        else:
+            index = step_index
+            self.max_step_index = max(self.max_step_index, index)
+        data: dict[str, Any] = {
+            "ticket_id": self.ticket_id,
+            "assignment_id": self.assignment_id,
+            "agent_key": self.agent_key,
+            "step_index": index,
+            "title": title,
+            "status": status,
+        }
+        if self.run_id is not None:
+            data["run_id"] = self.run_id
+        if self.round_index is not None:
+            data["round_index"] = self.round_index
+        if detail is not None:
+            data["detail"] = detail
+        if extra:
+            data.update(extra)
+        data["step_index"] = index
+        self._append_public("run.step", data)
+        return index
 
     def _data_for(self, event: DomainEvent) -> dict[str, Any]:
         data = dict(event.data or {})
@@ -92,19 +141,53 @@ class EventPersister:
             data.setdefault("ticket_id", self.ticket_id)
             data.setdefault("assignment_id", self.assignment_id)
             data.setdefault("agent_key", data.get("agent_key") or self.agent_key)
-            data.setdefault("step_index", self.max_step_index + 1)
+            run_id = data.get("run_id") or event.run_id or self.run_id
+            if run_id is not None:
+                data.setdefault("run_id", str(run_id))
+            if self.round_index is not None:
+                data.setdefault("round_index", self.round_index)
+            raw_index = data.get("step_index")
+            try:
+                incoming_index = int(raw_index) if raw_index is not None else None
+            except (TypeError, ValueError):
+                incoming_index = None
+            if incoming_index is None:
+                step_index = self._next_step_index()
+            else:
+                run_key = data.get("run_id")
+                key = (str(run_key) if run_key is not None else None, incoming_index)
+                mapped = self._external_step_indices.get(key)
+                if mapped is None:
+                    mapped = self._next_step_index()
+                    self._external_step_indices[key] = mapped
+                step_index = mapped
+            data["step_index"] = step_index
             data.setdefault("title", "运行步骤")
             data.setdefault("status", "working")
-            try:
-                index = int(data.get("step_index") or 0)
-            except (TypeError, ValueError):
-                index = self.max_step_index + 1
-            self.max_step_index = max(self.max_step_index, index)
         elif event.type == "bot.status":
             data.setdefault("agent_key", data.get("agent_key") or self.agent_key)
             data.setdefault("status", "working")
             data.setdefault("ticket_id", self.ticket_id)
         return data
+
+    def _append_public(self, event_type: str, data: dict[str, Any]) -> None:
+        signature = event_type + ":" + json.dumps(data, sort_keys=True, default=str)
+        if signature in self._seen:
+            return
+        self._seen.add(signature)
+        if event_type == "bot.status":
+            self.bot_statuses.add(str(data.get("status") or ""))
+        if event_type == "run.step":
+            self.step_statuses.add(str(data.get("status") or ""))
+        with session_scope() as session:
+            append_event(
+                session,
+                self.project_id,
+                event_type,
+                conversation_id=self.conversation_id,
+                ticket_id=self.ticket_id,
+                data=data,
+            )
 
     def __call__(self, event: DomainEvent) -> None:
         if getattr(event, "internal", False):
@@ -114,23 +197,7 @@ class EventPersister:
             self.raw_events.append(event)
             return
         data = self._data_for(event)
-        signature = event.type + ":" + json.dumps(data, sort_keys=True, default=str)
-        if signature in self._seen:
-            return
-        self._seen.add(signature)
-        if event.type == "bot.status":
-            self.bot_statuses.add(str(data.get("status") or ""))
-        if event.type == "run.step":
-            self.step_statuses.add(str(data.get("status") or ""))
-        with session_scope() as session:
-            append_event(
-                session,
-                self.project_id,
-                event.type,
-                conversation_id=self.conversation_id,
-                ticket_id=self.ticket_id,
-                data=data,
-            )
+        self._append_public(event.type, data)
         self.raw_events.append(event)
 
     def persist_result_events(self, result: Any) -> None:
@@ -167,21 +234,9 @@ class EventPersister:
                 )
             )
         if step_status not in self.step_statuses:
-            data: dict[str, Any] = {
-                "ticket_id": self.ticket_id,
-                "assignment_id": self.assignment_id,
-                "agent_key": self.agent_key,
-                "step_index": self.max_step_index + 1,
-                "title": title,
-                "status": step_status,
-                "detail": detail,
-            }
-            if extra:
-                data.update(extra)
-            self(
-                DomainEvent(
-                    type="run.step",
-                    data=data,
-                    internal=False,
-                )
+            self.emit_step(
+                title=title,
+                status=step_status,
+                detail=detail,
+                extra=extra,
             )

@@ -1109,4 +1109,57 @@ describe("ChatPane card integration", () => {
     expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "indeterminate");
     expect(screen.getByTestId("running-indicator")).toHaveTextContent("运行中");
   });
+
+  it("does not show running or STOP for a terminal ticket with an orphan working step", async () => {
+    const store = useProjectEvents.getState();
+    store.resetForProject(PROJECT_ID);
+    store.applyEvent({
+      seq: 1,
+      type: "ticket.updated",
+      project_id: PROJECT_ID,
+      conversation_id: CONVERSATION_ID,
+      ticket_id: "t_failed",
+      issue_id: null,
+      created_at: "2026-12-28T04:10:00Z",
+      data: { ticket: { id: "t_failed", stage: "failed", outcome: "failed", agent_key: "nova" } },
+    });
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({ id: "m_failed", content: "做一个待办清单", status: "failed" }),
+        ],
+      },
+      cards: [],
+      overview: {
+        ...OVERVIEW,
+        run_steps: [
+          {
+            ticket_id: "t_failed",
+            assignment_id: "a_shared",
+            agent_key: "pip",
+            run_id: "pip_round_3",
+            round_index: 2,
+            step_index: 4,
+            title: "Pip 清单判断（第 3 轮）",
+            status: "working",
+            detail: null,
+            created_at: "2026-12-28T04:10:02Z",
+          },
+        ],
+      },
+    });
+    renderChat();
+
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveAttribute("data-activity-status", "failed");
+    expect(card).not.toHaveTextContent("正在工作");
+    expect(card).toHaveTextContent("Pip 执行失败");
+    fireEvent.click(within(card).getByTestId("activity-card-header"));
+    expect(within(card).getByTestId("activity-step")).toHaveAttribute("data-step-status", "failed");
+    expect(screen.queryByTestId("running-indicator")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "停止当前运行" }),
+    ).not.toBeInTheDocument();
+  });
 });

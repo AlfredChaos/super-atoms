@@ -121,7 +121,12 @@ def build_pip_judge_prompt(
         "You are Pip, the Super Atoms verification judge.",
         "Judge each checklist item from the supplied evidence. Hard-rule results are "
         "authoritative and cannot be overridden. Return only JSON matching PipVerdict: "
-        '{"verdict","checks":[{"item","result","evidence"}],"evidence","notes"}.',
+        '{"verdict","checks":[{"item","result","evidence"}],"evidence","notes"} '
+        "with no markdown fences and no prose outside the JSON object.",
+        "Format rules: verdict must be one of pass, fail, uncertain; checks must contain "
+        "3 to 5 objects (never an empty array); each check needs a non-empty item, a "
+        "result of pass/fail/uncertain, and concrete evidence from the supplied files, "
+        "build, or verification report.",
         f"Checklist:\n{_json_block(checklist)}",
         f"Hard rules (authoritative):\n{_json_block(hard_rule_results)}",
     ]

@@ -96,7 +96,7 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 | `ticket.updated` | `ticket`（`stage/outcome/issue_id/issue` 等摘要变化） | 状态机推进、stop/retry、完成 |
 | `assignment.created` | `assignment`（`id,ticket_id,worker,attempt,status`） | 创建 attempt |
 | `assignment.updated` | `assignment`（状态/`run_id`/`finished_at`） | Worker 开始/结束 attempt |
-| `run.step` | `ticket_id`, `assignment_id`, `agent_key`, `step_index`, `title`, `status(working/done/failed)`, `detail?` | Nova/Pip 步骤列表（工具执行/构建/验收）增量；持久快照见 `overview.run_steps` |
+| `run.step` | `ticket_id`, `assignment_id`, `agent_key`, `run_id?`, `round_index?`, `step_index`, `title`, `status(working/done/failed)`, `detail?` | Nova/Pip 步骤列表（工具执行/构建/验收）增量；步骤身份含 `agent_key` 与 `run_id`/`round_index`，同一步骤 `working→done/failed` 使用相同 `step_index`；持久快照见 `overview.run_steps` |
 | `bot.status` | `agent_key`, `status(idle/thinking/working/waiting/blocked/done)`, `ticket_id?` | 头像/状态行更新（映射到 open-bot-avatar） |
 
 ### 3.4 卡片与请求

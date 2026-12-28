@@ -135,7 +135,7 @@
     {"seq": 42, "type": "version.created", "created_at": "2026-12-28T04:12:00Z", "summary": "版本 1 通过自检 5/5"}
   ],
   "run_steps": [
-    {"ticket_id": "t_...", "assignment_id": "a_...", "agent_key": "nova", "step_index": 1, "title": "读取项目文件", "status": "done", "detail": null, "created_at": "2026-12-28T04:11:30Z"}
+    {"ticket_id": "t_...", "assignment_id": "a_...", "agent_key": "nova", "run_id": "run_...", "round_index": 0, "step_index": 1, "title": "读取项目文件", "status": "done", "detail": null, "created_at": "2026-12-28T04:11:30Z"}
   ]
 }
 ```
@@ -143,7 +143,8 @@
 - `team` 的 `schedulable` / `status` 为当前会话（未传 `conversation_id` 时取项目级模板，`idle`）；`current` 未传会话时设为 `head_version`/默认分支或 null。
 - `needs_you[].conversation_id` 为请求归属会话（用于会话 tab 待处理徽标聚合）；无会话归属时为 `null`，有归属时为对应会话 id。
 - `issue_progress` 与 Project 对象同口径（按 `issues.status` 聚合）；`recent_activity` 最近 20 条；`version_tree` 最多 100 个版本节点。详情分别用版本/会话端点。
-- `run_steps` 仅在传 `conversation_id` 时返回（否则为 `[]`）：它是该会话 `run.step` 事件的持久快照，供刷新/晚加入后恢复运行进度。按 `(ticket_id, assignment_id, step_index)` 去重并保留最高 `seq` 的最新状态，最多回溯最近 300 条 `run.step` 事件，按对应事件 `seq` 升序返回；`detail` 截断至 300 字符。
+- `run_steps` 仅在传 `conversation_id` 时返回（否则为 `[]`）：它是该会话 `run.step` 事件的持久快照，供刷新/晚加入后恢复运行进度。步骤身份为 `(ticket_id, assignment_id, agent_key, run_id, round_index, step_index)`：同一逻辑步骤的 `working→done/failed` 更新折叠为最新状态，不同 Agent（Nova/Pip）或不同修复轮次（`run_id`/`round_index` 不同）即使共用 assignment 且 `step_index` 相同也互不覆盖；最多回溯最近 300 条 `run.step` 事件，按各步骤首次出现的 `seq` 升序返回；`detail` 截断至 300 字符。
+- 终态归一化：若步骤所属 ticket 已终态（`stage ∈ {done, failed}`）或其 assignment 已终态（`done/failed/cancelled`），快照中的未完成步骤（`working/pending` 等）会按结果归一为 `done`（ticket `done/delivered` 或 assignment `done`）或 `failed`（其余终态），避免遗留孤儿 working 步骤锁住运行中 UI。旧数据行同样适用。
 
 ## 3. 策略与记忆
 

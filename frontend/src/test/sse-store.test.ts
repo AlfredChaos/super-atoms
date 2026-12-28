@@ -169,7 +169,7 @@ describe("project SSE store", () => {
         detail: "src/App.tsx",
       }),
     );
-    const sseStep = useProjectEvents.getState().runSteps["t_1:a_1:0"];
+    const sseStep = useProjectEvents.getState().runSteps["t_1:a_1:nova:0:0"];
     expect(sseStep.status).toBe("working");
     // envelope seq1 -> created_at 04:00:01; force a known clock gap with a later envelope.
     store.applyEvent({
@@ -190,7 +190,7 @@ describe("project SSE store", () => {
         detail: "src/App.tsx",
       },
     });
-    expect(useProjectEvents.getState().runSteps["t_1:a_1:0"].status).toBe("done");
+    expect(useProjectEvents.getState().runSteps["t_1:a_1:nova:0:0"].status).toBe("done");
 
     store.hydrateRunSteps(P1, "c_1", [
       {
@@ -216,16 +216,19 @@ describe("project SSE store", () => {
     ]);
 
     const steps = useProjectEvents.getState().runSteps;
-    expect(Object.keys(steps).sort()).toEqual(["t_1:a_1:0", "t_1:a_1:1"]);
-    expect(steps["t_1:a_1:0"].status).toBe("done");
-    expect(steps["t_1:a_1:0"].detail).toBe("src/App.tsx");
-    expect(steps["t_1:a_1:0"].conversation_id).toBe("c_1");
-    expect(steps["t_1:a_1:1"]).toMatchObject({
+    expect(Object.keys(steps).sort()).toEqual([
+      "t_1:a_1:nova:0:0",
+      "t_1:a_1:nova:0:1",
+    ]);
+    expect(steps["t_1:a_1:nova:0:0"].status).toBe("done");
+    expect(steps["t_1:a_1:nova:0:0"].detail).toBe("src/App.tsx");
+    expect(steps["t_1:a_1:nova:0:0"].conversation_id).toBe("c_1");
+    expect(steps["t_1:a_1:nova:0:1"]).toMatchObject({
       status: "done",
       title: "构建版本",
       conversation_id: "c_1",
     });
-    expect(steps["t_1:a_1:1"].finished_at).not.toBeNull();
+    expect(steps["t_1:a_1:nova:0:1"].finished_at).not.toBeNull();
 
     // Newer snapshot row (04:00:08) updates an existing key.
     store.hydrateRunSteps(P1, "c_1", [
@@ -240,7 +243,7 @@ describe("project SSE store", () => {
         created_at: "2026-12-28T04:00:08Z",
       },
     ]);
-    expect(useProjectEvents.getState().runSteps["t_1:a_1:1"].status).toBe("failed");
+    expect(useProjectEvents.getState().runSteps["t_1:a_1:nova:0:1"].status).toBe("failed");
 
     // Rows for another project are ignored.
     store.hydrateRunSteps("p_other", "c_1", [
@@ -254,6 +257,6 @@ describe("project SSE store", () => {
         created_at: "2026-12-28T04:01:00Z",
       },
     ]);
-    expect(useProjectEvents.getState().runSteps["t_9:a_9:0"]).toBeUndefined();
+    expect(useProjectEvents.getState().runSteps["t_9:a_9:pip:0:0"]).toBeUndefined();
   });
 });

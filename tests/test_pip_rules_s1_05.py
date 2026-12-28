@@ -361,18 +361,45 @@ def test_combine_assessment_judge_fail_uncertain_and_invalid() -> None:
     assessment = combine_assessment(hard=hard, judge=inconsistent)
     assert assessment["verdict"] == "uncertain"
 
-    invalid_judge = {
-        "status": "invalid",
+    degraded_judge = {
+        "status": "degraded",
         "verdict": "uncertain",
         "checks": [],
         "evidence": [],
+        "attempts": 3,
         "error": {"code": "pip_judge_invalid", "message": "检查条数不足"},
     }
-    assessment = combine_assessment(hard=hard, judge=invalid_judge)
-    assert assessment["verdict"] == "uncertain"
-    assert assessment["eval_detail"]["judge"]["status"] == "invalid"
-    assert assessment["checks"][-1]["result"] == "uncertain"
-    assert "检查条数不足" in assessment["checks"][-1]["evidence"]
+    assessment = combine_assessment(hard=hard, judge=degraded_judge)
+    # Hard pass + exhausted judge retries => degraded pass: no fabricated
+    # judge checks, score computed from the authoritative hard checks only.
+    assert assessment["verdict"] == "pass"
+    assert assessment["eval_detail"]["judge"]["status"] == "degraded"
+    assert assessment["eval_detail"]["judge"]["checks"] == []
+    assert assessment["eval_detail"]["judge"]["attempts"] == 3
+    assert len(assessment["checks"]) == len(hard["checks"])
+    assert all(item["result"] == "pass" for item in assessment["checks"])
+    assert assessment["eval_score"] == f"{len(hard['checks'])}/{len(hard['checks'])}"
+    assert any(
+        "Pip LLM 清单判断不可用" in item for item in assessment["eval_detail"]["limitations"]
+    )
+    assert assessment["failures"] == []
+
+    hard_fail_files = _valid_files()
+    hard_fail_files["index.html"] = hard_fail_files["index.html"].replace(
+        '<script src="/sdk.js"></script>', ""
+    )
+    hard_fail = run_hard_rules(
+        files=hard_fail_files,
+        build=_valid_build(),
+        artifact=_valid_artifact(),
+        verify=_valid_verify(),
+    )
+    assessment_fail = combine_assessment(hard=hard_fail, judge=degraded_judge)
+    assert assessment_fail["verdict"] == "fail"
+    assert assessment_fail["eval_detail"]["judge"]["status"] == "degraded"
+    assert assessment_fail["eval_detail"]["judge"]["checks"] == []
+    assert all("judge" not in item["item"] for item in assessment_fail["checks"])
+    assert any("Pip judge unavailable" in item for item in assessment_fail["failures"])
 
 
 def test_failure_code_and_repair_guidance() -> None:

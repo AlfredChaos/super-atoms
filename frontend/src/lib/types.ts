@@ -195,6 +195,8 @@ export interface OverviewRunStep {
   ticket_id?: string | null;
   assignment_id?: string | null;
   agent_key: string;
+  run_id?: string | null;
+  round_index?: number | null;
   step_index: number;
   title: string;
   status: string;

@@ -779,6 +779,24 @@ class JudgeParseError(Exception):
     pass
 
 
+MAX_JUDGE_ATTEMPTS = 3
+
+
+def _parse_verdict_payload(raw: Any) -> PipVerdict:
+    if isinstance(raw, PipVerdict):
+        return raw
+    if isinstance(raw, dict):
+        return PipVerdict.model_validate(raw)
+    if isinstance(raw, str):
+        text = raw.strip()
+        if text.startswith("```"):
+            lines = text.splitlines()
+            if len(lines) >= 2 and lines[-1].strip().startswith("```"):
+                text = "\n".join(lines[1:-1]).strip()
+        return PipVerdict.model_validate_json(text)
+    raise JudgeParseError(f"Pip 输出类型非法：{type(raw).__name__}")
+
+
 def _json_safe_model(model: Any) -> Any:
     if isinstance(model, dict):
         return {str(k): v for k, v in model.items() if isinstance(v, (str, int, float, bool))}
@@ -789,24 +807,31 @@ def _json_safe_model(model: Any) -> Any:
 
 def parse_judge_result(result: Any) -> dict[str, Any]:
     status = str(getattr(result, "status", None) or "error")
-    if status != "completed":
-        raise JudgeParseError(f"Pip 运行状态异常：{status}")
-    raw = getattr(result, "structured_output", None)
-    if raw is None:
-        raw = getattr(result, "content", None)
-    try:
-        if isinstance(raw, PipVerdict):
-            verdict = raw
-        elif isinstance(raw, dict):
-            verdict = PipVerdict.model_validate(raw)
-        elif isinstance(raw, str):
-            verdict = PipVerdict.model_validate_json(raw)
-        else:
-            raise JudgeParseError(f"Pip 输出类型非法：{type(raw).__name__}")
-    except JudgeParseError:
-        raise
-    except Exception as exc:
-        raise JudgeParseError(f"Pip 输出不符合 PipVerdict：{str(exc)[:300]}") from exc
+    structured = getattr(result, "structured_output", None)
+    content = getattr(result, "content", None)
+    # A structured-output validation failure surfaces as status=error while
+    # the raw model payload is preserved in content; try valid JSON there too.
+    candidates = [structured, content] if status == "completed" else [content]
+    verdict: PipVerdict | None = None
+    last_error: Exception | None = None
+    for raw in candidates:
+        if raw is None:
+            continue
+        try:
+            verdict = _parse_verdict_payload(raw)
+            break
+        except JudgeParseError as exc:
+            last_error = exc
+        except Exception as exc:
+            last_error = exc
+    if verdict is None:
+        if status != "completed":
+            raise JudgeParseError(f"Pip 运行状态异常：{status}") from last_error
+        if isinstance(last_error, Exception):
+            raise JudgeParseError(f"Pip 输出不符合 PipVerdict：{str(last_error)[:300]}") from (
+                last_error
+            )
+        raise JudgeParseError("Pip 输出类型非法：NoneType")
 
     checks = [
         {
@@ -884,6 +909,16 @@ def _build_judge_prompt(
     return prompt
 
 
+def _judge_retry_suffix(attempt: int, previous_error: dict[str, Any] | None) -> str:
+    reason = str((previous_error or {}).get("message") or "invalid output")[:300]
+    return (
+        f"\n\nRetry attempt {attempt}: the previous response was rejected ({reason}). "
+        "Return ONLY a JSON object matching PipVerdict with verdict pass|fail|uncertain, "
+        "3 to 5 checks (never an empty array), each with non-empty item, result and "
+        "evidence, plus evidence[] and notes. No markdown fences, no extra prose."
+    )
+
+
 def _run_pip_judge(
     runtime: Any,
     *,
@@ -896,45 +931,71 @@ def _run_pip_judge(
     persister: EventPersister,
     cancelled_check: Any,
 ) -> dict[str, Any]:
-    run_id = str(uuid.uuid4())
-    session_id = f"pip_{uuid.uuid4().hex[:16]}"
-    try:
-        result = runtime.start_run(
-            {"project_id": str(project_id), "key": "pip"},
-            prompt,
-            session_id=session_id,
-            run_id=run_id,
-            user_id=owner_hash,
-            project_id=str(project_id),
-            ticket_id=str(ticket_id),
-            assignment_id=str(assignment_id),
-            root=root,
-            output_schema=PipVerdict,
-            event_callback=persister,
-            cancel_check=cancelled_check,
-        )
-    except Exception as exc:
-        return {
-            "status": "error",
-            "verdict": "uncertain",
-            "checks": [],
-            "evidence": [],
-            "error": {
+    last_error: dict[str, Any] | None = None
+    for attempt in range(1, MAX_JUDGE_ATTEMPTS + 1):
+        if cancelled_check():
+            return {
+                "status": "cancelled",
+                "verdict": "uncertain",
+                "checks": [],
+                "evidence": [],
+                "attempts": attempt - 1,
+                "error": {"code": "pip_judge_cancelled", "message": "已取消"},
+            }
+        attempt_prompt = prompt
+        if attempt > 1:
+            attempt_prompt = prompt + _judge_retry_suffix(attempt, last_error)
+        run_id = str(uuid.uuid4())
+        session_id = f"pip_{uuid.uuid4().hex[:16]}"
+        try:
+            result = runtime.start_run(
+                {"project_id": str(project_id), "key": "pip"},
+                attempt_prompt,
+                session_id=session_id,
+                run_id=run_id,
+                user_id=owner_hash,
+                project_id=str(project_id),
+                ticket_id=str(ticket_id),
+                assignment_id=str(assignment_id),
+                root=root,
+                output_schema=PipVerdict,
+                event_callback=persister,
+                cancel_check=cancelled_check,
+            )
+        except Exception as exc:
+            last_error = {
                 "code": "pip_judge_error",
                 "message": redact_text(str(exc)),
-            },
-        }
-    persister.persist_result_events(result)
-    try:
-        return parse_judge_result(result)
-    except JudgeParseError as exc:
+            }
+            continue
+        persister.persist_result_events(result)
+        try:
+            parsed = parse_judge_result(result)
+            parsed["attempts"] = attempt
+            return parsed
+        except JudgeParseError as exc:
+            last_error = {
+                "code": "pip_judge_invalid",
+                "message": str(exc)[:500],
+            }
+    if cancelled_check():
         return {
-            "status": "invalid",
+            "status": "cancelled",
             "verdict": "uncertain",
             "checks": [],
             "evidence": [],
-            "error": {"code": "pip_judge_invalid", "message": str(exc)[:500]},
+            "attempts": MAX_JUDGE_ATTEMPTS,
+            "error": {"code": "pip_judge_cancelled", "message": "已取消"},
         }
+    return {
+        "status": "degraded",
+        "verdict": "uncertain",
+        "checks": [],
+        "evidence": [],
+        "attempts": MAX_JUDGE_ATTEMPTS,
+        "error": last_error
+        or {"code": "pip_judge_invalid", "message": "Pip 清单判断重试耗尽"},
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1064,6 +1125,8 @@ def evaluate_version(
         assignment_id=assignment_uuid,
         agent_key="pip",
         message_id=message_id,
+        run_id=uuid.uuid4(),
+        round_index=repair_round,
     )
     round_label = str(repair_round + 1)
 
@@ -1123,17 +1186,13 @@ def evaluate_version(
             build_id = uuid.UUID(pipeline["build_id"])
 
     # 2. Build step.
-    persister(
-        DomainEvent(
-            type="run.step",
-            data={
-                "agent_key": "pip",
-                "title": f"构建版本（第 {round_label} 轮）",
-                "status": "working",
-                "version_id": str(version_uuid),
-            },
+    version_extra = {"version_id": str(version_uuid)}
+    build_title = f"构建版本（第 {round_label} 轮）"
+    build_step_index: int | None = None
+    if sync_error is None:
+        build_step_index = persister.emit_step(
+            title=build_title, status="working", extra=version_extra
         )
-    )
     persister(
         DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "working"})
     )
@@ -1148,17 +1207,12 @@ def evaluate_version(
             conversation_id=conversation_id,
         )
         if build_outcome.cancelled or build_outcome.status == "cancelled":
-            persister(
-                DomainEvent(
-                    type="run.step",
-                    data={
-                        "agent_key": "pip",
-                        "title": f"构建版本（第 {round_label} 轮）",
-                        "status": "failed",
-                        "detail": "已取消",
-                        "version_id": str(version_uuid),
-                    },
-                )
+            persister.emit_step(
+                title=build_title,
+                status="failed",
+                detail="已取消",
+                step_index=build_step_index,
+                extra=version_extra,
             )
             persister(
                 DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "idle"})
@@ -1172,39 +1226,28 @@ def evaluate_version(
                 cancelled=True,
             )
         build_ok = build_outcome.status == "passed"
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": f"构建版本（第 {round_label} 轮）",
-                    "status": "done" if build_ok else "failed",
-                    "detail": (
-                        None
-                        if build_ok
-                        else (
-                            f"{build_outcome.error.get('code')}: "
-                            f"{build_outcome.error.get('message')}"
-                            if isinstance(build_outcome.error, dict)
-                            else "构建失败"
-                        )
-                    ),
-                    "version_id": str(version_uuid),
-                },
-            )
+        persister.emit_step(
+            title=build_title,
+            status="done" if build_ok else "failed",
+            detail=(
+                None
+                if build_ok
+                else (
+                    f"{build_outcome.error.get('code')}: "
+                    f"{build_outcome.error.get('message')}"
+                    if isinstance(build_outcome.error, dict)
+                    else "构建失败"
+                )
+            ),
+            step_index=build_step_index,
+            extra=version_extra,
         )
     else:
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": f"同步草稿文件（第 {round_label} 轮）",
-                    "status": "failed",
-                    "detail": (sync_error.message if sync_error else "草稿同步失败")[:500],
-                    "version_id": str(version_uuid),
-                },
-            )
+        persister.emit_step(
+            title=f"同步草稿文件（第 {round_label} 轮）",
+            status="failed",
+            detail=(sync_error.message if sync_error else "草稿同步失败")[:500],
+            extra=version_extra,
         )
 
     # 3. Load snapshot for hard rules.
@@ -1258,21 +1301,15 @@ def evaluate_version(
         )
     else:
         hard = _sync_failure_hard(sync_error)
-    persister(
-        DomainEvent(
-            type="run.step",
-            data={
-                "agent_key": "pip",
-                "title": f"硬规则检查（第 {round_label} 轮）",
-                "status": "done" if hard.get("passed") else "failed",
-                "detail": (
-                    None
-                    if hard.get("passed")
-                    else "；".join(str(item) for item in hard.get("failures", []))[:500]
-                ),
-                "version_id": str(version_uuid),
-            },
-        )
+    persister.emit_step(
+        title=f"硬规则检查（第 {round_label} 轮）",
+        status="done" if hard.get("passed") else "failed",
+        detail=(
+            None
+            if hard.get("passed")
+            else "；".join(str(item) for item in hard.get("failures", []))[:500]
+        ),
+        extra=version_extra,
     )
 
     # 4. Pip LLM judge (still called on hard failures so evidence is preserved;
@@ -1294,16 +1331,9 @@ def evaluate_version(
                 verdict="fail", assessment=_empty_assessment(), hard={}, judge={},
                 build=build_outcome, cancelled=True,
             )
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": f"Pip 清单判断（第 {round_label} 轮）",
-                    "status": "working",
-                    "version_id": str(version_uuid),
-                },
-            )
+        judge_title = f"Pip 清单判断（第 {round_label} 轮）"
+        judge_step_index = persister.emit_step(
+            title=judge_title, status="working", extra=version_extra
         )
         judge = _run_pip_judge(
             runtime,
@@ -1316,21 +1346,43 @@ def evaluate_version(
             persister=persister,
             cancelled_check=lambda: _check_cancelled(ticket_uuid),
         )
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": f"Pip 清单判断（第 {round_label} 轮）",
-                    "status": "done" if judge.get("status") == "ok" else "failed",
-                    "detail": (
-                        f"verdict={judge.get('verdict')} checks={len(judge.get('checks', []))}"
-                        if judge.get("status") == "ok"
-                        else str((judge.get("error") or {}).get("message") or "")[:500]
-                    ),
-                    "version_id": str(version_uuid),
-                },
+        judge_error_message = str((judge.get("error") or {}).get("message") or "")[:500]
+        if judge.get("status") == "cancelled":
+            persister.emit_step(
+                title=judge_title,
+                status="failed",
+                detail="已取消",
+                step_index=judge_step_index,
+                extra=version_extra,
             )
+            persister(
+                DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "idle"})
+            )
+            return EvaluationOutcome(
+                verdict="fail",
+                assessment=_empty_assessment(),
+                hard=hard,
+                judge=judge,
+                build=build_outcome,
+                cancelled=True,
+            )
+        judge_ok = judge.get("status") == "ok"
+        judge_degraded = judge.get("status") == "degraded"
+        judge_step_done = judge_ok or (judge_degraded and bool(hard.get("passed")))
+        persister.emit_step(
+            title=judge_title,
+            status="done" if judge_step_done else "failed",
+            detail=(
+                f"verdict={judge.get('verdict')} checks={len(judge.get('checks', []))}"
+                if judge_ok
+                else (
+                    f"judge degraded: {judge_error_message}"
+                    if judge_degraded
+                    else judge_error_message
+                )
+            ),
+            step_index=judge_step_index,
+            extra=version_extra,
         )
     else:
         judge = {
@@ -1349,36 +1401,21 @@ def evaluate_version(
         persister(
             DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "done"})
         )
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": "验收完成",
-                    "status": "done",
-                    "detail": f"verdict=pass eval_score={assessment['eval_score']}",
-                    "version_id": str(version_uuid),
-                },
-            )
+        persister.emit_step(
+            title="验收完成",
+            status="done",
+            detail=f"verdict=pass eval_score={assessment['eval_score']}",
+            extra=version_extra,
         )
     else:
         persister(
             DomainEvent(type="bot.status", data={"agent_key": "pip", "status": "blocked"})
         )
-        persister(
-            DomainEvent(
-                type="run.step",
-                data={
-                    "agent_key": "pip",
-                    "title": "验收未通过",
-                    "status": "failed",
-                    "detail": (
-                        f"verdict={assessment['verdict']} "
-                        f"eval_score={assessment['eval_score']}"
-                    ),
-                    "version_id": str(version_uuid),
-                },
-            )
+        persister.emit_step(
+            title="验收未通过",
+            status="failed",
+            detail=f"verdict={assessment['verdict']} eval_score={assessment['eval_score']}",
+            extra=version_extra,
         )
 
     # 5. Persist assessment on the ticket pipeline state.

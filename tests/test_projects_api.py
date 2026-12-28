@@ -493,3 +493,217 @@ def test_project_overview_run_steps_snapshot_and_isolation(
             f"/api/projects/{project_a['id']}/overview", headers=headers
         ).json()
         assert no_conversation["run_steps"] == []
+
+
+def test_project_overview_run_steps_identity_across_nova_rounds_and_pip(
+    provider_configured: str,
+) -> None:
+    from app.api.schemas import ProjectOverviewResponse
+
+    with TestClient(create_app()) as client:
+        _, cookie_pair = bootstrap_cookie(client)
+        headers = owner_headers(cookie_pair)
+        project = client.post(
+            "/api/projects", headers=headers, json={"name": "Run Step Identity"}
+        ).json()
+        conversation = create_conversation(client, headers, project["id"])
+        ticket_id = "77777777-7777-7777-7777-777777777777"
+        assignment_id = "88888888-8888-8888-8888-888888888888"
+
+        def insert_step(payload: dict[str, object]) -> None:
+            execute(
+                provider_configured,
+                "INSERT INTO project_events(project_id, type, conversation_id, payload) "
+                "VALUES (%s, 'run.step', %s, %s::jsonb)",
+                (project["id"], conversation["id"], json.dumps(payload)),
+            )
+
+        base = {
+            "ticket_id": ticket_id,
+            "assignment_id": assignment_id,
+        }
+        insert_step(
+            {
+                **base,
+                "agent_key": "nova",
+                "run_id": "nova_r1",
+                "round_index": 0,
+                "step_index": 1,
+                "title": "读文件",
+                "status": "working",
+            }
+        )
+        insert_step(
+            {
+                **base,
+                "agent_key": "pip",
+                "run_id": "pip_r1",
+                "round_index": 0,
+                "step_index": 1,
+                "title": "构建版本",
+                "status": "working",
+            }
+        )
+        insert_step(
+            {
+                **base,
+                "agent_key": "nova",
+                "run_id": "nova_r2",
+                "round_index": 1,
+                "step_index": 1,
+                "title": "读文件",
+                "status": "working",
+            }
+        )
+        insert_step(
+            {
+                **base,
+                "agent_key": "nova",
+                "run_id": "nova_r1",
+                "round_index": 0,
+                "step_index": 1,
+                "title": "读文件",
+                "status": "done",
+                "detail": "完成",
+            }
+        )
+        insert_step(
+            {
+                **base,
+                "agent_key": "pip",
+                "run_id": "pip_r1",
+                "round_index": 0,
+                "step_index": 1,
+                "title": "构建版本",
+                "status": "done",
+            }
+        )
+        insert_step(
+            {
+                **base,
+                "agent_key": "pip",
+                "run_id": "pip_r2",
+                "round_index": 1,
+                "step_index": 1,
+                "title": "构建版本",
+                "status": "working",
+            }
+        )
+
+        response = client.get(
+            f"/api/projects/{project['id']}/overview",
+            headers=headers,
+            params={"conversation_id": conversation["id"]},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        ProjectOverviewResponse.model_validate(body)
+        steps = body["run_steps"]
+        assert len(steps) == 4
+        assert [
+            (
+                step["agent_key"],
+                step["run_id"],
+                step["round_index"],
+                step["step_index"],
+                step["status"],
+            )
+            for step in steps
+        ] == [
+            ("nova", "nova_r1", 0, 1, "done"),
+            ("pip", "pip_r1", 0, 1, "done"),
+            ("nova", "nova_r2", 1, 1, "working"),
+            ("pip", "pip_r2", 1, 1, "working"),
+        ]
+        assert steps[0]["detail"] == "完成"
+
+
+def test_project_overview_resolves_orphan_working_steps_for_terminal_ticket(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        _, cookie_pair = bootstrap_cookie(client)
+        headers = owner_headers(cookie_pair)
+        project = client.post(
+            "/api/projects", headers=headers, json={"name": "Terminal Run Steps"}
+        ).json()
+        conversation = create_conversation(client, headers, project["id"])
+        project_id = project["id"]
+
+        tickets = {
+            "fail": "aaaaaaaa-0000-0000-0000-000000000001",
+            "done": "aaaaaaaa-0000-0000-0000-000000000002",
+            "working": "aaaaaaaa-0000-0000-0000-000000000003",
+            "assign_fail": "aaaaaaaa-0000-0000-0000-000000000004",
+        }
+        for key, (stage, outcome) in {
+            "fail": ("failed", "failed"),
+            "done": ("done", "delivered"),
+            "working": ("working", None),
+            "assign_fail": ("working", None),
+        }.items():
+            execute(
+                provider_configured,
+                "INSERT INTO tickets(id, project_id, source_type, conversation_id, stage, outcome) "
+                "VALUES (%s, %s, 'chat', %s, %s, %s)",
+                (tickets[key], project_id, conversation["id"], stage, outcome),
+            )
+
+        assignments = {
+            "fail_nova": "bbbbbbbb-0000-0000-0000-000000000001",
+            "done_pip": "bbbbbbbb-0000-0000-0000-000000000002",
+            "working_nova": "bbbbbbbb-0000-0000-0000-000000000003",
+            "assign_pip": "bbbbbbbb-0000-0000-0000-000000000004",
+        }
+        for assignment_id, ticket_key, worker, status in [
+            (assignments["fail_nova"], "fail", "nova", "running"),
+            (assignments["done_pip"], "done", "pip", "running"),
+            (assignments["working_nova"], "working", "nova", "running"),
+            (assignments["assign_pip"], "assign_fail", "pip", "failed"),
+        ]:
+            execute(
+                provider_configured,
+                "INSERT INTO assignments(id, project_id, ticket_id, worker, status, attempt) "
+                "VALUES (%s, %s, %s, %s, %s, 1)",
+                (assignment_id, project_id, tickets[ticket_key], worker, status),
+            )
+
+        def insert_step(ticket_id: str, assignment_id: str, agent_key: str, title: str) -> None:
+            execute(
+                provider_configured,
+                "INSERT INTO project_events(project_id, type, conversation_id, payload) "
+                "VALUES (%s, 'run.step', %s, %s::jsonb)",
+                (
+                    project_id,
+                    conversation["id"],
+                    json.dumps(
+                        {
+                            "ticket_id": ticket_id,
+                            "assignment_id": assignment_id,
+                            "agent_key": agent_key,
+                            "run_id": f"{agent_key}_run",
+                            "step_index": 1,
+                            "title": title,
+                            "status": "working",
+                        }
+                    ),
+                ),
+            )
+
+        insert_step(tickets["fail"], assignments["fail_nova"], "nova", "Pip 清单判断")
+        insert_step(tickets["done"], assignments["done_pip"], "pip", "构建版本")
+        insert_step(tickets["working"], assignments["working_nova"], "nova", "构建版本")
+        insert_step(tickets["assign_fail"], assignments["assign_pip"], "pip", "构建版本")
+
+        response = client.get(
+            f"/api/projects/{project_id}/overview",
+            headers=headers,
+            params={"conversation_id": conversation["id"]},
+        )
+        assert response.status_code == 200, response.text
+        steps = response.json()["run_steps"]
+        by_ticket = {step["ticket_id"]: step for step in steps}
+        assert by_ticket[tickets["fail"]]["status"] == "failed"
+        assert by_ticket[tickets["done"]]["status"] == "done"
+        assert by_ticket[tickets["working"]]["status"] == "working"
+        assert by_ticket[tickets["assign_fail"]]["status"] == "failed"

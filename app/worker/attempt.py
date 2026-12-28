@@ -21,7 +21,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.errors import RequestResolutionError
-from app.agent_runtime.events import DomainEvent
 from app.agent_runtime.hitl import (
     create_requests_from_requirements,
     resume_from_request,
@@ -646,6 +645,7 @@ def _run_generation_pipeline(
                     "feedback": outcome.repair_guidance,
                     "project_id": ticket.project_id,
                     "conversation_id": ticket.conversation_id,
+                    "repair_round": repair_round,
                 }
 
         if repair_snapshot is None:
@@ -669,6 +669,8 @@ def _run_generation_pipeline(
             assignment_id=assignment_id,
             agent_key="nova",
             message_id=message_id,
+            run_id=repair_snapshot["run_id"],
+            round_index=repair_snapshot["repair_round"],
         )
         repair_result, repair_error = _invoke_nova(
             runtime,
@@ -707,7 +709,7 @@ def _drain_followups_and_finalize(
     ticket_id: uuid.UUID,
     assignment_id: uuid.UUID,
 ) -> str:
-    for _ in range(100):
+    for followup_index in range(100):
         with session_scope() as session:
             probe = session.get(Ticket, ticket_id)
             if probe is None:
@@ -818,18 +820,14 @@ def _drain_followups_and_finalize(
             assignment_id=assignment_id,
             agent_key="nova",
             message_id=message_id,
+            run_id=run_id,
+            round_index=followup_index,
         )
         if draft_created:
-            persister(
-                DomainEvent(
-                    type="run.step",
-                    data={
-                        "agent_key": "nova",
-                        "title": f"创建草稿版本 V{draft_number}",
-                        "status": "done",
-                        "version_id": version_id,
-                    },
-                )
+            persister.emit_step(
+                title=f"创建草稿版本 V{draft_number}",
+                status="done",
+                extra={"version_id": version_id},
             )
         result, call_error = _invoke_nova(
             runtime,
@@ -996,18 +994,14 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
             assignment_id=assignment.id,
             agent_key="nova",
             message_id=run_meta["message_id"],
+            run_id=run_meta["run_id"],
+            round_index=0,
         )
         if run_meta.get("draft_created"):
-            persister(
-                DomainEvent(
-                    type="run.step",
-                    data={
-                        "agent_key": "nova",
-                        "title": f"创建草稿版本 V{run_meta['draft_number']}",
-                        "status": "done",
-                        "version_id": run_meta["version_id"],
-                    },
-                )
+            persister.emit_step(
+                title=f"创建草稿版本 V{run_meta['draft_number']}",
+                status="done",
+                extra={"version_id": run_meta["version_id"]},
             )
         result, call_error = _invoke_nova(
             runtime,
@@ -1137,6 +1131,8 @@ def resume_requirement(request_id_str: str) -> str:
             assignment_id=context["assignment_id"],
             agent_key="nova",
             message_id=message_id,
+            run_id=context.get("run_id"),
+            round_index=1,
         )
         resumed = resume_from_request(
             session,

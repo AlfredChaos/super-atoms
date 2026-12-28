@@ -4,7 +4,9 @@ import {
   activityGroupKey,
   groupRunSteps,
   humanizeRunStep,
+  isActiveRunStep,
   stepPhase,
+  terminalTicketPhase,
   type RunStepLike,
 } from "@/lib/run-activity";
 
@@ -135,5 +137,42 @@ describe("groupRunSteps", () => {
     expect(stepPhase("failed")).toBe("failed");
     expect(stepPhase("error")).toBe("failed");
     expect(stepPhase("queued")).toBe("pending");
+  });
+
+  it("keeps steps from different rounds and agents distinct in chronological order", () => {
+    const groups = groupRunSteps([
+      step({ key: "n2a", run_id: "r2", round_index: 1, step_index: 1, started_at: base + 2000, status: "done" }),
+      step({ key: "n1a", run_id: "r1", round_index: 0, step_index: 1, started_at: base, status: "done" }),
+      step({ key: "n1b", run_id: "r1", round_index: 0, step_index: 2, started_at: base + 100, status: "done" }),
+      step({ key: "p1a", agent_key: "pip", run_id: "pr1", round_index: 0, step_index: 1, started_at: base + 50, status: "done" }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].steps.map((item) => item.key)).toEqual(["n1a", "n1b", "n2a"]);
+    expect(groups[1].steps.map((item) => item.key)).toEqual(["p1a"]);
+  });
+
+  it("does not stay running for terminal tickets with orphan working rows", () => {
+    const tickets = {
+      t_fail: { stage: "failed", outcome: "failed" },
+      t_done: { stage: "done", outcome: "delivered" },
+      t_working: { stage: "working", outcome: null },
+    };
+    const orphanFail = step({ key: "f1", ticket_id: "t_fail", agent_key: "pip", status: "working" });
+    const orphanDone = step({ key: "d1", ticket_id: "t_done", agent_key: "nova", status: "working" });
+    const stillRunning = step({ key: "w1", ticket_id: "t_working", agent_key: "nova", status: "working" });
+
+    expect(terminalTicketPhase({ stage: "working" })).toBeNull();
+    expect(terminalTicketPhase({ stage: "done", outcome: "stopped" })).toBe("failed");
+    expect(isActiveRunStep(orphanFail, tickets)).toBe(false);
+    expect(isActiveRunStep(stillRunning, tickets)).toBe(true);
+
+    const groups = groupRunSteps([orphanFail, orphanDone, stillRunning], tickets);
+    const byTicket = Object.fromEntries(groups.map((group) => [group.ticketId, group]));
+    expect(byTicket.t_fail.status).toBe("failed");
+    expect(byTicket.t_fail.steps[0].phase).toBe("failed");
+    expect(byTicket.t_done.status).toBe("done");
+    expect(byTicket.t_done.steps[0].phase).toBe("done");
+    expect(byTicket.t_working.status).toBe("working");
+    expect(byTicket.t_working.steps[0].phase).toBe("working");
   });
 });

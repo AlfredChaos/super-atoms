@@ -108,6 +108,44 @@ def test_passed_response_normalizes_dist_and_verify() -> None:
     assert sent["assets"] == []
 
 
+def test_worker_sandbox_base_url_uses_settings_and_env_override(
+    monkeypatch,
+) -> None:
+    from app.core.config import reset_settings_cache
+    from app.worker.sandbox import DEFAULT_BASE_URL, _env_base_url
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.delenv("BUILDER_SANDBOX_URL", raising=False)
+    reset_settings_cache()
+    try:
+        assert _env_base_url() == DEFAULT_BASE_URL
+        monkeypatch.setenv("BUILDER_SANDBOX_URL", " http://127.0.0.1:8180 ")
+        reset_settings_cache()
+        assert _env_base_url() == "http://127.0.0.1:8180"
+        client = SandboxClient(retries=0)
+        try:
+            assert client.base_url == "http://127.0.0.1:8180"
+        finally:
+            client.close()
+    finally:
+        reset_settings_cache()
+
+
+def test_worker_sandbox_base_url_empty_env_falls_back_to_default(
+    monkeypatch,
+) -> None:
+    from app.core.config import reset_settings_cache
+    from app.worker.sandbox import DEFAULT_BASE_URL, _env_base_url
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.setenv("BUILDER_SANDBOX_URL", "   ")
+    reset_settings_cache()
+    try:
+        assert _env_base_url() == DEFAULT_BASE_URL
+    finally:
+        reset_settings_cache()
+
+
 def test_build_payload_defaults_and_limits() -> None:
     class FakeVersion:
         id = uuid.UUID("11111111-1111-1111-1111-111111111111")

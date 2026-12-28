@@ -304,6 +304,16 @@ def conversation_dict(
     }
 
 
+INTERNAL_PAYLOAD_KEY = "_runtime"
+
+
+def public_request_payload(payload: Any) -> dict[str, Any]:
+    """Public projection of request/card payload: never expose internal metadata."""
+    if not isinstance(payload, dict):
+        return {}
+    return {key: value for key, value in payload.items() if key != INTERNAL_PAYLOAD_KEY}
+
+
 def card_dict(card: Card) -> dict[str, Any]:
     return {
         "id": str(card.id),
@@ -313,7 +323,7 @@ def card_dict(card: Card) -> dict[str, Any]:
         "request_id": str(card.request_id) if card.request_id else None,
         "kind": card.kind,
         "state": card.state,
-        "payload": card.payload if isinstance(card.payload, dict) else {},
+        "payload": public_request_payload(card.payload),
         "created_at": iso(card.created_at),
         "completed_at": iso(card.completed_at),
     }
@@ -328,7 +338,7 @@ def request_dict(request: Request) -> dict[str, Any]:
         "conversation_id": str(request.conversation_id) if request.conversation_id else None,
         "kind": request.kind,
         "status": request.status,
-        "payload": request.payload if isinstance(request.payload, dict) else {},
+        "payload": public_request_payload(request.payload),
         "created_at": iso(request.created_at),
         "answered_at": iso(request.answered_at),
         "expires_at": iso(request.expires_at),

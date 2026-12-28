@@ -387,13 +387,14 @@ class HostRoutingMiddleware:
             await self.app(scope, receive, wrapped)
             return
         if path == "/health" or path.startswith("/health/"):
-            wrapped = _wrapped_send(
+            await _send_error(
+                scope,
                 send,
-                security_headers=security,
-                no_store=False,
-                strip_cookies=True,
+                status=404,
+                code="not_found",
+                message="Not found",
+                extra_headers=security,
             )
-            await self.app(scope, receive, wrapped)
             return
 
         is_api = path == "/api" or path.startswith("/api/")

@@ -15,7 +15,7 @@ Within one project conversation a user sends follow-up changes, sees new version
 - In `/projects/<project_id>`, type into the chat composer (`#chat-composer`, label `继续和 Milo 说`) and press Enter / click `aria-label="发送消息"`.
 - Switch the right pane to `role=tab name=预览` and choose a version in `aria-label="选择版本"`.
 - Use `设为当前` on a version card (`[data-testid="card-preview"]`) or inspect version summaries in the Preview tab.
-- Version restore has no user entry point in S1 (no button; no API route).
+- Version restore has no user entry point in S1 (no button); the backend restore API exists since S1-09 (`POST /api/projects/{id}/versions/{vid}/restore`).
 
 ## Driving it with verify-super-atoms
 

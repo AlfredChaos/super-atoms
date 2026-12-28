@@ -9,7 +9,7 @@ metadata:
     app.kubernetes.io/part-of: super-atoms
 data:
   PUBLIC_BASE_URL: "https://super-atoms.alfred-develop.online"
-  PUBLIC_WILDCARD_BASE: "alfred-develop.online"
+  PUBLIC_APP_DOMAIN: "alfred-develop.online"
   DATA_DIR: "/data"
   ASSET_STORE: "local"
   AGNO_TELEMETRY: "false"
@@ -17,7 +17,7 @@ data:
   SYSTEM_LLM_ADAPTER: "deepseek"
   SYSTEM_LLM_MODEL: "deepseek-chat"
   SYSTEM_LLM_BASE_URL: "https://api.deepseek.com"
-  # ASSUMPTION (reconcile with S0-01/S0-03): internal sandbox endpoint.
+  # Internal builder-sandbox endpoint (Settings.builder_sandbox_url).
   BUILDER_SANDBOX_URL: "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
   # Must stay below worker terminationGracePeriodSeconds (180).
   WORKER_SHUTDOWN_GRACE_SECONDS: "150"

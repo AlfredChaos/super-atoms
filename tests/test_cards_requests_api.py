@@ -477,6 +477,411 @@ def test_request_get_and_approval_respond_idempotency(
         assert agents["milo"]
 
 
+def test_request_and_card_payloads_hide_internal_runtime_metadata(
+    provider_configured: str,
+    monkeypatch,
+) -> None:
+    recorder = QueueRecorder()
+    install_recorder(monkeypatch, recorder)
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, agents = create_project(client, headers, provider_configured)
+        conversation = create_conversation(client, headers, project["id"])
+        owner_hash = query(
+            provider_configured, "SELECT token_hash FROM owners LIMIT 1"
+        )[0][0]
+        runtime_meta = {
+            "session_id": "sess-secret-123",
+            "agent_definition_id": "agent-def-secret",
+            "user_id": owner_hash,
+            "root": "/tmp/private-draft-root",
+            "tool_name": "write_file",
+            "tool_call_id": "call-secret-1",
+            "tool_args": {"path": "secret.txt"},
+        }
+        payload = {
+            "title": "接入预约表单",
+            "blast_radius": "新增 bookings 集合",
+            "actions": [{"id": "approve", "label": "批准"}],
+            "_runtime": runtime_meta,
+        }
+        ticket_id = insert_ticket(
+            provider_configured,
+            project["id"],
+            conversation_id=conversation["id"],
+            stage="awaiting_answer",
+        )
+        request_id = insert_request(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            payload=payload,
+            ticket_id=ticket_id,
+            conversation_id=conversation["id"],
+        )
+        card_id = insert_card(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            state="pending",
+            payload=payload,
+            request_id=request_id,
+            ticket_id=ticket_id,
+            conversation_id=conversation["id"],
+        )
+        execute(
+            provider_configured,
+            "UPDATE requests SET card_id = %s WHERE id = %s",
+            (card_id, request_id),
+        )
+
+        # Database keeps _runtime for worker resume/recovery.
+        assert query(
+            provider_configured,
+            "SELECT payload->'_runtime'->>'root' FROM requests WHERE id = %s",
+            (request_id,),
+        ) == [("/tmp/private-draft-root",)]
+
+        def assert_public(serialized: dict) -> None:
+            raw = json.dumps(serialized, ensure_ascii=False)
+            for leak in (
+                "_runtime",
+                owner_hash,
+                "/tmp/private-draft-root",
+                "sess-secret-123",
+                "agent-def-secret",
+                "call-secret-1",
+                "write_file",
+            ):
+                assert leak not in raw, (leak, serialized)
+            assert "root" not in serialized["payload"]
+            assert "user_id" not in serialized["payload"]
+            assert serialized["payload"]["title"] == "接入预约表单"
+            assert serialized["payload"]["blast_radius"] == "新增 bookings 集合"
+            assert serialized["payload"]["actions"] == [{"id": "approve", "label": "批准"}]
+
+        detail = client.get(f"/api/requests/{request_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        detail_body = detail.json()
+        assert set(detail_body) == {
+            "id",
+            "project_id",
+            "ticket_id",
+            "card_id",
+            "conversation_id",
+            "kind",
+            "status",
+            "payload",
+            "created_at",
+            "answered_at",
+            "expires_at",
+        }
+        assert detail_body["id"] == request_id
+        assert detail_body["card_id"] == card_id
+        assert detail_body["ticket_id"] == ticket_id
+        assert detail_body["conversation_id"] == conversation["id"]
+        assert detail_body["status"] == "pending"
+        assert_public(detail_body)
+
+        cards = client.get(f"/api/projects/{project['id']}/cards", headers=headers)
+        assert cards.status_code == 200, cards.text
+        card_item = next(item for item in cards.json()["items"] if item["id"] == card_id)
+        assert_public(card_item)
+        card_detail = client.get(f"/api/cards/{card_id}", headers=headers)
+        assert card_detail.status_code == 200
+        assert_public(card_detail.json())
+
+        responded = client.post(
+            f"/api/requests/{request_id}/respond",
+            headers=headers,
+            json={"action": "approve", "value": "同意"},
+        )
+        assert responded.status_code == 200, responded.text
+        body = responded.json()
+        assert body["accepted"] is True
+        assert body["request"]["status"] == "answered"
+        assert body["request"]["answered_at"] is not None
+        assert body["card"]["id"] == card_id
+        assert body["card"]["state"] == "answered"
+        assert_public(body["request"])
+        assert_public(body["card"])
+
+        updated_events = query(
+            provider_configured,
+            "SELECT payload FROM project_events WHERE project_id = %s "
+            "AND type = 'request.updated' ORDER BY seq ASC",
+            (project["id"],),
+        )
+        assert len(updated_events) == 1
+        assert_public(updated_events[0][0]["request"])
+        assert updated_events[0][0]["request"]["status"] == "answered"
+        card_events = query(
+            provider_configured,
+            "SELECT payload FROM project_events WHERE project_id = %s "
+            "AND type = 'card.updated' ORDER BY seq ASC",
+            (project["id"],),
+        )
+        assert len(card_events) == 1
+        assert_public(card_events[0][0]["card"])
+        assert query(
+            provider_configured,
+            "SELECT payload ? '_runtime' FROM requests WHERE id = %s",
+            (request_id,),
+        ) == [(True,)]
+        assert agents["milo"]
+
+
+def test_stop_conversation_request_events_hide_internal_runtime_metadata(
+    provider_configured: str,
+    monkeypatch,
+) -> None:
+    recorder = QueueRecorder()
+    install_recorder(monkeypatch, recorder)
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured)
+        conversation = create_conversation(client, headers, project["id"])
+        ticket_id = insert_ticket(
+            provider_configured,
+            project["id"],
+            conversation_id=conversation["id"],
+            stage="working",
+        )
+        request_id, _card_id = _create_request_with_card(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            payload={
+                "title": "停止前待审批",
+                "actions": [{"id": "approve", "label": "批准"}],
+                "_runtime": {
+                    "session_id": "stop-secret-sess",
+                    "root": "/tmp/stop-private-root",
+                    "user_id": "stop-owner-secret-hash",
+                },
+            },
+            ticket_id=ticket_id,
+            conversation_id=conversation["id"],
+        )
+        stopped = client.post(
+            f"/api/conversations/{conversation['id']}/stop", headers=headers
+        )
+        assert stopped.status_code == 202, stopped.text
+        assert stopped.json()["stopped"] is True
+
+        detail = client.get(f"/api/requests/{request_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["status"] == "cancelled"
+        raw_detail = json.dumps(detail.json(), ensure_ascii=False)
+        for leak in (
+            "_runtime",
+            "stop-secret-sess",
+            "/tmp/stop-private-root",
+            "stop-owner-secret-hash",
+        ):
+            assert leak not in raw_detail
+
+        events = query(
+            provider_configured,
+            "SELECT payload FROM project_events WHERE project_id = %s "
+            "AND type = 'request.updated' ORDER BY seq ASC",
+            (project["id"],),
+        )
+        assert len(events) == 1
+        request_event = events[0][0]["request"]
+        raw_event = json.dumps(request_event, ensure_ascii=False)
+        for leak in (
+            "_runtime",
+            "stop-secret-sess",
+            "/tmp/stop-private-root",
+            "stop-owner-secret-hash",
+        ):
+            assert leak not in raw_event
+        assert request_event["id"] == request_id
+        assert request_event["status"] == "cancelled"
+        assert request_event["payload"] == {
+            "title": "停止前待审批",
+            "actions": [{"id": "approve", "label": "批准"}],
+        }
+
+
+def test_expired_request_events_and_api_hide_internal_runtime_metadata(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured)
+        request_id = insert_request(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            payload={
+                "title": "过期审批",
+                "_runtime": {
+                    "session_id": "expired-session-secret",
+                    "root": "/tmp/expired-private-root",
+                    "user_id": "expired-owner-hash",
+                },
+            },
+            expires_at_sql="now() - interval '1 minute'",
+        )
+        detail = client.get(f"/api/requests/{request_id}", headers=headers)
+        assert detail.status_code == 200, detail.text
+        assert detail.json()["payload"] == {"title": "过期审批"}
+        assert "_runtime" not in detail.text
+        assert "expired-session-secret" not in detail.text
+        assert "/tmp/expired-private-root" not in detail.text
+
+        expired = client.post(
+            f"/api/requests/{request_id}/respond",
+            headers=headers,
+            json={"action": "approve"},
+        )
+        assert expired.status_code == 410
+        assert expired.json()["error"]["code"] == "request_expired"
+
+        events = query(
+            provider_configured,
+            "SELECT payload FROM project_events WHERE project_id = %s "
+            "AND type = 'request.updated' ORDER BY seq ASC",
+            (project["id"],),
+        )
+        assert len(events) == 1
+        event_request = events[0][0]["request"]
+        raw = json.dumps(event_request, ensure_ascii=False)
+        for leak in (
+            "_runtime",
+            "expired-session-secret",
+            "/tmp/expired-private-root",
+            "expired-owner-hash",
+        ):
+            assert leak not in raw
+        assert event_request["status"] == "expired"
+        assert event_request["payload"] == {"title": "过期审批"}
+
+
+def test_system_problem_card_creation_dedupes_pending_and_rebuilds_after_completed(
+    provider_configured: str,
+) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.models import Card
+    from app.domain.tickets import create_system_problem_card
+
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured)
+        conversation = create_conversation(client, headers, project["id"])
+        ticket_id = insert_ticket(
+            provider_configured,
+            project["id"],
+            conversation_id=conversation["id"],
+            stage="failed",
+        )
+
+    project_uuid = uuid.UUID(project["id"])
+    conversation_uuid = uuid.UUID(conversation["id"])
+    ticket_uuid = uuid.UUID(ticket_id)
+    session = get_session_factory()()
+    try:
+        first, created = create_system_problem_card(
+            session,
+            project_id=project_uuid,
+            conversation_id=conversation_uuid,
+            ticket_id=ticket_uuid,
+            title="运行失败",
+            detail="第一次",
+            retryable=True,
+            retry_target=f"ticket:{ticket_id}",
+        )
+        session.commit()
+        assert created is True
+        first_id = str(first.id)
+
+        same, created_again = create_system_problem_card(
+            session,
+            project_id=project_uuid,
+            conversation_id=conversation_uuid,
+            ticket_id=ticket_uuid,
+            title="运行失败",
+            detail="第一次",
+            retryable=True,
+            retry_target=f"ticket:{ticket_id}",
+        )
+        session.commit()
+        assert created_again is False
+        assert str(same.id) == first_id
+
+        updated, created_third = create_system_problem_card(
+            session,
+            project_id=project_uuid,
+            conversation_id=conversation_uuid,
+            ticket_id=ticket_uuid,
+            title="运行失败",
+            detail="第二次",
+            retryable=True,
+            retry_target=f"ticket:{ticket_id}",
+        )
+        session.commit()
+        assert created_third is False
+        assert str(updated.id) == first_id
+        assert updated.payload["detail"] == "第二次"
+
+        completed = session.get(Card, uuid.UUID(first_id))
+        assert completed is not None
+        completed.state = "completed"
+        session.commit()
+
+        second, created_fourth = create_system_problem_card(
+            session,
+            project_id=project_uuid,
+            conversation_id=conversation_uuid,
+            ticket_id=ticket_uuid,
+            title="运行失败",
+            detail="第三次",
+            retryable=True,
+            retry_target=f"ticket:{ticket_id}",
+        )
+        session.commit()
+        assert created_fourth is True
+        second_id = str(second.id)
+        assert second_id != first_id
+    finally:
+        session.close()
+
+    cards = query(
+        provider_configured,
+        "SELECT id::text, state, payload FROM cards WHERE ticket_id = %s "
+        "AND kind = 'system_problem' ORDER BY created_at ASC, id ASC",
+        (ticket_id,),
+    )
+    assert [row[0] for row in cards] == [first_id, second_id]
+    assert [row[1] for row in cards] == ["completed", "pending"]
+    assert cards[0][2]["detail"] == "第二次"
+    assert cards[1][2]["detail"] == "第三次"
+
+    created_events = query(
+        provider_configured,
+        "SELECT payload FROM project_events WHERE project_id = %s "
+        "AND type = 'card.created' ORDER BY seq ASC",
+        (project["id"],),
+    )
+    problem_cards = [
+        row[0]["card"]
+        for row in created_events
+        if row[0].get("card", {}).get("kind") == "system_problem"
+    ]
+    assert [item["id"] for item in problem_cards] == [first_id, second_id]
+    updated_events = query(
+        provider_configured,
+        "SELECT payload FROM project_events WHERE project_id = %s "
+        "AND type = 'card.updated' ORDER BY seq ASC",
+        (project["id"],),
+    )
+    assert len(updated_events) == 1
+    assert updated_events[0][0]["card"]["id"] == first_id
+    assert updated_events[0][0]["card"]["payload"]["detail"] == "第二次"
+
+
 def test_request_question_always_allow_oauth(
     provider_configured: str,
     monkeypatch,
@@ -536,12 +941,20 @@ def test_request_question_always_allow_oauth(
         assert wrong_action.json()["error"]["code"] == "invalid_action"
         assert question_card
 
-        # always_allow writes policies.rules.
+        # always_allow writes policies.rules without internal runtime metadata.
         allowance_id, allowance_card = _create_request_with_card(
             provider_configured,
             project["id"],
             kind="approval",
-            payload={"title": "允许写入", "actions": []},
+            payload={
+                "title": "允许写入",
+                "actions": [],
+                "_runtime": {
+                    "user_id": "secret-owner-hash",
+                    "root": "/tmp/allowance-private-root",
+                    "session_id": "allowance-session",
+                },
+            },
         )
         assert query(
             provider_configured,
@@ -565,6 +978,10 @@ def test_request_question_always_allow_oauth(
         assert rules[0]["type"] == "always_allow"
         assert rules[0]["request_id"] == allowance_id
         assert rules[0]["note"] == "不再询问"
+        assert rules[0]["payload"]["title"] == "允许写入"
+        assert "_runtime" not in rules[0]["payload"]
+        assert "secret-owner-hash" not in json.dumps(rules)
+        assert "/tmp/allowance-private-root" not in json.dumps(rules)
         replay_allow = client.post(
             f"/api/requests/{allowance_id}/respond",
             headers=headers,

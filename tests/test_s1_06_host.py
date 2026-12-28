@@ -597,6 +597,32 @@ async def test_raw_unsafe_paths_on_app_host_are_rejected(
         assert b"OUTSIDE-SECRET-DATA" not in body
 
 
+def test_published_app_host_rejects_dashboard_health_probes(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        project, headers, _cookie = bootstrap_project(client)
+        publish_app(
+            client,
+            headers,
+            provider_configured,
+            project["id"],
+            slug="shanye-coffee",
+        )
+        client.cookies.clear()
+        host_headers = {"Host": f"shanye-coffee.{APP_DOMAIN}"}
+        for path in ("/health", "/health/live", "/health/ready"):
+            response = client.get(path, headers=host_headers)
+            assert response.status_code == 404, (path, response.text)
+            assert response.json()["error"]["code"] == "not_found"
+            assert "checks" not in response.text
+            assert "system_default" not in response.text
+            _assert_no_cookie_or_cors(response)
+        index = client.get("/", headers=host_headers)
+        assert index.status_code == 200
+        assert INDEX_SENTINEL in index.text
+
+
 def test_app_host_health_and_atomsdb_with_owner_cookie(
     provider_configured: str,
 ) -> None:
@@ -608,11 +634,16 @@ def test_app_host_health_and_atomsdb_with_owner_cookie(
         client.cookies.clear()
         mixed_headers = {**app_host(label), "Cookie": cookie_pair}
 
-        health = client.get("/health/live", headers=mixed_headers)
-        assert health.status_code == 200
-        assert health.json() == {"status": "alive", "service": "super-atoms"}
-        assert "content-security-policy" in health.headers
-        _assert_no_cookie_or_cors(health)
+        # Dashboard-only health probes are not exposed on app subdomains.
+        for path in ("/health", "/health/live", "/health/ready"):
+            hidden = client.get(path, headers=mixed_headers)
+            assert hidden.status_code == 404, (path, hidden.text)
+            assert hidden.json()["error"]["code"] == "not_found"
+            assert hidden.json()["request_id"] == hidden.headers["x-request-id"]
+            assert "content-security-policy" in hidden.headers
+            _assert_no_cookie_or_cors(hidden)
+            assert "system_default" not in hidden.text
+            assert "checks" not in hidden.text
 
         state = client.get(
             f"/api/apps/{label}/state?client_id=client-1",
@@ -629,8 +660,20 @@ def test_app_host_health_and_atomsdb_with_owner_cookie(
         assert "content-security-policy" in state.headers
         _assert_no_cookie_or_cors(state)
 
-        # Health still works on an invisible app host (200, non-sensitive).
-        invisible_health = client.get(
-            "/health/live", headers={"Host": f"ghost.{APP_DOMAIN}"}
-        )
-        assert invisible_health.status_code == 200
+        # Invisible app hosts also reject dashboard health probes.
+        for path in ("/health/live", "/health/ready"):
+            invisible_health = client.get(
+                path, headers={"Host": f"ghost.{APP_DOMAIN}"}
+            )
+            assert invisible_health.status_code == 404, (path, invisible_health.text)
+            assert invisible_health.json()["error"]["code"] == "not_found"
+            _assert_no_cookie_or_cors(invisible_health)
+
+        # Dashboard Host keeps both probes.
+        dashboard_headers = {"Host": f"super-atoms.{APP_DOMAIN}"}
+        dashboard_live = client.get("/health/live", headers=dashboard_headers)
+        assert dashboard_live.status_code == 200
+        assert dashboard_live.json() == {"status": "alive", "service": "super-atoms"}
+        dashboard_ready = client.get("/health/ready", headers=dashboard_headers)
+        assert dashboard_ready.status_code == 200, dashboard_ready.text
+        assert dashboard_ready.json()["status"] == "ready"

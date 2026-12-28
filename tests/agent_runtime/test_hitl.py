@@ -13,11 +13,11 @@ from app.agent_runtime.errors import RequestResolutionError
 from app.agent_runtime.hitl import (
     claim_answered_request,
     create_requests_from_requirements,
-    public_request_payload,
     resume_from_request,
 )
 from app.agent_runtime.recording import read_records_from_session
 from app.agent_runtime.runtime import AgentRuntime
+from app.domain.serialize import public_request_payload
 
 
 def _make_deploy_tool(calls: list[tuple[str, str]]):

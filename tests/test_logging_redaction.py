@@ -78,6 +78,75 @@ def test_secret_redaction_filter_redacts_message_args_and_exception() -> None:
     assert "exc" in lines[1]
 
 
+def test_secret_redaction_filter_preserves_message_formatting_args() -> None:
+    record = logging.LogRecord(
+        "super_atoms.test",
+        logging.INFO,
+        __file__,
+        1,
+        "user %s token=%s",
+        ("alice", "Authorization: Bearer secret-token-987654"),
+        None,
+    )
+    assert SecretRedactionFilter().filter(record) is True
+    assert isinstance(record.args, tuple)
+    assert len(record.args) == 2
+    message = record.getMessage()
+    assert message.startswith("user alice token=")
+    assert "secret-token-987654" not in message
+    assert "***" in message
+
+    dict_record = logging.LogRecord(
+        "super_atoms.test",
+        logging.INFO,
+        __file__,
+        1,
+        "%(user)s %(auth)s",
+        ({"user": "bob", "auth": "Authorization: Bearer secret-dict-123456"},),
+        None,
+    )
+    assert SecretRedactionFilter().filter(dict_record) is True
+    assert isinstance(dict_record.args, dict)
+    dict_message = dict_record.getMessage()
+    assert "bob" in dict_message
+    assert "secret-dict-123456" not in dict_message
+    assert "***" in dict_message
+
+
+def test_secret_redaction_filter_is_compatible_with_uvicorn_access_formatter() -> None:
+    from uvicorn.logging import AccessFormatter
+
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        '%s - "%s %s HTTP/%s" %d',
+        (
+            "127.0.0.1:4567",
+            "GET",
+            "/api/projects/p1?api_key=sk-live-access-secret",
+            "1.1",
+            200,
+        ),
+        None,
+    )
+    assert SecretRedactionFilter().filter(record) is True
+    assert isinstance(record.args, tuple)
+    assert len(record.args) == 5
+    assert "sk-live-access-secret" not in record.args[2]
+    formatter = AccessFormatter(
+        '%(client_addr)s - "%(request_line)s" %(status_code)s',
+        use_colors=False,
+    )
+    line = formatter.format(record)
+    assert "127.0.0.1:4567" in line
+    assert "GET" in line
+    assert "200" in line
+    assert "sk-live-access-secret" not in line
+    assert "***" in line
+
+
 def test_json_formatter_includes_request_id_and_structured_fields() -> None:
     from app.core.context import reset_request_id, set_request_id
 

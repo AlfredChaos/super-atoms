@@ -426,6 +426,23 @@ def update_message(
                     position=position,
                 )
             )
+    inbox_event = session.scalar(
+        select(InboxEvent)
+        .where(
+            InboxEvent.project_id == message.project_id,
+            InboxEvent.source_id == str(message.id),
+            InboxEvent.status == "received",
+        )
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if inbox_event is not None:
+        if content_set:
+            inbox_event.text = new_content
+        if assets is not None:
+            payload = dict(inbox_event.payload) if isinstance(inbox_event.payload, dict) else {}
+            payload["attachment_ids"] = [str(asset.id) for asset in assets]
+            inbox_event.payload = payload
     message.updated_at = datetime.now(UTC)
     session.flush()
     append_event(

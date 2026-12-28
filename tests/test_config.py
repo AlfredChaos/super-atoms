@@ -126,3 +126,17 @@ def test_public_app_domain_default_env_and_empty_validation(
         with pytest.raises(ValidationError) as excinfo:
             Settings(_env_file=None)
         assert "PUBLIC_APP_DOMAIN must not be empty" in str(excinfo.value)
+
+
+def test_builder_sandbox_url_default_and_env_override(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.delenv("BUILDER_SANDBOX_URL", raising=False)
+    assert (
+        Settings(_env_file=None).builder_sandbox_url
+        == "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
+    )
+
+    monkeypatch.setenv("BUILDER_SANDBOX_URL", "http://127.0.0.1:8180")
+    assert Settings(_env_file=None).builder_sandbox_url == "http://127.0.0.1:8180"

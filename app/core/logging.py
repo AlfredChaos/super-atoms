@@ -168,12 +168,19 @@ class SecretRedactionFilter(logging.Filter):
     """Scrub credentials from log records before any handler formats them."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        try:
-            message = record.getMessage()
-        except Exception:
-            message = str(record.msg)
-        record.msg = scrub_secrets(message)
-        record.args = None
+        if isinstance(record.msg, str):
+            record.msg = scrub_secrets(record.msg)
+        elif record.msg is not None:
+            record.msg = scrub_secrets(str(record.msg))
+        if record.args is not None:
+            if isinstance(record.args, dict):
+                record.args = {
+                    key: _scrub_value(value) for key, value in record.args.items()
+                }
+            elif isinstance(record.args, (tuple, list)):
+                record.args = tuple(_scrub_value(value) for value in record.args)
+            else:
+                record.args = _scrub_value(record.args)
 
         if record.exc_info:
             if not record.exc_text:

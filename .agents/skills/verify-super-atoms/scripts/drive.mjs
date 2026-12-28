@@ -710,7 +710,8 @@ async function main() {
     );
   } else if (feature === "iterate-versions") {
     throw new Error(
-      "iterate-versions needs new versions/iteration; S1 backend does not implement the restore endpoint/UI (see features/iterate-versions.md Gotchas).",
+      "iterate-versions needs new versions/iteration (real or loopback-stand-in LLM Provider, same as home-generate-preview); " +
+        "the S1-09 backend restore API exists, but S1-07 has no UI restore control (see features/iterate-versions.md Gotchas).",
     );
   } else if (feature === "hitl-approval-question") {
     throw new Error(

@@ -88,6 +88,7 @@ def seed_system_provider(session: Session, settings: Settings) -> ProviderConfig
     if not has_system_llm_key(settings):
         return None
 
+    extra_headers = settings.system_llm_extra_headers
     provider = session.scalar(
         select(ProviderConfig).where(
             ProviderConfig.scope == "system",
@@ -96,6 +97,9 @@ def seed_system_provider(session: Session, settings: Settings) -> ProviderConfig
         )
     )
     if provider is None:
+        params: dict[str, Any] = {}
+        if extra_headers:
+            params["extra_headers"] = dict(extra_headers)
         provider = ProviderConfig(
             id=SYSTEM_DEFAULT_LLM_ID,
             kind="llm",
@@ -106,7 +110,7 @@ def seed_system_provider(session: Session, settings: Settings) -> ProviderConfig
             base_url=settings.system_llm_base_url,
             api_key_ref=settings.system_llm_api_key_ref,
             default_model=settings.system_llm_model,
-            params={},
+            params=params,
             capabilities=dict(SYSTEM_LLM_CAPABILITIES),
             enabled=True,
             is_default=True,
@@ -120,7 +124,12 @@ def seed_system_provider(session: Session, settings: Settings) -> ProviderConfig
         provider.base_url = settings.system_llm_base_url
         provider.api_key_ref = settings.system_llm_api_key_ref
         provider.default_model = settings.system_llm_model
-        provider.params = provider.params if isinstance(provider.params, dict) else {}
+        params = dict(provider.params) if isinstance(provider.params, dict) else {}
+        if extra_headers:
+            params["extra_headers"] = dict(extra_headers)
+        else:
+            params.pop("extra_headers", None)
+        provider.params = params
         provider.capabilities = dict(SYSTEM_LLM_CAPABILITIES)
         provider.enabled = True
         provider.is_default = True

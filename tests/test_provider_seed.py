@@ -96,6 +96,50 @@ def test_provider_seed_is_idempotent_and_stores_only_key_ref(db_url: str) -> Non
     ]
 
 
+def test_provider_seed_writes_removes_and_preserves_extra_headers(db_url: str) -> None:
+    base_env = {
+        "DATABASE_URL": db_url,
+        "SYSTEM_LLM_API_KEY": SECRET,
+        "SYSTEM_LLM_API_KEY_REF": "SYSTEM_LLM_API_KEY",
+        "SYSTEM_LLM_EXTRA_HEADERS": '{"x-opencode-session":"!uuidgen"}',
+    }
+    setup = run_cmd([PYTHON, "-m", "app.db", "setup"], env=base_env)
+    assert setup.returncode == 0, setup.stdout + setup.stderr
+    assert SECRET not in setup.stdout + setup.stderr
+
+    rows = query(db_url, "SELECT params FROM provider_configs")
+    assert rows == [({"extra_headers": {"x-opencode-session": "!uuidgen"}},)]
+
+    again = run_cmd([PYTHON, "-m", "app.db", "seed"], env=base_env)
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert SECRET not in again.stdout + again.stderr
+    assert query(db_url, "SELECT params FROM provider_configs") == [
+        ({"extra_headers": {"x-opencode-session": "!uuidgen"}},)
+    ]
+
+    execute(
+        db_url,
+        "UPDATE provider_configs SET params = params || '{\"temperature\": 0.2}'::jsonb",
+    )
+    preserved = run_cmd([PYTHON, "-m", "app.db", "seed"], env=base_env)
+    assert preserved.returncode == 0, preserved.stdout + preserved.stderr
+    assert query(db_url, "SELECT params FROM provider_configs") == [
+        (
+            {
+                "temperature": 0.2,
+                "extra_headers": {"x-opencode-session": "!uuidgen"},
+            },
+        )
+    ]
+
+    cleared_env = {**base_env, "SYSTEM_LLM_EXTRA_HEADERS": ""}
+    cleared = run_cmd([PYTHON, "-m", "app.db", "seed"], env=cleared_env)
+    assert cleared.returncode == 0, cleared.stdout + cleared.stderr
+    assert query(db_url, "SELECT params FROM provider_configs") == [
+        ({"temperature": 0.2},)
+    ]
+
+
 def test_seed_without_api_key_creates_no_system_provider(db_url: str) -> None:
     result = run_cmd(
         [PYTHON, "-m", "app.db", "seed"],

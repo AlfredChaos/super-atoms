@@ -14,9 +14,13 @@ data:
   ASSET_STORE: "local"
   AGNO_TELEMETRY: "false"
   DEMO_TOOLS_ENABLED: "false"
-  SYSTEM_LLM_ADAPTER: "deepseek"
-  SYSTEM_LLM_MODEL: "deepseek-chat"
-  SYSTEM_LLM_BASE_URL: "https://api.deepseek.com"
+  # System default LLM: opencode-go-gmail (OpenAI-compatible gateway).
+  # "x-opencode-session" is required by the gateway; "!uuidgen" is expanded to
+  # a per-process UUID4 at model construction time (never persisted).
+  SYSTEM_LLM_ADAPTER: "openai_like"
+  SYSTEM_LLM_MODEL: "deepseek-v4.1-flash"
+  SYSTEM_LLM_BASE_URL: "https://opencode.ai/inference/go/v1"
+  SYSTEM_LLM_EXTRA_HEADERS: '{"x-opencode-session":"!uuidgen"}'
   # Internal builder-sandbox endpoint (Settings.builder_sandbox_url).
   BUILDER_SANDBOX_URL: "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
   # Must stay below worker terminationGracePeriodSeconds (180).

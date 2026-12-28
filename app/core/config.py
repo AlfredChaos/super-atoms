@@ -7,13 +7,15 @@ provider registry from it); values are never logged or returned by the API.
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 # Must run before any module imports agno. GATE-T0 freezes telemetry to false.
 os.environ["AGNO_TELEMETRY"] = "false"
@@ -45,6 +47,62 @@ def psycopg_conninfo(url: str) -> str:
     if value.startswith("postgres://"):
         return "postgresql://" + value[len("postgres://") :]
     return value
+
+
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
+_SENSITIVE_HEADER_MARKERS = (
+    "authorization",
+    "api-key",
+    "api_key",
+    "apikey",
+    "secret",
+    "password",
+    "credential",
+    "token",
+    "cookie",
+)
+
+
+def normalize_extra_headers(value: Any) -> dict[str, str] | None:
+    """Validate optional custom provider headers (JSON object or mapping).
+
+    Sensitive headers are rejected because credentials must go through
+    ``api_key_ref``/Secrets. Error messages never echo header values.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None
+        try:
+            value = json.loads(stripped)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("SYSTEM_LLM_EXTRA_HEADERS must be a JSON object") from exc
+        if value is None:
+            return None
+    if not isinstance(value, dict):
+        raise ValueError("SYSTEM_LLM_EXTRA_HEADERS must be a JSON object")
+    if not value:
+        return None
+    normalized: dict[str, str] = {}
+    for raw_name, raw_value in value.items():
+        if not isinstance(raw_name, str):
+            raise ValueError("extra header names must be strings")
+        name = raw_name.strip()
+        if not name or not _HEADER_NAME_RE.fullmatch(name):
+            raise ValueError("extra header name is invalid")
+        lowered = name.lower()
+        if any(marker in lowered for marker in _SENSITIVE_HEADER_MARKERS):
+            raise ValueError(
+                f"extra header {name!r} is not allowed; use api_key_ref for credentials"
+            )
+        if not isinstance(raw_value, str):
+            raise ValueError(f"extra header {name!r} value must be a string")
+        if any(ord(char) < 32 or ord(char) == 127 for char in raw_value):
+            raise ValueError(f"extra header {name!r} value contains control characters")
+        normalized[name] = raw_value
+    return normalized or None
 
 
 class Settings(BaseSettings):
@@ -85,6 +143,7 @@ class Settings(BaseSettings):
     system_llm_base_url: str | None = None
     system_llm_api_key: SecretStr | None = None
     system_llm_api_key_ref: str = "SYSTEM_LLM_API_KEY"
+    system_llm_extra_headers: Annotated[dict[str, str] | None, NoDecode] = None
     # Optional master key for deriving webhook signing secrets at rest (never stored plaintext).
     webhook_secret_key: SecretStr | None = None
 
@@ -144,6 +203,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("system_llm_extra_headers", mode="before")
+    @classmethod
+    def _validate_system_llm_extra_headers(cls, value: Any) -> dict[str, str] | None:
+        return normalize_extra_headers(value)
 
     @property
     def sqlalchemy_database_url(self) -> str:

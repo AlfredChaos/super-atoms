@@ -95,6 +95,7 @@ class _Handler(BaseHTTPRequestHandler):
                 (t.get("function") or {}).get("name") for t in tools if isinstance(t, dict)
             ],
             "has_auth_header": auth.startswith("Bearer "),
+            "headers": {key.lower(): value for key, value in self.headers.items()},
             "stream": stream,
         }
         with state.lock:

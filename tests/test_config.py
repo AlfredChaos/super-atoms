@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -126,6 +127,66 @@ def test_public_app_domain_default_env_and_empty_validation(
         with pytest.raises(ValidationError) as excinfo:
             Settings(_env_file=None)
         assert "PUBLIC_APP_DOMAIN must not be empty" in str(excinfo.value)
+
+
+def test_system_llm_extra_headers_parses_json_and_normalizes_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.setenv("SYSTEM_LLM_EXTRA_HEADERS", '{"x-opencode-session":"!uuidgen"}')
+    assert Settings(_env_file=None).system_llm_extra_headers == {
+        "x-opencode-session": "!uuidgen"
+    }
+
+    for blank in ("", "   ", "{}", "null"):
+        monkeypatch.setenv("SYSTEM_LLM_EXTRA_HEADERS", blank)
+        assert Settings(_env_file=None).system_llm_extra_headers is None
+
+    monkeypatch.delenv("SYSTEM_LLM_EXTRA_HEADERS", raising=False)
+    assert Settings(_env_file=None).system_llm_extra_headers is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "not-json",
+        '["x-opencode-session"]',
+        '{"x-opencode-session": 123}',
+        '{"Bad Header": "v"}',
+        '{"x-test": "line1\\nline2"}',
+    ],
+)
+def test_system_llm_extra_headers_rejects_invalid_shapes(
+    monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.setenv("SYSTEM_LLM_EXTRA_HEADERS", raw)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Authorization",
+        "Proxy-Authorization",
+        "X-API-Key",
+        "api-key",
+        "apikey",
+        "Cookie",
+        "X-Auth-Token",
+    ],
+)
+def test_system_llm_extra_headers_rejects_sensitive_headers(
+    monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.setenv(
+        "SYSTEM_LLM_EXTRA_HEADERS",
+        json.dumps({header: "Bearer must-not-be-stored"}),
+    )
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)
 
 
 def test_builder_sandbox_url_default_and_env_override(

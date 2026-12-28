@@ -48,6 +48,7 @@ def test_preview_host_serves_dist_headers_and_caching(
         assert "connect-src 'self'" in csp
         assert "frame-ancestors 'self'" in csp
         assert "script-src 'self'" in csp
+        assert "cloudflareinsights" not in csp
         assert "object-src 'none'" in csp
         assert index.headers["x-content-type-options"] == "nosniff"
         assert index.headers["x-request-id"].startswith("req_")
@@ -674,6 +675,9 @@ def test_app_host_health_and_atomsdb_with_owner_cookie(
         dashboard_live = client.get("/health/live", headers=dashboard_headers)
         assert dashboard_live.status_code == 200
         assert dashboard_live.json() == {"status": "alive", "service": "super-atoms"}
+        assert dashboard_live.headers["content-security-policy"] == (
+            "script-src 'self' https://static.cloudflareinsights.com"
+        )
         dashboard_ready = client.get("/health/ready", headers=dashboard_headers)
         assert dashboard_ready.status_code == 200, dashboard_ready.text
         assert dashboard_ready.json()["status"] == "ready"

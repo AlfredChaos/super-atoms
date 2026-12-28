@@ -172,9 +172,12 @@ export default function CanvasTab({
 
   const projectLabel = useMemo(() => {
     const name = overviewQuery.data?.project.name || "";
-    const versionLabels = versions
+    // The versions API returns newest first; sort defensively and show the
+    // two most recent versions (e.g. "V3 / V2") instead of the oldest pair.
+    const versionLabels = [...versions]
+      .sort((a, b) => b.number - a.number)
+      .slice(0, 2)
       .map((version) => `V${version.number}`)
-      .slice(-2)
       .join(" / ");
     return [name, versionLabels].filter(Boolean).join(" · ");
   }, [overviewQuery.data?.project.name, versions]);

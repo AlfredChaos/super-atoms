@@ -13,6 +13,7 @@ from app.agent_runtime.prompts import (
     MiloDecision,
     NovaPlan,
     PipVerdict,
+    build_milo_chat_instructions,
     build_milo_chat_prompt,
     build_milo_decision_prompt,
     build_nova_instruction_prompt,
@@ -178,6 +179,37 @@ def test_milo_chat_prompt_includes_project_description_and_metadata() -> None:
     assert "项目背景" * 501 not in prompt
     for marker in ('"key": "SA"', '"status": "completed"', '"priority": "P0"', "咖啡", "预约"):
         assert marker in prompt
+
+
+def test_milo_observe_prompts_forbid_waiting_confirmation_questions() -> None:
+    instructions = build_milo_chat_instructions()
+    assert "非阻塞规则" in instructions
+    assert "不要向用户提问等待回答" in instructions
+    assert "直接说明你采用的假设" in instructions
+    assert "只有系统明确暂停并等待用户输入/确认时才可向用户提问" in instructions
+
+    chat_prompt = build_milo_chat_prompt(
+        event={"source": "chat", "text": "做一个预约表单"},
+        outcome="accept",
+    )
+    assert "Non-blocking rule" in chat_prompt
+    assert "Never ask a question that waits for an answer" in chat_prompt
+    assert "State the assumption you adopted" in chat_prompt
+    assert "Only ask when the system is genuinely pausing for user input" in chat_prompt
+
+    observe_prompt = build_milo_decision_prompt(
+        event={"source": "home", "text": "做一个预约表单"},
+        policy={"accept_mode": "observe"},
+    )
+    assert "Observe mode is non-blocking" in observe_prompt
+    assert "never ask the owner a confirmation question" in observe_prompt
+    assert "State the assumptions Milo will proceed with" in observe_prompt
+
+    auto_prompt = build_milo_decision_prompt(
+        event={"source": "home", "text": "做一个预约表单"},
+        policy={"accept_mode": "auto"},
+    )
+    assert "Observe mode is non-blocking" not in auto_prompt
 
 
 def test_milo_decision_prompt_includes_project_background_as_data() -> None:

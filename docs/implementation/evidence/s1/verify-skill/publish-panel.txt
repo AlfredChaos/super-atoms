@@ -1,0 +1,26 @@
+project_id=94bec1fe-8542-408d-bcf6-76c0f66a7444
+version_id=dfd7b003-847c-42e4-a9d7-229bde9103f0
+slug=shanye-verify
+published_url=https://shanye-verify.alfred-develop.online
+published_link_text=https://shanye-verify.alfred-develop.online
+published_state=已发布
+notice=发布成功：https://shanye-verify.alfred-develop.online
+--- publish panel text ---
+发布到线上
+已发布
+https://shanye-verify.alfred-develop.online
+slug：shanye-verify
+线上版本：V1
+入口：/
+发布于 2026-12-28 09:03
+复制链接
+发布版本（仅已验证）
+V1 · 预约表单与 atomsdb 持久化（前置 seed，非被测功能）
+入口路由
+/
+slug（首次发布可选，留空自动生成；首次发布后锁定）
+3–24 位小写字母/数字/连字符；保留词与 pv- 前缀不可用。
+更新线上（V1）
+下线
+
+发布成功：https://shanye-verify.alfred-develop.online

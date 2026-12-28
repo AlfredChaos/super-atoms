@@ -1,38 +1,19 @@
 == verify-super-atoms doctor ==
-INFO  build: af52e79041fb96485ea75aa574b260c76f5631b7 (af52e79) branch=s1-08-verify-skill
-PASS  run_state: run_id=s1-08-real dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real
+INFO  build: b588728affa40e79bc18195d6af3b852f55dfc12 (b588728) branch=s1-08-verify-skill
+PASS  run_state: run_id=s1-08-publish-s1-09 dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-publish-s1-09
 INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
 PASS  postgres: reachable at 127.0.0.1:55433 db=super_atoms_verify
 PASS  migrations: alembic at head (0002_idempotency_keys)
-PASS  web_process: uvicorn running (pid=36187)
-PASS  web_port: port 8123 is listening and owned by pid 36187
+PASS  web_process: uvicorn running (pid=54882)
+PASS  web_port: port 8123 is listening and owned by pid 54882
 PASS  web_live: GET /health/live -> 200 alive
 PASS  web_ready: GET /health/ready -> 200 ready (database/migrations/system_provider/asset_store ok)
 PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
 PASS  spa: GET / -> 200 dashboard index.html
-PASS  sandbox_process: builder-sandbox node server running (pid=36184)
-PASS  sandbox_port: port 8180 is listening and owned by pid 36184
+PASS  sandbox_process: builder-sandbox node server running (pid=54879)
+PASS  sandbox_port: port 8180 is listening and owned by pid 54879
 PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
-PASS  worker: procrastinate worker running (pid=36186)
+PASS  worker: procrastinate worker running (pid=54880)
 PASS  system_provider: system default LLM provider seeded and usable (rows=1; key env=present)
-PASS  owner_session: GET /api/session -> 200 authenticated (default_project_id=e0b7c43d-64c5-407a-a4f5-4bca1d8eb496)
-doctor: all checks passed
-== verify-super-atoms doctor ==
-INFO  build: af52e79041fb96485ea75aa574b260c76f5631b7 (af52e79) branch=s1-08-verify-skill
-PASS  run_state: run_id=s1-08-canonical dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-canonical
-INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
-PASS  postgres: reachable at 127.0.0.1:55433 db=super_atoms_verify
-PASS  migrations: alembic at head (0002_idempotency_keys)
-PASS  web_process: uvicorn running (pid=39825)
-PASS  web_port: port 8123 is listening and owned by pid 39825
-PASS  web_live: GET /health/live -> 200 alive
-PASS  web_ready: GET /health/ready -> 200 ready (database/migrations/system_provider/asset_store ok)
-PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
-PASS  spa: GET / -> 200 dashboard index.html
-PASS  sandbox_process: builder-sandbox node server running (pid=39823)
-PASS  sandbox_port: port 8180 is listening and owned by pid 39823
-PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
-PASS  worker: procrastinate worker running (pid=39824)
-PASS  system_provider: system default LLM provider seeded and usable (rows=1; key env=present)
-PASS  owner_session: GET /api/session -> 200 authenticated (default_project_id=90a2dc1c-19c9-43a3-882b-89f3435a63a9)
+PASS  owner_session: GET /api/session -> 200 authenticated (default_project_id=924370af-257c-415f-b4f6-d645ab3c5d62)
 doctor: all checks passed

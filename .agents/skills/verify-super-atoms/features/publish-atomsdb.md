@@ -25,7 +25,7 @@ Preconditions:
 - `doctor.sh --run-id <id>` exits 0.
 - A verified version with a dist artifact exists for the project. Without a paid LLM pipeline run, insert it as a clearly labeled precondition seed:
   `(source <run-dir>/env.sh && .venv/bin/python scripts/seed_precondition.py --project-id <pid> --number 1)` (writes `versions(status=verified)`, a `builds` row, an `artifacts.files` dist, and `projects.head_version_id`; it is a stand-in for Nova/Pip, not the feature under test).
-- `GET /api/projects/{project_id}/versions` must exist so the S1-07 PreviewTab can list versions (**currently 404 on S1 — see Gotchas and `product-bug-missing-versions-api.md`**).
+- `GET /api/projects/{project_id}/versions` must exist so the S1-07 PreviewTab can list versions (added in S1-09; pre-S1-09 returned 404 — see Gotchas).
 - Local transport: Playwright context routing maps `https://*.alfred-develop.online` to the local backend with the original `Host` header (stand-in for DNS/TLS/Ingress). All app HTML, `/sdk.js` and `/api/apps/*` responses come from the real backend.
 
 Automated driver (real browser, full UI main path except the labeled seed):
@@ -46,11 +46,11 @@ Manual equivalent:
 - **Unpublish.** Click `[data-testid="unpublish-button"]`, wait `role=alertdialog name=确认下线`, click `[data-testid="confirm-unpublish"]`. Wait `[data-testid="published-state"]` = `未发布`, notice contains `已下线`, `[data-testid="published-link"]` count 0. App Host `GET /` → 404 `app_not_found`; DB `app_state` row still present.
 - **Evidence.** Screenshots of preview iframe, published panel, published app before/after reload, unpublish panel, 404; text dumps; `result.json`; `http-*.txt`; `db-after-publish.txt` / `db-after-unpublish.txt`; log excerpts.
 
-Current S1 proof status (2026-12-28, `HEAD af52e79`): **blocked** at the Preview tab because the backend lacks `GET /api/projects/{id}/versions` (PreviewTab shows `版本列表加载失败 / Not Found`). Backend preview-link, publish, app Host, `/sdk.js`, atomsdb PUT/GET and unpublish/404/data-retention were verified directly via curl on the same seeded version (`docs/implementation/evidence/s1/verify-skill/blocked-publish-atomsdb-api-check.txt`); full reproduction and impact in `docs/implementation/evidence/s1/verify-skill/product-bug-missing-versions-api.md`.
+Current S1 proof status (2026-12-28, `HEAD b588728`, S1-09 merged): **passed end to end through the real UI** — `scripts/verify-e2e.sh --feature publish-atomsdb --run-id s1-08-publish-s1-09` passed all 12 steps and cleanup, with evidence in `docs/implementation/evidence/s1/verify-skill/` (`run.md`, `result.json`, screenshots `01`–`08`, DB/HTTP dumps). Pre-S1-09 (`af52e79`) had failed at PreviewTab with `版本列表加载失败 / Not Found`; that historical blocker evidence is under `docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/`.
 
 ## Gotchas
 
-- **S1 blocker:** `GET /api/projects/{project_id}/versions` and `GET /api/versions/{version_id}` return 404 on merged S1. The S1-07 PreviewTab calls the list endpoint and renders an error state, so the publish panel cannot be reached through the UI. Do not modify `app/`/`frontend/` from this skill and do not mock the endpoint inside the browser route — record the failure and re-run `scripts/drive.sh --feature publish-atomsdb` after the backend fix.
+- **Version read API history:** pre-S1-09 (`af52e79`) `GET /api/projects/{project_id}/versions` and `GET /api/versions/{version_id}` returned 404, so PreviewTab rendered `版本列表加载失败 / Not Found` and the publish panel was unreachable. S1-09 (`b588728`) added the version read/restore APIs; re-running on it passed. Do not modify `app/`/`frontend/` from this skill and do not mock the endpoint inside the browser route — record any future failure and report it.
 - The local `*.alfred-develop.online` route mapping is a transport stand-in for deployed wildcard DNS/TLS; app logic/state is real. Label it in evidence. On local curl use `-H 'Host: <slug>.alfred-develop.online'`.
 - Curl does not send the `Secure` `sa_owner` cookie over plain HTTP; pass `-H "Cookie: sa_owner=$TOKEN"` extracted from the run cookie jar. `POST` owner APIs also need `-H "Origin: http://localhost:<WEB_PORT>"` (or `127.0.0.1`); `/api/apps/*` is Origin-exempt.
 - Slug rules: `^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`, reserved words (`www,app,api,admin,super-atoms,...`), no `pv-` prefix, globally unique; slug is locked after first publish (changing requires unpublish then republish with a new slug; `app_state` is not migrated).

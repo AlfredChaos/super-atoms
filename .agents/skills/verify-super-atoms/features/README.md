@@ -40,6 +40,6 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 
 - [Home generate → build → preview](./home-generate-preview.md) covers the home prompt, Milo decision, Nova/Pip execution, cards and preview iframe (needs a real/stand-in LLM Provider).
 - [Iterate versions](./iterate-versions.md) covers follow-up messages, version history/selection, set-current and restore status in S1.
-- [Publish and atomsdb](./publish-atomsdb.md) covers preview link → publish `<slug>` → app Host → atomsdb write/reload → unpublish 404. **Blocked in S1 by missing Version read APIs** (see file + `product-bug-missing-versions-api.md`).
+- [Publish and atomsdb](./publish-atomsdb.md) covers preview link → publish `<slug>` → app Host → atomsdb write/reload → unpublish 404. Verified end to end through the real UI on merged S1-09 (`b588728`); pre-S1-09 blocker history is in `docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/`.
 - [HITL approval/question](./hitl-approval-question.md) covers approval/question cards, respond actions, needs-you, STOP and HITL pause/resume.
 - [Eval or canvas](./eval-or-canvas.md) covers the `/eval` page and workspace 画布 tab (both S1 placeholders; verified smoke journey) plus the in-chat `eval_report` card.

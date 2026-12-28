@@ -1,9 +1,9 @@
 {
-  "feature": "eval-or-canvas",
+  "feature": "publish-atomsdb",
   "status": "passed",
   "passed": true,
-  "started_at": "2026-12-28T00:40:45.696Z",
-  "finished_at": "2026-12-28T00:40:49.366Z",
+  "started_at": "2026-12-28T01:03:25.266Z",
+  "finished_at": "2026-12-28T01:03:30.673Z",
   "web_url": "http://localhost:8123",
   "app_domain": "alfred-develop.online",
   "browser": {
@@ -19,32 +19,88 @@
       "id": "bootstrap-home",
       "status": "passed",
       "detail": "first visit bootstrapped anonymous owner and rendered home",
-      "at": "2026-12-28T00:40:47.277Z",
+      "at": "2026-12-28T01:03:27.170Z",
       "cookieHttpOnly": true
     },
     {
-      "id": "eval-placeholder",
+      "id": "open-workspace",
       "status": "passed",
-      "detail": "/eval renders documented placeholder 暂无评测运行",
-      "at": "2026-12-28T00:40:48.148Z"
+      "detail": "navigated to /projects/94bec1fe-8542-408d-bcf6-76c0f66a7444 via nav project list",
+      "at": "2026-12-28T01:03:27.464Z"
     },
     {
-      "id": "canvas-placeholder",
+      "id": "precondition-seed",
       "status": "passed",
-      "detail": "workspace 画布 tab renders documented W2-F1 placeholder with 2 ReactFlow nodes",
-      "at": "2026-12-28T00:40:49.274Z",
-      "projectId": "3a58e7d9-840f-4ff7-afa2-d17e636e6487",
-      "reactFlowNodes": 2
+      "detail": "seeded verified V1 dfd7b003-847c-42e4-a9d7-229bde9103f0 + dist artifact (stand-in)",
+      "at": "2026-12-28T01:03:27.919Z",
+      "standIn": true,
+      "versionId": "dfd7b003-847c-42e4-a9d7-229bde9103f0"
     },
     {
-      "id": "db-side-effect",
+      "id": "preview-tab-version",
       "status": "passed",
-      "detail": "DB shows 2 owner(s), default project SA and 4 seeded agent templates",
-      "at": "2026-12-28T00:40:49.341Z"
+      "detail": "version selector lists V1 已验证 and selects dfd7b003-847c-42e4-a9d7-229bde9103f0",
+      "at": "2026-12-28T01:03:29.613Z"
+    },
+    {
+      "id": "preview-iframe",
+      "status": "passed",
+      "detail": "preview link https://pv-3a34566cfea35e7a.alfred-develop.online rendered iframe heading \"山野咖啡 · 本地验证应用\"",
+      "at": "2026-12-28T01:03:29.799Z",
+      "previewUrl": "https://pv-3a34566cfea35e7a.alfred-develop.online",
+      "sandbox": "allow-scripts allow-forms allow-same-origin"
+    },
+    {
+      "id": "publish-ui",
+      "status": "passed",
+      "detail": "published dfd7b003-847c-42e4-a9d7-229bde9103f0 as shanye-verify -> https://shanye-verify.alfred-develop.online",
+      "at": "2026-12-28T01:03:29.932Z",
+      "publishedUrl": "https://shanye-verify.alfred-develop.online",
+      "slug": "shanye-verify"
+    },
+    {
+      "id": "host-routing-check",
+      "status": "passed",
+      "detail": "app Host serves dist/sdk.js with CSP+no-store; dashboard Host rejects /api/apps with 404",
+      "at": "2026-12-28T01:03:29.943Z"
+    },
+    {
+      "id": "atomsdb-write-ui",
+      "status": "passed",
+      "detail": "published app UI wrote booking: key via window.atomsdb.set and rendered 林小满 · 19:30",
+      "at": "2026-12-28T01:03:30.228Z"
+    },
+    {
+      "id": "atomsdb-reload-persist",
+      "status": "passed",
+      "detail": "reloaded published app; booking record persisted via real atomsdb API + localStorage client_id",
+      "at": "2026-12-28T01:03:30.291Z"
+    },
+    {
+      "id": "db-app-state",
+      "status": "passed",
+      "detail": "DB app_state row contains the booking written through the browser",
+      "at": "2026-12-28T01:03:30.389Z"
+    },
+    {
+      "id": "unpublish-ui",
+      "status": "passed",
+      "detail": "clicked 下线 + 确认下线; panel shows 未发布 and published link removed",
+      "at": "2026-12-28T01:03:30.500Z"
+    },
+    {
+      "id": "unpublish-404-and-data-retained",
+      "status": "passed",
+      "detail": "published host returns 404 app_not_found; app_state row retained in DB",
+      "at": "2026-12-28T01:03:30.648Z",
+      "publishedUrl": "https://shanye-verify.alfred-develop.online"
     }
   ],
   "detail": {
-    "projectId": "3a58e7d9-840f-4ff7-afa2-d17e636e6487",
-    "reactFlowNodes": 2
+    "projectId": "94bec1fe-8542-408d-bcf6-76c0f66a7444",
+    "versionId": "dfd7b003-847c-42e4-a9d7-229bde9103f0",
+    "previewUrl": "https://pv-3a34566cfea35e7a.alfred-develop.online",
+    "publishedUrl": "https://shanye-verify.alfred-develop.online",
+    "slug": "shanye-verify"
   }
 }

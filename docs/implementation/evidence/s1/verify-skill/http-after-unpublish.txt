@@ -1,0 +1,3 @@
+GET https://shanye-verify.alfred-develop.online/ -> 404
+{"error": {"code": "app_not_found", "message": "App not found"}, "request_id": "req_13ac8d9f3cd14c57ab2bbe26060fcf67"}
+browser goto(https://shanye-verify.alfred-develop.online) -> 404

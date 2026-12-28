@@ -39,7 +39,7 @@ Preconditions:
 
 - **Needs an LLM Provider.** `home-generate-preview` cannot be proven with the placeholder key and must not consume a paid API key without approval. A loopback mock LLM through `SYSTEM_LLM_BASE_URL` is acceptable only if it goes through the real Provider boundary and is labeled; otherwise report the journey blocked.
 - **Sandbox cache.** Missing `builder_sandbox/.cache/npm-cache` makes the sandbox return `build_failed` during offline `npm install`; run `npm run warm-cache` first.
-- **S1 product bug blocks preview list.** `GET /api/projects/{id}/versions` returns 404 on merged S1; `PreviewTab` renders `版本列表加载失败 / Not Found`, so the iframe step fails even if generation produced a version. Record the failure; do not bypass with direct API calls. See `docs/implementation/evidence/s1/verify-skill/product-bug-missing-versions-api.md`.
+- **Preview list requires S1-09+.** `GET /api/projects/{id}/versions` was missing pre-S1-09 (`af52e79`; PreviewTab showed `版本列表加载失败 / Not Found`); S1-09 (`b588728`) added it and the version selector/iframe now load. Historical evidence: `docs/implementation/evidence/s1/verify-skill/history-pre-s1-09/product-bug-missing-versions-api.md`.
 - Preview URL is `https://pv-<hex>.alfred-develop.online`; locally only reachable through the labeled Host/route transport mapping (or `curl -H 'Host: …'`).
 - The UI ignores IME composition Enter and disables send on empty/trimmed input; ensure the prompt is non-empty and wait for navigation.
 - SSE snapshots and events both update cards; wait on visible card/step elements and do not assert transient step ordering across agents.

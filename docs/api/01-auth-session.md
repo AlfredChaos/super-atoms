@@ -17,7 +17,7 @@
 就绪探针：检查 PostgreSQL 可连接、Alembic 迁移完成、存在启用的 `provider_configs(scope=system, is_default=true, kind=llm)`，以及 S3/本地资产存储配置可用（只读探测）。
 
 - 200：`{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"...","adapter":"deepseek","default_model":"deepseek-chat"}}`
-- 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`
+- 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`；数据库/迁移/资产存储不可用时 `error.code` 为 `service_unavailable`（配置不完整时同为 `service_unavailable`）
 - 该端点不返回密钥/内部连接串；不暴露于应用子域（仅工作台 Host）。
 
 ## 2. 首访与匿名 Owner
@@ -161,7 +161,7 @@
 
 - 行为：事务写 `messages(status=queued, queue_order)` + `message_attachments` + `inbox_events(source=chat|home, source_id=message.id, dedupe_key=chat:{message.id})`；响应 `202`。
 - **Issue 产生**：默认项目下的显式交付请求由 Milo/领域服务在决定执行交付工作时创建 Issue（`source` 标记 home/chat）；纯问答/解释类请求可不建 Issue。该流程是异步的，客户端通过 SSE 或 `GET /api/issues` 看到。
-- 出错：400 `empty_message`、413/422 校验失败、409 `message_queue_full`、415/422 附件不可用（非 ready/跨项目/超过 4 个）。
+- 出错：422 `empty_message` / `message_too_long` / `invalid_attachment`（非 ready/跨项目/重复/超过 4 个）、404 `asset_not_found` / `conversation_not_found`、409 `message_queue_full`。
 
 ## 4. 典型调用序列
 

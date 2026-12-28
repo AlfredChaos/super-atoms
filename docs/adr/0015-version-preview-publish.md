@@ -88,3 +88,12 @@ Accepted — 2026-12-28（补完原型 v03/v04 的版本、恢复与发布缺口
 4. 多页面路径（若有）在 `pages` 中，非法 `entry_route` 返回 422。
 
 **参考**：原型 v03/v04 的概要与预览 tab；ADR-0004 子域规则；API [`docs/api/05-versions-preview-publish.md`](../api/05-versions-preview-publish.md)。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- `versions.source_type` 实际取值为 `chat/issue/restore/system`（无 `eval`）；`preview_enabled` 默认 true 但 `preview_slug` 为 null，`preview_url` 仅在 verified 且 slug 非空时返回。
+- 发布缺省 slug 由服务端生成 `app-<8 hex>`（`generate_slug`）；`entry_route` 不在 `versions.pages` 返回 **409 `entry_route_not_found`**（不是 422）；首次发布（`published_at` 非空）后 slug 锁定（`slug_locked`）；`unpublish` 幂等并保留 `published_at`/`app_state`。
+- 预览链接创建由前端 PreviewTab 在 verified 版本缺 `preview_url` 时自动触发幂等 `POST .../preview-link`（`rotate=false`），API 本身不隐式生成；`rotate=true` 生成新 16 位 hex slug 使旧链立即 404；`DELETE .../preview-link` 幂等。
+- 恢复：`POST /api/projects/{pid}/versions/{vid}/restore` 需 `conversation_id`（同项目会话）且支持 `Idempotency-Key`；复制源版本 files/artifacts/eval 并写 `restored_from_version_id`，不自动发布；恢复后的版本成为该会话 `current_version_id`，默认分支同时更新 `projects.head_version_id`。
+- 版本列表/树/详情/文件/diff 端点见 API 05；`GET /api/projects/{pid}/versions/tree` 返回全部（或按 branch）节点与 parent 边，提供 `parent_version_id` 关系。
+

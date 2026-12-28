@@ -18,6 +18,7 @@
   "source_type": "chat",
   "source_id": "m_...",
   "ticket_id": "t_...",
+  "conversation_id": "c_...",
   "summary": "更新预约按钮文案与主题色",
   "entry_file": "index.html",
   "pages": [{"path": "/", "title": "山野咖啡"}],
@@ -180,6 +181,7 @@
 - 同一版本在 `preview_enabled=true` 且未 rotate 时幂等返回同一 URL。
 - `versions.status != verified` → 409 `version_not_verified`；**不改变** `published_version_id` 或线上链接。
 - 预览分享就是复制 `preview_url`；无独立 share 实体；预览页无 `sa_owner` Cookie，可被任何拿到链接的人访问。
+- **自动生成（前端）**：预览 tab 内嵌 iframe 打开 `verified` 版本时，若该版本尚无 `preview_url`，前端会自动调用一次 `POST .../preview-link`（`rotate=false`，幂等）；失败时显示错误与「重试」按钮。API 本身不隐式创建预览链接，仍由此显式调用产生。
 
 ### `DELETE /api/projects/{project_id}/versions/{version_id}/preview-link`
 

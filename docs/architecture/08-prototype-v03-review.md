@@ -144,7 +144,7 @@ flowchart LR
 |---|---|---|---|
 | G1 | 会话消息队列/停止/附件语义缺失；原型 composer 为静态 div | 消息先落库（`queued`/`queue_order`）、会话锁串行、运行中追问直通活跃 Ticket、STOP 保留 draft、附件复用资产（`message_attachments`） | [ADR-0014](../adr/0014-conversation-queue-stop-attachments.md)、03 §5.4/§5.5.5、04 §6.11、API [`03-conversations.md`](../api/03-conversations.md) |
 | G2 | 版本/分支/会话 head/恢复没有数据模型与 API | `versions.status/branch/parent/restored_from/pages/preview_slug`、`projects.head_version_id/default_branch/published_*`、`conversations.current_branch/current_version_id`；恢复新建 verified 版本、不覆盖历史、不自动发布 | [ADR-0015](../adr/0015-version-preview-publish.md)、03 §5.4.6/§5.5.6、04 §6.6、API [`05-versions-preview-publish.md`](../api/05-versions-preview-publish.md) |
-| G3 | Issue 创建/分配/依赖就绪未接入运行时与 API；Issue/Ticket 混用风险 | 领域事件 `issue.created/assigned/dependency_ready/manual` → `inbox_events(source=issue|dependency|manual)` → Fast Path 建/更新 Ticket（`ticket.issue_id`）；Issue 状态由领域服务汇总；DAG 环检测 | [ADR-0011](../adr/0011-project-issues.md)、03 §5.4.6、04 §6.1/§6.12、API [`02-projects-issues.md`](../api/02-projects-issues.md) |
+| G3 | Issue 创建/分配/依赖就绪未接入运行时与 API；Issue/Ticket 混用风险 | 领域服务写 `inbox_events(source=issue|dependency|manual)` + 广播 `issue.dispatched` → Fast Path 建/更新 Ticket（`ticket.issue_id`）；Issue 状态由领域服务汇总；DAG 环检测 | [ADR-0011](../adr/0011-project-issues.md)、03 §5.4.6、04 §6.1/§6.12、API [`02-projects-issues.md`](../api/02-projects-issues.md) |
 | G4 | 画布无连线/分组/视口模型与实时同步契约 | 画布连线为只读派生边（不存 `canvas_edges`）；`canvas_groups` + `canvas_items.group_id`；`projects.canvas_viewport/canvas_revision` 乐观锁；SSE `canvas.updated` | [ADR-0007 §4](../adr/0007-world-canvas-assets.md)、03 §5.4.3/§5.4.6、04 §6.9、API [`06-canvas-assets.md`](../api/06-canvas-assets.md) |
 | G5 | Share 与 Publish 边界/预览链接/更新线上/页面选择未定义 | Share=复制预览链接（`pv-<preview_slug>`，可轮换/关闭）；Publish=稳定短域 `<slug>`；更新线上=重新 publish；页面选择取 `versions.pages`；slug 首次发布后 P0 不可改；atomsdb 持久化验收 | [ADR-0015](../adr/0015-version-preview-publish.md)、04 §6.6、API [`05-versions-preview-publish.md`](../api/05-versions-preview-publish.md) / [`09-apps-runtime.md`](../api/09-apps-runtime.md) |
 | G6 | 首访匿名 owner 无系统默认 Provider / 种子数据不确定 | `POST /api/session/bootstrap`（HttpOnly host-only Cookie、默认项目、内置技能、幂等）；`provider_configs(scope=system)` 从 env seed；解析 Agent→owner→system；`/health/ready` 检查；不自动克隆示例项目 | [ADR-0016](../adr/0016-anonymous-owner-bootstrap.md)、03 §5.2.2、04 §6.13、05 §8、API [`01-auth-session.md`](../api/01-auth-session.md) |
@@ -154,3 +154,16 @@ flowchart LR
 | G10 | Atoms 对应的失败恢复/反馈/预览动作缺接口 | 卡片 `system_problem` 的 retry/dismiss 动作、`POST /projects/{pid}/feedback` 与 decision 反馈、预览刷新（`no-store`）/新标签/页面选择；交互冒烟与截图对比仍 P1 | 04 §6.3/§6.6/§6.8、API [`08-eval-feedback.md`](../api/08-eval-feedback.md) / [`03-conversations.md`](../api/03-conversations.md) |
 
 **关闭原则**：A.1–A.6 中「当前架构缺口」列保留为历史差异快照；实现/契约以 A.7、ADR-0007/0011/0014–0016、API 文档和 ARC42 主文档为准。
+
+## A.8 实现后补充（2026-12-28 W7-DOCS 核对）
+
+> 原型对齐记录（A.1–A.7）保持原样；以下是 W4–W6 实现后与原型/早期设计的差异，已同步到 01–07 与 API/ADR 文档。
+
+- **设置页与路由**：全局导航为 `首页 / 项目 / 定时 / 智能体 / 技能` + 底部设置入口；控制台、Eval、连接器收拢进 `/settings/console`、`/settings/eval`、`/settings/connectors`（旧路径 `/console`、`/eval`、`/connectors` 重定向）。项目详情/Issues 在 `/projects/:id`，工作区在 `/projects/:id/workspace`；中间聊天支持多会话 tab。
+- **Milo 对话与工具**：Milo 在显式 chat/home 消息上先做结构化 triage，再以真实 LLM 对话轮流式回复（`message.created` → `bot.status` → `message.delta` → `message.updated`），可调用 24 个内置系统工具（`MILO_TOOL_NAMES`：13 只读 + 11 低风险写），审计落 `tool_calls`；推断事件仍只走结构化决策（无工具）。高风险/破坏性/外部操作不暴露。
+- **项目背景注入**：Milo 对话 prompt 注入有界的项目描述/标签/最近消息/工单/版本摘要（项目描述是 Agent 理解需求的背景）。
+- **自动命名**：首个草稿版本创建后，Worker `auto_name` 异步生成项目名（≤30）/描述（≤120，仅空时）与会话标题（≤20），只替换占位名并广播 `project.updated`/`conversation.updated`。
+- **预览内嵌与自动 preview-link**：预览 tab 以 `pv-*` iframe 内嵌展示 verified 版本；缺少 `preview_url` 时前端幂等调用 `POST .../preview-link`（失败显示重试）；API 不隐式创建。
+- **共享 UI 与运行快照**：Select 等基础控件统一到共享组件；`overview.run_steps` 基于 `run.step` 事件持久快照（按 `(ticket_id, assignment_id, agent_key, run_id, round_index, step_index)` 折叠，终态归一），刷新/晚加入可恢复运行进度。
+- **可靠性参数**：Watchdog 运行超时默认 1800s、排队超时默认 900s（可由 `WATCHDOG_*` 环境变量调整）；消息上限 32,000 字符；限流/每日 token 配额仍为占位（未实现）。
+- **沙箱与 CI**：`builder-sandbox` 用 Node 内置 `http` + `playwright-core`；CI 覆盖 backend/frontend/sandbox 测试与可选镜像推送；部署清单与冒烟记录见 `docs/implementation/deploy.md`。

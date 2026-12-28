@@ -1,8 +1,8 @@
 # Super Atoms API 契约
 
-> **契约版本**：v1.0 · 2026-12-28（冻结草案，实现前）  
-> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.4、ADR-0001–0016  
-> **状态**：实现前契约。路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。实现后由 FastAPI 生成 OpenAPI，并与本目录做差异检查。
+> **契约版本**：v1.0 · 2026-12-28（已按实现核对，W7-DOCS）  
+> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.5、ADR-0001–0016  
+> **状态**：已实现并与代码对齐（2026-12-28 W7-DOCS 核对，范围与方法见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）；路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。OpenAPI 由 FastAPI 生成（`app.main:app`），与本文档集保持一致。
 
 ## 1. 服务地址与 Host 路由
 
@@ -74,7 +74,7 @@
 
 | 项 | 默认 | 说明 |
 |---|---|---|
-| JSON 请求体 | 1 MB | 上传/应用数据另有上限 |
+| JSON 请求体 | 未统一强制 | 应用层未设全局 1 MB 上限；各端点自有上限（Webhook 64KB、app state 单值 64KB、资产上传默认 25MB、画布/skills 各自限制） |
 | 用户消息内容 | 32,000 字符 | 超过 422 `message_too_long` |
 | 单会话队列 | 20 条 | 超过 409 `message_queue_full` |
 | 单消息附件 | 4 个 | 仅同项目 ready 资产；见 03 |
@@ -94,7 +94,7 @@
 | [04-agents-skills.md](04-agents-skills.md) | Agent 配置、技能市场/安装/绑定、工具授权 | `/api/projects/{pid}/agents`、`/api/agents/{aid}`、`/api/skills/*`、`/api/agents/{aid}/tool-grants` |
 | [05-versions-preview-publish.md](05-versions-preview-publish.md) | 版本、文件/差异、恢复、预览链接、发布/下线 | `/api/projects/{pid}/versions`、`/api/versions/{vid}`、`/api/projects/{pid}/versions/{vid}/restore`、`/api/projects/{pid}/publish` |
 | [06-canvas-assets.md](06-canvas-assets.md) | World Canvas、画布分组/视口、资产、AIGC job | `/api/projects/{pid}/canvas`、`/api/projects/{pid}/assets`、`/api/assets/{aid}`、`/api/asset-jobs/{jid}` |
-| [07-providers-connectors-automations.md](07-providers-connectors-automations.md) | Provider Registry、连接器账号/OAuth、定时、Webhook 管理/入站、Inbox/Ticket/Decision 控制台 | `/api/providers/*`（`kind=llm` 或 `kind=media`）、`/api/connectors/*`、`/api/projects/{pid}/schedules`、`/api/webhooks/{wid}`、`/api/projects/{pid}/tickets` |
+| [07-providers-connectors-automations.md](07-providers-connectors-automations.md) | Provider Registry、连接器账号/OAuth、定时、Webhook 管理/入站、Inbox/Ticket/Decision 控制台、Outbox、Look around | `/api/providers/*`（`kind=llm` 或 `kind=media`）、`/api/settings/llm`、`/api/connectors/*`、`/api/projects/{pid}/schedules`、`/api/webhooks/{wid}`、`/api/projects/{pid}/tickets`、`/api/projects/{pid}/outbox-messages`、`/api/projects/{pid}/look-around` |
 | [08-eval-feedback.md](08-eval-feedback.md) | Eval 2.0 套件/运行/报告/分歧、反馈 | `/api/eval/*`、`/api/projects/{pid}/feedback` |
 | [09-apps-runtime.md](09-apps-runtime.md) | 公开应用 Host 路由、atomsdb API/SDK、持久化 | `/api/apps/{namespace}/state*`、`/sdk.js` |
 | [10-events-sse.md](10-events-sse.md) | 项目 SSE 事件流、事件目录、重放/重同步 | `/api/projects/{pid}/events` |

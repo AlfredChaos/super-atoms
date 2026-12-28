@@ -77,3 +77,11 @@ Accepted — 2026-12-28（负责人确认）。
 5. 内置技能与用户技能同名时的覆盖/报错策略确定（建议拒绝重名或显式别名）。
 
 **参考**：Agno Skills 文档 <https://docs.agno.com/skills/overview>、<https://docs.agno.com/skills/loading-skills>（2026-12-28 读取）；原型 v03 `prototype/CONCEPT.md`（技能市场 / 我的技能库 / 智能体配置）；ADR-0002、ADR-0010。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 安装边界实际为 **文件数 ≤100、总文本 ≤2MB**（早期建议 50 个/1MB），必须含合法 `SKILL.md` frontmatter；超限 413 `skill_too_large`、拉取失败 502 `skill_fetch_failed`、无效 422 `invalid_skill`；已安装幂等返回 200（`already_installed:true`）。
+- 内置技能 4 个（`skills/builtin/`）：`atomsdb-client`、`project-kickoff`、`project-brief`、`weekly-status`，bootstrap 时安装为 `source_type="builtin"` 的 owner 快照；市场种子共 4 条（official `webapp-testing`/`skill-creator`，community `frontend-design`/`doc-coauthoring`，固定 commit）。
+- 目录 `files_preview` 仅在当前 owner 已安装时返回文件元数据（path/bytes/sha256），不含正文；`include_content=true` 才在已安装详情中附带文本。
+- 技能读取/物化实现于 `app/agent_runtime/skills.py` 与 `materialize.py`：按 run 物化到临时目录、剔除 `scripts/`、`SafeSkills` 拒绝 `execute=True`。
+

@@ -149,7 +149,7 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 ```
 
 - `category` 为字符串分类（如 `frontend/design/data/research/ops/general`，对应 UI 筛选）；`source_type ∈ {official, community}`；市场只存 GitHub 链接，不预下载源码（ADR-0012）。
-- 内置技能（仓库 `skills/builtin/<slug>/`，默认含 `atomsdb-client`）在 bootstrap 时已安装并标记 `installed=true`；官方/社区种子固定到具体 GitHub commit（40 位 SHA），不使用会漂移的分支名。
+- 内置技能（仓库 `skills/builtin/<slug>/`，当前含 `atomsdb-client`、`project-kickoff`、`project-brief`、`weekly-status`）在 bootstrap 时自动发现并安装为 `sk_builtin_<slug>`（`source_type="builtin"`），标记 `installed=true`；官方/社区种子固定到具体 GitHub commit（40 位 SHA），不使用会漂移的分支名。
 
 ### `GET /api/skills/catalog`
 
@@ -252,5 +252,10 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 | `sk_community_frontend_design` | community | `skills/frontend-design` | Apache-2.0（目录内 LICENSE.txt） |
 | `sk_community_doc_coauthoring` | community | `skills/doc-coauthoring` | 无 LICENSE 文件，`license=null` |
 
-- 仓库内置技能 `skills/builtin/atomsdb-client`（`SKILL.md` + `references/api-reference.md`）随镜像发布，bootstrap 时安装为 `source_type="builtin"` 快照；卸载后可通过 `POST /api/skills/catalog/sk_builtin_atomsdb_client/install` 从本地快照重新安装（不访问网络）。
+- 仓库内置技能随镜像发布，bootstrap 时由 `discover_builtin_skills()` 自动发现并安装为 `source_type="builtin"` 快照（卸载后可通过 `POST /api/skills/catalog/sk_builtin_<slug>/install` 从本地快照重新安装，不访问网络）：
+  - `skills/builtin/atomsdb-client`（`SKILL.md` + `references/api-reference.md`）：前端应用使用同源 `window.atomsdb` 持久化数据。
+  - `skills/builtin/project-kickoff`（`SKILL.md` + `references/example.md`）：把一句想法拆成项目 + Issues + 依赖 DAG，并给出 Milo 工具调用顺序。
+  - `skills/builtin/project-brief`（`SKILL.md` + `references/interview-guide.md`）：采访式整理项目背景长描述（≤4000 字）并用 `update_project` 落盘。
+  - `skills/builtin/weekly-status`（`SKILL.md` + `references/template.md`）：汇总 Issue 完成度、活跃运行/阻塞、版本自检输出周报。
+- Milo 内置工具能力边界（W6-4）：A 只读（项目/Issue/DAG/版本/概览/定时/会话/Agent/技能/连接器）与 B 低风险写（项目与 Issue 字段、依赖增删、定时任务、默认项目、`remember` 项目记忆）直接可调并写 `tool_calls` 审计；C 必须审批（发布/下线、连接器 OAuth/工具授权、Provider/密钥、Webhook 密钥轮换、运行 Eval）与 D 不做（删除、对外发消息、成员/计费、文件读写与执行代码）不暴露为 Milo 工具，需用户在页面操作或用卡片确认。`MILO_TOOL_NAMES`/`MILO_WRITE_TOOLS` 是工具白名单的唯一来源，回归测试断言不存在 C/D 类工具名。
 - 注意 `skills/xlsx`、`skills/web-artifacts-builder` 等目录因含 100+ 文件或二进制文件，不符合当前安装边界（≤100 文件、仅 UTF-8 文本），未纳入种子。

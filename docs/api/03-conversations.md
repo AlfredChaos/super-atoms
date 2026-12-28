@@ -65,7 +65,7 @@
 - `queue_order`：同一会话内严格递增（正整数）；仅 `role=user` 需要排队状态。`reply_to_message_id`：Bot 回复对应的用户消息。
 - `attachments` 只读展开自 `message_attachments` + `assets`；`thumbnail_url` 仅图片/视频；`content_url` 由 `GET /api/assets/{aid}/content` 获取（需 owner Cookie）。
 - `error`：失败时 `{code, message}`（如 Milo 回复生成失败时的 `run_error`/`milo_failed` 等，已脱敏），否则 null。
-- Milo 在显式 chat/home 对话中可通过系统工具创建项目、创建 Issue、建立依赖 DAG、列出项目/Issue；工具调用审计记录在 `tool_calls`（`run_id`/`project_id`/`tool_name`/`ok`/参数与结果摘要），相关项目/Issue/依赖变化照常通过 `project.updated`、`issue.created`、`issue.updated`、`issue.dependencies.updated` 事件推送。
+- Milo 在显式 chat/home 对话中可通过系统工具操作 owner 的项目（全部按 owner/项目作用域校验）：只读工具包括项目列表/详情/概览、Issue 列表（可按 `status` 过滤）/详情/依赖 DAG、版本列表/详情（含自检 pass/total 与文件清单，不含文件正文）、定时任务、会话、Agent、已安装技能和已连接连接器；低风险写工具包括创建/更新项目、创建/更新 Issue、添加/移除依赖、创建/更新/启停定时任务、切换默认项目、以及 `remember` 追加项目记忆 notes。高风险操作（发布/下线、连接器 OAuth、Provider/密钥、Webhook 密钥轮换、运行 Eval）与破坏性/外部操作（删除、对外发消息、成员/计费、文件读写与执行代码）不暴露为 Milo 工具，需用户在对应页面操作或用卡片确认。`list_agents`/`list_skills`/`list_connectors` 只返回已授权/已连接元数据，不返回任何 secret/token 或完整密钥。工具调用审计记录在 `tool_calls`（`run_id`/`project_id`/`tool_name`/`tool_kind` read/write/`ok`/参数与结果摘要），相关项目/Issue/依赖/定时变化照常通过 `project.updated`、`issue.created`、`issue.updated`、`issue.dependencies.updated`、`schedule.*` 事件推送。
 
 ### Card
 

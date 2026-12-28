@@ -52,7 +52,7 @@ from app.agent_runtime.mcp import (
     mcp_ownership_index,
     open_connectors,
 )
-from app.agent_runtime.milo_tools import MILO_WRITE_TOOLS
+from app.agent_runtime.milo_tools import MILO_READ_TOOLS, MILO_WRITE_TOOLS
 from app.agent_runtime.models import (
     ResolvedProvider,
     classify_exception,
@@ -677,7 +677,7 @@ class AgentRuntime:
             tool_kind=(
                 "write"
                 if canonical in {"file.write", "file.delete"} or canonical in MILO_WRITE_TOOLS
-                else ("read" if canonical in {"list_projects", "list_issues"} else None)
+                else ("read" if canonical in MILO_READ_TOOLS else None)
             ),
             arguments_summary=summarize_payload(arguments),
         )

@@ -249,6 +249,7 @@ def _content_response(
         "ETag": etag,
         "Cache-Control": "private, max-age=3600",
         "Accept-Ranges": "bytes",
+        "X-Content-Type-Options": "nosniff",
     }
     if download:
         headers["Content-Disposition"] = _content_disposition(asset.original_filename)
@@ -325,6 +326,7 @@ def get_asset_thumbnail(
     headers: dict[str, str] = {
         "ETag": etag,
         "Cache-Control": "private, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
     }
     if if_none_match and (if_none_match.strip() == etag or if_none_match.strip() == "*"):
         return Response(status_code=304, headers=headers)

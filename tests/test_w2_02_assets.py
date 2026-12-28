@@ -211,12 +211,14 @@ def test_upload_image_processing_canvas_content_and_events(
         assert content.headers["etag"] == f'"{detail["sha256"]}"'
         assert content.headers["accept-ranges"] == "bytes"
         assert "private" in content.headers["cache-control"]
+        assert content.headers["x-content-type-options"] == "nosniff"
 
         cached = client.get(
             f"/api/assets/{asset['id']}/content",
             headers={**headers, "If-None-Match": content.headers["etag"]},
         )
         assert cached.status_code == 304
+        assert cached.headers["x-content-type-options"] == "nosniff"
         partial = client.get(
             f"/api/assets/{asset['id']}/content",
             headers={**headers, "Range": "bytes=0-7"},
@@ -224,6 +226,7 @@ def test_upload_image_processing_canvas_content_and_events(
         assert partial.status_code == 206
         assert partial.content == content.content[:8]
         assert partial.headers["content-range"] == f"bytes 0-7/{len(content.content)}"
+        assert partial.headers["x-content-type-options"] == "nosniff"
         bad_range = client.get(
             f"/api/assets/{asset['id']}/content",
             headers={**headers, "Range": "bytes=999999-"},
@@ -232,11 +235,12 @@ def test_upload_image_processing_canvas_content_and_events(
         download = client.get(f"/api/assets/{asset['id']}/content?download=1", headers=headers)
         assert download.status_code == 200
         assert download.headers["content-disposition"].startswith("attachment;")
-
+        assert download.headers["x-content-type-options"] == "nosniff"
         thumb = client.get(f"/api/assets/{asset['id']}/thumbnail", headers=headers)
         assert thumb.status_code == 200
         assert thumb.headers["content-type"] in {"image/webp", "image/jpeg"}
         assert thumb.headers["etag"]
+        assert thumb.headers["x-content-type-options"] == "nosniff"
         assert len(thumb.content) > 0
 
         events = event_types(provider_configured, pid)

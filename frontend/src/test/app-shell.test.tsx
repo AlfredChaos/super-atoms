@@ -150,8 +150,10 @@ describe("AppShell routing (S1 workbench)", () => {
     ["/schedules", "schedules-page"],
     ["/agents", "agents-page"],
     ["/skills", "skills-page"],
-    ["/eval", "eval-page"],
-    ["/connectors", "connectors-page"],
+    ["/settings", "settings-page"],
+    ["/settings/console", "console-page"],
+    ["/settings/eval", "eval-page"],
+    ["/settings/connectors", "connectors-page"],
     ["/does-not-exist", "not-found-page"],
   ])("renders route %s", async (route, testId) => {
     installDefaultApi();

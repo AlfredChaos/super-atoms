@@ -1017,7 +1017,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                   {accounts.length === 0 ? (
                     <>
                       还没有已连接的账号。请先到{" "}
-                      <Link to="/connectors" className="text-primary underline-offset-2 hover:underline">
+                      <Link to="/settings/connectors" className="text-primary underline-offset-2 hover:underline">
                         连接器页面
                       </Link>{" "}
                       连接账号。

@@ -1,9 +1,18 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { MenuIcon, XIcon } from "lucide-react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 
 import { GlobalNav } from "@/components/GlobalNav";
 import { RouteLoading } from "@/components/states";
+import {
+  LAYOUT_STORAGE_KEYS,
+  SIDEBAR_COLLAPSED_WIDTH,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  clampSidebarWidth,
+} from "@/lib/layout";
+import { isBooleanValue, isFiniteNumber, usePersistedState } from "@/lib/use-persisted-state";
 import { useMediaQuery } from "@/lib/use-media-query";
 
 const NARROW_QUERY = "(max-width: 1023px)";
@@ -14,12 +23,26 @@ const NARROW_QUERY = "(max-width: 1023px)";
  * The workspace route supplies the center + right columns; global pages use
  * the full area to the right of the nav. Below 1024px the shell switches to a
  * compact top bar + slide-over navigation drawer so every route stays usable
- * at 390×844 (W3-02).
+ * at 390×844 (W3-02). Desktop sidebar collapse/width persist across visits.
  */
 export function AppShell() {
   const narrow = useMediaQuery(NARROW_QUERY);
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState(
+    LAYOUT_STORAGE_KEYS.sidebarCollapsed,
+    false,
+    isBooleanValue,
+  );
+  const [sidebarWidth, setSidebarWidth] = usePersistedState(
+    LAYOUT_STORAGE_KEYS.sidebarWidth,
+    SIDEBAR_DEFAULT_WIDTH,
+    isFiniteNumber,
+  );
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+  const effectiveSidebarWidth = sidebarCollapsed
+    ? SIDEBAR_COLLAPSED_WIDTH
+    : clampSidebarWidth(sidebarWidth);
 
   useEffect(() => {
     setNavOpen(false);
@@ -27,12 +50,45 @@ export function AppShell() {
 
   useEffect(() => {
     if (!narrow || !navOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") setNavOpen(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [narrow, navOpen]);
+
+  useEffect(() => () => resizeCleanupRef.current?.(), []);
+
+  function handleSidebarResizeStart(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || sidebarCollapsed) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = effectiveSidebarWidth;
+    const previousCursor = document.body.style.cursor;
+    document.body.style.cursor = "col-resize";
+    const onMove = (moveEvent: globalThis.PointerEvent) => {
+      setSidebarWidth(clampSidebarWidth(startWidth + moveEvent.clientX - startX));
+    };
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      document.body.style.cursor = previousCursor;
+      resizeCleanupRef.current = null;
+    };
+    resizeCleanupRef.current = cleanup;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  }
+
+  function handleSidebarResizeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (sidebarCollapsed) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const delta = event.key === "ArrowLeft" ? -16 : 16;
+    setSidebarWidth(clampSidebarWidth(effectiveSidebarWidth + delta));
+  }
 
   if (narrow) {
     return (
@@ -108,7 +164,31 @@ export function AppShell() {
         跳到主要内容
       </a>
       <div className="hidden h-full min-w-0 overflow-hidden lg:flex" data-testid="app-shell">
-        <GlobalNav />
+        <GlobalNav
+          style={{ width: effectiveSidebarWidth }}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={() => setSidebarCollapsed((collapsed) => !collapsed)}
+        />
+        {!sidebarCollapsed && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整侧边栏宽度"
+            aria-valuemin={SIDEBAR_MIN_WIDTH}
+            aria-valuemax={SIDEBAR_MAX_WIDTH}
+            aria-valuenow={Math.round(effectiveSidebarWidth)}
+            tabIndex={0}
+            data-testid="sidebar-resize-handle"
+            onPointerDown={handleSidebarResizeStart}
+            onKeyDown={handleSidebarResizeKeyDown}
+            className="group relative z-20 -mx-1 w-2 shrink-0 cursor-col-resize touch-none outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-transparent transition-colors group-hover:bg-primary/50 group-focus-visible:bg-primary/60"
+              aria-hidden="true"
+            />
+          </div>
+        )}
         <main id="main-content" className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <Suspense fallback={<RouteLoading label="加载页面…" />}>
             <Outlet />

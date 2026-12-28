@@ -54,8 +54,8 @@ interface AffectedGrant {
   grant: ToolGrant;
 }
 
-/** `/connectors`: owner connector accounts + OAuth/mock connect, verify, delete with affected grants. */
-export default function ConnectorsPage() {
+/** 连接器：owner connector accounts + OAuth/mock connect, verify, delete with affected grants. */
+export default function ConnectorsPage({ embedded = false }: { embedded?: boolean } = {}) {
   const toolkitsQuery = useConnectorToolkits();
   const accountsQuery = useConnectorAccounts();
   const { agents, isLoading: agentsLoading } = useAllProjectAgents();
@@ -196,11 +196,24 @@ export default function ConnectorsPage() {
   }
 
   return (
-    <div data-testid="connectors-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
+    <div
+      data-testid="connectors-page"
+      className={
+        embedded
+          ? "w-full"
+          : "scrollbar-thin h-full w-full overflow-y-auto bg-background"
+      }
+    >
+      <div
+        className={
+          embedded
+            ? "w-full"
+            : "mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8"
+        }
+      >
         <div className="mb-4">
-          <h1 className="text-xl font-semibold tracking-tight">连接器</h1>
-          <p className="mt-1 text-sm text-body">
+          {!embedded && <h1 className="text-xl font-semibold tracking-tight">连接器</h1>}
+          <p className={`text-sm text-body${embedded ? "" : " mt-1"}`}>
             Owner 账号 + 每个 Agent 单独授权（默认拒绝；写/付费工具需审批）· Mock 与真实账号明确区分
           </p>
         </div>

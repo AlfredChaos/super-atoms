@@ -241,7 +241,7 @@ export function NeedsYouPanel({
                         </Button>
                       )}
                       <Button size="xs" variant="outline" asChild>
-                        <Link to="/connectors" data-testid="needs-you-oauth-connectors">
+                        <Link to="/settings/connectors" data-testid="needs-you-oauth-connectors">
                           去连接器页面
                         </Link>
                       </Button>

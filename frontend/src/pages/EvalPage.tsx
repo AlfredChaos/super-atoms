@@ -12,11 +12,11 @@ import { useProjects, useSession } from "@/lib/queries";
 import type { EvalRun } from "@/lib/types";
 
 /**
- * `/eval` — Eval 2.0: 产物评测 / Agent 评测 tabs, suites, runs, gate summary,
+ * Eval 2.0: 产物评测 / Agent 评测 tabs, suites, runs, gate summary,
  * judge disagreements and human feedback. Gate thresholds are tentative
  * targets; unrun gates stay `unknown` (never rendered as pass).
  */
-export default function EvalPage() {
+export default function EvalPage({ embedded = false }: { embedded?: boolean } = {}) {
   const [tab, setTab] = useState<EvalTabId>("artifact");
   const [mockRun, setMockRun] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -53,18 +53,39 @@ export default function EvalPage() {
   }
 
   return (
-    <div data-testid="eval-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1120px] space-y-4 px-4 py-5 sm:px-6 sm:py-8">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-              <FlaskConicalIcon className="size-5 text-primary" aria-hidden="true" />
-              评测
-            </h1>
-            <p className="mt-1 text-sm text-body">
-              Eval 2.0：产物评测 / Agent 评测套件、运行报告、门禁、裁判分歧与人工反馈。
-            </p>
-          </div>
+    <div
+      data-testid="eval-page"
+      className={
+        embedded
+          ? "w-full"
+          : "scrollbar-thin h-full w-full overflow-y-auto bg-background"
+      }
+    >
+      <div
+        className={
+          embedded
+            ? "space-y-4"
+            : "mx-auto max-w-[1120px] space-y-4 px-4 py-5 sm:px-6 sm:py-8"
+        }
+      >
+        <div
+          className={
+            embedded
+              ? "flex flex-wrap items-center justify-end gap-3"
+              : "flex flex-wrap items-start justify-between gap-3"
+          }
+        >
+          {!embedded && (
+            <div>
+              <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+                <FlaskConicalIcon className="size-5 text-primary" aria-hidden="true" />
+                评测
+              </h1>
+              <p className="mt-1 text-sm text-body">
+                Eval 2.0：产物评测 / Agent 评测套件、运行报告、门禁、裁判分歧与人工反馈。
+              </p>
+            </div>
+          )}
           <label className="flex max-w-sm items-start gap-2 rounded-lg border border-border bg-card px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
             <input
               type="checkbox"

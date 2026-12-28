@@ -1,0 +1,395 @@
+{
+  "base": "https://super-atoms.alfred-develop.online",
+  "entries": [
+    {
+      "name": "owner",
+      "detail": "fresh anonymous owner",
+      "at": "2026-12-28T15:55:46.460Z",
+      "projectId": "0e1a85a1-ab26-4446-bcb7-96826b491f63"
+    },
+    {
+      "name": "chat-turn",
+      "detail": "sent: 你好",
+      "at": "2026-12-28T15:55:52.685Z",
+      "prompt": "你好",
+      "elapsedMs": 3500,
+      "userMessageSeenAtMs": 774,
+      "firstBotSeenAtMs": 1892,
+      "firstTextAtMs": 1892,
+      "caretSeen": true,
+      "distinctTextLengths": [
+        22,
+        118,
+        219
+      ],
+      "streamingIncremental": true,
+      "botCountBefore": 0,
+      "botCountAfter": 1,
+      "finalStatus": "completed",
+      "finalStreaming": false,
+      "timedOut": false,
+      "finalBotId": "message-d26c4a11-b4a6-47ce-b2f4-e8793cfbdc08",
+      "finalText": "你好！我是 Milo，SA 这个项目的管家 👋\n\n\n\n\n现在这个项目还叫「未命名项目」，key 是 SA，状态在推进中，描述和标签都还空着。我们可以先做这几件事：\n\n\n\n\n\n给项目起个正式名字、补一句描述，让它有个清晰的方向\n\n\n一起把要做的事拆成 Issue，我顺手把依赖关系串成 DAG，方便看先后顺序\n\n\n或者你先随口说说想做什么，我帮你理成计划\n\n\n\n\n\n想从哪开始？也可以先随便聊聊你在琢磨的事。",
+      "rawMarkdownMarkers": [],
+      "cardKindsInChat": [],
+      "decisionTextVisible": false,
+      "noPolicyRuleText": false,
+      "samples": [
+        {
+          "at": 774,
+          "event": "user-message-rendered"
+        },
+        {
+          "at": 1892,
+          "event": "bot-message-first-appears",
+          "status": "processing",
+          "streaming": true
+        },
+        {
+          "at": 1892,
+          "event": "first-nonempty-text",
+          "length": 22
+        },
+        {
+          "at": 1892,
+          "event": "text-length",
+          "length": 22
+        },
+        {
+          "at": 2879,
+          "event": "streaming-caret-seen"
+        },
+        {
+          "at": 2879,
+          "event": "text-length",
+          "length": 118
+        },
+        {
+          "at": 3496,
+          "event": "text-length",
+          "length": 219
+        }
+      ]
+    },
+    {
+      "name": "chat-turn",
+      "detail": "sent: 今天天气怎么样",
+      "at": "2026-12-28T15:55:56.752Z",
+      "prompt": "今天天气怎么样",
+      "elapsedMs": 3570,
+      "userMessageSeenAtMs": 394,
+      "firstBotSeenAtMs": 2348,
+      "firstTextAtMs": 2348,
+      "caretSeen": true,
+      "distinctTextLengths": [
+        22,
+        72,
+        172
+      ],
+      "streamingIncremental": true,
+      "botCountBefore": 1,
+      "botCountAfter": 2,
+      "finalStatus": "completed",
+      "finalStreaming": false,
+      "timedOut": false,
+      "finalBotId": "message-fc30f216-db94-41f7-b3cc-62799c8c2135",
+      "finalText": "这个我得老实说：我没有联网查天气的能力，也拿不到实时天气数据，所以真没法告诉你今天怎么样。\n\n\n\n\n你可以直接看手机上的天气 App，或者浏览器搜一下城市名，几秒钟就有结果。\n\n\n\n\n等这边项目上的事想聊的时候，我随时在。比如给 SA 起个正式名字、补一句描述，或者把手头想做的事拆成 Issue，我都能马上动手。",
+      "rawMarkdownMarkers": [],
+      "cardKindsInChat": [],
+      "decisionTextVisible": false,
+      "noPolicyRuleText": false,
+      "samples": [
+        {
+          "at": 394,
+          "event": "user-message-rendered"
+        },
+        {
+          "at": 2348,
+          "event": "bot-message-first-appears",
+          "status": "processing",
+          "streaming": true
+        },
+        {
+          "at": 2348,
+          "event": "first-nonempty-text",
+          "length": 22
+        },
+        {
+          "at": 2348,
+          "event": "text-length",
+          "length": 22
+        },
+        {
+          "at": 2956,
+          "event": "streaming-caret-seen"
+        },
+        {
+          "at": 2956,
+          "event": "text-length",
+          "length": 72
+        },
+        {
+          "at": 3567,
+          "event": "text-length",
+          "length": 172
+        }
+      ]
+    },
+    {
+      "name": "chat-turn",
+      "detail": "sent: 给我讲个笑话",
+      "at": "2026-12-28T15:56:00.253Z",
+      "prompt": "给我讲个笑话",
+      "elapsedMs": 2997,
+      "userMessageSeenAtMs": 407,
+      "firstBotSeenAtMs": 1876,
+      "firstTextAtMs": 1876,
+      "caretSeen": true,
+      "distinctTextLengths": [
+        22,
+        126,
+        154,
+        269
+      ],
+      "streamingIncremental": true,
+      "botCountBefore": 2,
+      "botCountAfter": 3,
+      "finalStatus": "completed",
+      "finalStreaming": false,
+      "timedOut": false,
+      "finalBotId": "message-ba37c3bc-6c9a-4f3d-8b79-cf6fd2e8e08f",
+      "finalText": "好，来一个工程味儿的 😄\n\n\n\n\n有个程序员去面试，面试官问：“你最大的缺点是什么？”\n他说：“我太追求完美。”\n面试官说：“这不算缺点吧？”\n他回：“不，我觉得这是缺点。”\n面试官：“……”\n他：“……我再想想，我觉得这不是缺点。”\n面试官：“……那你等等，我有点跟不上了。”\n\n\n\n\n再补一个更短的：\n\n\n\n\n问：怎么判断一个人是不是在做 DAG 排期？\n答：他会先问你“这个能在那个之后再聊吗”。\n\n\n\n\n要不要我把 SA 的名字和描述也顺手定下来？比如现在叫「未命名项目」，起个名就比笑话更实用了。",
+      "rawMarkdownMarkers": [],
+      "cardKindsInChat": [],
+      "decisionTextVisible": false,
+      "noPolicyRuleText": false,
+      "samples": [
+        {
+          "at": 407,
+          "event": "user-message-rendered"
+        },
+        {
+          "at": 1876,
+          "event": "bot-message-first-appears",
+          "status": "processing",
+          "streaming": true
+        },
+        {
+          "at": 1876,
+          "event": "first-nonempty-text",
+          "length": 22
+        },
+        {
+          "at": 1876,
+          "event": "text-length",
+          "length": 22
+        },
+        {
+          "at": 2368,
+          "event": "streaming-caret-seen"
+        },
+        {
+          "at": 2368,
+          "event": "text-length",
+          "length": 126
+        },
+        {
+          "at": 2745,
+          "event": "text-length",
+          "length": 154
+        },
+        {
+          "at": 2991,
+          "event": "text-length",
+          "length": 269
+        }
+      ]
+    },
+    {
+      "name": "chat-conversations",
+      "detail": "conversations after casual chat",
+      "at": "2026-12-28T15:56:01.100Z",
+      "items": [
+        {
+          "id": "a9163086-63db-44c4-8c81-bd26ccbeedb4",
+          "title": "主聊天",
+          "updated_at": "2026-12-28T15:55:58.330363Z",
+          "created_at": "2026-12-28T15:55:49.301139Z"
+        }
+      ]
+    },
+    {
+      "name": "tool-projects-before",
+      "detail": "projects before tool prompt",
+      "at": "2026-12-28T15:56:01.454Z",
+      "count": 1,
+      "names": [
+        "未命名项目"
+      ]
+    },
+    {
+      "name": "chat-turn",
+      "detail": "sent: 请调用工具完成两件事：1) 创建一个项目，名称为「咖啡店官网改版」，简介为「为社",
+      "at": "2026-12-28T15:56:08.339Z",
+      "prompt": "请调用工具完成两件事：1) 创建一个项目，名称为「咖啡店官网改版」，简介为「为社区咖啡店改版的官网，突出菜单与到店信息」；2) 在该项目下创建 3 个 issues：设计首页视觉稿、实现菜单页面、上线检查，并让后两个 issue 依赖前一个。",
+      "elapsedMs": 6865,
+      "userMessageSeenAtMs": 1047,
+      "firstBotSeenAtMs": 2306,
+      "firstTextAtMs": 2306,
+      "caretSeen": true,
+      "distinctTextLengths": [
+        22,
+        36,
+        159,
+        326
+      ],
+      "streamingIncremental": true,
+      "botCountBefore": 3,
+      "botCountAfter": 4,
+      "finalStatus": "completed",
+      "finalStreaming": false,
+      "timedOut": false,
+      "finalBotId": "message-cd3299a1-31cb-477e-a840-11231d745655",
+      "finalText": "两件事都办好了 ✅\n\n\n\n\n新项目：\n\n\n\n\n\n名称是「咖啡店官网改版」，key 为 P01\n\n\n简介是「为社区咖啡店改版的官网，突出菜单与到店信息」\n\n\n\n\n\n该项目下已经建好 3 个 Issue，初始状态都是待办：\n\n\n\n\n\nP01-1《设计首页视觉稿》，优先级设为高\n\n\nP01-2《实现菜单页面》，优先级中等\n\n\nP01-3《上线检查》，优先级中等\n\n\n\n\n\n依赖关系也按照你的要求串好了：P01-2 和 P01-3 都依赖 P01-1。因此现在这两项处于被阻塞状态，得等首页视觉稿完成才能开工。\n\n\n\n\n接下来如果你想让我把这个项目设为默认项目，或者给 P01-1 指派负责人、再加一个定期提醒，跟我说一声就行。",
+      "rawMarkdownMarkers": [],
+      "cardKindsInChat": [],
+      "decisionTextVisible": false,
+      "noPolicyRuleText": false,
+      "samples": [
+        {
+          "at": 1047,
+          "event": "user-message-rendered"
+        },
+        {
+          "at": 2306,
+          "event": "bot-message-first-appears",
+          "status": "processing",
+          "streaming": true
+        },
+        {
+          "at": 2306,
+          "event": "first-nonempty-text",
+          "length": 22
+        },
+        {
+          "at": 2306,
+          "event": "text-length",
+          "length": 22
+        },
+        {
+          "at": 6359,
+          "event": "streaming-caret-seen"
+        },
+        {
+          "at": 6359,
+          "event": "text-length",
+          "length": 36
+        },
+        {
+          "at": 6611,
+          "event": "text-length",
+          "length": 159
+        },
+        {
+          "at": 6862,
+          "event": "text-length",
+          "length": 326
+        }
+      ]
+    },
+    {
+      "name": "tool-result",
+      "detail": "Milo tool prompt turn + project/issue state",
+      "at": "2026-12-28T15:56:12.635Z",
+      "toolTurnSummary": {
+        "elapsedMs": 6865,
+        "finalStatus": "completed",
+        "finalText": "两件事都办好了 ✅\n\n\n\n\n新项目：\n\n\n\n\n\n名称是「咖啡店官网改版」，key 为 P01\n\n\n简介是「为社区咖啡店改版的官网，突出菜单与到店信息」\n\n\n\n\n\n该项目下已经建好 3 个 Issue，初始状态都是待办：\n\n\n\n\n\nP01-1《设计首页视觉稿》，优先级设为高\n\n\nP01-2《实现菜单页面》，优先级中等\n\n\nP01-3《上线检查》，优先级中等\n\n\n\n\n\n依赖关系也按照你的要求串好了：P01-2 和 P01-3 都依赖 P01-1。因此现在这两项处于被阻塞状态，得等首页视觉稿完成才能开工。\n\n\n\n\n接下来如果你想让我把这个项目设为默认项目，或者给 P01-1 指派负责人、再加一个定期提醒，跟我说一声就行。",
+        "streamingIncremental": true,
+        "rawMarkdownMarkers": []
+      },
+      "toolCardsInChat": [],
+      "mutationCalls": [
+        {
+          "method": "POST",
+          "url": "/api/conversations/a9163086-63db-44c4-8c81-bd26ccbeedb4/messages",
+          "status": 202
+        }
+      ],
+      "newProject": {
+        "id": "bdcde0f5-cd54-4e22-8283-fe4b7e7ab189",
+        "name": "咖啡店官网改版",
+        "description": "为社区咖啡店改版的官网，突出菜单与到店信息",
+        "key": "P01"
+      },
+      "newProjectDetail": {
+        "name": "咖啡店官网改版",
+        "description": "为社区咖啡店改版的官网，突出菜单与到店信息",
+        "status": "in_progress"
+      },
+      "issues": [
+        {
+          "id": "35e3f615-57a9-4570-b59a-0ef4b15747a5",
+          "identifier": "P01-1",
+          "title": "设计首页视觉稿",
+          "status": "todo",
+          "depends_on": []
+        },
+        {
+          "id": "975a6660-c7ed-4ea2-a67b-2d7caf06ff3a",
+          "identifier": "P01-2",
+          "title": "实现菜单页面",
+          "status": "todo",
+          "depends_on": [
+            "35e3f615-57a9-4570-b59a-0ef4b15747a5"
+          ]
+        },
+        {
+          "id": "0ddbbdf2-0506-4875-b35e-7a243544e8c9",
+          "identifier": "P01-3",
+          "title": "上线检查",
+          "status": "todo",
+          "depends_on": [
+            "35e3f615-57a9-4570-b59a-0ef4b15747a5"
+          ]
+        }
+      ],
+      "dagSummary": {
+        "nodes": null,
+        "edges": 2,
+        "keys": [
+          "items",
+          "layers",
+          "edges",
+          "next_cursor"
+        ]
+      }
+    },
+    {
+      "name": "tool-project-page",
+      "detail": "project detail page for tool-created project",
+      "at": "2026-12-28T15:56:19.773Z",
+      "dagOpened": false,
+      "boardCount": 1,
+      "backgroundText": "为社区咖啡店改版的官网，突出菜单与到店信息",
+      "textSample": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n2\n咖啡店官网改版\n0 个对话\n还没有对话\n未命名项目默认\n1 个对话\n匿\n匿名 Owner\nOWNER · 2 个项目\n项目列表\n/\n咖啡店官网改版\n咖啡店官网改版\n进行中\nP1 · 高\nP01\n匿\n匿名 Owner\n更新于 刚刚\n打开工作台\n新建 Issue\n项目背景\n编辑\n\n为社区咖啡店改版的官网，突出菜单与到店信息\n\n当前分支\nmain\n当前版本\n尚未生成版本\nISSUE 分布\n0/3 完成 · 0%\n待办\n3\n进行中\n0\n待验收\n0\n已完成\n0\n关联会话\n\n还没有会话，打开工作台开始第一段对话。\n\nIssues\n3 个\n看板\n依赖图\n待办\n3\nP01-1\n高\n设计首页视觉稿\n未分配\nP01-2\n中\n阻塞\n实现菜单页面\n未分配\nP01-3\n中\n阻塞\n上线检查\n未分配\n进行中\n0\n暂无 Issue\n待验收\n0\n暂无 Issue\n已完成\n0\n暂无 Issue"
+    },
+    {
+      "name": "errors",
+      "detail": "console/page/http errors during chat+tools",
+      "at": "2026-12-28T15:56:19.773Z",
+      "consoleErrorCount": 0,
+      "pageErrorCount": 0,
+      "httpErrorCount": 0,
+      "requestFailureCount": 0,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "httpErrors": [],
+      "requestFailures": []
+    }
+  ],
+  "finishedAt": "2026-12-28T15:56:19.773Z",
+  "projectId": "0e1a85a1-ab26-4446-bcb7-96826b491f63",
+  "conversationTitle": "主聊天",
+  "newProjectId": "bdcde0f5-cd54-4e22-8283-fe4b7e7ab189"
+}

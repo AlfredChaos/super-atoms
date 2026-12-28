@@ -546,3 +546,317 @@ export interface PostMessageBody {
   content: string;
   attachment_ids?: string[];
 }
+
+/* ------------------------------------------------------------------ */
+/* Agents & tool grants (docs/api/04-agents-skills.md)                 */
+/* ------------------------------------------------------------------ */
+
+export interface AgentSkillSummary {
+  owner_skill_id: string;
+  slug: string;
+  name: string;
+}
+
+export interface AgentModelConfig {
+  provider_config_id: string | null;
+  model: string | null;
+  params: Record<string, unknown>;
+}
+
+export interface EffectiveModel {
+  provider_id: string;
+  adapter: string;
+  model: string;
+  source: "agent_config" | "owner_default" | "system_default" | string;
+}
+
+export type ToolGrantKind = "connector" | "media";
+export type WritePolicy = "approval" | "deny";
+
+export interface ToolGrant {
+  id?: string;
+  agent_definition_id?: string;
+  kind: ToolGrantKind;
+  connector_account_id?: string | null;
+  provider_config_id?: string | null;
+  toolkit: string;
+  tools: string[];
+  write_policy: WritePolicy;
+  enabled: boolean;
+}
+
+export interface AgentSummary {
+  id: string;
+  project_id?: string | null;
+  key: string;
+  name: string;
+  role: string;
+  description: string;
+  avatar: string;
+  instructions: string;
+  model_config: AgentModelConfig;
+  effective_model: EffectiveModel | null;
+  tools_whitelist: string[];
+  revision: number;
+  skills: AgentSkillSummary[];
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface Agent extends AgentSummary {
+  tool_grants: ToolGrant[];
+}
+
+export interface AgentListResponse {
+  items: AgentSummary[];
+}
+
+export interface AgentPatchBody {
+  instructions?: string;
+  model_config?: AgentModelConfig;
+}
+
+export interface AgentSkillsPutResponse {
+  items: AgentSkillSummary[];
+  revision: number;
+}
+
+export interface ToolGrantsPutResponse {
+  items: ToolGrant[];
+  revision: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Providers (docs/api/07-providers-connectors-automations.md)         */
+/* ------------------------------------------------------------------ */
+
+export interface ProviderConfig {
+  id: string;
+  kind: "llm" | "media" | string;
+  scope: "system" | "owner" | string;
+  is_default: boolean;
+  adapter: string;
+  label: string;
+  base_url?: string | null;
+  api_key_ref?: string | null;
+  default_model: string;
+  params: Record<string, unknown>;
+  capabilities: Record<string, unknown>;
+  enabled: boolean;
+  read_only: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ProviderListResponse {
+  kind: string;
+  items: ProviderConfig[];
+  system_default_provider_id: string | null;
+  owner_default_provider_id: string | null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Skills catalog & owner library (docs/api/04-agents-skills.md §4)    */
+/* ------------------------------------------------------------------ */
+
+export interface SkillCatalogItem {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: string;
+  icon?: string | null;
+  source_type: "official" | "community" | "builtin" | string;
+  repo_url?: string | null;
+  path: string;
+  ref?: string | null;
+  license?: string | null;
+  verified?: boolean;
+  installed: boolean;
+  installed_skill_id?: string | null;
+}
+
+export interface SkillFileMeta {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface SkillCatalogDetail extends SkillCatalogItem {
+  files_preview: SkillFileMeta[];
+}
+
+export interface SkillCatalogListResponse {
+  items: SkillCatalogItem[];
+  next_cursor: string | null;
+}
+
+export interface OwnerSkillSource {
+  type?: string;
+  repo_url?: string | null;
+  path?: string | null;
+  ref?: string | null;
+  commit?: string | null;
+}
+
+export interface OwnerSkill {
+  id: string;
+  catalog_id?: string | null;
+  slug: string;
+  name: string;
+  description: string;
+  source_type?: string | null;
+  source: OwnerSkillSource;
+  content_sha256?: string | null;
+  license?: string | null;
+  file_count: number;
+  total_bytes: number;
+  files: Array<SkillFileMeta & { content?: string }>;
+  installed_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface OwnerSkillListResponse {
+  items: OwnerSkill[];
+}
+
+export interface OwnerSkillDeleteResponse {
+  removed: boolean;
+  owner_skill_id: string;
+  affected_agents: string[];
+}
+
+export interface SkillInstallResponse extends OwnerSkill {
+  already_installed?: boolean;
+}
+
+export interface SkillFileContent {
+  path: string;
+  content: string;
+  bytes: number;
+  sha256: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Schedules (docs/api/07-providers-connectors-automations.md §3)      */
+/* ------------------------------------------------------------------ */
+
+export interface Schedule {
+  id: string;
+  project_id: string;
+  name: string;
+  cron: string;
+  timezone: string;
+  instruction: string;
+  enabled: boolean;
+  next_run_at?: string | null;
+  last_run_at?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ScheduleListResponse {
+  items: Schedule[];
+  next_cursor: string | null;
+}
+
+export interface ScheduleInput {
+  name: string;
+  cron: string;
+  timezone: string;
+  instruction: string;
+  enabled: boolean;
+}
+
+export interface SchedulePatchBody {
+  name?: string;
+  cron?: string;
+  timezone?: string;
+  instruction?: string;
+  enabled?: boolean;
+}
+
+export interface SchedulePreviewResponse {
+  next_runs: string[];
+}
+
+export interface ScheduleRunNowResponse {
+  event_id: string;
+  queued: boolean;
+}
+
+export interface ScheduleDeleteResponse {
+  deleted: boolean;
+  id: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Connectors (docs/api/07-providers-connectors-automations.md §2)     */
+/* ------------------------------------------------------------------ */
+
+export interface ConnectorTool {
+  name: string;
+  kind: "read" | "write" | string;
+  description?: string;
+}
+
+export interface ConnectorToolkit {
+  toolkit: string;
+  name: string;
+  description: string;
+  auth_type: string;
+  available: boolean;
+  is_mock?: boolean;
+  tools: ConnectorTool[];
+}
+
+export interface ToolkitListResponse {
+  items: ConnectorToolkit[];
+}
+
+export type ConnectorAccountStatus = "connected" | "pending" | "error" | "disconnected" | string;
+
+export interface ConnectorAccount {
+  id: string;
+  toolkit: string;
+  display_name: string;
+  external_account_id?: string | null;
+  status: ConnectorAccountStatus;
+  scopes: string[];
+  is_mock: boolean;
+  metadata?: Record<string, unknown>;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface AccountListResponse {
+  items: ConnectorAccount[];
+}
+
+export interface ConnectorConnectMockResponse {
+  mode: "mock";
+  account: ConnectorAccount;
+  auth_url: null;
+}
+
+export interface ConnectorConnectOAuthResponse {
+  mode: "oauth";
+  request_id: string;
+  card_id: string;
+  auth_url: string;
+  expires_at: string;
+}
+
+export type ConnectorConnectResponse = ConnectorConnectMockResponse | ConnectorConnectOAuthResponse;
+
+export interface ConnectorVerifyResponse {
+  ok: boolean;
+  checked_at: string;
+  error?: { code: string; message: string } | null;
+}
+
+export interface ConnectorDeleteResponse {
+  removed: boolean;
+  account_id: string;
+  affected_agent_ids: string[];
+}

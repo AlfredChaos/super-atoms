@@ -104,6 +104,307 @@ state.runSteps.set(project.id, {});
 state.activity.set(project.id, []);
 
 /* ------------------------------------------------------------------ */
+/* W2-F3 config mock state (stand-in for docs/api/04 + 07)             */
+/* Not a real provider/connector: no LLM calls, no real OAuth, no keys */
+/* ------------------------------------------------------------------ */
+
+const CONFIG_TOOLKITS = [
+  {
+    toolkit: "gmail",
+    name: "Gmail",
+    description: "读取与搜索邮件（写操作按工具另行审批）",
+    auth_type: "oauth",
+    available: true,
+    is_mock: true,
+    tools: [
+      { name: "GMAIL_FETCH_EMAILS", kind: "read", description: "搜索/读取邮件" },
+      { name: "GMAIL_SEND_EMAIL", kind: "write", description: "发送邮件（需审批）" },
+    ],
+  },
+  {
+    toolkit: "slack",
+    name: "Slack",
+    description: "查看频道与发送消息（发送消息需审批）",
+    auth_type: "oauth",
+    available: true,
+    is_mock: true,
+    tools: [
+      { name: "SLACK_LIST_CHANNELS", kind: "read", description: "列出频道" },
+      { name: "SLACK_SEND_MESSAGE", kind: "write", description: "发送消息（需审批）" },
+    ],
+  },
+  {
+    toolkit: "google_calendar",
+    name: "Google Calendar",
+    description: "查看与创建日历事件（写操作按工具另行审批）",
+    auth_type: "oauth",
+    available: false,
+    is_mock: true,
+    tools: [
+      { name: "GOOGLECALENDAR_EVENTS_LIST", kind: "read", description: "列出日历事件" },
+      { name: "GOOGLECALENDAR_EVENTS_INSERT", kind: "write", description: "创建日历事件（需审批）" },
+    ],
+  },
+];
+
+const CONFIG_MEDIA_TOOLS = {
+  generate_image: "生成图片（付费/写副作用，需审批）",
+  generate_video: "生成视频（付费/写副作用，需审批）",
+};
+
+const CONFIG_PROVIDERS = [
+  {
+    id: "sys_deepseek",
+    kind: "llm",
+    scope: "system",
+    is_default: true,
+    adapter: "deepseek",
+    label: "DeepSeek",
+    base_url: null,
+    api_key_ref: "DEEPSEEK_API_KEY",
+    default_model: "deepseek-chat",
+    params: {},
+    capabilities: { tool_calling: true, structured_output: true, streaming: true, vision: false },
+    enabled: true,
+    read_only: true,
+    created_at: now(),
+    updated_at: now(),
+  },
+  {
+    id: "pc_media_mock",
+    kind: "media",
+    scope: "system",
+    is_default: true,
+    adapter: "mock",
+    label: "Mock Media",
+    base_url: null,
+    api_key_ref: null,
+    default_model: "mock-media",
+    params: {},
+    capabilities: { image: true, video: true },
+    enabled: true,
+    read_only: true,
+    created_at: now(),
+    updated_at: now(),
+  },
+];
+
+function configAgentSeed(id, key, name, role, description, avatar, instructions, toolsWhitelist, revision) {
+  return {
+    id,
+    project_id: "p_demo",
+    key,
+    name,
+    role,
+    description,
+    avatar,
+    instructions,
+    model_config: { provider_config_id: null, model: null, params: {} },
+    tools_whitelist: toolsWhitelist,
+    revision,
+    skills: [],
+    tool_grants: [],
+    created_at: now(),
+    updated_at: now(),
+  };
+}
+
+const CONFIG_SKILL_TEXTS = {
+  "SKILL.md": "---\nname: react-vite-starter\ndescription: Vite + React + TypeScript 脚手架规范与目录约定\n---\n\n# React Vite Starter\n\n优先使用函数组件与 TypeScript 严格模式；页面文件放在 src/pages。",
+  "references/structure.md": "# 目录约定\n\n- src/pages：页面组件\n- src/components：可复用组件\n- src/lib：纯函数与 API 客户端\n",
+};
+
+function configSeedSkill(id, catalogId, slug, name, description, sourceType, source, license, texts) {
+  const files = Object.keys(texts).map((path) => {
+    const content = texts[path];
+    const bytes = Buffer.byteLength(content, "utf8");
+    return {
+      path,
+      bytes,
+      sha256: crypto.createHash("sha256").update(content).digest("hex"),
+      content,
+    };
+  });
+  const totalBytes = files.reduce((sum, file) => sum + file.bytes, 0);
+  return {
+    id,
+    catalog_id: catalogId,
+    slug,
+    name,
+    description,
+    source_type: sourceType,
+    source,
+    content_sha256: crypto.createHash("sha256").update(`${slug}:${totalBytes}`).digest("hex"),
+    license,
+    file_count: files.length,
+    total_bytes: totalBytes,
+    files,
+    installed_at: now(),
+    updated_at: now(),
+  };
+}
+
+const configState = {
+  agents: new Map(
+    [
+      configAgentSeed("a_milo", "milo", "Milo", "管家 · 默认接待", "负责接待、澄清需求并把任务调度给其他 Bot。", "open-bot-avatar:chat", "你是 Milo，负责接待、澄清需求，并按需调度 Nova / Pip / Scout。", ["file.list", "file.read"], 3),
+      configAgentSeed("a_nova", "nova", "Nova", "编码 · 页面与文件", "负责检索、读取项目文件、编写页面与样式，并跑构建。", "open-bot-avatar:lightbulb", "你是 Nova，负责检索项目文件、编写页面与样式，并执行构建。", ["file.list", "file.read", "file.write", "file.delete"], 2),
+      configAgentSeed("a_pip", "pip", "Pip", "质检 · 验收与部署", "负责验收与部署前检查。", "open-bot-avatar:barbell", "你是 Pip，负责验收与部署前检查。", ["file.read"], 1),
+      configAgentSeed("a_scout", "scout", "Scout", "调研", "负责资料检索、事实核对与参考整理；默认没有连接器特权。", "open-bot-avatar:sprout", "你是 Scout，负责调研与资料核对；需要连接器时必须由 owner 显式授权。", ["research"], 1),
+    ].map((agent) => [agent.id, agent]),
+  ),
+  providers: CONFIG_PROVIDERS,
+  catalog: [
+    {
+      id: "sk_official_react_vite_starter",
+      slug: "react-vite-starter",
+      name: "React Vite Starter",
+      description: "Vite + React + TypeScript 脚手架规范与目录约定 (来源: 官方技能库)",
+      category: "frontend",
+      icon: null,
+      source_type: "official",
+      repo_url: "https://github.com/anthropics/skills",
+      path: "skills/react-vite-starter",
+      ref: "main",
+      license: "MIT",
+      verified: true,
+    },
+    {
+      id: "sk_official_atomsdb_client",
+      slug: "atomsdb-client",
+      name: "atomsdb Client",
+      description: "atomsdb 前端持久化接入约定 (来源: 官方技能库)",
+      category: "data",
+      icon: null,
+      source_type: "official",
+      repo_url: "https://github.com/anthropics/skills",
+      path: "skills/atomsdb-client",
+      ref: "main",
+      license: "MIT",
+      verified: true,
+    },
+    {
+      id: "sk_community_frontend_design",
+      slug: "frontend-design-review",
+      name: "Frontend Design Review",
+      description: "前端视觉与交互评审清单 (来源: GitHub 社区技能库)",
+      category: "design",
+      icon: null,
+      source_type: "community",
+      repo_url: "https://github.com/anthropics/skills",
+      path: "skills/frontend-design",
+      ref: "main",
+      license: null,
+      verified: false,
+    },
+    {
+      id: "sk_community_data_sql",
+      slug: "sql-analytics",
+      name: "SQL Analytics",
+      description: "数据分析与 SQL 查询规范 (来源: GitHub 社区技能库)",
+      category: "data",
+      icon: null,
+      source_type: "community",
+      repo_url: "https://github.com/anthropics/skills",
+      path: "skills/sql-analytics",
+      ref: "main",
+      license: "MIT",
+      verified: false,
+    },
+  ],
+  installed: new Map([
+    [
+      "os_react_builtin",
+      configSeedSkill(
+        "os_react_builtin",
+        "sk_official_react_vite_starter",
+        "react-vite-starter",
+        "React Vite Starter",
+        "Vite + React + TypeScript 脚手架规范与目录约定",
+        "builtin",
+        { type: "builtin", repo_url: null, path: "skills/builtin/react-vite-starter", ref: "builtin", commit: "builtin" + "a".repeat(57) },
+        "MIT",
+        CONFIG_SKILL_TEXTS,
+      ),
+    ],
+  ]),
+  schedules: new Map([
+    [
+      "s_daily",
+      {
+        id: "s_daily",
+        project_id: "p_demo",
+        name: "每天 08:30 上线巡检",
+        cron: "30 8 * * *",
+        timezone: "Asia/Shanghai",
+        instruction: "检查昨天上线的站点是否有问题，汇总给 owner",
+        enabled: true,
+        next_run_at: "2026-12-29T00:30:00Z",
+        last_run_at: null,
+        created_at: now(),
+        updated_at: now(),
+      },
+    ],
+  ]),
+  accounts: new Map(),
+};
+
+function configInstalledView(skill) {
+  return {
+    ...skill,
+    files: skill.files.map((file) => ({ path: file.path, bytes: file.bytes, sha256: file.sha256 })),
+  };
+}
+
+function configCatalogView(item) {
+  const installed = [...configState.installed.values()].find(
+    (skill) => skill.catalog_id === item.id || skill.slug === item.slug,
+  );
+  return {
+    ...item,
+    installed: Boolean(installed),
+    installed_skill_id: installed ? installed.id : null,
+  };
+}
+
+function configAgentSummary(agent) {
+  return {
+    ...agent,
+    effective_model: configEffectiveModel(agent.model_config),
+  };
+}
+
+function configEffectiveModel(modelConfig) {
+  const providerId = modelConfig && modelConfig.provider_config_id;
+  let provider = null;
+  let source = null;
+  if (providerId) {
+    provider = CONFIG_PROVIDERS.find((item) => item.id === providerId && item.kind === "llm" && item.enabled) ?? null;
+    source = "agent_config";
+  } else {
+    provider = CONFIG_PROVIDERS.find((item) => item.kind === "llm" && item.is_default && item.enabled) ?? null;
+    source = "system_default";
+  }
+  if (!provider || !source) return null;
+  return {
+    provider_id: provider.id,
+    adapter: provider.adapter,
+    model: (modelConfig && modelConfig.model) || provider.default_model,
+    source,
+  };
+}
+
+function configAffectedAgentsForAccount(accountId) {
+  const ids = [];
+  for (const agent of configState.agents.values()) {
+    if (agent.tool_grants.some((grant) => grant.kind === "connector" && grant.connector_account_id === accountId)) {
+      ids.push(agent.id);
+    }
+  }
+  return ids;
+}
+
+/* ------------------------------------------------------------------ */
 /* HTTP helpers                                                        */
 /* ------------------------------------------------------------------ */
 
@@ -1456,6 +1757,9 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, view);
   }
 
+  /* W2-F3 config APIs (mock stand-in) */
+  if (await handleConfigApi(req, res, url)) return;
+
   /* SSE */
   match = pathname.match(/^\/api\/projects\/([^/]+)\/events$/);
   if (match && method === "GET") {
@@ -1844,6 +2148,639 @@ const SDK_JS = `/* Minimal mock of the /sdk.js atomsdb runtime (docs/api/09-apps
     }
   };
 })();`;
+
+async function handleConfigApi(req, res, url) {
+  const { pathname } = url;
+  const method = req.method ?? "GET";
+  let match;
+
+  /* Providers (read-only lookup) */
+  if (method === "GET" && pathname === "/api/providers") {
+    const kind = url.searchParams.get("kind") ?? "llm";
+    const items = CONFIG_PROVIDERS.filter((provider) => provider.kind === kind);
+    const systemDefault = items.find((provider) => provider.is_default && provider.scope === "system");
+    sendJson(res, 200, {
+      kind,
+      items,
+      system_default_provider_id: systemDefault ? systemDefault.id : null,
+      owner_default_provider_id: null,
+    });
+    return true;
+  }
+
+  /* Agents */
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/agents$/);
+  if (match && method === "GET") {
+    const order = { milo: 0, nova: 1, pip: 2, scout: 3 };
+    const items = [...configState.agents.values()]
+      .filter((agent) => agent.project_id === match[1])
+      .sort((a, b) => (order[a.key] ?? 99) - (order[b.key] ?? 99) || a.name.localeCompare(b.name))
+      .map((agent) => {
+        const view = configAgentSummary(agent);
+        delete view.tool_grants;
+        return view;
+      });
+    sendJson(res, 200, { items });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/agents\/([^/]+)$/);
+  if (match) {
+    const agent = configState.agents.get(decodeURIComponent(match[1]));
+    if (!agent) {
+      sendError(res, 404, "agent_not_found", "Agent not found");
+      return true;
+    }
+    if (method === "GET") {
+      sendJson(res, 200, configAgentSummary(agent));
+      return true;
+    }
+    if (method === "PATCH") {
+      const body = await readJson(req);
+      const readonly = ["key", "name", "role", "description", "avatar", "tools_whitelist", "revision", "skills", "tool_grants", "project_id"].filter(
+        (field) => Object.prototype.hasOwnProperty.call(body, field),
+      );
+      if (readonly.length > 0) {
+        sendJson(res, 422, {
+          error: { code: "readonly_field", message: `Fields are read-only: ${readonly.join(", ")}`, details: { fields: readonly } },
+          request_id: uid("req"),
+        });
+        return true;
+      }
+      if (Object.prototype.hasOwnProperty.call(body, "api_key")) {
+        sendError(res, 422, "invalid_api_key_ref", "api_key is not accepted");
+        return true;
+      }
+      const hasInstructions = Object.prototype.hasOwnProperty.call(body, "instructions");
+      const hasModelConfig = Object.prototype.hasOwnProperty.call(body, "model_config");
+      if (!hasInstructions && !hasModelConfig) {
+        sendError(res, 422, "invalid_agent", "At least one of instructions or model_config is required");
+        return true;
+      }
+      if (hasInstructions) {
+        if (typeof body.instructions !== "string" || !body.instructions.trim()) {
+          sendError(res, 422, "invalid_agent", "instructions must be a non-empty string");
+          return true;
+        }
+        if (body.instructions.length > 32000) {
+          sendError(res, 422, "invalid_agent", "instructions is too long");
+          return true;
+        }
+      }
+      let nextModelConfig = null;
+      if (hasModelConfig) {
+        const config = body.model_config;
+        if (!config || typeof config !== "object" || Array.isArray(config)) {
+          sendError(res, 422, "invalid_agent", "model_config must be an object");
+          return true;
+        }
+        const unknown = Object.keys(config).filter((key) => !["provider_config_id", "model", "params"].includes(key));
+        if (unknown.length > 0) {
+          sendError(res, 422, "invalid_agent", "unknown model_config fields");
+          return true;
+        }
+        let providerId = null;
+        if (config.provider_config_id) {
+          const provider = CONFIG_PROVIDERS.find(
+            (item) => item.id === config.provider_config_id && item.kind === "llm" && item.enabled,
+          );
+          if (!provider) {
+            sendError(res, 422, "invalid_agent", "Provider config is not available for this agent");
+            return true;
+          }
+          providerId = provider.id;
+        }
+        const model = typeof config.model === "string" && config.model.trim() ? config.model.trim() : null;
+        const params = config.params && typeof config.params === "object" && !Array.isArray(config.params) ? config.params : {};
+        const serialized = JSON.stringify(params);
+        if (Buffer.byteLength(serialized, "utf8") > 4096) {
+          sendError(res, 422, "invalid_agent", "params exceeds the 4KB limit");
+          return true;
+        }
+        if (Object.keys(params).some((key) => /api_key|secret|password|authorization/i.test(key))) {
+          sendError(res, 422, "invalid_agent", "params must not contain API keys or secrets");
+          return true;
+        }
+        nextModelConfig = { provider_config_id: providerId, model, params };
+      }
+      const changed = [];
+      if (hasInstructions) {
+        agent.instructions = body.instructions;
+        changed.push("instructions");
+      }
+      if (nextModelConfig) {
+        agent.model_config = nextModelConfig;
+        changed.push("model_config");
+      }
+      agent.revision += 1;
+      agent.updated_at = now();
+      emit("p_demo", "agent.updated", { agent_id: agent.id, revision: agent.revision, changed });
+      sendJson(res, 200, configAgentSummary(agent));
+      return true;
+    }
+  }
+
+  match = pathname.match(/^\/api\/agents\/([^/]+)\/skills$/);
+  if (match && method === "PUT") {
+    const agent = configState.agents.get(decodeURIComponent(match[1]));
+    if (!agent) {
+      sendError(res, 404, "agent_not_found", "Agent not found");
+      return true;
+    }
+    const body = await readJson(req);
+    const ids = Array.isArray(body.skill_ids) ? body.skill_ids : null;
+    if (!ids) {
+      sendError(res, 422, "validation_error", "skill_ids must be a list");
+      return true;
+    }
+    if (ids.length > 20) {
+      sendError(res, 422, "validation_error", "An agent can bind at most 20 skills");
+      return true;
+    }
+    const items = [];
+    for (const id of ids) {
+      const skill = configState.installed.get(id);
+      if (!skill) {
+        sendJson(res, 422, {
+          error: { code: "skill_not_installed", message: "Skill is not installed for this owner", details: { field: "skill_ids" } },
+          request_id: uid("req"),
+        });
+        return true;
+      }
+      items.push({ owner_skill_id: skill.id, slug: skill.slug, name: skill.name });
+    }
+    agent.skills = items;
+    agent.revision += 1;
+    agent.updated_at = now();
+    emit("p_demo", "agent.updated", { agent_id: agent.id, revision: agent.revision, changed: ["skills"] });
+    sendJson(res, 200, { items, revision: agent.revision });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/agents\/([^/]+)\/tool-grants$/);
+  if (match) {
+    const agent = configState.agents.get(decodeURIComponent(match[1]));
+    if (!agent) {
+      sendError(res, 404, "agent_not_found", "Agent not found");
+      return true;
+    }
+    if (method === "GET") {
+      sendJson(res, 200, { items: agent.tool_grants, revision: agent.revision });
+      return true;
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      const rawGrants = Array.isArray(body.grants) ? body.grants : [];
+      if (rawGrants.length > 20) {
+        sendJson(res, 422, { error: { code: "invalid_grant", message: "At most 20 grants are allowed per agent" }, request_id: uid("req") });
+        return true;
+      }
+      const nextGrants = [];
+      const seenTargets = new Set();
+      for (const raw of rawGrants) {
+        if (!raw || typeof raw !== "object") {
+          sendJson(res, 422, { error: { code: "invalid_grant", message: "Each grant must be an object" }, request_id: uid("req") });
+          return true;
+        }
+        const kind = raw.kind;
+        if (kind !== "connector" && kind !== "media") {
+          sendJson(res, 422, { error: { code: "invalid_grant", message: "Grant kind must be connector or media" }, request_id: uid("req") });
+          return true;
+        }
+        const tools = Array.isArray(raw.tools) ? raw.tools.filter((tool) => typeof tool === "string" && tool.trim()) : [];
+        if (tools.length === 0 || tools.length > 50) {
+          sendJson(res, 422, { error: { code: "invalid_grant", message: "tools must be a non-empty list (max 50)" }, request_id: uid("req") });
+          return true;
+        }
+        if (tools.some((tool) => tool.includes("*"))) {
+          sendJson(res, 422, { error: { code: "invalid_grant", message: "Wildcard tools are not allowed" }, request_id: uid("req") });
+          return true;
+        }
+        const writePolicy = raw.write_policy === "deny" ? "deny" : "approval";
+        const enabled = raw.enabled !== false;
+        if (kind === "connector") {
+          const account = configState.accounts.get(raw.connector_account_id);
+          if (!account) {
+            sendError(res, 404, "connector_account_not_found", "Connector account not found");
+            return true;
+          }
+          if (account.status !== "connected") {
+            sendJson(res, 422, { error: { code: "connector_account_not_connected", message: `Connector account status is ${account.status}` }, request_id: uid("req") });
+            return true;
+          }
+          const toolkitDef = CONFIG_TOOLKITS.find((item) => item.toolkit === account.toolkit);
+          const allowed = new Set((toolkitDef?.tools ?? []).map((tool) => tool.name));
+          const unknown = tools.filter((tool) => !allowed.has(tool));
+          if (unknown.length > 0) {
+            sendJson(res, 422, { error: { code: "tool_not_allowed", message: `Tools not supported: ${unknown.join(", ")}` }, request_id: uid("req") });
+            return true;
+          }
+          const targetKey = `connector:${account.id}`;
+          if (seenTargets.has(targetKey)) {
+            sendJson(res, 422, { error: { code: "invalid_grant", message: "Duplicate grant for connector account" }, request_id: uid("req") });
+            return true;
+          }
+          seenTargets.add(targetKey);
+          nextGrants.push({
+            id: uid("g"),
+            agent_definition_id: agent.id,
+            kind: "connector",
+            connector_account_id: account.id,
+            provider_config_id: null,
+            toolkit: account.toolkit,
+            tools,
+            write_policy: writePolicy,
+            enabled,
+          });
+        } else {
+          const provider = CONFIG_PROVIDERS.find(
+            (item) => item.id === raw.provider_config_id && item.kind === "media" && item.enabled,
+          );
+          if (!provider) {
+            sendError(res, 404, "provider_not_found", "Media provider not found");
+            return true;
+          }
+          const unknown = tools.filter((tool) => !Object.prototype.hasOwnProperty.call(CONFIG_MEDIA_TOOLS, tool));
+          if (unknown.length > 0) {
+            sendJson(res, 422, { error: { code: "tool_not_allowed", message: `Tools not supported: ${unknown.join(", ")}` }, request_id: uid("req") });
+            return true;
+          }
+          const targetKey = `media:${provider.id}`;
+          if (seenTargets.has(targetKey)) {
+            sendJson(res, 422, { error: { code: "invalid_grant", message: "Duplicate grant for media provider" }, request_id: uid("req") });
+            return true;
+          }
+          seenTargets.add(targetKey);
+          nextGrants.push({
+            id: uid("g"),
+            agent_definition_id: agent.id,
+            kind: "media",
+            connector_account_id: null,
+            provider_config_id: provider.id,
+            toolkit: "media",
+            tools,
+            write_policy: writePolicy,
+            enabled,
+          });
+        }
+      }
+      agent.tool_grants = nextGrants;
+      agent.revision += 1;
+      agent.updated_at = now();
+      emit("p_demo", "agent.updated", { agent_id: agent.id, revision: agent.revision, changed: ["tool_grants"] });
+      sendJson(res, 200, { items: nextGrants, revision: agent.revision });
+      return true;
+    }
+  }
+
+  /* Skills catalog + owner library */
+  if (method === "GET" && pathname === "/api/skills/catalog") {
+    const category = url.searchParams.get("category") ?? "";
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const items = configState.catalog
+      .filter((item) => {
+        if (category && item.category !== category) return false;
+        if (!q) return true;
+        return `${item.name} ${item.description} ${item.slug}`.toLowerCase().includes(q);
+      })
+      .map(configCatalogView);
+    sendJson(res, 200, { items, next_cursor: null });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/skills\/catalog\/([^/]+)\/install$/);
+  if (match && method === "POST") {
+    const item = configState.catalog.find((entry) => entry.id === decodeURIComponent(match[1]));
+    if (!item) {
+      sendError(res, 404, "skill_not_found", "Skill not found");
+      return true;
+    }
+    const existing = [...configState.installed.values()].find(
+      (skill) => skill.catalog_id === item.id || skill.slug === item.slug,
+    );
+    if (existing) {
+      sendJson(res, 200, { ...configInstalledView(existing), already_installed: true });
+      return true;
+    }
+    const texts = {
+      "SKILL.md": `---\nname: ${item.slug}\ndescription: ${item.description}\n---\n\n# ${item.name}\n\n> Mock stand-in snapshot installed by frontend/mock/server.mjs (no GitHub fetch).\n`,
+      "references/checklist.md": `# ${item.name} checklist\n\n- 核对视觉层级与间距\n- 检查可读性与对比度\n`,
+    };
+    const skill = configSeedSkill(
+      uid("os"),
+      item.id,
+      item.slug,
+      item.name,
+      item.description,
+      item.source_type === "community" ? "community" : "official",
+      { repo_url: item.repo_url, path: item.path, ref: item.ref ?? "main", commit: "mock" + "9".repeat(60) },
+      item.license,
+      texts,
+    );
+    configState.installed.set(skill.id, skill);
+    sendJson(res, 201, { ...configInstalledView(skill), already_installed: false });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/skills/installed") {
+    sendJson(res, 200, { items: [...configState.installed.values()].map(configInstalledView) });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/skills\/installed\/([^/]+)\/files\/(.+)$/);
+  if (match && method === "GET") {
+    const skill = configState.installed.get(decodeURIComponent(match[1]));
+    if (!skill) {
+      sendError(res, 404, "owner_skill_not_found", "Installed skill not found");
+      return true;
+    }
+    const rawPath = decodeURIComponent(match[2]);
+    const file = skill.files.find((entry) => entry.path === rawPath);
+    if (!file) {
+      sendError(res, 404, "file_not_found", "Skill file not found");
+      return true;
+    }
+    sendJson(res, 200, { path: file.path, content: file.content, bytes: file.bytes, sha256: file.sha256 });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/skills\/installed\/([^/]+)$/);
+  if (match && method === "DELETE") {
+    const ownerSkillId = decodeURIComponent(match[1]);
+    const skill = configState.installed.get(ownerSkillId);
+    if (!skill) {
+      sendError(res, 404, "owner_skill_not_found", "Installed skill not found");
+      return true;
+    }
+    const order = { milo: 0, nova: 1, pip: 2, scout: 3 };
+    const affected = [];
+    for (const agent of [...configState.agents.values()].sort((a, b) => (order[a.key] ?? 99) - (order[b.key] ?? 99))) {
+      const before = agent.skills.length;
+      agent.skills = agent.skills.filter((binding) => binding.owner_skill_id !== ownerSkillId);
+      if (agent.skills.length !== before) {
+        affected.push(agent.id);
+        agent.revision += 1;
+        agent.updated_at = now();
+        emit("p_demo", "agent.updated", { agent_id: agent.id, revision: agent.revision, changed: ["skills"] });
+      }
+    }
+    configState.installed.delete(ownerSkillId);
+    sendJson(res, 200, { removed: true, owner_skill_id: ownerSkillId, affected_agents: affected });
+    return true;
+  }
+
+  /* Schedules */
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/schedules$/);
+  if (match) {
+    const items = [...configState.schedules.values()]
+      .filter((schedule) => schedule.project_id === decodeURIComponent(match[1]))
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+    if (method === "GET") {
+      sendJson(res, 200, { items, next_cursor: null });
+      return true;
+    }
+    if (method === "POST") {
+      const body = await readJson(req);
+      const name = typeof body.name === "string" ? body.name.trim() : "";
+      const cron = typeof body.cron === "string" ? body.cron.trim() : "";
+      const timezone = typeof body.timezone === "string" ? body.timezone.trim() : "";
+      const instruction = typeof body.instruction === "string" ? body.instruction.trim() : "";
+      if (!name || name.length > 120) {
+        sendError(res, 422, "validation_error", "name must be 1-120 characters");
+        return true;
+      }
+      if (cron.split(/\s+/).length !== 5) {
+        sendError(res, 422, "invalid_schedule", "cron must have exactly 5 fields");
+        return true;
+      }
+      if (!timezone) {
+        sendError(res, 422, "invalid_schedule", "timezone must be an IANA timezone name");
+        return true;
+      }
+      if (!instruction || instruction.length > 4000) {
+        sendError(res, 422, "validation_error", "instruction must be 1-4000 characters");
+        return true;
+      }
+      const enabled = body.enabled !== false;
+      const schedule = {
+        id: uid("s"),
+        project_id: decodeURIComponent(match[1]),
+        name,
+        cron,
+        timezone,
+        instruction,
+        enabled,
+        next_run_at: enabled ? new Date(Date.now() + 3600000).toISOString() : null,
+        last_run_at: null,
+        created_at: now(),
+        updated_at: now(),
+      };
+      configState.schedules.set(schedule.id, schedule);
+      emit("p_demo", "schedule.created", { schedule, summary: `创建定时任务：${schedule.name}` });
+      sendJson(res, 201, schedule);
+      return true;
+    }
+  }
+
+  if (method === "POST" && pathname === "/api/schedules/preview") {
+    const body = await readJson(req);
+    const cron = typeof body.cron === "string" ? body.cron.trim() : "";
+    const timezone = typeof body.timezone === "string" ? body.timezone.trim() : "";
+    if (cron.split(/\s+/).length !== 5 || !timezone) {
+      sendError(res, 422, "invalid_schedule", "cron or timezone is invalid");
+      return true;
+    }
+    const count = Math.min(Math.max(Number(body.count ?? 5) || 5, 1), 50);
+    const base = Date.now();
+    const nextRuns = Array.from({ length: count }, (_, index) =>
+      new Date(base + (index + 1) * 86400000).toISOString(),
+    );
+    sendJson(res, 200, { next_runs: nextRuns });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/schedules\/([^/]+)\/run-now$/);
+  if (match && method === "POST") {
+    const schedule = configState.schedules.get(decodeURIComponent(match[1]));
+    if (!schedule) {
+      sendError(res, 404, "schedule_not_found", "Schedule not found");
+      return true;
+    }
+    if (!schedule.enabled) {
+      sendError(res, 409, "schedule_disabled", "Enable the schedule before running it");
+      return true;
+    }
+    schedule.last_run_at = now();
+    schedule.updated_at = now();
+    const eventId = uid("ev");
+    sendJson(res, 202, { event_id: eventId, queued: true });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/schedules\/([^/]+)$/);
+  if (match) {
+    const scheduleId = decodeURIComponent(match[1]);
+    const schedule = configState.schedules.get(scheduleId);
+    if (!schedule) {
+      sendError(res, 404, "schedule_not_found", "Schedule not found");
+      return true;
+    }
+    if (method === "GET") {
+      sendJson(res, 200, schedule);
+      return true;
+    }
+    if (method === "PATCH") {
+      const body = await readJson(req);
+      if (typeof body.name === "string") {
+        if (!body.name.trim() || body.name.trim().length > 120) {
+          sendError(res, 422, "validation_error", "name must be 1-120 characters");
+          return true;
+        }
+        schedule.name = body.name.trim();
+      }
+      if (typeof body.cron === "string") {
+        if (body.cron.trim().split(/\s+/).length !== 5) {
+          sendError(res, 422, "invalid_schedule", "cron must have exactly 5 fields");
+          return true;
+        }
+        schedule.cron = body.cron.trim();
+      }
+      if (typeof body.timezone === "string") {
+        if (!body.timezone.trim()) {
+          sendError(res, 422, "invalid_schedule", "timezone must be an IANA timezone name");
+          return true;
+        }
+        schedule.timezone = body.timezone.trim();
+      }
+      if (typeof body.instruction === "string") {
+        if (!body.instruction.trim() || body.instruction.trim().length > 4000) {
+          sendError(res, 422, "validation_error", "instruction must be 1-4000 characters");
+          return true;
+        }
+        schedule.instruction = body.instruction.trim();
+      }
+      if (typeof body.enabled === "boolean") schedule.enabled = body.enabled;
+      schedule.next_run_at = schedule.enabled ? new Date(Date.now() + 7200000).toISOString() : null;
+      schedule.updated_at = now();
+      emit("p_demo", "schedule.updated", { schedule, summary: `更新定时任务：${schedule.name}` });
+      sendJson(res, 200, schedule);
+      return true;
+    }
+    if (method === "DELETE") {
+      configState.schedules.delete(scheduleId);
+      emit("p_demo", "schedule.deleted", { schedule_id: scheduleId, summary: "删除定时任务" });
+      sendJson(res, 200, { deleted: true, id: scheduleId });
+      return true;
+    }
+  }
+
+  /* Connectors */
+  if (method === "GET" && pathname === "/api/connectors/toolkits") {
+    sendJson(res, 200, { items: CONFIG_TOOLKITS });
+    return true;
+  }
+
+  if (method === "GET" && pathname === "/api/connectors/accounts") {
+    sendJson(res, 200, {
+      items: [...configState.accounts.values()].sort(
+        (a, b) => a.toolkit.localeCompare(b.toolkit) || a.display_name.localeCompare(b.display_name),
+      ),
+    });
+    return true;
+  }
+
+  if (method === "POST" && pathname === "/api/connectors/accounts/connect") {
+    const body = await readJson(req);
+    const toolkit = typeof body.toolkit === "string" ? body.toolkit.trim().toLowerCase() : "";
+    const definition = CONFIG_TOOLKITS.find((item) => item.toolkit === toolkit);
+    if (!definition) {
+      sendError(res, 422, "unsupported_toolkit", `Toolkit ${toolkit} is not supported`);
+      return true;
+    }
+    if (!definition.available) {
+      sendJson(res, 503, {
+        error: {
+          code: "connector_unavailable",
+          message: "Real Composio connectors are not configured on this deployment.",
+          details: { provider: "composio", toolkit },
+        },
+        request_id: uid("req"),
+      });
+      return true;
+    }
+    if (toolkit === "slack") {
+      const host = req.headers.host ?? `127.0.0.1:${PORT}`;
+      sendJson(res, 202, {
+        mode: "oauth",
+        request_id: uid("r"),
+        card_id: uid("card"),
+        auth_url: `http://${host}/api/connectors/oauth/mock-authorize?state=mock-state-${randHex(4)}&toolkit=slack`,
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+      });
+      return true;
+    }
+    const account = {
+      id: uid("ca"),
+      toolkit,
+      display_name: `mock.${toolkit}@example.com（mock）`,
+      external_account_id: `mock_${toolkit}_${randHex(4)}`,
+      status: "connected",
+      scopes: toolkit === "gmail" ? ["gmail.readonly"] : ["calendar.readonly"],
+      is_mock: true,
+      metadata: {},
+      created_at: now(),
+      updated_at: now(),
+    };
+    configState.accounts.set(account.id, account);
+    sendJson(res, 201, { mode: "mock", account, auth_url: null });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/connectors\/accounts\/([^/]+)\/verify$/);
+  if (match && method === "POST") {
+    const account = configState.accounts.get(decodeURIComponent(match[1]));
+    if (!account) {
+      sendError(res, 404, "connector_account_not_found", "Connector account not found");
+      return true;
+    }
+    if (account.status !== "connected") {
+      sendJson(res, 200, {
+        ok: false,
+        checked_at: now(),
+        error: { code: "connector_auth_failed", message: `Connector account status is ${account.status}.` },
+      });
+      return true;
+    }
+    sendJson(res, 200, { ok: true, checked_at: now() });
+    return true;
+  }
+
+  match = pathname.match(/^\/api\/connectors\/accounts\/([^/]+)$/);
+  if (match && method === "DELETE") {
+    const accountId = decodeURIComponent(match[1]);
+    const account = configState.accounts.get(accountId);
+    if (!account) {
+      sendError(res, 404, "connector_account_not_found", "Connector account not found");
+      return true;
+    }
+    const affected = configAffectedAgentsForAccount(accountId);
+    for (const agentId of affected) {
+      const agent = configState.agents.get(agentId);
+      if (!agent) continue;
+      agent.tool_grants = agent.tool_grants.filter(
+        (grant) => !(grant.kind === "connector" && grant.connector_account_id === accountId),
+      );
+      agent.revision += 1;
+      agent.updated_at = now();
+      emit("p_demo", "agent.updated", { agent_id: agent.id, revision: agent.revision, changed: ["tool_grants"] });
+    }
+    configState.accounts.delete(accountId);
+    sendJson(res, 200, { removed: true, account_id: accountId, affected_agent_ids: affected });
+    return true;
+  }
+
+  return false;
+}
 
 function handleStatic(req, res, url) {
   const { pathname } = url;

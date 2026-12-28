@@ -30,7 +30,7 @@
 
 1. 若 `sa_owner` 无效/不存在：生成 256-bit 随机 token，只存 SHA-256 hash；事务创建：
    - 默认项目（`is_default=true`，`key="SA"`，`name="未命名项目"`，`default_branch="main"`）；
-   - 内置技能安装到 `owner_skills`（快照自内置 `skill_catalog` 条目）；
+   - 内置技能安装到 `owner_skills`（快照自内置 `skill_catalog` 条目；仓库默认交付 `atomsdb-client`，bootstrap 后技能库非空）；
    - 默认 `policies`（`accept_mode="observe"`）。
 2. 校验 `provider_configs` 存在启用的 system default；缺失返回 503（见下），不返回可用工作区。
 3. 设置响应头：`Set-Cookie: sa_owner=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`（**不设 Domain**）。

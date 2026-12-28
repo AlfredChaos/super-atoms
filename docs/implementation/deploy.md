@@ -569,3 +569,23 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **已知非阻塞**：§7 SRE 待办（PG 定时备份 #6、`DATA_DIR` 备份策略 #7、资源配额 #8、NodePort 防火墙 #10）仍待办；本次一次性备份在 bangkok `~/backups/`，建议纳入轮转。
 - **回滚参考**：上一已知良好 SHA `b588728affa40e79bc18195d6af3b852f55dfc12`（§12.8）；本次无 schema 变更（仍 `0002_idempotency_keys`），镜像回滚即可；备份见 §13.2。
 
+### 13.5 修复后部署（#39 修复 + 复验，2026-12-28）
+
+> 脱敏声明：同 §13；不含任何 Secret 值、Cookie/token、连接串或 API key。未修改 Secret、未触发真实 LLM/Composio 调用。
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `3d9324b728bb396bb59af57e0500cdc6379438bd`（在 `c3d769e` 之上仅追加 gate-w2-verify 文档/证据：`a650c51`）。`c3d769e` 已合入 #39 修复（`a41ba41`：`app/worker/always_on.py` 通过 `_log_extra` 把冲突键 `created` 映射为 `created_count`，并新增 `tests/test_w2_03_always_on_logging.py`）及 §13 文档；`c3d769e..3d9324b` 无代码/manifest 变更，`1f1dbff..3d9324b` 唯一运行时代码差异为 `app/worker/always_on.py`（+50/-5） |
+| push CI | `c3d769e` 的 push run `52216891243` 被随后合入的 `3d9324b` push 按并发组取消（`cancelled`，03:32:55Z）；`3d9324b` push run [`52217613060`](https://github.com/AlfredChaos/super-atoms/actions/runs/52217613060)（2026-12-28T03:32:33Z → 03:38:45Z）结论 **success**：`backend` ✓、`frontend` ✓、`sandbox` ✓，`images` skipped |
+| 按需发布 run | [`52218395334`](https://github.com/AlfredChaos/super-atoms/actions/runs/52218395334)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T03:38:56Z → 03:47:33Z，结论 **success**）：`backend` ✓、`frontend` ✓、`sandbox` ✓、`images` ✓ |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:3d9324b728bb396bb59af57e0500cdc6379438bd` → `sha256:ff2afe7d8b56222e3f363d642018a484b5a8529e0359fa6fb7d5e5609119492b`；`ghcr.io/alfredchaos/super-atoms-sandbox:3d9324b728bb396bb59af57e0500cdc6379438bd` → `sha256:d6a1d94cfdd9d6e6f9e5e96886ff9dc25a0bce45b2f47b1984879e78bc5b5b73`；两包匿名 manifest 拉取均 **HTTP 200** |
+| 清单差异 | `deploy/k8s/`、`Dockerfile`、`alembic/`、`.github/` 相对 `1f1dbff` 无改动（`configmap/web-config` apply 为 `unchanged`，仅三个 Deployment 镜像 tag 更新为 `3d9324b…`） |
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-gate-w2-c3d769e-20261228T032747Z.dump`（`pg_dump -Fc -d super_atoms`，**186,066 B**，`sha256:818c1f106e1e9bf637375084be02f2fa12c41ffee6f81bbdc316c7599b7802b6`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 删除旧 Job 后用 `3d9324b` 镜像重建；`job/migrate` **Complete 1/1**（11s）；日志 `alembic: head; procrastinate: already-present`；无新迁移，`alembic_version=0002_idempotency_keys` |
+| Rollout（03:48:11Z–03:48:42Z） | apply 渲染后的完整清单，`rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功；Pod：`web-7fbcb78697-pfg7k`、`worker-688959f795-k8rfz`、`builder-sandbox-9c66d6f78-wlkwq` 均 **Running 1/1、RESTARTS 0**，镜像 tag `3d9324b…`；`migrate-gjqds` Completed；`deployment` 均 1/1 Ready |
+| 线上冒烟（03:49Z，只读） | `/health/live` **200**；`/health/ready` **200**（`database/migrations/system_provider/asset_store` 全 `ok`）；`/`、`/skills` **200** HTML 601 B（入口 `/assets/index-Cs-LCsIV.js`）；`/assets/index-Cs-LCsIV.js` **200** 387,828 B；`/skills/foo`、`/api/nope` **404** JSON；未登录 `/api/projects` **401** `unauthenticated`；bootstrap **200** 且 `Set-Cookie: sa_owner=<脱敏>; HttpOnly; Secure; SameSite=Lax; Path=/`；带 Cookie `/api/session`、`/api/projects`、`/api/home` **200**；unknown app host `pv-nonexistent-w2.alfred-develop.online` **404** `app_not_found`；W2 只读 API（eval suites/runs/summary、skills catalog/installed、connectors toolkits/accounts、settings/llm、providers/secret-refs、project agents/agent/tool-grants/schedules/memory/issues/canvas/versions/tickets/needs-you）全部 **200**；web 日志 0 Traceback/ERROR；worker→sandbox `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}` |
+| Worker 修复复验（worker 启动 `03:48:12Z`，观察至 `03:51:35Z`，≥2 分钟） | 全量 Pod 日志 34 行：`Traceback`=**0**、`KeyError`=**0**、`Attempt to overwrite`=**0**、`"level":"ERROR"`=**0**；`schedule_scan_periodic[70]`（03:49:01Z）、`[72]`（03:50:00Z）、`[75]`（03:51:00Z）均 `ended with status: Success`，日志含 `schedule_scan completed ... "created_count":0`（无 `created` 冲突）；`watchdog_tick_periodic`、`dispatch_outbox_periodic` 同步 `Success` |
+| DB `procrastinate_jobs` 复核 | `schedule_scan_periodic` 最近行：id `75`/`72`/`70` 均 `succeeded`（`worker_id=5`，新 Pod）；历史旧镜像失败行 id `68`/`66`/`64`/`61`/`59` 等仍标 `failed`（保留记录，不再增长）。全表状态计数：`schedule_scan_periodic` succeeded 3 / failed 31（historical），`dispatch_outbox_periodic` succeeded 33，`watchdog_tick_periodic` succeeded 8；无新增 failed |
+| §13.4 阻塞状态 | **已解除**：#39 修复上线并复验通过，worker 日志无 traceback、`schedule_scan_periodic` 任务为 `Success` |
+| 回滚参考 | 上一版 `1f1dbffdc36ff65fccd8d0dd8b12223947cfd230`（含 §13.4 的 #39 缺陷）；本次无 schema 变更（仍 `0002_idempotency_keys`），镜像回滚即可；备份见上表。§7 SRE 待办（#6/#7/#8/#10）仍待办 |
+

@@ -61,6 +61,25 @@ EXPECTED_OPERATIONS = {
     "/api/eval/disagreements/{disagreement_id}/resolve": {"post"},
     "/api/projects/{project_id}/feedback": {"get", "post"},
     "/api/projects/{project_id}/decisions/{decision_id}/feedback": {"post"},
+    "/api/projects/{project_id}/schedules": {"get", "post"},
+    "/api/schedules/{schedule_id}": {"get", "patch", "delete"},
+    "/api/schedules/{schedule_id}/run-now": {"post"},
+    "/api/schedules/preview": {"post"},
+    "/api/projects/{project_id}/webhooks": {"get", "post"},
+    "/api/webhooks/{webhook_id}": {"patch", "delete", "post"},
+    "/api/webhooks/{webhook_id}/rotate-secret": {"post"},
+    "/api/projects/{project_id}/memory": {"get"},
+    "/api/projects/{project_id}/memory/{file}": {"get", "put"},
+    "/api/projects/{project_id}/policy": {"get", "patch"},
+    "/api/projects/{project_id}/inbox-events": {"get"},
+    "/api/projects/{project_id}/tickets": {"get"},
+    "/api/tickets/{ticket_id}": {"get"},
+    "/api/tickets/{ticket_id}/stop": {"post"},
+    "/api/tickets/{ticket_id}/retry": {"post"},
+    "/api/projects/{project_id}/decisions": {"get"},
+    "/api/projects/{project_id}/needs-you": {"get"},
+    "/api/projects/{project_id}/outbox-messages": {"get", "post"},
+    "/api/projects/{project_id}/look-around": {"post"},
     "/api/projects/{project_id}/assets": {"get", "post"},
     "/api/projects/{project_id}/assets/generate": {"post"},
     "/api/assets/{asset_id}": {"get", "delete"},
@@ -208,8 +227,8 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
             # AgentOS routes are mounted at the root (e.g. "/mcp"); documented
             # product routes like "/api/mcp..." / "/api/agents/..." are ours.
             assert not path.startswith(f"{fragment}/"), path
-    # AgentOS 3.3.6 get_app() registers 119 paths; S1+W2 stays well below that.
-    assert len(paths) < 80
+    # AgentOS 3.3.6 get_app() registers 119 paths; our app stays below that.
+    assert len(paths) < 119
     assert schema["info"]["title"] == "Super Atoms API"
 
 

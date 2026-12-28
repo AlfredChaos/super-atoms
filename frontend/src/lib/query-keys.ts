@@ -16,6 +16,11 @@ export const qk = {
   versions: (projectId: string) => ["project", projectId, "versions"] as const,
   version: (versionId: string) => ["version", versionId] as const,
   publish: (projectId: string) => ["project", projectId, "publish"] as const,
+  assets: (projectId: string) => ["project", projectId, "assets"] as const,
+  versionFiles: (versionId: string) => ["version", versionId, "files"] as const,
+  versionFile: (versionId: string, path: string) => ["version", versionId, "file", path] as const,
+  versionDiff: (versionId: string, against?: string | null) =>
+    ["version", versionId, "diff", against ?? null] as const,
   issues: (projectId: string) => ["project", projectId, "issues"] as const,
   issueBoard: (projectId: string) => ["project", projectId, "issues", "board"] as const,
   issueDag: (projectId: string) => ["project", projectId, "issues", "dag"] as const,

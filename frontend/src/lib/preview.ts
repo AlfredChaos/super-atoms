@@ -7,6 +7,37 @@
  *   dashboard origin (owner cookie lives on the dashboard host).
  * Never grants top-navigation, popups, pointer-lock or downloads.
  */
+export type PreviewDevice = "desktop" | "mobile";
+
+/** Fixed logical viewports from ADR-0013 (CSS-scaled to fit, never changed). */
+export const PREVIEW_DEVICE_DIMENSIONS = {
+  desktop: { width: 1440, height: 900 },
+  mobile: { width: 390, height: 844 },
+} as const;
+
+/**
+ * Resolve the iframe URL for a selected app page. Root ("/") keeps the exact
+ * preview_url (subdomain root or path-based mock); other routes append the
+ * server-discovered path to the preview origin/base.
+ */
+export function previewUrlForPage(
+  previewUrl: string | null | undefined,
+  path: string | null | undefined,
+): string | null {
+  if (!previewUrl) return null;
+  const pagePath = (path ?? "/").trim();
+  if (!pagePath || pagePath === "/") return previewUrl;
+  const normalized = pagePath.startsWith("/") ? pagePath : `/${pagePath}`;
+  try {
+    const url = new URL(previewUrl);
+    const base = url.pathname.replace(/\/+$/, "");
+    url.pathname = `${base}${normalized}`;
+    return url.toString();
+  } catch {
+    return `${previewUrl.replace(/\/+$/, "")}${normalized}`;
+  }
+}
+
 export function previewSandboxFor(
   previewUrl: string | null | undefined,
   dashboardOrigin = typeof window !== "undefined" ? window.location.origin : "",

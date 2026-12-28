@@ -44,20 +44,45 @@ class _MiloRuntime:
     def __init__(self, decision: MiloDecision) -> None:
         self.decision = decision
         self.calls: list[dict] = []
+        self.chat_calls: list[dict] = []
 
     def start_run(
         self, agent_ref: object, prompt: object, **kwargs: object
     ) -> RunResult:
-        self.calls.append({"agent_ref": agent_ref, "prompt": prompt, **kwargs})
+        if kwargs.get("output_schema") is not None or kwargs.get("use_json_mode"):
+            self.calls.append({"agent_ref": agent_ref, "prompt": prompt, **kwargs})
+            return RunResult(
+                run_id=f"milo_run_{len(self.calls)}",
+                session_id="milo_sess",
+                user_id=None,
+                agent_key="milo",
+                agent_definition_id=None,
+                status="completed",
+                content=None,
+                structured_output=self.decision,
+                usage={"tokens_in": 5, "tokens_out": 3},
+                model={"model": "fake-milo"},
+            )
+        from app.domain.inbox import DEFAULT_ACCEPT_REPLY, DEFAULT_SMALL_TALK_REPLY
+
+        self.chat_calls.append({"agent_ref": agent_ref, "prompt": prompt, **kwargs})
+        reply = getattr(self.decision, "reply", None)
+        content = reply if isinstance(reply, str) and reply.strip() else None
+        if content is None:
+            content = (
+                DEFAULT_ACCEPT_REPLY
+                if getattr(self.decision, "outcome", None) in ("accept", "would_accept")
+                else DEFAULT_SMALL_TALK_REPLY
+            )
         return RunResult(
-            run_id=f"milo_run_{len(self.calls)}",
+            run_id=f"milo_chat_run_{len(self.chat_calls)}",
             session_id="milo_sess",
             user_id=None,
             agent_key="milo",
             agent_definition_id=None,
             status="completed",
-            content=None,
-            structured_output=self.decision,
+            content=content,
+            structured_output=None,
             usage={"tokens_in": 5, "tokens_out": 3},
             model={"model": "fake-milo"},
         )

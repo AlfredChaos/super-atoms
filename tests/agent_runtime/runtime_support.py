@@ -25,18 +25,26 @@ from app.domain.workspace import create_project, ensure_owner
 @dataclass
 class MockLLMState:
     reply_text: str = "pong"
+    # Optional distinct final text when tools are exposed (Milo chat turn);
+    # keeps the structured triage call (tools=[]) on reply_text.
+    chat_reply_text: str | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     fail_status: int | None = None
     fail_message: str = "mock upstream failure"
+    chat_fail_status: int | None = None
+    chat_fail_message: str = "mock chat upstream failure"
     requests: list[dict[str, Any]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def reset(self) -> None:
         with self.lock:
             self.reply_text = "pong"
+            self.chat_reply_text = None
             self.tool_calls = []
             self.fail_status = None
             self.fail_message = "mock upstream failure"
+            self.chat_fail_status = None
+            self.chat_fail_message = "mock chat upstream failure"
             self.requests.clear()
 
     def script_tool(self, name: str, arguments: dict[str, Any]) -> None:
@@ -103,7 +111,25 @@ class _Handler(BaseHTTPRequestHandler):
             fail_status = state.fail_status
             fail_message = state.fail_message
             reply_text = state.reply_text
+            chat_reply_text = state.chat_reply_text
+            chat_fail_status = state.chat_fail_status
+            chat_fail_message = state.chat_fail_message
             scripted = list(state.tool_calls)
+
+        if tools and chat_fail_status is not None:
+            self._send_json(
+                chat_fail_status,
+                {
+                    "error": {
+                        "message": chat_fail_message,
+                        "type": "mock_error",
+                        "code": "mock_error",
+                    }
+                },
+            )
+            return
+        if tools and chat_reply_text is not None:
+            reply_text = chat_reply_text
 
         if fail_status is not None:
             self._send_json(
@@ -243,7 +269,10 @@ class _Handler(BaseHTTPRequestHandler):
         else:
             chunks.append(chunk({"role": "assistant", "content": ""}))
             if text:
-                chunks.append(chunk({"content": text}))
+                # Emit a few deltas so streaming paths see incremental chunks.
+                step = max(1, len(text) // 3)
+                for start in range(0, len(text), step):
+                    chunks.append(chunk({"content": text[start : start + step]}))
             chunks.append(chunk({}, "stop"))
         if usage is not None:
             chunks.append(

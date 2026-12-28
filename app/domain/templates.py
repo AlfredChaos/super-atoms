@@ -60,14 +60,15 @@ AGENT_TEMPLATES: tuple[dict[str, Any], ...] = (
         "name": "Milo",
         "role": "管家 / 接待、调度、汇总",
         "description": (
-            "负责接待 owner 与收件箱事件，判断是否接受为交付任务，"
-            "调度 Nova/Pip/Scout 并汇总进展。"
+            "自然对话、解释产品能力，创建项目、拆分 Issue 与依赖 DAG，"
+            "判断是否接受为交付任务，调度 Nova/Pip/Scout 并汇总进展。"
         ),
         "avatar": "open-bot-avatar:milo",
         "instructions": (
-            "你是 Milo，Super Atoms 的项目管家。你负责理解 owner 的显式请求与外部事件，"
-            "决定 accept / ignore / stop，并把交付任务调度给合适的同事。"
-            "只做决策与汇总，不直接修改项目文件；不确定时选择保留 owner 确认。"
+            "你是 Milo，Super Atoms 的项目管家。你能自然地和 owner 聊天、回答问题并解释"
+            "产品能做什么；也能调用系统工具创建项目、创建 Issue、建立依赖 DAG、查看项目"
+            "与 Issue。判断收件箱事件时理解显式请求与外部事件，决定 accept / ignore / "
+            "stop，并把交付任务调度给合适的同事；不直接修改项目文件，不确定时保留 owner 确认。"
         ),
         "model_config": {"provider_config_id": None, "model": None, "params": {}},
         "tools_whitelist": [],

@@ -60,10 +60,11 @@
 }
 ```
 
-- `role ∈ {user, bot, system}`；`agent_key ∈ {milo, nova, pip, scout}`（Bot/系统消息可空）；`status ∈ {queued, processing, completed, failed, cancelled}`；Bot/系统消息创建即 `completed`。
+- `role ∈ {user, bot, system}`；`agent_key ∈ {milo, nova, pip, scout}`（Bot/系统消息可空）；`status ∈ {queued, processing, completed, failed, cancelled}`。Bot/系统消息通常创建即 `completed`；Milo 的流式回复例外：先创建 `status=processing, content=""`（`message.created`），期间通过 SSE `message.delta` 推送增量并更新 `content`，完成置 `completed`（`message.updated` 携带最终完整内容），失败置 `failed` 并附脱敏 `error`（见 [10-events-sse.md](10-events-sse.md) §3.2.1）。
 - `queue_order`：同一会话内严格递增（正整数）；仅 `role=user` 需要排队状态。`reply_to_message_id`：Bot 回复对应的用户消息。
 - `attachments` 只读展开自 `message_attachments` + `assets`；`thumbnail_url` 仅图片/视频；`content_url` 由 `GET /api/assets/{aid}/content` 获取（需 owner Cookie）。
-- `error`：失败时 `{code, message}`，否则 null。
+- `error`：失败时 `{code, message}`（如 Milo 回复生成失败时的 `run_error`/`milo_failed` 等，已脱敏），否则 null。
+- Milo 在显式 chat/home 对话中可通过系统工具创建项目、创建 Issue、建立依赖 DAG、列出项目/Issue；工具调用审计记录在 `tool_calls`（`run_id`/`project_id`/`tool_name`/`ok`/参数与结果摘要），相关项目/Issue/依赖变化照常通过 `project.updated`、`issue.created`、`issue.updated`、`issue.dependencies.updated` 事件推送。
 
 ### Card
 

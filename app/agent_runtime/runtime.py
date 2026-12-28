@@ -52,6 +52,7 @@ from app.agent_runtime.mcp import (
     mcp_ownership_index,
     open_connectors,
 )
+from app.agent_runtime.milo_tools import MILO_WRITE_TOOLS
 from app.agent_runtime.models import (
     ResolvedProvider,
     classify_exception,
@@ -631,6 +632,24 @@ class AgentRuntime:
     # ------------------------------------------------------------------ #
     # Tool hook (non-file tools) + execution contexts
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _structured_tool_error(result: Any) -> Any:
+        """Detect a JSON ``{ok:false}`` tool result for accurate audit rows."""
+        import json
+
+        if not isinstance(result, str):
+            return None
+        text = result.strip()
+        if not text.startswith("{"):
+            return None
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            return None
+        if isinstance(parsed, dict) and parsed.get("ok") is False:
+            return parsed.get("error") or parsed
+        return None
+
     def _base_tool_hook(
         self,
         function_name: str,
@@ -655,7 +674,11 @@ class AgentRuntime:
             project_id=active.tool_context.project_id,
             ticket_id=active.tool_context.ticket_id,
             assignment_id=active.tool_context.assignment_id,
-            tool_kind="write" if canonical in {"file.write", "file.delete"} else None,
+            tool_kind=(
+                "write"
+                if canonical in {"file.write", "file.delete"} or canonical in MILO_WRITE_TOOLS
+                else ("read" if canonical in {"list_projects", "list_issues"} else None)
+            ),
             arguments_summary=summarize_payload(arguments),
         )
         try:
@@ -666,9 +689,12 @@ class AgentRuntime:
             base.error_summary = summarize_payload(str(exc))
             active.tool_recorder.record(base)
             raise
-        base.ok = True
+        tool_error = self._structured_tool_error(result)
+        base.ok = tool_error is None
         base.decision = "allow"
         base.result_summary = summarize_payload(result)
+        if tool_error is not None:
+            base.error_summary = summarize_payload(tool_error)
         active.tool_recorder.record(base)
         return result
 

@@ -516,3 +516,56 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 | 已知 SRE 待办 | 沿用 §7：PG 定时 `pg_dump` CronJob（#6）、`DATA_DIR` 备份与清理策略（#7）、ResourceQuota/LimitRange（#8）、NodePort `31522` 防火墙（#10）均仍待办；本次新增一次性备份文件在 bangkok `~/backups/`，建议纳入定期备份轮转 |
 | 回滚 | 上一已知良好 SHA `a92b532f9f86c0b60ba104b45af56358e1bed55c`（§12.7）；数据库已前进到 `0002_idempotency_keys`，按 §9 只前进不回退，镜像回滚兼容 0002 schema；数据备份见上表 |
 
+## 13. GATE-W2 部署记录（2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要与 HTTP 结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未触发真实 LLM/Composio 调用。
+
+### 13.1 输入与 CI
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `1f1dbffdc36ff65fccd8d0dd8b12223947cfd230`（合并 `w2-f3-config-pages`；W2 后端 6 切片 + 前端 5 切片已合入 main） |
+| main push CI | [`52213761830`](https://github.com/AlfredChaos/super-atoms/actions/runs/52213761830)（`push`，2026-12-28T03:01:45Z → 03:07:38Z，结论 **success**；`backend` ✓、`frontend` ✓、`sandbox` ✓，`images` 按设计 skipped） |
+| 按需发布 run | [`52214532961`](https://github.com/AlfredChaos/super-atoms/actions/runs/52214532961)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T03:08:00Z → 03:17:30Z，结论 **success**） |
+| Job 结果 | `frontend` ✓、`sandbox` ✓、`backend` ✓、`images` ✓（约 03:15Z 开始构建，03:17:30Z 完成） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:1f1dbffdc36ff65fccd8d0dd8b12223947cfd230` → `sha256:2551abf161ce616907f23c33c0d3d3c505dc5d5001210cc0c9e113e9c26526a7`；`ghcr.io/alfredchaos/super-atoms-sandbox:1f1dbffdc36ff65fccd8d0dd8b12223947cfd230` → `sha256:23ce526ead20715c46bdde4950ae15c43406da47d08382a5b6e1ad4572bb55a9`；两包匿名 manifest 拉取均 **HTTP 200** |
+| 相对上一版（`b588728`）清单差异 | `deploy/k8s/` 仅 `configmap.yaml`：`PUBLIC_WILDCARD_BASE` → `PUBLIC_APP_DOMAIN: alfred-develop.online`（注释同步）；`Dockerfile`、`alembic/`、CI workflow 无改动 |
+
+### 13.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-gate-w2-20261228T030813Z.dump`（`pg_dump -Fc -d super_atoms`，**184,027 B**，`sha256:28f7fb81f7b1e4b547e41dbc56074246a7c23f76c77e8ef7eaa9fe18654c5b53`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 先 `delete job migrate` 并用 `1f1dbff` 镜像重建；`job/migrate` **Complete 1/1**（24s）；日志 `alembic: head; procrastinate: already-present`；W2 未新增 Alembic 版本（`alembic/versions/` 仍为 `0000`–`0002`），迁移后 `alembic_version=0002_idempotency_keys`（无 schema 变更） |
+| apply 清单 | 用 `kubectl kustomize deploy/k8s` 输出经 `sed s/__IMAGE_TAG__/1f1dbff…/` 替换后 apply：`configmap/web-config configured`、`deployment/apps/{web,worker,builder-sandbox} configured`（镜像 tag 全部为 `1f1dbff…`）；`namespace`/`service`/`pvc`/`ingress`/`networkpolicy`（deny-all 报告 configured）其余无实质变化 |
+| Rollout | `rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（约 30s，含旧 Pod 终止等待） |
+| 最终 Pod（2026-12-28T03:20Z） | `web-7946dcb7c-8fn5g`、`worker-88c76d59-mx6wp`、`builder-sandbox-959df7c44-h977f` 均 **Running 1/1、RESTARTS 0**，镜像 tag `1f1dbff…`；`migrate-lhxth` Completed；三个 Deployment 均 1/1 Ready；`ingress/super-atoms` 保持 `super-atoms.alfred-develop.online,*.alfred-develop.online` |
+| 沙箱内部 | `builder-sandbox` 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` Pod 经 Service `builder-sandbox:8080/healthz` **200** 同样内容 |
+
+### 13.3 线上冒烟（只读，无 LLM）
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"adapter":"deepseek","default_model":"deepseek-chat",...}}` |
+| `/` 与 `/skills` | 均 **200** `text/html` 601 B（`<title>Super Atoms</title>`、`<div id="root">`、入口 `/assets/index-Cs-LCsIV.js`）；`/assets/index-Cs-LCsIV.js` **200** `text/javascript` 387,828 B；`/favicon.svg` **200** |
+| `/skills/foo`、`/api/nope` | 均 **404** `application/json` 错误信封 `{"error":{"code":"not_found","message":"Not Found"},"request_id":"…"}` |
+| 未登录 `/api/projects` | **401** `application/json` `{"error":{"code":"unauthenticated","message":"Authentication required"},...}` |
+| 匿名 bootstrap | `POST /api/session/bootstrap` **200** `owner_created=true, authenticated=true, system_provider_ok=true`，默认项目 `key=SA, is_default=true`；响应头 `Set-Cookie: sa_owner=<脱敏>; HttpOnly; Secure; SameSite=Lax; Path=/`（无 `Domain`） |
+| 带 Cookie 基础 API | `/api/session` **200**（`authenticated=true, project_count=1, system_provider_ok=true`）；`/api/projects` **200**；`/api/home` **200** |
+| 应用域 unknown host | `https://pv-nonexistent-w2.alfred-develop.online/api/nope` → **404** `application/json` `{"error":{"code":"app_not_found","message":"App not found"},...}` |
+| W2 只读 API（带 Cookie） | `/api/eval/suites` **200**（5 个 suite）、`/api/eval/runs` **200**（`items=[]`）、`/api/eval/summary` **200**、`/api/skills/catalog` **200**、`/api/skills/installed` **200**、`/api/connectors/toolkits` **200**、`/api/connectors/accounts` **200**、`/api/settings/llm` **200**、`/api/providers` **200**、`/api/providers/secret-refs` **200**、`/api/projects/{id}/agents` **200**（Milo/Nova/Pip/Scout）、`/api/agents/{id}` **200**、`/api/agents/{id}/tool-grants` **200**、`/api/projects/{id}/schedules`、`/memory`、`/issues`、`/canvas`、`/versions`、`/tickets`、`/needs-you` 均 **200** |
+| Web 日志 | 无 Traceback、无 ERROR（本次未再出现 §12.5 的 uvicorn access logger `Logging error`） |
+| Worker 日志 | **存在 Traceback（阻塞项，见 §13.4）**：`schedule_scan_periodic` 每分钟以 `Error` 结束，共 3 次（`schedule_scan_periodic[1]/[4]/[6]`），其余 `watchdog_tick_periodic` / `dispatch_outbox_periodic` 均 `Success` |
+
+### 13.4 遗留问题（需后续业务修复，本次部署未改代码）
+
+- **W2 worker 缺陷：`schedule_scan_periodic` 日志写入触发 `KeyError: "Attempt to overwrite 'created' in LogRecord"`**。
+  - 现象：worker 每分钟执行 `schedule_scan_periodic` 时抛出 traceback（`app/worker/always_on.py:118` → `schedule_scan` 的 `logger.info(..., extra={..., **outcome})`），Procrastinate 记该 job 为 `Error`；`watchdog_tick_periodic`、`dispatch_outbox_periodic` 正常 `Success`。
+  - 根因：`schedule_scan_once()` 返回 `{"created": len(event_ids), "event_ids": [...]}`（`app/worker/always_on.py:35`），该 `created` 键被展开进 `logging` 的 `extra`，与 `LogRecord` 保留属性 `created` 冲突。
+  - 影响：`schedule_scan_once()` 在写日志前已执行（到期 schedule 的事件扫描逻辑本身会跑完），但任务状态每分钟记为失败并持续输出 traceback；日志告警/任务成功率被污染，属于必须修复的 W2 缺陷。
+  - 修复方向（未在本次部署执行，遵守「不改业务代码」）：重命名 `schedule_scan_once` 返回键（如 `created_count`），或不要把 `outcome` 直接展开到 `extra`；修复后需重新按需发布镜像并滚动更新 worker。
+  - 该问题不阻塞 HTTP 健康与只读 API（均通过），但 **不满足"worker 日志无 traceback"冒烟项**，需 coordinator 安排 W2 修复与复验。
+- **已知非阻塞**：§7 SRE 待办（PG 定时备份 #6、`DATA_DIR` 备份策略 #7、资源配额 #8、NodePort 防火墙 #10）仍待办；本次一次性备份在 bangkok `~/backups/`，建议纳入轮转。
+- **回滚参考**：上一已知良好 SHA `b588728affa40e79bc18195d6af3b852f55dfc12`（§12.8）；本次无 schema 变更（仍 `0002_idempotency_keys`），镜像回滚即可；备份见 §13.2。
+

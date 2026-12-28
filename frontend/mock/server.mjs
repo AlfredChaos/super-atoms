@@ -16,6 +16,12 @@
  */
 import http from "node:http";
 import crypto from "node:crypto";
+import {
+  createWorkspaceApi,
+  initWorkspaceState,
+  registerVersionFiles,
+  seedWorkspaceDemo,
+} from "./workspace.mjs";
 
 const PORT = Number(process.env.MOCK_PORT ?? 8787);
 const HOST = process.env.MOCK_HOST ?? "0.0.0.0";
@@ -62,6 +68,14 @@ const state = {
   runs: new Map(), // conversationId -> run
   appState: new Map(), // namespace -> Map(clientId -> Map(key -> {value, updated_at}))
   activity: new Map(), // projectId -> [{seq,type,created_at,summary}]
+  canvasItems: new Map(), // projectId -> CanvasNode[]
+  canvasGroups: new Map(), // projectId -> CanvasGroup[]
+  canvasViewport: new Map(), // projectId -> {x,y,zoom}
+  canvasRevision: new Map(), // projectId -> number
+  assets: new Map(), // assetId -> Asset
+  assetJobs: new Map(), // assetId -> AssetJob
+  assetContent: new Map(), // assetId -> {data, mime, thumbnail, text?}
+  versionFiles: new Map(), // versionId -> Record<path, content>
 };
 
 function defaultProject() {
@@ -102,6 +116,7 @@ state.publishes.set(project.id, {
 state.botStates.set(project.id, { milo: "idle", nova: "idle", pip: "idle", scout: "idle" });
 state.runSteps.set(project.id, {});
 state.activity.set(project.id, []);
+initWorkspaceState(state, project.id);
 
 /* ------------------------------------------------------------------ */
 /* HTTP helpers                                                        */
@@ -692,8 +707,6 @@ function startPipeline(cid, userMessage) {
       preview_enabled: true,
       created_at: now(),
       verified_at: now(),
-      file_count: 6,
-      total_bytes: 24810,
       build: { id: uid("b"), status: "passed", duration_ms: 18400, error: null },
       eval_detail: {
         verdict: "pass",
@@ -706,6 +719,7 @@ function startPipeline(cid, userMessage) {
         ],
       },
     };
+    registerVersionFiles(state, version);
     versions.push(version);
     state.versions.set(projectId, versions);
     proj.head_version_id = versionId;
@@ -895,6 +909,17 @@ function cancelRun(run, cancelQueued) {
 /* Request handlers                                                    */
 /* ------------------------------------------------------------------ */
 
+const workspaceApi = createWorkspaceApi({
+  state,
+  sendJson,
+  sendError,
+  readJson,
+  emit,
+  now,
+  uid,
+  parseBodyId,
+});
+
 async function handleApi(req, res, url) {
   const { pathname } = url;
   const method = req.method ?? "GET";
@@ -930,6 +955,8 @@ async function handleApi(req, res, url) {
   if (!authed(req)) {
     return sendError(res, 401, "unauthenticated", "missing or invalid sa_owner cookie");
   }
+
+  if (await workspaceApi(req, res, url)) return;
 
   /* Session + home */
   if (method === "GET" && pathname === "/api/session") {
@@ -1027,6 +1054,7 @@ async function handleApi(req, res, url) {
     state.botStates.set(id, { milo: "idle", nova: "idle", pip: "idle", scout: "idle" });
     state.runSteps.set(id, {});
     state.activity.set(id, []);
+    initWorkspaceState(state, id);
     return sendJson(res, 201, projectView(proj));
   }
 
@@ -1868,6 +1896,18 @@ function handleStatic(req, res, url) {
     return true;
   }
   return false;
+}
+
+if (process.env.MOCK_SEED_DEMO === "1") {
+  seedWorkspaceDemo({
+    state,
+    createConversation,
+    emit,
+    now,
+    uid,
+    previewOrigin: PREVIEW_ORIGIN,
+  });
+  console.log("[mock] MOCK_SEED_DEMO=1: seeded V1/V2 files, material asset, preview card");
 }
 
 const server = http.createServer(async (req, res) => {

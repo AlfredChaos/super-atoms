@@ -114,6 +114,13 @@ export function applyProjectEventToCache(
       }
       return;
     }
+    case "asset.created":
+    case "asset.updated":
+    case "asset_job.created":
+    case "asset_job.updated": {
+      void queryClient.invalidateQueries({ queryKey: qk.assets(projectId) });
+      return;
+    }
     case "build.updated": {
       const versionId = typeof data.version_id === "string" ? data.version_id : null;
       if (versionId) {

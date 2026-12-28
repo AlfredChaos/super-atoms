@@ -3,6 +3,8 @@ import { Maximize2Icon } from "lucide-react";
 import { cn } from "cn";
 
 import { RouteLoading } from "@/components/states";
+import type { CanvasBotInfo } from "@/components/workspace/canvas/canvas-types";
+import type { Card } from "@/lib/types";
 
 const OverviewTab = lazy(() => import("@/components/workspace/OverviewTab"));
 const PreviewTab = lazy(() => import("@/components/workspace/PreviewTab"));
@@ -26,6 +28,9 @@ export interface WorkspacePaneProps {
   onTabChange?: (tab: WorkspaceTabId) => void;
   selectedVersionId?: string | null;
   onSelectVersion?: (versionId: string) => void;
+  onOpenPreview?: (versionId: string) => void;
+  onOpenCard?: (cardId: string, card?: Card) => void;
+  onOpenBot?: (bot: CanvasBotInfo) => void;
 }
 
 /**
@@ -40,6 +45,9 @@ export function WorkspacePane({
   onTabChange,
   selectedVersionId,
   onSelectVersion,
+  onOpenPreview,
+  onOpenCard,
+  onOpenBot,
 }: WorkspacePaneProps) {
   const activeTab = controlledTab ?? "overview";
   const setActiveTab = onTabChange ?? (() => undefined);
@@ -111,8 +119,16 @@ export function WorkspacePane({
               onSelectVersion={onSelectVersion}
             />
           )}
-          {activeTab === "canvas" && <CanvasTab />}
-          {activeTab === "files" && <FilesTab />}
+          {activeTab === "canvas" && (
+            <CanvasTab
+              projectId={projectId}
+              conversationId={conversationId}
+              onOpenPreview={onOpenPreview}
+              onOpenCard={onOpenCard}
+              onOpenBot={onOpenBot}
+            />
+          )}
+          {activeTab === "files" && <FilesTab projectId={projectId} />}
         </Suspense>
       </div>
     </section>

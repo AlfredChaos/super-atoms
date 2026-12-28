@@ -7,6 +7,7 @@
 - ``retry_card_action(card_id, retry_target, project_id)`` — retry dispatch
 - ``build_version(version_id, build_id=None, ticket_id=None, assignment_id=None)``
   — builder-sandbox build/verify + builds/artifacts persistence (S1-05)
+- ``run_eval(run_id)`` — Eval 2.0 suite run (mock or resolved Provider, W2-06)
 """
 
 from __future__ import annotations
@@ -177,6 +178,24 @@ def retry_card_action(
     return f"retry_card_action:{card_id}:{retry_target}:{outcome}"
 
 
+@app.task(name="run_eval", pass_context=True)
+def run_eval(context: JobContext, run_id: str) -> str:
+    from app.worker.eval_runner import run_eval as execute
+
+    outcome = execute(run_id)
+    logger.info(
+        "run_eval completed",
+        extra={
+            "action": "run_eval_completed",
+            "task": "run_eval",
+            "job_id": _job_id(context),
+            "run_id": run_id,
+            "status": outcome.get("status"),
+        },
+    )
+    return f"run_eval:{run_id}:{outcome.get('status')}"
+
+
 @app.task(name="asset_job", pass_context=True)
 def asset_job(context: JobContext, job_id: str) -> str:
     from app.worker.asset_jobs import process_asset_job
@@ -266,3 +285,7 @@ def enqueue_retry_card_action(
         retry_target=retry_target,
         project_id=project_id,
     )
+
+
+def enqueue_run_eval(run_id: str) -> int | None:
+    return _defer(run_eval, "run_eval", run_id=run_id)

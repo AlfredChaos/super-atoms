@@ -1,0 +1,381 @@
+{
+  "meta": {
+    "run": "W4-E2E live real-LLM end-to-end + visual regression QA (issue #49)",
+    "site": "https://super-atoms.alfred-develop.online",
+    "deploymentSha": "502c14da0ccb303faa92c8829ad3118837d23995",
+    "docsBaseSha": "0d6a509",
+    "capturedAtUtc": "2026-12-28T08:14:53Z..2026-12-28T08:19:47Z",
+    "viewport": "1440x900",
+    "browser": "Playwright 1.63.0 + Chromium headless shell 1255 (Chrome for Testing)",
+    "provider": {
+      "adapter": "openai_like",
+      "default_model": "deepseek-v4.1-flash",
+      "secrets_modified": false,
+      "note": "Live configured system provider only (opencode-go-gmail path); no DeepSeek-official call."
+    },
+    "watchdogRunTimeoutSeconds": 1800,
+    "repoBase": "0d6a509 (w4-e2e worktree before evidence commit)",
+    "screenshots": [
+      "01-home.png",
+      "02-workspace-expanded.png",
+      "03-project-expanded.png",
+      "04-right-collapsed.png",
+      "05-left-collapsed.png",
+      "06-settings-console.png",
+      "07-settings-eval.png",
+      "08-settings-connectors.png",
+      "09-hello-milo-reply.png",
+      "10-agents-overview.png",
+      "11-canvas-no-decision.png",
+      "12-activity-running.png",
+      "13-activity-after-reload.png",
+      "14b-eval-report-card.png",
+      "14c-final-chat.png"
+    ]
+  },
+  "sectionA": {
+    "status": "pass",
+    "runStartedAtUtc": "2026-12-28T08:11:42.853Z",
+    "runFinishedAtUtc": "2026-12-28T08:12:10.954Z",
+    "recheckStartedAtUtc": "2026-12-28T08:12:52.398Z",
+    "recheckFinishedAtUtc": "2026-12-28T08:13:08.698Z",
+    "checks": {
+      "homeBootstrap": {
+        "pass": true,
+        "detail": "Fresh context at / auto-bootstrapped anonymous owner: /api/session 200 authenticated=true project_count=1 default_project_id present; title 'Super Atoms'; h1 '不与 Bug 鏖战，只与创意同行'"
+      },
+      "noWorkspaceNavSection": {
+        "pass": true,
+        "detail": "aside[aria-label=全局导航] text has no '工作区'; primary nav = 首页/项目/定时/智能体/技能; project list + settings gear only"
+      },
+      "settingsGearToSettings": {
+        "pass": true,
+        "detail": "Gear link href=/settings; clicking opens /settings"
+      },
+      "settingsTabs": {
+        "pass": true,
+        "detail": "Scoped to [role=tablist][aria-label=设置分区]: tabs=['控制台','评测','连接器'], initial selected=['控制台']; clicking 评测 -> /settings/eval with eval-page; clicking 连接器 -> /settings/connectors with connectors-page"
+      },
+      "legacyConsoleRedirect": {
+        "pass": true,
+        "detail": "/console redirects to /settings/console and 控制台 tab aria-selected=true"
+      },
+      "leftCollapseExpandPersistence": {
+        "pass": true,
+        "detail": "Width 248 (after keyboard resize +16 from 232 default) -> collapse to 64px icon rail with aria-labels, localStorage sa.layout.sidebarCollapsed='true', reload keeps 64px (URL/conversation preserved), expand returns to 248px and storage 'false'"
+      },
+      "rightCollapseExpandMaximize": {
+        "pass": true,
+        "detail": "Collapse -> workspace-pane removed, workspace-expand-right visible, data-right-pane=collapsed, localStorage sa.layout.rightPaneState='collapsed'; expand -> open; maximize -> pane data-state=maximized, chat hidden, button label 还原工作区; restore -> open"
+      },
+      "resizeHandles": {
+        "pass": true,
+        "detail": "sidebar separator aria-valuemin=200 aria-valuemax=340 aria-valuenow 232->248 on ArrowRight; workspace separator min=360 max=760 now 540->556 on ArrowLeft"
+      },
+      "projectExpandConversationListNewConversation": {
+        "pass": true,
+        "detail": "Project chevron toggles aria-expanded true->false->true; nav 新建会话 button exists; clicking creates conversation, URL gets ?conversation=<uuid>, nav count '1 个对话', conversation node '新会话' listed with aria-current=page"
+      },
+      "overviewNoNeedsYou": {
+        "pass": true,
+        "detail": "No case-insensitive 'Needs you' in workspace page or overview-tab innerText (recheck: false/false)"
+      },
+      "noGreenLiveLabel": {
+        "pass": true,
+        "detail": "0 leaf nodes with exact text '实时'; chat/workspace headers and nav have no '实时'; only body copy '实时执行进度' in empty-chat helper text (not a badge)"
+      },
+      "prototypeAvatarsExact": {
+        "pass": true,
+        "detail": "Overview bot-roster renders 4 bare svg[data-testid=bot-avatar] under a[data-testid=bot-<key>]: milo #f8a01c, nova #1f7cf2, pip #1fbf68, scout #8b5cf6; border-radius 0px, background transparent, border-width 0px, 30x30. /agents list shows same 4 glyphs (44px)."
+      },
+      "cleanComposer": {
+        "pass": true,
+        "detail": "Composer exists in a fresh workspace; placeholder='继续和 Milo 说…'; textarea maxLength=32000; footer border-top-width=0px; no 排队/0/20/0/32000 hints; no queue-order/message-status elements"
+      },
+      "chatHidesAdmissionDecisionCards": {
+        "pass": true,
+        "detail": "After live 你好 conversation: no 'Milo 准入决策'/'准入决策'/'当前策略没有匹配规则' text, zero [data-testid=card-decision] / [data-card-kind=decision] (see sectionB)"
+      },
+      "canvasHidesAdmissionDecisionCards": {
+        "pass": true,
+        "detail": "Canvas tab renders [data-testid=canvas-tab]; pane text has no 准入决策; zero decision cards (11-canvas-no-decision.png)"
+      },
+      "consoleErrorsZero": {
+        "pass": true,
+        "detail": "consoleErrors=[] across full visual/hello run and recheck"
+      },
+      "pageErrorsZero": {
+        "pass": true,
+        "detail": "pageErrors=[] across full visual/hello run and recheck"
+      },
+      "failedRequestsZero": {
+        "pass": true,
+        "detail": "HTTP responses >=400: 0. requestfailed raw: 2x GET /api/projects/<id>/events net::ERR_ABORTED, triggered by page reload and SPA unmount of workspace (EventSource close). Recheck isolated: idle 4s -> 0 failed; SPA navigate -> 1 SSE abort; reconnect -> none. 0 genuine request failures."
+      }
+    },
+    "screenshots": [
+      "01-home.png",
+      "02-workspace-expanded.png",
+      "03-project-expanded.png",
+      "04-right-collapsed.png",
+      "05-left-collapsed.png",
+      "06-settings-console.png",
+      "07-settings-eval.png",
+      "08-settings-connectors.png",
+      "10-agents-overview.png",
+      "11-canvas-no-decision.png"
+    ]
+  },
+  "sectionB": {
+    "status": "pass",
+    "projectId": "db2a779d-a7ee-40ba-883f-9a79c64e8cd7",
+    "conversationId": "b1f83f1c-c4a1-4352-a030-06a441fe1509",
+    "sentAtUtc": "2026-12-28T08:11:52Z",
+    "replyAtUtc": "2026-12-28T08:11:55Z",
+    "replyElapsedMs": 4038,
+    "checks": {
+      "freshConversation": {
+        "pass": true,
+        "detail": "Created new conversation via nav 新建会话 in fresh anonymous owner's default project; empty '新会话' before sending"
+      },
+      "miloReplies": {
+        "pass": true,
+        "detail": "User message '你好' + Milo bot message completed in 4.0s: '你好！我是 Milo，Super Atoms 的项目管家。有什么项目上的事情需要我帮忙安排或跟进吗？'"
+      },
+      "noAdmissionTextOrDecisionCardInChat": {
+        "pass": true,
+        "detail": "chatPane innerText has no 准入决策 / Milo 准入决策 / 当前策略没有匹配规则; 0 decision cards; screenshots 09-hello-milo-reply.png"
+      },
+      "decisionAuditApi": {
+        "pass": true,
+        "detail": "GET /api/projects/<pid>/decisions?limit=20 -> 200, count=1, latest outcome=ignore mode=observe model=deepseek-v4.1-flash"
+      },
+      "decisionAuditDb": {
+        "pass": true,
+        "detail": "decisions row 3f93120c-71e1-4912-99fa-a530a94bb7b2 outcome=ignore mode=observe model=deepseek-v4.1-flash created_at 2026-12-28 08:11:55.004733+00; messages: user completed + bot milo completed; no tickets created"
+      }
+    },
+    "screenshots": ["09-hello-milo-reply.png"]
+  },
+  "sectionC": {
+    "status": "fail",
+    "reason": "Pipeline ran to completion inside budget (261s submit->ticket closed, watchdog 1800s) but final version failed because Pip LLM judge returned invalid structured output (empty checks); no verified version, no preview card, preview/publish/atomsdb app persistence not reachable.",
+    "prompt": "做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。",
+    "ids": {
+      "projectId": "8aa26094-68b3-4c48-8fb1-1dc41bc944dc",
+      "conversationId": "51ed8dd8-3f6c-46cc-9a87-025c588aad10",
+      "ticketId": "f6a889e6-69ce-4d95-8c84-ca859ae3a7a5",
+      "assignmentId": "57452973-ff4a-49b3-bc9d-203dba87a2c2",
+      "versionId": "dbd22201-4251-42fd-9875-466a4320698f",
+      "evalReportCardId": "03b00ce3-30fb-43c7-bc2b-34e4674179a7",
+      "systemProblemCardId": "e6c61270-1c67-4020-8ab4-e0d55a817a14"
+    },
+    "timestampsUtc": {
+      "submittedAt": "2026-12-28T08:14:56.530Z",
+      "navigatedToWorkspaceAt": "2026-12-28T08:14:57.041Z",
+      "ticketCreatedAt": "2026-12-28T08:15:00.550Z",
+      "firstActivityVisibleAt": "2026-12-28T08:15:01.174Z",
+      "firstVisibleActivityStepAt": "2026-12-28T08:15:51.428Z",
+      "midRunReloadAt": "2026-12-28T08:16:06.878Z",
+      "build1CreatedAt": "2026-12-28T08:15:50.255Z",
+      "build2CreatedAt": "2026-12-28T08:17:19.610Z",
+      "build3CreatedAt": "2026-12-28T08:19:08.692Z",
+      "pipJudgeFailedAt": "2026-12-28T08:19:17.819Z",
+      "ticketClosedAt": "2026-12-28T08:19:17.850Z",
+      "finalUiPollAt": "2026-12-28T08:19:45.452Z"
+    },
+    "checks": {
+      "activityCardAppearsWithin30s": {
+        "pass": true,
+        "detail": "First activity card visible at 4644ms after submit ('Nova 已完成 · 已处理 1 步', collapsed; placeholder in DOM). Screenshot 12 captured at 54.9s with Pip working + visible humanized step."
+      },
+      "activityHumanizedStepsNoRawJson": {
+        "pass": true,
+        "detail": "Visible activity step: '构建版本（第 1 轮）'; raw JSON regex failed (rawJsonLike=false); screenshots 12/13 show Chinese humanized titles and pills only (e.g. '硬规则检查（第 1 轮）', '验收未通过')."
+      },
+      "reloadMidRunShowsProgress": {
+        "pass": true,
+        "caveat": "Persistence works (overview.run_steps non-empty, cards re-rendered after reload) but Nova step count shrinks from 8 to 3 due to defect D2 step-index collision.",
+        "detail": "Reload at 08:16:06.878Z (mid-run, before any version/card). Before: Nova done + Pip working 6 steps. After: activity cards visible from overview.run_steps (HTTP 200, run_steps=9 rows, needs_you=0); UI showed Nova 已完成·已处理 3 步 + Pip 正在工作·已处理 6 步. Screenshot 13."
+      },
+      "pipelineCompletedSuccessfully": {
+        "pass": false,
+        "detail": "Ticket closed stage=failed outcome=failed at 08:19:17.850Z (261.3s after submit; assignment duration 257.23s; watchdog 1800s not hit). Version V1 status=failed, eval_score=6/7, verified_at=null. User message error code=eval_uncertain message='Pip judge invalid：Pip 运行状态异常：error'."
+      },
+      "versionCardInChat": {
+        "pass": false,
+        "detail": "No version/preview card ([data-card-kind=preview] count 0) because version failed; only eval_report (completed) and system_problem (pending) cards rendered."
+      },
+      "evalReportCardInChat": {
+        "pass": true,
+        "detail": "eval_report card rendered (03b00ce3..., state=completed, verdict=待确认, eval_score=6/7): 6 hard checks pass (all_passed=true incl. page errors 0, atomsdb_ok=true, sdk_script_ok=true) + judge check '待确认' because Pip judge invalid. Screenshot 14b-eval-report-card.png; system_problem card below; screenshot 14c-final-chat.png."
+      },
+      "previewOpened": {
+        "pass": false,
+        "status": "not_reached",
+        "detail": "Version not verified (status=failed); preview unavailable per UI/API (preview_url=null, verified_at=null). Task says open preview if version verified."
+      },
+      "publishAttempted": {
+        "pass": false,
+        "status": "not_reached",
+        "detail": "No verified version; publish not attempted (publish requires verified version)."
+      },
+      "atomsdbPersistence": {
+        "pass": false,
+        "status": "not_reached",
+        "detail": "No published app URL or verified version; could not add item/reload against live published app."
+      },
+      "staleRunningUiAfterFailure": {
+        "pass": false,
+        "detail": "At 08:19:45 (28s after ticket failed), UI still showed chat header '运行中', STOP button, and Pip activity card status working; final overview.run_steps has Pip step_index 4 'Pip 清单判断（第 3 轮）' status=working and step_index 5 failed. Evidence screenshots 14b/14c; defect D3."
+      },
+      "consoleErrorsZero": {
+        "pass": true,
+        "detail": "consoleErrors=[] during section C run"
+      },
+      "pageErrorsZero": {
+        "pass": true,
+        "detail": "pageErrors=[] during section C run"
+      },
+      "failedRequestsZero": {
+        "pass": true,
+        "detail": "genuineFailedRequests=[] (raw failedRequests=[] in section C run)"
+      },
+      "httpErrorsZero": {
+        "pass": true,
+        "detail": "HTTP responses >=400: []"
+      }
+    },
+    "measurements": {
+      "wallTimeSubmitToTicketClosedSeconds": 261.3,
+      "assignmentDurationSeconds": 257.23,
+      "pollObservedWallTimeSeconds": 289,
+      "watchdogSeconds": 1800,
+      "ticket": {
+        "stage": "failed",
+        "outcome": "failed",
+        "attempt": 1,
+        "worker": "nova",
+        "assignmentStatus": "failed"
+      },
+      "version": {
+        "number": 1,
+        "status": "failed",
+        "evalScore": "6/7",
+        "verifiedAt": null,
+        "hardChecksAllPassed": true,
+        "judgeStatus": "invalid"
+      },
+      "novaSteps": {
+        "stepsExecutedTotal": 41,
+        "stepsByRound": [9, 13, 19],
+        "rawRunStepEvents": 80,
+        "durableSnapshotNovaRows": 13,
+        "durableSnapshotPipRows": 6,
+        "durableSnapshotTotalRows": 19,
+        "note": "Each Nova round restarts step_index at 1; overview.run_steps dedups by (ticket_id, assignment_id, step_index) without agent_key/round, collapsing 41 executed Nova steps into 13 rows after Pip's 1-6 overwrite Nova's 1-6."
+      },
+      "llmCalls": {
+        "total": 19,
+        "ok": 18,
+        "failed": 1,
+        "failedCall": {
+          "createdAt": "2026-12-28T08:19:17.819459Z",
+          "provider": "OpenAI-compatible",
+          "adapter": "openai_like",
+          "model": "deepseek-v4.1-flash",
+          "latencyMs": 2175,
+          "tokensIn": 3015,
+          "tokensOut": 91,
+          "runId": "ae1ce937-a3f7-408c-baa5-5698e4479c5d",
+          "error": "expected PipVerdict, got invalid JSON string: checks: List should have at least 1 item after validation, not 0"
+        }
+      },
+      "builds": [
+        {
+          "createdAt": "2026-12-28T08:15:50.255Z",
+          "status": "passed",
+          "error": "verify_failed: page verification reported hard errors (console_errors=1, failed_requests=2: /sdk.js 404; atomsdb window usage missing)"
+        },
+        {
+          "createdAt": "2026-12-28T08:17:19.610Z",
+          "status": "failed",
+          "error": "build_failed: npm run build failed (exit 2)"
+        },
+        {
+          "createdAt": "2026-12-28T08:19:08.692Z",
+          "status": "passed",
+          "error": null
+        }
+      ]
+    },
+    "defects": ["D1", "D2", "D3"],
+    "screenshots": [
+      "12-activity-running.png",
+      "13-activity-after-reload.png",
+      "14b-eval-report-card.png",
+      "14c-final-chat.png"
+    ]
+  },
+  "defects": [
+    {
+      "id": "D1",
+      "severity": "blocker",
+      "title": "Pip LLM judge invalid structured output fails delivery after all hard checks pass",
+      "stage": "Pip judge (round 3)",
+      "repro": [
+        "Open live Home or a conversation in a fresh anonymous owner, submit a build prompt (e.g. the todo prompt).",
+        "Pipeline runs Nova build + Pip hard checks + repair; after round 3 build passes and all 6 hard checks pass (atomsdb_ok=true, page errors=0).",
+        "Pip judge LLM call returns structured output rejected with checks empty -> runtime status error -> parse_judge_result raises 'Pip 运行状态异常：error' -> version failed eval_score 6/7, ticket failed, user message failed eval_uncertain."
+      ],
+      "evidence": [
+        "diagnostics.txt (llm_calls failed row, versions, builds, worker log excerpt)",
+        "12-activity-running.png",
+        "13-activity-after-reload.png",
+        "14b-eval-report-card.png",
+        "14c-final-chat.png"
+      ],
+      "rootCauseHypothesis": "Pip judge invokes the configured openai_like model with Pydantic output_schema=PipVerdict; the model produced a 91-token response whose JSON had checks: [] (or failed output validation) -> AgentRuntime returned status=error; parse_judge_result only accepts status=completed and there is no judge retry/repair path, so the ticket fails even though deterministic hard rules passed."
+    },
+    {
+      "id": "D2",
+      "severity": "major",
+      "title": "overview.run_steps collapses Nova/Pip and multi-round steps (dedup key lacks agent_key and run round)",
+      "stage": "overview.run_steps durable snapshot / activity card after reload",
+      "repro": [
+        "Submit a generation run; when Nova has completed ~9 steps and Pip has started verification (same ticket_id + assignment_id), reload the workspace.",
+        "GET /api/projects/<pid>/overview?conversation_id=<cid> returns run_steps=9 instead of 15 (Nova 9 + Pip 6); Pip step_index 1..6 overwrote Nova 1..6.",
+        "After reload UI shows 'Nova 已完成 · 已处理 3 步' + 'Pip 正在工作 · 已处理 6 步' whereas before reload live UI showed 'Nova 已完成 · 已处理 8 步' (screenshot 12 vs 13). Final snapshot reports nova=13, pip=6 despite 41 Nova steps executed across 3 rounds."
+      ],
+      "evidence": [
+        "diagnostics.txt (run.step aggregates + reload raw counts)",
+        "12-activity-running.png",
+        "13-activity-after-reload.png"
+      ],
+      "rootCauseHypothesis": "app/api/projects.py::_run_steps_snapshot keys latest rows by (ticket_id, assignment_id, step_index); Pip verification steps share the Nova assignment_id and index space, and Nova restarts step_index each repair round, so earlier steps are overwritten."
+    },
+    {
+      "id": "D3",
+      "severity": "major",
+      "title": "UI stays in 运行中 / STOP state after failed ticket because an orphan working run.step remains",
+      "stage": "chat header/footer + activity card after terminal failure",
+      "repro": [
+        "Let the todo generation reach terminal failure (Pip judge invalid at 08:19:17.850Z).",
+        "Observe chat header still shows '● 运行中', composer shows STOP button, Pip activity card remains '正在工作' at 08:19:45 (28s after failure), and it persists across reload because overview.run_steps keeps step_index 4 status=working."
+      ],
+      "evidence": [
+        "14b-eval-report-card.png",
+        "14c-final-chat.png",
+        "diagnostics.txt (final run.steps: step 4 working, step 5 failed; finalPoll activities pip status=working)"
+      ],
+      "rootCauseHypothesis": "Pip round-3 emits step_index 4 'Pip 清单判断（第 3 轮）' status=working and later emits a NEW step_index 5 failed instead of updating step 4; ChatPane runtimeRunning / activity group status derive from any step with status working, so terminal failure leaves the running UI on."
+    }
+  ],
+  "limitations": [
+    "Real LLM run failed at Pip judge; preview/publish/atomsdb persistence could not be exercised, so that part of issue #49 item 3 remains unverified on live.",
+    "Section A visual/hello run uses fresh anonymous owners to avoid reusing pre-existing data; each fresh context creates a new owner/project (3 visual attempts before selectors fixed, 1 successful visual+hello run, 1 read-only recheck, 1 section C run). Only 1 real 你好 LLM call and 1 real generation run were made; failed visual attempts never sent LLM messages.",
+    "Section A 'failedRequestsZero' counts real failures as 0; raw requestfailed shows 2 EventSource /events net::ERR_ABORTED caused by intentional reload/SPA unmount and reproduced in recheck as an expected SSE close.",
+    "Screenshots 14b/14c are from the failed final state (eval_report + system_problem card, no version card); no preview/published screenshots exist because the version was not verified.",
+    "All DB/log checks were read-only via kubectl/psql on Bangkok; no Secrets were read, printed, or modified."
+  ]
+}

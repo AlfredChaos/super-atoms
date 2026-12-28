@@ -1,0 +1,15 @@
+[verify] driving feature=publish-atomsdb run=gate-w2-verify evidence=docs/implementation/evidence/w2/publish-atomsdb
+[drive] PASS bootstrap-home: first visit bootstrapped anonymous owner and rendered home
+[drive] PASS open-workspace: navigated to /projects/e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6 via nav project list
+[drive] PASS precondition-seed: seeded verified V1 9fb49a4f-013d-4b0c-a032-6d5979d72fac + dist artifact (stand-in)
+[drive] PASS preview-tab-version: version selector lists V1 已验证 and selects 9fb49a4f-013d-4b0c-a032-6d5979d72fac
+[drive] PASS preview-iframe: preview link https://pv-5d2a5539711dc13b.alfred-develop.online rendered iframe heading "山野咖啡 · 本地验证应用"
+[drive] PASS publish-ui: published 9fb49a4f-013d-4b0c-a032-6d5979d72fac as shanye-verify -> https://shanye-verify.alfred-develop.online
+[drive] PASS host-routing-check: app Host serves dist/sdk.js with CSP+no-store; dashboard Host rejects /api/apps with 404
+[drive] PASS atomsdb-write-ui: published app UI wrote booking: key via window.atomsdb.set and rendered 林小满 · 19:30
+[drive] PASS atomsdb-reload-persist: reloaded published app; booking record persisted via real atomsdb API + localStorage client_id
+[drive] PASS db-app-state: DB app_state row contains the booking written through the browser
+[drive] PASS unpublish-ui: clicked 下线 + 确认下线; panel shows 未发布 and published link removed
+[drive] PASS unpublish-404-and-data-retained: published host returns 404 app_not_found; app_state row retained in DB
+[drive] feature publish-atomsdb passed; evidence in /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/docs/implementation/evidence/w2/publish-atomsdb
+EXIT_DRIVE=0

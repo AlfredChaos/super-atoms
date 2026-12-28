@@ -1,0 +1,85 @@
+{
+  "checkedAt": "2026-12-28T03:24:19.096Z",
+  "routes": [
+    {
+      "name": "projects",
+      "route": "/projects",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "项目"
+      ]
+    },
+    {
+      "name": "issues",
+      "route": "/projects/0c2e424f-5df6-45c9-b2f5-df8ba09d31aa/issues",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "未命名项目"
+      ]
+    },
+    {
+      "name": "agents",
+      "route": "/agents",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "智能体"
+      ]
+    },
+    {
+      "name": "skills",
+      "route": "/skills",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "技能"
+      ]
+    },
+    {
+      "name": "schedules",
+      "route": "/schedules",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "定时"
+      ]
+    },
+    {
+      "name": "connectors",
+      "route": "/connectors",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "连接器"
+      ]
+    },
+    {
+      "name": "console",
+      "route": "/console",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "控制台"
+      ]
+    },
+    {
+      "name": "eval",
+      "route": "/eval",
+      "unnamedButtons": [],
+      "unlabelledInputs": [],
+      "imgsWithoutAlt": [],
+      "h1": [
+        "评测"
+      ]
+    }
+  ]
+}

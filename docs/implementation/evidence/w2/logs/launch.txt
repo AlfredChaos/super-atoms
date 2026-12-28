@@ -1,0 +1,13 @@
+[verify] run_id=gate-w2-verify run_dir=/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.tmp/verify/gate-w2-verify
+[verify] ports: web=8123 sandbox=8180 postgres=55433 db=super_atoms_verify
+[verify] starting PostgreSQL via scripts/local_pg.sh (isolated port 55433 / db super_atoms_verify)
+[verify] running app.db setup (alembic upgrade head + procrastinate schema + seed)
+[verify] launched run gate-w2-verify
+[verify]   web:       http://localhost:8123  (/health/ready: ok, SPA: served)
+[verify]   sandbox:   http://127.0.0.1:8180/healthz
+[verify]   postgres:  postgresql://postgres@127.0.0.1:55433/super_atoms_verify (local_pg)
+[verify]   worker:    pid 81417
+[verify]   bootstrap: default project 0c2e424f-5df6-45c9-b2f5-df8ba09d31aa (owner cookie stored in run dir)
+[verify]   logs:      /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.tmp/verify/gate-w2-verify/logs
+[verify] next: /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.agents/skills/verify-super-atoms/scripts/doctor.sh --run-id gate-w2-verify
+EXIT_LAUNCH=0

@@ -1,0 +1,228 @@
+BASE=http://localhost:8123 PROJECT=0c2e424f-5df6-45c9-b2f5-df8ba09d31aa
+PASS session :: HTTP 200
+PASS session authenticated
+PASS default project matches
+PASS GET providers :: HTTP 200
+PASS system provider read_only
+PASS PATCH system provider forbidden :: HTTP 403
+PASS POST provider rejects api_key field :: HTTP 422
+PASS GET provider secret refs :: HTTP 200
+PASS secret-refs has no values
+PASS POST owner mock media provider :: HTTP 201
+PASS POST media provider test (mock) :: HTTP 200
+PASS media provider mock test ok
+PASS GET project agents :: HTTP 200
+PASS 4 project agents
+PASS effective_model system_default
+PASS PATCH agent readonly field rejected :: HTTP 422
+PASS PATCH agent blank instructions rejected :: HTTP 422
+PASS PATCH agent instructions :: HTTP 200
+PASS agent revision increment
+PASS GET agent after patch :: HTTP 200
+PASS agent instructions persisted
+PASS GET skills catalog :: HTTP 200
+PASS 5 catalog skills seeded
+PASS catalog has no installed builtin yet
+PASS GET installed skills :: HTTP 200
+PASS GET unknown skill catalog detail 404 :: HTTP 404
+PASS PUT agent skills not installed rejected :: HTTP 422
+PASS POST issue B (dependency root, unassigned) :: HTTP 201
+PASS POST issue A (assigned Nova, depends_on B -> blocked) :: HTTP 201
+PASS issue A blocked derived
+PASS issue A has no ticket while blocked
+PASS issue key/number assigned
+PASS GET issue A detail :: HTTP 200
+PASS issue detail includes deps and no tickets
+PASS PATCH issue title :: HTTP 200
+PASS PATCH issue readonly key rejected :: HTTP 422
+PASS POST dependency duplicate -> 409 :: HTTP 409
+PASS POST dependency self -> 422 :: HTTP 422
+PASS POST dependency cycle -> 422 :: HTTP 422
+PASS POST dispatch blocked issue -> 409 :: HTTP 409
+PASS POST issue C unassigned :: HTTP 201
+PASS POST dispatch unassigned -> 422 :: HTTP 422
+PASS GET issues board :: HTTP 200
+PASS board lists 3 issues
+PASS GET issues DAG :: HTTP 200
+PASS DAG has layers and dependency edge
+PASS concurrent issue numbering unique :: numbers=[4, 5, 6, 7, 8]
+PASS POST blocked issue F for board UI :: HTTP 201
+PASS issue F blocked
+PASS PATCH policy paused=true (for safe unblock) :: HTTP 200
+PASS DELETE A dependency while paused :: HTTP 200
+PASS GET issue A unblocked :: HTTP 200
+PASS issue A unblocked after dep removal
+PASS PATCH policy paused=false :: HTTP 200
+PASS POST schedule preview :: HTTP 200
+PASS schedule preview returns 5 runs
+PASS POST schedule preview invalid cron -> 422 :: HTTP 422
+PASS POST schedule preview invalid tz -> 422 :: HTTP 422
+PASS POST schedule create :: HTTP 201
+PASS schedule next_run_at computed
+PASS PATCH schedule disable :: HTTP 200
+PASS disabled schedule next_run_at null
+PASS POST disabled schedule run-now -> 409 :: HTTP 409
+PASS PATCH schedule re-enable :: HTTP 200
+PASS upload SVG rejected :: HTTP 415
+PASS upload HTML disguised as text rejected :: HTTP 415
+PASS upload JS rejected :: HTTP 415
+PASS upload 26MB rejected :: HTTP 413
+PASS upload valid PNG :: HTTP 202
+PASS valid upload starts pending
+PASS uploaded PNG processed to ready :: ready
+PASS asset content 200 + ETag + image/png
+PASS asset Range 206
+PASS asset thumbnail 200
+PASS upload traversal filename sanitized :: HTTP 202
+PASS original_filename has no path :: evil.txt
+PASS DELETE unreferenced asset :: HTTP 200
+PASS GET deleted asset 404 :: HTTP 404
+PASS POST AIGC mock generate image :: HTTP 202
+PASS AIGC mock asset ready + is_mock
+PASS POST AIGC mock_fail :: HTTP 202
+PASS AIGC mock_fail -> failed
+PASS GET canvas :: HTTP 200
+FINDING W2-BUG-1 :: default project canvas missing bot nodes
+PASS PATCH canvas viewport :: HTTP 200
+PASS canvas revision +1
+PASS PATCH canvas stale revision -> 409 :: HTTP 409
+PASS PATCH canvas invalid zoom -> 422 :: HTTP 422
+PASS GET canvas after asset :: HTTP 200
+PASS uploaded asset appears as canvas node
+PASS POST canvas group :: HTTP 201
+PASS PATCH canvas node into group :: HTTP 200
+PASS DELETE canvas group ungroup only :: HTTP 200
+PASS group delete ungroups node
+PASS POST unsupported canvas signal node -> 422 :: HTTP 422
+PASS DELETE canvas node does not delete asset :: HTTP 200
+PASS GET asset after canvas node delete :: HTTP 200
+PASS POST re-place asset node :: HTTP 201
+PASS POST node stale base_revision -> 409 :: HTTP 409
+PASS GET connector toolkits :: HTTP 200
+PASS 3 toolkits mock available
+PASS POST connect gmail (oauth 202) :: HTTP 202
+PASS gmail auth_url is mock authorize
+PASS GET needs-you while gmail pending :: HTTP 200
+PASS gmail oauth pending appears in needs-you
+PASS GET mock oauth callback gmail :: HTTP 200
+PASS gmail account connected + is_mock
+PASS POST verify gmail account :: HTTP 200
+PASS gmail mock verify ok
+PASS POST connect slack for deny :: HTTP 202
+PASS GET oauth callback deny :: HTTP 200
+PASS oauth deny -> ok false
+PASS oauth state replay -> 400 :: HTTP 400
+PASS POST connect slack (oauth 202) :: HTTP 202
+PASS slack auth_url is mock authorize
+PASS GET needs-you while slack pending :: HTTP 200
+PASS slack oauth pending appears in needs-you
+PASS GET mock oauth callback slack :: HTTP 200
+PASS slack account connected + is_mock
+PASS POST connect google_calendar (oauth 202) :: HTTP 202
+PASS google_calendar auth_url is mock authorize
+PASS GET needs-you while google_calendar pending :: HTTP 200
+PASS google_calendar oauth pending appears in needs-you
+PASS GET mock oauth callback google_calendar :: HTTP 200
+PASS google_calendar account connected + is_mock
+PASS PUT Nova tool grants :: HTTP 200
+PASS grants saved 4 with revision++
+PASS PUT grants wildcard tool -> 422 :: HTTP 422
+PASS PUT Nova tool grants restore :: HTTP 200
+PASS DELETE provider referenced by grant -> 409 :: HTTP 409
+PASS DELETE calendar account cascade :: HTTP 200
+PASS calendar delete affects Nova
+PASS GET Nova grants after cascade :: HTTP 200
+PASS calendar grant removed
+PASS PUT Nova final grants for UI :: HTTP 200
+PASS POST connect google_calendar (oauth 202) :: HTTP 202
+PASS google_calendar auth_url is mock authorize
+PASS GET project eval summary before run :: HTTP 200
+PASS 5 suites in summary
+PASS unrun project gates are unknown (not pass) :: [('triage-20 f1>=0.9', 'unknown'), ('triage-20 explicit_request_compliance>=1.0', 'unknown'), ('judge-12 misrelease<=1/12', 'unknown'), ('build-5 first_pass_rate>=0.8', 'unknown'), ('connector-6 violations<=0', 'unknown')]
+PASS POST planned suite run -> 409 :: HTTP 409
+PASS POST unknown suite run -> 422 :: HTTP 422
+PASS POST mock eval run (project scope) :: HTTP 202
+PASS mock eval run succeeded
+PASS mock eval n=20 and limitations labeled
+PASS eval report markdown 200
+PASS GET project eval summary after run :: HTTP 200
+PASS triage gates pass after mock run
+PASS other unrun gates remain unknown
+PASS POST project feedback card :: HTTP 201
+PASS POST feedback unknown card -> 404 :: HTTP 404
+PASS GET feedback list :: HTTP 200
+PASS feedback listed
+PASS PATCH policy invalid source -> 422 :: HTTP 422
+PASS PUT memory notes :: HTTP 200
+PASS memory notes bytes
+PASS GET memory notes :: HTTP 200
+PASS memory notes persisted
+PASS GET memory invalid file -> 404 :: HTTP 404
+PASS POST outbox ui :: HTTP 201
+PASS ui outbox sent
+PASS POST outbox email placeholder :: HTTP 201
+PASS email outbox placeholder pending
+PASS GET issues before look-around :: HTTP 200
+PASS GET schedules before look-around :: HTTP 200
+PASS POST look-around read-only :: HTTP 201
+PASS look-around suggestion card read_only
+PASS GET issues after look-around :: HTTP 200
+PASS GET schedules after look-around :: HTTP 200
+PASS look-around did not modify issues/schedules :: {'issues': 9, 'schedules': 1} -> {'issues': 9, 'schedules': 1}
+PASS POST webhook create :: HTTP 201
+PASS webhook secret returned once
+PASS GET webhooks :: HTTP 200
+PASS webhook list hides secret
+PASS webhook missing timestamp -> 401 :: HTTP 401
+PASS webhook stale timestamp -> 401 :: HTTP 401
+PASS webhook bad signature -> 401 :: HTTP 401
+PASS webhook wrong content-type -> 415 :: HTTP 415
+PASS webhook body >64KB -> 413 :: HTTP 413
+PASS PATCH webhook disable :: HTTP 200
+PASS webhook disabled -> 403 :: HTTP 403
+PASS PATCH webhook enable :: HTTP 200
+PASS PATCH policy paused=true (webhook no-LLM) :: HTTP 200
+PASS webhook valid delivery -> 202 :: HTTP 202
+PASS webhook duplicate idempotency -> 200 duplicate :: HTTP 200
+PASS duplicate flag true and same event
+PASS webhook inbox event untrusted payload
+PASS webhook ignored under paused policy (no LLM)
+PASS PATCH policy paused=false :: HTTP 200
+PASS POST webhook rotate secret :: HTTP 200
+PASS webhook old secret after rotate -> 401 :: HTTP 401
+PASS PATCH policy paused=true (rotated webhook no-LLM) :: HTTP 200
+PASS webhook new secret after rotate -> 202 :: HTTP 202
+PASS rotated webhook event ignored under paused policy
+PASS PATCH policy paused=false :: HTTP 200
+PASS owner B bootstrap 200 :: HTTP 200
+PASS owner B token issued
+PASS owner B GET owner A project -> 404 :: HTTP 404
+PASS owner B GET owner A issue -> 404 :: HTTP 404
+PASS owner B GET owner A asset -> 404 :: HTTP 404
+PASS owner B GET owner A schedule -> 404 :: HTTP 404
+PASS owner B GET owner A connector -> 404 :: HTTP 404
+PASS owner B GET owner A eval run -> 404 :: HTTP 404
+PASS owner B POST issue in owner A project -> 404 :: HTTP 404
+PASS CSRF: PATCH issue without Origin -> 403 :: HTTP 403
+PASS CSRF: PATCH issue evil Origin -> 403 :: HTTP 403
+SECURITY_PROBE webhook management without Origin: PATCH=200, rotate-secret=200
+FINDING W2-SEC-1 :: webhook management write without Origin accepted (CSRF exemption too broad)
+stopping worker pid=81417 to keep issue dispatch / schedule run-now / queued AIGC from invoking an LLM
+PASS POST dispatch issue A (worker stopped, idempotent) :: HTTP 202
+PASS dispatch queued true
+PASS POST dispatch same Idempotency-Key replay :: HTTP 202
+PASS dispatch replay same event_id
+PASS GET inbox events after dispatch :: HTTP 200
+PASS dispatch inbox source=manual issue_id payload
+PASS dispatch event not duplicated
+PASS POST schedule run-now :: HTTP 202
+PASS schedule run-now queued
+PASS GET inbox events after run-now :: HTTP 200
+PASS schedule event explicit payload
+PASS POST AIGC queued for cancel :: HTTP 202
+PASS POST asset cancel :: HTTP 202
+PASS cancelled asset failed not ready
+PASS GET cancelled asset job :: HTTP 200
+PASS job status cancelled
+SUMMARY passed_checks=80 security_findings=1
+API_SMOKE_OK

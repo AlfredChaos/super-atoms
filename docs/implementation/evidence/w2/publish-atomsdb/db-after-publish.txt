@@ -1,0 +1,30 @@
+-- project --
+id|slug|published_version_id|published_entry_route|published_at
+e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6|shanye-verify|9fb49a4f-013d-4b0c-a032-6d5979d72fac|/|2026-12-28 11:07:06.613851+08
+(1 row)
+
+-- versions --
+number|status|has_preview|preview_enabled
+1|verified|t|t
+(1 row)
+
+-- artifacts --
+version_id|file_count|total_bytes
+9fb49a4f-013d-4b0c-a032-6d5979d72fac|2|3778
+(1 row)
+
+-- app_state --
+namespace|key|value|updated_at
+shanye-verify|booking:1798427226856|{"name": "林小满", "time": "19:30"}|2026-12-28 11:07:06.862727+08
+(1 row)
+
+-- events --
+seq|type
+1|version.created
+2|version.updated
+3|preview.updated
+4|version.updated
+5|publish.updated
+6|project.updated
+(6 rows)
+

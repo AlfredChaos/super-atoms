@@ -1,0 +1,19 @@
+# PRECONDITION SEED (stand-in for Nova/Pip LLM pipeline; NOT the feature under test)
+$ /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/bin/python /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.agents/skills/verify-super-atoms/scripts/seed_precondition.py --project-id e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6
+exit=0
+--- stdout ---
+{
+  "project_id": "e2df34fa-6ed7-4d51-9b96-ee5e25f6e1d6",
+  "version_id": "9fb49a4f-013d-4b0c-a032-6d5979d72fac",
+  "version_number": 1,
+  "artifact_id": "34cafb7f-f98e-4888-bf5d-8b4ba93b2bbd",
+  "artifact_files": [
+    "index.html",
+    "assets/app.js"
+  ],
+  "summary": "预约表单与 atomsdb 持久化（前置 seed，非被测功能）",
+  "status": "verified",
+  "stand_in": "verified version + dist artifact inserted directly (Nova/Pip LLM pipeline not exercised)"
+}
+
+--- stderr ---

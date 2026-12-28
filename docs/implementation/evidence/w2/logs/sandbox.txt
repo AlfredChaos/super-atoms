@@ -1,0 +1,138 @@
+$ npm run warm-cache
+
+> super-atoms-builder-sandbox@0.1.0 warm-cache
+> node scripts/warm-cache.mjs
+
+warming offline npm cache: npm install --ignore-scripts --no-audit --no-fund --no-progress --cache /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/builder_sandbox/.cache/npm-cache
+warming offline npm cache: npm install --ignore-scripts --no-audit --no-fund --no-progress --package-lock=false --cache /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/builder_sandbox/.cache/npm-cache
+{
+  "ok": true,
+  "duration_ms": 38795,
+  "cache_dir": "/Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/builder_sandbox/.cache/npm-cache",
+  "cache_bytes": 275185566,
+  "node": "v26.8.1",
+  "npm": "11.19.0",
+  "dependencies": {
+    "clsx": "2.1.1",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "autoprefixer": "10.7.1",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}
+EXIT_WARM=0
+$ npm test
+
+> super-atoms-builder-sandbox@0.1.0 test
+> node scripts/run-tests.mjs
+
+PASS healthz (14ms) :: {"status":"ok","runtime":"node","chromium":"ok"}
+PASS success_offline_build_and_verify (4097ms) :: status=passed build=1174ms dist=8f/253044B verify(dom="Super Atoms Starter",shot=46056B)
+PASS success_repeat_idempotent (2262ms) :: status=passed dist=8f/253044B (paths+bytes identical to first run)
+PASS success_without_lockfile_and_no_screenshot (2967ms) :: status=passed dist=8f screenshot=null
+PASS success_all_whitelist_deps_offline (4441ms) :: status=passed all 14 whitelisted deps installed offline; dist=5f
+PASS screenshot_over_1mb_returns_null (2279ms) :: status=passed screenshot=null (>1MB cap, not a failure)
+PASS bad_request_malformed_json (2ms) :: request body is not valid JSON
+PASS bad_request_empty_body (2ms) :: request body is empty
+PASS bad_request_missing_fields (2ms) :: request_id must be a non-empty string (<=128 chars)
+PASS bad_request_content_type (2ms) :: content-type must be application/json
+PASS bad_request_invalid_limit_type (3ms) :: limits.timeout_ms must be a positive integer
+PASS bad_request_assets_not_array (3ms) :: assets must be an array
+PASS bad_request_options_not_object (2ms) :: options must be an object
+PASS bad_request_package_json_malformed (2ms) :: package.json is not valid JSON
+PASS path_traversal_parent (2ms) :: "../evil.txt" -> invalid file path "../evil.txt": path segment ".." is not allowed
+PASS path_absolute (2ms) :: "/etc/passwd" -> invalid file path "/etc/passwd": absolute paths are not allowed
+PASS path_traversal_nested (2ms) :: "src/../../x.ts" -> invalid file path "src/../../x.ts": path segment ".." is not allowed
+PASS path_backslash (3ms) :: "src\\..\\evil.ts" -> invalid file path "src\..\evil.ts": backslash is not allowed
+PASS path_hidden_env (2ms) :: ".env" -> invalid file path ".env": hidden or reserved path segment ".env" is not allowed
+PASS path_hidden_nested (2ms) :: "src/.hidden.ts" -> invalid file path "src/.hidden.ts": hidden or reserved path segment ".hidden.ts" is not allowed
+PASS path_dot_segment (3ms) :: "./src/x.ts" -> invalid file path "./src/x.ts": path segment "." is not allowed
+PASS path_empty_segment (2ms) :: "src//x.ts" -> invalid file path "src//x.ts": path segment "" is not allowed
+PASS path_control_char (2ms) :: "src/bad\u0001.ts" -> invalid file path "src/bad.ts": control characters are not allowed
+PASS path_node_modules (3ms) :: "node_modules/evil.js" -> invalid file path "node_modules/evil.js": reserved path prefix "node_modules/"
+PASS path_dist_prefix (2ms) :: "dist/index.html" -> invalid file path "dist/index.html": reserved path prefix "dist/"
+PASS path_binary_in_files (3ms) :: "public/assets/spot.png" -> invalid file path "public/assets/spot.png": binary assets must be sent in the "assets" array, not "files"
+PASS path_asset_traversal (2ms) :: invalid asset path "public/assets/../../evil.png": path segment ".." is not allowed
+PASS path_asset_outside_public_assets (3ms) :: invalid asset path "public/evil.png": asset paths must be under public/assets/
+PASS path_asset_duplicate (2ms) :: duplicate path "public/assets/hero.png"
+PASS asset_types_allowed_whitelist (4ms) :: all 15 binary asset extensions accepted with matching MIME
+PASS asset_mime_html_rejected (2ms) :: assets[0].path has an extension that is not allowed for binary assets: ".html"
+PASS asset_mime_svg_rejected (2ms) :: assets[0].path has an extension that is not allowed for binary assets: ".svg"
+PASS asset_mime_javascript_rejected (4ms) :: application/javascript and text/javascript assets rejected with 400 bad_request
+PASS asset_mime_extension_mismatch_rejected (2ms) :: assets[0].mime "image/jpeg" does not match extension ".png" (expected "image/png")
+PASS asset_script_content_rejected (9ms) :: HTML/SVG/script/shebang content rejected even with image/png + .png
+PASS missing_required_index_html (2ms) :: missing required file(s): index.html
+PASS missing_required_package_json (3ms) :: missing required file(s): package.json
+PASS path_entry_file_not_index_html (2ms) :: P0 sandbox only supports entry_file "index.html"
+PASS dependency_not_allowed_package (2ms) :: package.json contains dependencies outside the sandbox whitelist
+PASS dependency_not_allowed_alias_specifier (3ms) :: package.json contains dependencies outside the sandbox whitelist
+PASS dependency_not_allowed_git_specifier (2ms) :: package.json contains dependencies outside the sandbox whitelist
+PASS dependency_not_allowed_dist_tag (2ms) :: package.json contains dependencies outside the sandbox whitelist
+PASS dependency_not_allowed_overrides (2ms) :: package.json field "overrides" is not allowed
+PASS dependency_not_allowed_workspaces (3ms) :: package.json field "workspaces" is not allowed
+PASS dependency_not_allowed_optional_section (2ms) :: package.json contains dependencies outside the sandbox whitelist
+PASS dependency_not_allowed_import (2ms) :: source files import modules outside the sandbox whitelist
+PASS dependency_not_allowed_node_builtin (2ms) :: source files import modules outside the sandbox whitelist
+PASS limits_exceeded_max_files (3ms) :: too many files: 215 > max_files 200
+PASS limits_exceeded_request_tightened_max_files (2ms) :: too many files: 15 > max_files 3
+PASS limits_exceeded_request_limit_clamped_to_server_default (3ms) :: too many files: 215 > max_files 200
+PASS limits_exceeded_source_bytes (9ms) :: source bytes exceed limit: 2180201 > 2097152
+PASS limits_exceeded_assets_count (2ms) :: too many assets: 31 > max_assets 30
+PASS limits_exceeded_assets_bytes (2ms) :: asset bytes exceed limit: > 10
+PASS bad_request_invalid_asset_base64 (3ms) :: assets[0].content_base64 is not valid base64
+PASS limits_exceeded_request_body (3ms) :: body=1228839B > 1MiB server cap :: request body exceeds 1048576 bytes
+PASS limits_exceeded_request_body_default_40mb (22ms) :: body=41944111B > default 41943040B :: request body exceeds 41943040 bytes
+PASS package_json_scripts_sanitized (2150ms) :: malicious package.json scripts ignored; canonical "tsc -b && vite build" ran
+PASS limits_exceeded_dist_files (1127ms) :: status=failed build.error=limits_exceeded field=max_dist_files actual=3 limit=2
+PASS limits_exceeded_dist_bytes (1051ms) :: status=failed build.error=limits_exceeded field=max_dist_bytes actual=220989 limit=1000
+PASS build_failed_syntax_error (859ms) :: status=failed build.error=build_failed(build) dist=null verify=null
+PASS build_failed_dist_missing_index (1069ms) :: status=failed build.error=build_failed(dist)
+PASS timeout_install_phase (34ms) :: status=failed build.error=timeout stage=install duration=29ms
+PASS timeout_build_phase_slow_vite_plugin (5089ms) :: status=failed build.error=timeout stage=build duration=5005ms
+PASS verify_failed_page_error (5358ms) :: status=failed error=verify_failed page_errors=1 console_errors=0
+PASS verify_failed_console_error (2436ms) :: status=failed error=verify_failed console_errors=1
+PASS verify_failed_missing_asset_404 (2226ms) :: status=failed failed_requests=[{"url":"/missing-asset.png","method":"GET","failure":"HTTP 404"}]
+PASS verify_blocks_external_network (2110ms) :: external request blocked: [{"url":"https://example.com/external-test.js","method":"GET","failure":"blocked_external_network"}]
+PASS direct_timing_breakdown (2265ms) :: {"install_ms":629,"build_ms":440,"build_total_ms":1080,"verify_ms":1020,"end_to_end_ms":2100,"dist_files":8,"dist_total_bytes":253044,"screenshot_bytes":46056,"screenshot_skipped_reason":null,"browser_version":"159.0.8154.6","dom":{"title":"Super Atoms Starter","text_excerpt":"Get started Edit src/App.tsx and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky"}}
+PASS cleanup_temp_dirs (0ms) :: no build-*/warm-* dirs left in /tmp/build
+
+=== summary ===
+{
+  "passed": 69,
+  "failed": 0,
+  "env": {
+    "node": "v26.8.1",
+    "npm": "11.19.0",
+    "platform": "darwin-arm64",
+    "playwright_core": "1.63.0",
+    "cache_bytes": 275118594
+  },
+  "measurements": {
+    "install_ms": 629,
+    "build_ms": 440,
+    "build_total_ms": 1080,
+    "verify_ms": 1020,
+    "end_to_end_ms": 2100,
+    "dist_files": 8,
+    "dist_total_bytes": 253044,
+    "screenshot_bytes": 46056,
+    "screenshot_skipped_reason": null,
+    "browser_version": "159.0.8154.6",
+    "dom": {
+      "title": "Super Atoms Starter",
+      "text_excerpt": "Get started Edit src/App.tsx and save to test HMR Count is 0 Documentation Your questions, answered Explore Vite Learn more Connect with us Join the Vite community GitHub Discord X.com Bluesky"
+    }
+  }
+}
+EXIT_TEST=0

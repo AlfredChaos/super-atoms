@@ -1,0 +1,20 @@
+== environment ==
+commit=1f1dbffdc36ff65fccd8d0dd8b12223947cfd230
+branch=gate-w2-verify
+origin/main=1f1dbffdc36ff65fccd8d0dd8b12223947cfd230
+web_port=8123 sandbox_port=8180 pg_port=55433
+node=v26.8.1
+pnpm=10.11.0
+uv=uv 0.12.13 (0ebbd9274 2026-09-10 aarch64-apple-darwin)
+python=Python 3.13.7
+playwright=1.63.0 chromium=159.0.8154.6
+== web log check ==
+web_log_lines=1092 errors=0
+== worker error summary ==
+      1 Job schedule_scan_periodic[1](timestamp=1798427820) ended with status: Error, lasted 0.321 s
+== sandbox log ==
+builder-sandbox listening on 127.0.0.1:8180
+== process check ==
+web pid=81418 /Users/alfredchaos/orca/workspaces/super-atoms/gate-w2-verify/.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8123
+worker pid=81417 stopped
+sandbox pid=81416 /Users/alfredchaos/.local/bin/node lib/server.js

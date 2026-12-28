@@ -1,0 +1,83 @@
+# PostgreSQL state (GATE-W2 real local stack, 2026-12-28)
+## table counts
+t|n
+agent_tool_grants|3
+asset_jobs|4
+assets|4
+canvas_items|2
+connector_accounts|4
+eval_runs|3
+feedback|1
+inbox_events|4
+issues|9
+llm_calls|0
+owners|3
+projects|2
+schedules|1
+tickets|0
+tool_calls|0
+webhooks|1
+(16 rows)
+## alembic version
+version_num
+0002_idempotency_keys
+(1 row)
+## issues
+key|status|priority|assignee_type|blocked_from_deps
+SA-1|todo|medium|none|f
+SA-2|todo|high|agent|f
+SA-3|todo|medium|none|f
+SA-4|todo|medium|none|f
+SA-5|todo|medium|none|f
+SA-6|todo|medium|none|f
+SA-7|todo|medium|none|f
+SA-8|todo|medium|none|f
+SA-9|todo|medium|agent|t
+(9 rows)
+## schedules
+name|cron|timezone|enabled|has_next
+每天 08:30 上线巡检|30 8 * * *|Asia/Shanghai|t|t
+(1 row)
+## connector accounts
+toolkit|status|is_mock
+gmail|connected|t
+google_calendar|pending|t
+slack|connected|t
+slack|error|t
+(4 rows)
+## assets
+source|kind|status|is_mock
+upload|image|ready|false
+aigc|image|ready|true
+aigc|image|failed|true
+aigc|image|failed|true
+(4 rows)
+## eval runs
+suite|status|provider|model|case_count|project_scoped
+triage-20|succeeded|mock|deterministic-rules-v1|20|f
+judge-12|succeeded|mock|deterministic-rules-v1|12|f
+triage-20|succeeded|mock|deterministic-rules-v1|20|t
+(3 rows)
+## inbox events
+source|status|text
+webhook|ignored|main 分支构建通过
+webhook|ignored|rotated secret accepted
+manual|received|SA-2 到店预约表单与校验（已更新）
+schedule|received|检查昨天上线的站点是否有问题，汇总给 owner
+(4 rows)
+## procrastinate jobs
+task_name|status|attempts|count
+asset_job|todo|0|1
+asset_job|succeeded|1|4
+dispatch_outbox_periodic|succeeded|1|1
+process_inbox|todo|0|3
+process_inbox|succeeded|1|2
+run_eval|succeeded|1|1
+schedule_scan_periodic|failed|1|1
+watchdog_tick_periodic|succeeded|1|1
+(8 rows)
+## data dir files
+assets/0c2e424f-5df6-45c9-b2f5-df8ba09d31aa/3b8a463f-6e26-409c-bf0c-e2780613edc2/content.png 3570 bytes
+assets/0c2e424f-5df6-45c9-b2f5-df8ba09d31aa/3b8a463f-6e26-409c-bf0c-e2780613edc2/thumbnail.webp 5496 bytes
+assets/0c2e424f-5df6-45c9-b2f5-df8ba09d31aa/a629ba6c-ea37-4744-ba55-68c61fafd2c9/content.png 79 bytes
+assets/0c2e424f-5df6-45c9-b2f5-df8ba09d31aa/a629ba6c-ea37-4744-ba55-68c61fafd2c9/thumbnail.webp 62 bytes

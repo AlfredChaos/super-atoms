@@ -69,6 +69,7 @@ def test_agent_list_detail_and_cross_owner_isolation(provider_configured: str) -
 
         nova = next(item for item in items if item["key"] == "nova")
         assert set(nova["tools_whitelist"]) == {
+            "asset.use",
             "file.list",
             "file.read",
             "file.write",

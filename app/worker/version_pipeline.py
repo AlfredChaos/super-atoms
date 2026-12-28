@@ -28,6 +28,7 @@ from app.agent_runtime.starter import starter_files
 from app.agent_runtime.tools import normalize_relative_path, safe_join
 from app.core.config import get_settings
 from app.core.db import session_scope
+from app.domain.assets import load_version_asset_payloads
 from app.domain.builds import (
     artifact_summary,
     create_build,
@@ -574,10 +575,34 @@ def build_version(
                 session, build, conversation_id=conversation_id, ticket_id=ticket_id
             )
         resolved_build_id = build.id
+        assets_payload, asset_error = load_version_asset_payloads(
+            session,
+            version.id,
+            max_assets=int(DEFAULT_LIMITS.get("max_assets", 30)),
+            max_bytes=int(DEFAULT_LIMITS.get("max_assets_bytes", 20 * 1024 * 1024)),
+        )
+        if asset_error is not None:
+            finish_build(
+                session,
+                build,
+                status="failed",
+                duration_ms=0,
+                error=asset_error,
+                log=None,
+                conversation_id=conversation_id,
+                ticket_id=ticket_id,
+            )
+            return BuildOutcome(
+                build_id=str(build.id),
+                status="failed",
+                build_status="failed",
+                error=asset_error,
+            )
         payload = build_payload(
             version=version,
             build_id=build.id,
             limits=DEFAULT_LIMITS,
+            assets=assets_payload,
         )
 
     # Phase 2: HTTP call outside any DB transaction/connection.

@@ -133,7 +133,13 @@ def test_runtime_nova_writes_draft_via_file_tool(workspace_env, mock_llm, tmp_pa
     assert (root / "src" / "App.tsx").read_text(encoding="utf-8").startswith("export default")
     # model saw only whitelisted file tools
     request = mock_llm.state.requests[0]
-    assert set(request["tool_names"]) == {"file_list", "file_read", "file_write", "file_delete"}
+    assert set(request["tool_names"]) == {
+        "file_list",
+        "file_read",
+        "file_write",
+        "file_delete",
+        "use_asset",
+    }
 
     session = get_session_factory()()
     try:

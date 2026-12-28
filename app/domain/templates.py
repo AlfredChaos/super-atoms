@@ -87,7 +87,7 @@ AGENT_TEMPLATES: tuple[dict[str, Any], ...] = (
             "保持实现简洁可运行，不负责最终验收、发布或部署。"
         ),
         "model_config": {"provider_config_id": None, "model": None, "params": {}},
-        "tools_whitelist": ["file.list", "file.read", "file.write", "file.delete"],
+        "tools_whitelist": ["file.list", "file.read", "file.write", "file.delete", "asset.use"],
         "skills": [],
         "triggers": ["ticket.assigned"],
         "revision": 1,

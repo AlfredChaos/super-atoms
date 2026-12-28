@@ -1,0 +1,98 @@
+W3-04 线上最终部署冒烟记录（2026-12-28，bangkok k3s super-atoms）
+部署 SHA: d5457c058c262441e1d2917d4a4bb718b91ef20b
+脱敏：不含 Secret 值、Cookie/token、连接串或 API key。全程未触发真实 LLM/Composio，未修改 Secret。
+
+== 输入与镜像 ==
+push CI run 52223479940: success (backend/frontend/sandbox ✓, images skipped)
+workflow_dispatch run 52224253987 (publish_images=true, ref=main): success (backend/frontend/sandbox/images ✓)
+ghcr.io/alfredchaos/super-atoms-web:d5457c0...      OCI index digest sha256:16d3edb581567f9fcc621c9049d9dd320c4c2d44b549c834ba43e75369f87bcc  anon HTTP 200
+ghcr.io/alfredchaos/super-atoms-sandbox:d5457c0...  OCI index digest sha256:26776f9a18d51d9d6bcea5cb80911c7aeec6933327d7e758f53e8756f7217cda  anon HTTP 200
+
+== 备份与迁移 ==
+backup: /home/ubuntu/backups/super-atoms-pre-w3-04-20261228T042731Z.dump
+size: 191341 bytes  sha256: b903399c2d94bfeae84d49bd5f80fc6f717e3c932af87f5ab63d6cb30ecefef6
+pre-migration alembic_version: 0002_idempotency_keys
+job/migrate: Complete 1/1; logs: "alembic: head; procrastinate: already-present"
+post-migration alembic_version: 0002_idempotency_keys
+provider_configs system: scope=system kind=llm adapter=deepseek default_model=deepseek-chat is_default=true enabled=true
+
+== 部署与 Pod ==
+rollout web/worker/builder-sandbox: all successfully rolled out
+web-6f5498887f-ltzxj            1/1 Running 0 restarts image super-atoms-web:d5457c0...      start 2026-12-28T04:36:04Z
+worker-65bd9b6d79-md7ml         1/1 Running 0 restarts image super-atoms-web:d5457c0...      start 2026-12-28T04:36:04Z
+builder-sandbox-f897db585-v227j  1/1 Running 0 restarts image super-atoms-sandbox:d5457c0... start 2026-12-28T04:36:04Z
+migrate-98cm9                   0/1 Completed 0 restarts image super-atoms-web:d5457c0...
+sandbox /healthz (in-container): 200 {"status":"ok","runtime":"node","chromium":"ok"}
+worker -> builder-sandbox Service /healthz: 200 same; worker DATA_DIR=/data
+
+== 健康与主域 ==
+GET /health/live  -> 200 application/json {"status":"alive","service":"super-atoms"}
+GET /health/ready -> 200 application/json {"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"adapter":"deepseek","default_model":"deepseek-chat"}}
+GET /             -> 200 text/html 601B (title Super Atoms, id="root", entry /assets/index-nHXdp7Cn.js)
+GET /skills       -> 200 text/html 601B (same SPA html)
+GET /assets/index-nHXdp7Cn.js -> 200 text/javascript 390049B
+GET /skills/foo   -> 404 application/json {"error":{"code":"not_found",...}}
+GET /api/nope     -> 404 application/json {"error":{"code":"not_found",...}}
+GET /api/projects (no cookie) -> 401 application/json {"error":{"code":"unauthenticated",...}}
+
+== 新 owner / Cookie / Host ==
+POST /api/session/bootstrap -> 200; Set-Cookie: sa_owner=<redacted>; HttpOnly; Secure; SameSite=Lax; Path=/ (no Domain)
+owner_created=true authenticated=true system_provider_ok=true; default_project key=SA is_default=true
+GET /api/session  -> 200 authenticated=true project_count=1 system_provider_ok=true; features.demo_tools=false
+GET /api/projects -> 200 1 default project (SA)
+GET /api/home     -> 200 default_project=SA needs_you_count=0 suggestions=3
+unknown app host https://pv-nonexistent-w304.alfred-develop.online/ -> 404 application/json app_not_found
+
+== W2/W3 只读 API 抽样（新 owner 默认项目） ==
+200: /api/eval/suites (5 suites: triage-20, judge-12, build-5, concierge-8, connector-6)
+200: /api/eval/runs (0), /api/eval/summary (suites=5, gates=5, disagreements_open=0)
+200: /api/skills/catalog (8 inc. atomsdb-client), /api/skills/installed
+200: /api/connectors/toolkits (3: gmail, google_calendar, slack), /api/connectors/accounts
+200: /api/settings/llm (effective_model=deepseek-chat, system_default_provider_id set)
+200: /api/providers (1 system default deepseek/deepseek-chat enabled), /api/providers/secret-refs
+200: /api/projects/{id}/agents (Milo/Nova/Pip/Scout), schedules, webhooks, memory (4 files)
+200: /api/projects/{id}/issues, canvas (revision=1, 4 nodes, 4 bots milo/nova/pip/scout)
+200: /api/projects/{id}/versions, tickets, needs-you, decisions, inbox-events, outbox-messages, policy, overview, assets
+
+== 新测试 owner 的完整非 LLM 流程 ==
+POST /api/projects -> 201 (key P01)
+POST /api/projects/{pid}/issues -> 201 P01-1 status=todo assignee_type=none
+PATCH /api/issues/{iid} -> 200 title/priority updated; GET detail 200; list count=1
+POST /api/projects/{pid}/schedules (cron 30 8 * * *, enabled=false) -> 201 next_run_at=null
+POST /api/schedules/preview -> 200 two future runs
+POST /api/projects/{pid}/webhooks -> 201 secret whsec_* shown once; GET list has_secret_field=false; rotate-secret 200
+POST /api/projects/{pid}/assets (tiny PNG) -> 202; poll GET /api/assets/{aid} -> status ready; content 200 image/png 70B
+POST assets evil.svg image/svg+xml -> 415 unsupported_media_type ("MIME image/svg+xml is explicitly blocked")
+POST assets svg-as-evil.svg.png image/png -> 415 unsupported_media_type ("Content looks like SVG/HTML/script ...")
+seed_precondition.py (verified version + dist artifact, non-LLM stand-in; Nova/Pip not exercised):
+  version_id=0638c0a1-6337-4b20-b6c9-efd5504727a8 number=1 status=verified artifact files [index.html, assets/app.js]
+POST .../preview-link -> 200 preview_slug=f87c4a3f39241627
+  GET https://pv-f87c4a3f39241627.alfred-develop.online/ -> 200 text/html 2038B (CSP, nosniff, no-store, no Set-Cookie)
+  GET .../sdk.js -> 200 application/javascript
+  atomsdb PUT/GET /api/apps/pv-<slug>/state/smoke%3Apreview -> 200; wrong namespace -> 404 namespace_host_mismatch
+POST /api/projects/{pid}/publish {slug: w304-smoke-53015f} -> 200 published_url=https://w304-smoke-53015f.alfred-develop.online
+  GET / -> 200 text/html 2038B (CSP, nosniff, no-store, no Set-Cookie)
+  GET /sdk.js -> 200 application/javascript; GET /assets/app.js -> 200 text/javascript
+  atomsdb PUT /api/apps/w304-smoke-53015f/state/booking%3A1 -> 200
+  atomsdb GET booking:1 -> 200 value present; LIST -> 200 total=1 (persisted)
+  app host + owner cookie GET /api/projects -> 401 unauthorized, no Set-Cookie; app host /health/live -> 404
+DB direct check: app_state rows for pv-<preview> and <slug> present; project versions=1; alembic=0002_idempotency_keys
+Cleanup:
+  DELETE schedule/webhook/asset -> 200; DELETE preview-link -> 200; POST unpublish -> 200
+  post-unpublish <slug> host -> 404 app_not_found; preview host -> 404 app_not_found
+  SQL delete app_state test namespaces/client + owner (cascade)
+  residual counts: owners=0 projects=0 issues=0 versions=0 artifacts=0 schedules=0 webhooks=0 assets=0 app_state=0 slug_project=0
+  removed pod /tmp/w304seed; removed empty /data/assets/<pid>; old cookie now 401
+
+== Worker / Web 日志 ==
+worker observed 2026-12-28T04:36:07Z -> 04:39:51Z (>3 min): 41 log lines; Traceback=0 ERROR=0 KeyError=0
+  schedule_scan_periodic[176] Success; [179] Success; [181] Success (created_count=0)
+  watchdog_tick_periodic / dispatch_outbox_periodic Success
+DB procrastinate_jobs:
+  schedule_scan_periodic succeeded n=51 max_id=181; failed n=31 max_id=68 (historical old image, no new failed)
+  dispatch_outbox_periodic succeeded n=82; watchdog_tick_periodic succeeded n=17
+web logs 248 lines: Traceback=0 ERROR=0 LoggingError=0
+
+== 结论 ==
+非 LLM 验收与冒烟全部通过；测试数据/资源已清理。
+未决/阻塞见 w3-04-unmet.md 与 deploy.md §14。

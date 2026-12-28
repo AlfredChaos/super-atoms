@@ -589,3 +589,53 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 | §13.4 阻塞状态 | **已解除**：#39 修复上线并复验通过，worker 日志无 traceback、`schedule_scan_periodic` 任务为 `Success` |
 | 回滚参考 | 上一版 `1f1dbffdc36ff65fccd8d0dd8b12223947cfd230`（含 §13.4 的 #39 缺陷）；本次无 schema 变更（仍 `0002_idempotency_keys`），镜像回滚即可；备份见上表。§7 SRE 待办（#6/#7/#8/#10）仍待办 |
 
+## 14. W3-04 最终部署（2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要与 HTTP 结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未调用真实 LLM/Composio。证据输出另存 `docs/implementation/evidence/final/w3-04-deploy-smoke.txt`，未满足/阻塞项见 `docs/implementation/evidence/final/w3-04-unmet.md`。
+
+### 14.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `d5457c058c262441e1d2917d4a4bb718b91ef20b`（合并 `w3-02-ux-fixes`；含 W3-01 安全测试套件、W3-02 UX/响应式修复、W3-03 文档及此前 W2 全部修复） |
+| main push CI | [`52223479940`](https://github.com/AlfredChaos/super-atoms/actions/runs/52223479940)（`push`，2026-12-28T04:20:58Z → 04:26:51Z，结论 **success**；`backend` ✓ 04:21:03→04:26:50Z、`frontend` ✓ 04:21:04→04:21:41Z、`sandbox` ✓ 04:21:05→04:22:49Z；`images` 按设计 skipped） |
+| 按需发布 run | [`52224253987`](https://github.com/AlfredChaos/super-atoms/actions/runs/52224253987)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T04:27:20Z → 04:35:26Z，结论 **success**；`frontend` ✓ 04:27:28→04:28:10Z、`sandbox` ✓ 04:27:28→04:29:18Z、`backend` ✓ 04:27:27→04:33:29Z、`images` ✓ 04:33:36→04:35:26Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:d5457c058c262441e1d2917d4a4bb718b91ef20b` → `sha256:16d3edb581567f9fcc621c9049d9dd320c4c2d44b549c834ba43e75369f87bcc`；`ghcr.io/alfredchaos/super-atoms-sandbox:d5457c058c262441e1d2917d4a4bb718b91ef20b` → `sha256:26776f9a18d51d9d6bcea5cb80911c7aeec6933327d7e758f53e8756f7217cda`；两包匿名 manifest 拉取均 **HTTP 200** |
+| 清单差异 | 相对 `3d9324b`：`deploy/k8s/`、`Dockerfile`、`alembic/`、`.github/` 无改动（ConfigMap/Services/PVC/Ingress/NetworkPolicy apply 仅 `deny-all` 报 `configured`、其余 `unchanged`，仅三个 Deployment 镜像 tag 更新为 `d5457c0…`）；未修改任何 Secret |
+
+### 14.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w3-04-20261228T042731Z.dump`（`pg_dump -Fc -d super_atoms`，**191,341 B**，`sha256:b903399c2d94bfeae84d49bd5f80fc6f717e3c932af87f5ab63d6cb30ecefef6`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 先 `delete job migrate` 并用 `d5457c0` 镜像重建；`job/migrate` **Complete 1/1**（job `migrate-98cm9`，04:35:47Z 启动）；日志 `alembic: head; procrastinate: already-present`；无新 Alembic 版本，迁移后 `alembic_version=0002_idempotency_keys` |
+| DB schema / provider 核对 | `alembic_version=0002_idempotency_keys`；`provider_configs` 保留 `scope=system, kind=llm, adapter=deepseek, default_model=deepseek-chat, is_default=true, enabled=true`（未改动） |
+| Rollout | `kubectl apply` 渲染后的完整清单，`rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（约 20s）；Pod：`web-6f5498887f-ltzxj`、`worker-65bd9b6d79-md7ml`、`builder-sandbox-f897db585-v227j` 均 **Running 1/1、RESTARTS 0**，镜像 tag `d5457c0…`，启动 `2026-12-28T04:36:04Z`；`migrate-98cm9` Completed；三个 Deployment 1/1 Ready |
+| 沙箱内部 | `builder-sandbox` 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` Pod 经 Service `builder-sandbox:8080/healthz` **200** 同样内容；`worker` `DATA_DIR=/data` |
+
+### 14.3 线上非 LLM 冒烟
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"adapter":"deepseek","default_model":"deepseek-chat",...}}`（`system_provider` 当前值 **`ok`**，`system_default` 为系统默认 DeepSeek Provider；内部 `provider_id` 脱敏不展开） |
+| `/`、`/skills`、静态资源 | 均 **200** `text/html` 601 B（`<title>Super Atoms</title>`、`<div id="root">`、入口 `/assets/index-nHXdp7Cn.js`）；该 JS **200** `text/javascript` 390,049 B |
+| `/skills/foo`、`/api/nope` | 均 **404** `application/json` 错误信封 `{"error":{"code":"not_found",...}}` |
+| 未登录 `/api/projects` | **401** `application/json` `{"error":{"code":"unauthenticated",...}}` |
+| 新无痕/无 Cookie bootstrap | `POST /api/session/bootstrap` **200** `owner_created=true, authenticated=true, system_provider_ok=true`，默认项目 `key=SA, is_default=true`；`Set-Cookie: sa_owner=<脱敏>; HttpOnly; Secure; SameSite=Lax; Path=/`（无 `Domain`） |
+| 带 Cookie 基础 API | `/api/session` **200**（`authenticated=true, project_count=1, system_provider_ok=true`）；`/api/projects` **200**（1 个默认项目）；`/api/home` **200**（`default_project=SA, needs_you_count=0, suggestions=3`） |
+| 应用域 unknown host | `https://pv-nonexistent-w304.alfred-develop.online/` → **404** `application/json` `{"error":{"code":"app_not_found",...}}` |
+| `pv-*` 与 `<slug>` 子域（seed 验证版本） | 用 `seed_precondition.py` 在测试项目写入 verified 版本 + dist artifact（**非 LLM 前置 seed，stand-in；Nova/Pip 未执行**）；`POST .../preview-link` → `preview_url=https://pv-f87c4a3f39241627.alfred-develop.online`：`/` **200** `text/html` 2038 B（CSP/nosniff/no-store、无 Set-Cookie），`/sdk.js` **200** `application/javascript`，atomsdb PUT/GET **200**（错误 namespace → **404** `namespace_host_mismatch`）。`POST .../publish {"slug":"w304-smoke-53015f"}` → `https://w304-smoke-53015f.alfred-develop.online`：`/` **200** `text/html` 2038 B（同上安全头），`/sdk.js`/`/assets/app.js` **200**，atomsdb PUT/GET/LIST **200** 且值持久化（`total=1`；DB `app_state` 查出对应行）；app Host 携 owner Cookie 访问 `/api/projects` **401** `unauthorized` 且无 Set-Cookie；app Host `/health/live` **404** |
+| W2/W3 只读 API（新 owner 默认项目） | 全 **200**：`/api/eval/suites`（5 个 suite：triage-20/judge-12/build-5/concierge-8/connector-6）、`/api/eval/runs`（0）、`/api/eval/summary`（suites=5,gates=5,disagreements_open=0）、`/api/skills/catalog`（8 个，含 `atomsdb-client`）、`/api/skills/installed`、`/api/connectors/toolkits`（gmail/google_calendar/slack）、`/api/connectors/accounts`、`/api/settings/llm`、`/api/providers`（1 个 system default deepseek/deepseek-chat enabled）、`/api/providers/secret-refs`、`/api/projects/{id}/agents`（Milo/Nova/Pip/Scout）、`schedules`、`webhooks`、`memory`（4 文件）、`issues`、`canvas`（revision=1、共 4 节点、4 个 bot：milo/nova/pip/scout）、`versions`、`tickets`、`needs-you`、`decisions`、`inbox-events`、`outbox-messages`、`policy`、`overview`、`assets` |
+| 新测试 owner 完整非 LLM 流程（创建 → 清理） | `POST /api/projects` **201**（key `P01`）；`POST .../issues` **201**（`P01-1`, `status=todo`, `assignee_type=none`，不触发 LLM/agent）；`PATCH /api/issues/{id}` **200**（title/priority 更新）；`GET` detail/list **200**。`POST .../schedules`（`30 8 * * *`, `enabled=false`）**201**；`POST /api/schedules/preview` **200**。`POST .../webhooks` **201**（`secret` 仅创建时返回 `whsec_*`；列表 `has_secret_field=false`；`rotate-secret` **200**）。资产：PNG 上传 **202** → poll **ready**，`/content` **200** `image/png` 70 B；`evil.svg`（`image/svg+xml`）**415** `unsupported_media_type`；SVG 伪装 `image/png` 同样 **415**；`DELETE /api/assets/{id}` **200**。清理：DELETE schedule/webhook/asset、disable preview-link、unpublish 均 **200**；unpublish 与禁用预览后子域均 **404** `app_not_found`；SQL 删除测试 `app_state` 行与测试 owner（级联）；复核残留 `owners/projects/issues/versions/artifacts/schedules/webhooks/assets/app_state/slug` 全为 **0**，移除 pod 内临时 seed 脚本与空 `/data/assets/<pid>` 目录，旧 Cookie 访问 `/api/session` **401** |
+| Worker 日志（启动 04:36:07Z，观察至 04:39:51Z，≥3 分钟） | 41 行：`Traceback`=**0**、`ERROR`=**0**、`KeyError`=**0**；`schedule_scan_periodic[176]/[179]/[181]` 均 `ended with status: Success`（`created_count=0`）；`watchdog_tick_periodic`、`dispatch_outbox_periodic` 均 `Success` |
+| DB `procrastinate_jobs` 复核 | `schedule_scan_periodic` succeeded n=51（max id 181）、failed n=31（max id 68，历史旧镜像记录，无新增 failed）；`dispatch_outbox_periodic` succeeded n=82（max id 182）；`watchdog_tick_periodic` succeeded n=17（max id 172） |
+| Web 日志 | tail 248 行：`Traceback`=**0**、`ERROR`=**0**、`Logging error`=**0**（本次未再出现 §12.5 的 uvicorn access logger 问题） |
+
+### 14.4 未决项与回滚
+
+- **真实 LLM E2E 阻塞**（owner item 137）：issue #35 要求的「无痕浏览器首页 prompt → 生成 → 预览 → 发布 `<slug>` → atomsdb → 刷新仍在」依赖真实 LLM Provider 调用；本任务禁止调用真实 LLM、禁止改 Secret，**该验收项未通过（blocked by owner LLM 决策）**，未伪造。当前 Provider 配置就绪状态仅记录于 `/health/ready` 与 `/api/providers`（system default DeepSeek）；owner 决定后按 §3/§4.4/§5 切换/发布/复验。
+- **未在线上执行**：系统默认 Provider 缺失时 `/health/ready` 503 的负向检查（需改线上配置/Secret，本次约束禁止）；离线测试与本地 verify skill 覆盖，线上状态 `[未验证]`。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/`，建议纳入轮转。
+- **回滚参考**：上一已知良好 SHA `3d9324b728bb396bb59af57e0500cdc6379438bd`（§13.5）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚即可（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:3d9324b…`，worker/sandbox 同步替换并 `rollout status`）；备份见 §14.2。
+

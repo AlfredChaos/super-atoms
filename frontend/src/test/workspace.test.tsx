@@ -30,6 +30,9 @@ const C2: Conversation = {
   current_version_id: null,
 };
 
+/** PreviewTab is a lazy chunk gated on versions + publish queries; CI can be slower than the 1s default. */
+const QUERY_TIMEOUT = { timeout: 5_000 } as const;
+
 const P2 = "p_other";
 const C_P2: Conversation = {
   id: "c_p2",
@@ -350,7 +353,16 @@ describe("WorkspacePage orchestration", () => {
 
     const previewTab = screen.getByRole("tab", { name: "预览" });
     await waitFor(() => expect(previewTab).toHaveAttribute("aria-selected", "true"));
-    const selector = await screen.findByTestId("version-selector");
+    // The publish query is only requested once PreviewTab's lazy chunk has mounted;
+    // wait for it, then for the selector (which waits on versions + publish data).
+    await waitFor(
+      () =>
+        expect(
+          fetchCalls(fetchMock).some(([url]) => url === `/api/projects/${PROJECT_ID}/publish`),
+        ).toBe(true),
+      QUERY_TIMEOUT,
+    );
+    const selector = await screen.findByTestId("version-selector", undefined, QUERY_TIMEOUT);
     await waitFor(() => expect(selector).toHaveAttribute("data-value", "v_1"));
     expect(await screen.findByTestId("preview-iframe")).toHaveAttribute("src", VERSION.preview_url);
   });

@@ -16,6 +16,9 @@ import {
 import { apiError, fetchCalls, installFetch, jsonResponse } from "./mock-api";
 import { chooseSelectOption } from "./select-helpers";
 
+/** PreviewTab gates its body on versions + publish queries; CI can be slower than the 1s default. */
+const QUERY_TIMEOUT = { timeout: 5_000 } as const;
+
 const V2: VersionSummary = {
   ...VERSION,
   id: "v_2",
@@ -158,9 +161,19 @@ afterEach(() => {
 describe("PreviewTab", () => {
   it("selects versions, renders a sandboxed iframe, supports refresh/new-tab/copy and preview-link generation", async () => {
     const { fetchMock, onSelectVersion } = renderPreview();
-    expect(await screen.findByTestId("preview-tab")).toBeInTheDocument();
+    await waitFor(
+      () => {
+        const urls = fetchCalls(fetchMock).map(([url]) => url);
+        expect(urls.some((url) => url.startsWith(`/api/projects/${PROJECT_ID}/versions`))).toBe(true);
+        expect(urls).toContain(`/api/projects/${PROJECT_ID}/publish`);
+      },
+      QUERY_TIMEOUT,
+    );
+    expect(
+      await screen.findByTestId("preview-tab", undefined, QUERY_TIMEOUT),
+    ).toBeInTheDocument();
 
-    const selector = await screen.findByTestId("version-selector");
+    const selector = await screen.findByTestId("version-selector", undefined, QUERY_TIMEOUT);
     await waitFor(() => expect(selector).toHaveAttribute("data-value", "v_1"));
     fireEvent.click(selector);
     expect(screen.getAllByRole("option")).toHaveLength(3);

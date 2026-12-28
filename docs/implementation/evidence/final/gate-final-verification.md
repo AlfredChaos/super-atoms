@@ -26,6 +26,7 @@
 | 本地栈 cleanup | `.agents/skills/verify-super-atoms/scripts/cleanup.sh --run-id gate-final-verify` | exit 0；端口/进程/临时目录归零 | [`gate-final/logs/cleanup.txt`](gate-final/logs/cleanup.txt)、[`doctor-post-cleanup.txt`](gate-final/logs/doctor-post-cleanup.txt) |
 | 线上只读 | curl 命令见 [`gate-final/logs/online-check.txt`](gate-final/logs/online-check.txt) | 全部符合预期（见 §4） | [`gate-final/logs/online-check.txt`](gate-final/logs/online-check.txt) |
 | 仓库/文档 | secret 扫描、`.env.example` 覆盖、链接检查、可见性、main 同步 | 见 §5 | [`gate-final/logs/repo-checks.txt`](gate-final/logs/repo-checks.txt) |
+| 文档修正后复查 | 链接检查 + stale 文案 grep + secret 扫描 | 68 文件 / 292 条相对链接 / 0 缺失；secret 仅夹具/占位符 | [`gate-final/logs/repo-checks-post-doc-fix.txt`](gate-final/logs/repo-checks-post-doc-fix.txt) |
 | Skill 语法 | `node --check .agents/skills/verify-super-atoms/scripts/drive.mjs && bash -n .agents/skills/verify-super-atoms/scripts/drive.sh` | `SYNTAX_OK` | 终端输出（本记录） |
 
 **基线差异说明**：任务基线后端 `421 passed / 1 skipped`；本次 `main@805a10a` 实测 `422 passed / 1 skipped`，差的 1 个是 W3-02（`d5e3a1f`）新增的 N1 测试 `tests/test_w2_05_providers.py::test_mock_media_provider_allows_omitted_or_empty_api_key_ref`（`git diff 1497b5f..d5457c0 -- tests` 确认），无失败/跳过变化。前端 32 files/207、sandbox 69/69、eval mock 指标与 W3 基线一致。
@@ -196,7 +197,7 @@ ghcr.io/alfredchaos/super-atoms-sandbox:d5457c058c262441e1d2917d4a4bb718b91ef20b
 - **文档相对链接**：`files=67 relative_links=277 bad=0`（README、THIRD_PARTY_NOTICES、docs 非证据 md、verify skill 文档）。
 - **仓库可见性/同步**：`{"isPrivate":false,"visibility":"PUBLIC"}`；`main == origin/main == 805a10af7291053f31e1c03596aae7bd91dd67fb`（只 fetch，未 push）。
 - **新增证据脱敏**：对 `docs/implementation/evidence/final/gate-final` 的 `sk-…/ghp_…/sa_owner=…/Bearer …/PRIVATE KEY` 扫描只命中 `logs/repo-checks.txt` 中引用的测试夹具行，无真实 Cookie/token/密钥值。
-- **交付文档一致性发现（未改，待 owner）**：见 [`docs/implementation/gate-final.md`](../../gate-final.md) §5.3（README:8/160/161/180、demo-script:8/68、submission-checklist:11/72 的旧 SHA/旧测试数/旧窄屏占位表述）。
+- **交付文档一致性修正（后续提交）**：原发现（README:8/160/161/180、demo-script:8/68、submission-checklist:11/72 的旧 SHA/旧测试数/旧窄屏占位表述）已按当前实际状态修正（部署 `d5457c0`、pytest 422/1、前端 32/207、窄屏 W3-02、真实 LLM E2E 未验证 / item 137 待决策）；修后复跑链接检查 68 文件/292 条 0 缺失，stale-grep 仅剩“已移除旧占位”的否定性说明，secret 扫描仅测试夹具/占位符（[`logs/repo-checks-post-doc-fix.txt`](gate-final/logs/repo-checks-post-doc-fix.txt)）。详见 [`docs/implementation/gate-final.md`](../../gate-final.md) §5.3。
 
 ## 6. verify-super-atoms 更新记录（仅 skill 文档/脚本）
 

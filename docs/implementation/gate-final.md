@@ -6,7 +6,7 @@
 > **基线同步**：验证前 `git fetch origin main`，`main == origin/main == 805a10a`（未 push / 未开 PR）。
 > **任务约束**：不调用真实 LLM/Composio、不改 Secret、不 push/PR、不泄露密钥、清理本地服务/端口/临时数据；真实 LLM 渠道待 **owner item 137** 决策。
 > **证据**：[`evidence/final/gate-final-verification.md`](evidence/final/gate-final-verification.md) · 证据目录 [`evidence/final/gate-final/`](evidence/final/gate-final/)（81 文件 / 3.4 MB：3 个 journey、18 张页面截图、8 张发布旅程截图、命令/测试/线上/仓库日志）
-> **结论**：**CONDITIONAL GO（非 LLM 终检全 PASS，0 P0 blocker；放行提交以 owner 决策与文档收尾为条件）**。本地真实栈 `launch → doctor → publish-atomsdb 12/12 + eval-or-canvas 4/4 + pages 6 步/15 路由 → cleanup`、全量回归（backend 422 passed/1 skipped、frontend 32 files/207、sandbox 69/69、eval mock exit 0）、线上只读终检（`/health/ready` 四 ok、静态资源、无 Cookie 401、未知 `pv-*`/`<slug>` 404、GHCR 匿名 200 且 digest 匹配）与仓库/文档检查均通过；`llm_calls=0`/`tool_calls=0`，未调用真实 LLM。**条件**：(1) issue #35/#36 验收中的真实线上 LLM 主链 E2E（首页 prompt → 生成 → 预览 → 发布 → atomsdb → 刷新仍在）当前 **BLOCKED by owner item 137**，需 owner 决策执行或书面接受风险；(2) 3 份交付文档存在过时表述（见 §5.3），按本次约束未改，需 owner 在提交前修正；(3) 飞书副本第 4 节由 owner 填写并提交。
+> **结论**：**CONDITIONAL GO（非 LLM 终检全 PASS，0 P0 blocker；放行提交以 owner 决策与文档收尾为条件）**。本地真实栈 `launch → doctor → publish-atomsdb 12/12 + eval-or-canvas 4/4 + pages 6 步/15 路由 → cleanup`、全量回归（backend 422 passed/1 skipped、frontend 32 files/207、sandbox 69/69、eval mock exit 0）、线上只读终检（`/health/ready` 四 ok、静态资源、无 Cookie 401、未知 `pv-*`/`<slug>` 404、GHCR 匿名 200 且 digest 匹配）与仓库/文档检查均通过；`llm_calls=0`/`tool_calls=0`，未调用真实 LLM。**条件**：(1) issue #35/#36 验收中的真实线上 LLM 主链 E2E（首页 prompt → 生成 → 预览 → 发布 → atomsdb → 刷新仍在）当前 **BLOCKED by owner item 137**，需 owner 决策执行或书面接受风险；(2) 3 份交付文档的原过时表述（见 §5.3）已在本分支后续提交修正；(3) 飞书副本第 4 节由 owner 填写并提交。
 
 ## 0. 门禁摘要
 
@@ -17,14 +17,14 @@
 | 全量回归复验 | **PASS** | backend：`uv sync --frozen`、`ruff check .` All checks passed、`pytest -q` **422 passed / 1 skipped**（155.38s；基线 421/1 + W3-02 新增 1 个 N1 测试）；frontend：install/typecheck/test **32 files / 207 tests** /build 全 exit 0（入口 390.04 kB / gzip 124.56 kB）；sandbox：`npm test` **69 passed / 0 failed**；eval mock：`triage-20`（n=20, f1=1.0, explicit=1.0）、`judge-12`（n=12, agreement=1.0, misrelease=0.0），3 gates pass，exit 0 |
 | 线上只读终检 | **PASS** | `/health/ready` **200**（database/migrations/system_provider/asset_store 全 `ok`）；`/` 200 + 静态入口 `/assets/index-nHXdp7Cn.js` 200（390,049 B）；`/skills/foo`、`/api/nope` 404；无 Cookie `/api/projects` 401；未知 `pv-*` 与 `<slug>` 子域 404 `app_not_found`；GHCR d5457c0 两镜像匿名 manifest **200** 且 digest 与 §14 一致 |
 | 安全/QA | **PASS（0 blocker）** | W3-01 security-matrix：15 新增安全测试 / 聚焦 85 passed / 全量 421 passed·1 skipped / **0 blocker / 5 accepted risks**；GATE-W2 5 should-fix（S1–S5）与 3 nit（N1–N3）全部修复并有证据（§5.1/§5.2）；无 P0 blocker |
-| 仓库与提交材料 | **PASS（3 处过时文档待 owner 修正）** | 仓库 PUBLIC；`main == origin/main`；无真实密钥/Cookie/个人数据（仅测试夹具/占位符）；相对链接 67 文件 277 条 0 缺失；`.env.example` 覆盖 Settings 29/29 字段（+3 个代码直接读取的 env）；LICENSE MIT / THIRD_PARTY_NOTICES / README / plan / eval-report / demo-script / submission-checklist 齐全 |
+| 仓库与提交材料 | **PASS（原 3 处过时文档行已修正）** | 仓库 PUBLIC；`main == origin/main`；无真实密钥/Cookie/个人数据（仅测试夹具/占位符）；相对链接 68 文件 292 条 0 缺失（修文档后复跑）；`.env.example` 覆盖 Settings 29/29 字段（+3 个代码直接读取的 env）；LICENSE MIT / THIRD_PARTY_NOTICES / README / plan / eval-report / demo-script / submission-checklist 齐全 |
 | 真实 LLM 主链 / 真实暂停 run HITL / 真实 Composio | **BLOCKED / 未验证** | 约束禁止调用真实 LLM/Composio；见 §6；需 owner item 137 决策后补验或书面接受风险 |
 | 飞书副本提交 | **待 owner** | 未打开/未修改飞书文档；填写清单见 §7 |
 
 ## 1. 范围与约束执行
 
 - **只做非 LLM 终检**：所有本地/线上操作均未触发真实 LLM、Composio、真实 OAuth 或 GitHub 安装；本地 run env 使用 `SYSTEM_LLM_API_KEY=local-verify-placeholder-not-a-real-key`，仅满足 Provider seed 与 `/health/ready`。
-- **未改业务代码**：`app/`、`frontend/src/`、`builder_sandbox/`、`deploy/`、`alembic/`、`tests/` 均未改动；仅更新 `.agents/skills/verify-super-atoms/`（`scripts/drive.mjs`、`scripts/drive.sh`、`SKILL.md`、`features/README.md`、`features/eval-or-canvas.md`、新增 `features/pages.md`）与新增 `docs/implementation/gate-final.md`、`docs/implementation/evidence/final/gate-final-verification.md`、`docs/implementation/evidence/final/gate-final/**`。
+- **未改业务代码**：`app/`、`frontend/src/`、`builder_sandbox/`、`deploy/`、`alembic/`、`tests/` 均未改动；更新 `.agents/skills/verify-super-atoms/`（`scripts/drive.mjs`、`scripts/drive.sh`、`SKILL.md`、`features/README.md`、`features/eval-or-canvas.md`、新增 `features/pages.md`），新增 `docs/implementation/gate-final.md`、`docs/implementation/evidence/final/gate-final-verification.md`、`docs/implementation/evidence/final/gate-final/**`；后续提交按本门禁发现修正 `README.md`、`docs/demo-script.md`、`docs/submission-checklist.md` 的过时行并同步本文件与证据说明。
 - **未改 Secret / 未 push / 未开 PR / 未改飞书**；本地服务已清理（端口 8125/8182/55435 无监听、无 uvicorn/app.worker/lib/server.js 残留、run 目录与 `.tmp/pgdata` 已移除）。
 
 ## 2. verify-super-atoms 最终验证（issue #36 步骤 2）
@@ -117,21 +117,21 @@
 | W2-N2 | Connectors OAuth request 在 Console NeedsYou 无直达链接 | **已修**（`d5e3a1f`） | 本次 `pages`：Console 待你处理 OAuth 项显示 `打开授权链接`（mock-authorize URL）与 `去连接器页面`（`/connectors`） |
 | W2-N3 | 资产响应缺少 `nosniff` | **已修**（`a5696f7`） | security-matrix §5.4：资产 content/thumbnail/download 与应用子域均带 `X-Content-Type-Options: nosniff` |
 
-### 5.3 提交材料一致性检查（发现项，未改，待 owner 修正）
+### 5.3 提交材料一致性检查（原过时表述已修正）
 
-- **通过项**：公开仓库 `AlfredChaos/super-atoms` 为 PUBLIC；`main == origin/main == 805a10a`；LICENSE 为 MIT © 2026 Alfred Chaos；`THIRD_PARTY_NOTICES.md` 含 shadcn/ui、AI Elements、open-bot-avatar、@xyflow/react、CodeMirror、Python 依赖版本/许可证声明（传递依赖与二进制分发前生成完整 NOTICE 的说明已写明）；`README.md`、`docs/implementation/plan.md`、`docs/eval-report.md`、`docs/demo-script.md`、`docs/submission-checklist.md` 均存在；`README` 相对链接 67 文件 **277 条全部解析，0 缺失**；`.env.example` 覆盖 `app/core/config.py` Settings **29/29** 字段，另含 `ASSET_MAX_BYTES`、`BUILDER_SANDBOX_TIMEOUT_SECONDS`、`GITHUB_TOKEN`（三者在代码中通过 `os.environ` 读取，已核对）；`.env` 未跟踪（仅 `.env.example` 与 `spikes/t0-02-procrastinate/.env.example`）；仓库无真实密钥/token/Cookie/个人邮箱/手机号（仅测试夹具 `sk-abcdef1234567890` 等假值与占位符，与 `submission-checklist` 记录一致）；本次新增证据目录无 Cookie/token 值。
-- **过时表述（按本次约束未修改业务/交付文档，**需 owner 在提交前更新**）**：
+- **通过项**：公开仓库 `AlfredChaos/super-atoms` 为 PUBLIC；`main == origin/main == 805a10a`；LICENSE 为 MIT © 2026 Alfred Chaos；`THIRD_PARTY_NOTICES.md` 含 shadcn/ui、AI Elements、open-bot-avatar、@xyflow/react、CodeMirror、Python 依赖版本/许可证声明（传递依赖与二进制分发前生成完整 NOTICE 的说明已写明）；`README.md`、`docs/implementation/plan.md`、`docs/eval-report.md`、`docs/demo-script.md`、`docs/submission-checklist.md` 均存在；交付文档与 skill 文档 68 文件 **292 条相对链接全部解析，0 缺失**（修文档后复跑）；`.env.example` 覆盖 `app/core/config.py` Settings **29/29** 字段，另含 `ASSET_MAX_BYTES`、`BUILDER_SANDBOX_TIMEOUT_SECONDS`、`GITHUB_TOKEN`（三者在代码中通过 `os.environ` 读取，已核对）；`.env` 未跟踪（仅 `.env.example` 与 `spikes/t0-02-procrastinate/.env.example`）；仓库无真实密钥/token/Cookie/个人邮箱/手机号（仅测试夹具 `sk-abcdef1234567890` 等假值与占位符，与 `submission-checklist` 记录一致）；本次新增证据目录无 Cookie/token 值。
+- **原过时表述已修正（2026-12-28 后续提交，以当前实际状态为准：部署 `d5457c0`、W3 文档/eval-report/线上非 LLM 冒烟完成、真实 LLM E2E 未验证、item 137 待 owner 决策，未写成已完成 LLM 验证）**：
 
-| 文件:行 | 现文（过时） | 应更新为 |
+| 文件:行 | 原过时内容 | 修正后（当前） |
 |---|---|---|
-| `README.md:8` | 最后部署 SHA `3d9324b`（§13.5） | 线上已部署 `d5457c0`（[`deploy.md`](deploy.md) §14） |
-| `README.md:160` | pytest `395 passed / 1 skipped`（W2 基线） | 当前终检 `422 passed / 1 skipped`（或注明 W3-01 421 + W3-02 新增 1） |
-| `README.md:161` | 前端 `32 files / 204 tests` | `32 files / 207 tests` |
-| `README.md:180` | 窄屏仅 Projects/Issues 重排，其余显示“需要更宽的窗口” | W3-02 已全路由窄屏壳层/抽屉/工作区切换（`pages` 3 档视口验证） |
-| `docs/demo-script.md:8,68` | 小于 1024px 显示“需要更宽的窗口”占位 | W3-02 已移除该占位；390×844 可用（导航抽屉、聊天/工作区切换） |
-| `docs/submission-checklist.md:11,72` | 最后部署记录 `main@3d9324b`（§13.5） | 最后部署记录 `main@d5457c0`（§14）；本 gate 分支未重新部署 |
+| `README.md:8` | 最后部署 SHA `3d9324b`（§13.5） | 最后部署 `d5457c0`（§14）；GATE-FINAL 只读复测 `/health/ready` 200 四 ok；真实 LLM 主链 E2E 未验证（item 137 待决策）；文档提交未重新部署 |
+| `README.md:160` | pytest `395 passed / 1 skipped`（W2 基线） | GATE-FINAL `422 passed / 1 skipped`（W2 基线 395/1；W3-01 新增安全测试 + W3-02 新增 1 个 N1 测试） |
+| `README.md:161` | 前端 `32 files / 204 tests` | `32 files / 207 tests` + 入口 390.04 kB/124.56 kB gzip + `pages` 6 步/15 路由 |
+| `README.md:180` | 窄屏仅 Projects/Issues 重排，其余显示“需要更宽的窗口” | W3-02 全路由窄屏壳层/抽屉/工作区切换（390×844 15 路由验证），移除旧占位 |
+| `docs/demo-script.md:8,68` | 小于 1024px 显示“需要更宽的窗口”占位 | W3-02 已移除该占位；390×844 可用（导航抽屉、聊天/工作区切换），桌面视图更完整 |
+| `docs/submission-checklist.md:11,72` | 最后部署记录 `main@3d9324b`（§13.5） | 最后部署记录 `main@d5457c0`（§14）；GATE-FINAL 只读复测通过；真实 LLM E2E 仍 BLOCKED（item 137 待决策） |
 
-> 说明：`docs/eval-report.md` 的 mock 指标与本次复跑一致（同为 f1=1.0 / explicit=1.0 / agreement=1.0 / misrelease=0.0，真实 LLM 未运行已标注）；其运行 ID/日期为 W3-03 历史记录，不需要重写。`docs/implementation/README.md` 未列 gate 文件不构成阻塞。
+> 修后复查：[`logs/repo-checks-post-doc-fix.txt`](evidence/final/gate-final/logs/repo-checks-post-doc-fix.txt)（链接 68 文件/292 条/0 缺失；secret 扫描仅测试夹具与占位符；stale-grep 仅剩“已移除旧占位”的否定性说明）。`docs/eval-report.md` 的 mock 指标与本次复跑一致（同为 f1=1.0 / explicit=1.0 / agreement=1.0 / misrelease=0.0，真实 LLM 未运行已标注）；其运行 ID/日期为 W3-03 历史记录，不需要重写；`README.md` 文档索引已补 `gate-final.md` 与 FINAL 证据说明，`docs/implementation/README.md` 未列 gate 文件不构成阻塞。
 
 ### 5.4 Owner 风险接受表（已知限制 / 延期项）
 
@@ -181,11 +181,11 @@
 | 安全与限额说明 | 匿名 owner Cookie（HttpOnly/Secure/SameSite=Lax/无 Domain）、Origin+CSRF、跨 owner 404、应用子域隔离/CSP、沙箱无 DB/密钥/外网、连接器默认拒绝+写审批、Webhook HMAC+64KB、上传白名单/大小限制；产品级限流/预算拦截未实现（README §7）。 |
 | 许可 / 第三方声明 | MIT（`LICENSE`）；第三方依赖与 shadcn/ui、AI Elements 复制组件许可见 `THIRD_PARTY_NOTICES.md`；独立项目，非 DeepWisdom/Atoms 官方，未使用其品牌资产。 |
 | AI 工具账单截图（可选加分） | 由 owner 按实际使用情况补充；仓库不含账单/账户信息。 |
-| 已知限制/备注 | 线上部署最后记录 `main@d5457c0`（`deploy.md` §14）；GATE-FINAL 文档提交未重新部署；真实 LLM/Composio 等未配置时显式失败，不伪造成功；SRE 待办（§5.4）与文档 3 处过时行（§5.3）待 owner 处理。 |
+| 已知限制/备注 | 线上部署最后记录 `main@d5457c0`（`deploy.md` §14）；GATE-FINAL 文档提交未重新部署；真实 LLM 主链 E2E 未验证（item 137 待决策）；真实 LLM/Composio 等未配置时显式失败，不伪造成功；SRE 待办（§5.4）待 owner 处理。 |
 
 **Owner 待办（提交前）**：
 1. 决策 **item 137**：执行真实/loopback LLM 主链 E2E（并留存 `llm_calls`/截图/审计）或书面接受真实 LLM 主链未验证风险；如执行，请把结果补入本门禁或后续记录。
-2. 更新 §5.3 列出的 3 个文档过时行（README:8/160/161/180、demo-script:8/68、submission-checklist:11/72），并可选更新 `docs/implementation/README.md` 索引加入 `gate-final.md`。
+2. ✅ 已完成（本分支后续提交）：§5.3 列出的 3 个文档过时行已按当前实际状态修正，README 文档索引已补 `gate-final.md`；`docs/implementation/README.md` 索引加入 `gate-final.md` 未做（非阻塞，可选）。
 3. 确认接受 5 项安全 accepted risk 与 SRE 待办（deploy §7 #6/#7/#8/#10、备份轮转）。
 4. 填写并提交飞书副本第 4 节（上表）；可选补录屏与 AI 工具账单截图。
 5. 由 owner 执行最终 push/PR（本分支未 push、未开 PR）；确认线上是否需要随 docs 再次部署（仅文档变更，无需）。
@@ -194,7 +194,7 @@
 ## 8. 本分支提交说明
 
 - **分支**：`gate-final`（base `main@805a10a`）。
-- **提交信息**：`docs(gate): record GATE-FINAL non-LLM verification and evidence`，含 `Co-authored-by: omp <ctx_1aa63ca5e312>`。
+- **提交信息**：`5a9cd4a` — `docs(gate): record GATE-FINAL non-LLM verification and evidence`（`Co-authored-by: omp <ctx_1aa63ca5e312>`）；后续提交 — `docs(delivery): refresh stale status lines for GATE-FINAL`（修正 README/demo-script/submission-checklist 过时行并同步本文件/证据，`Co-authored-by: omp <ctx_07e6c457674a>`）。
 - **包含**：
   - `docs/implementation/gate-final.md`（本文件）
   - `docs/implementation/evidence/final/gate-final-verification.md`

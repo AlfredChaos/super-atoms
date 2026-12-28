@@ -1,6 +1,6 @@
 # 提交清单（W3-03）
 
-> **日期**：2026-12-28 · **分支**：`w3-03-docs`（base `main@1497b5f`）  
+> **日期**：2026-12-28（GATE-FINAL 更新） · **分支**：`gate-final`（原始 W3-03 文档基线 `main@1497b5f`）  
 > **范围**：本分支只新增/修改文档、`THIRD_PARTY_NOTICES.md`、`.env.example`，不修改业务代码/前端/测试/部署；不 push、不提交 PR、不修改飞书云端文档。  
 > **原则**：每项都给出实际路径或链接；未实测项明确写“未验证”；不写虚构指标或“已接通”声明。
 
@@ -8,8 +8,8 @@
 
 | # | 交付物 | 位置/链接 | 状态与说明 |
 |---|---|---|---|
-| 1 | 线上可测试链接 | <https://super-atoms.alfred-develop.online> | 本分支只读检查 `/health/ready` 返回 **200**（`database/migrations/system_provider/asset_store=ok`）；最后部署记录为 `main@3d9324b`（[`deploy.md`](implementation/deploy.md) §13.5）。最终 W3 重部署与线上验收由负责人用最终 SHA 记录，不在本分支声称已部署本分支代码。 |
-| 2 | GitHub public 源码 | <https://github.com/AlfredChaos/super-atoms> | 链接来自 `docs/proposal.md`；仓库 public 状态与最终 push/PR 由负责人确认（本 worker 不 push/不开 PR）。 |
+| 1 | 线上可测试链接 | <https://super-atoms.alfred-develop.online> | GATE-FINAL（2026-12-28）只读复测 `/health/ready` 返回 **200**（`database/migrations/system_provider/asset_store` 全 `ok`）；最后部署记录为 `main@d5457c0`（[`deploy.md`](implementation/deploy.md) §14，W3-04 最终部署与非 LLM 线上冒烟已完成）。GATE-FINAL 文档提交未重新部署（部署代码与当前 `main` 一致，差异仅部署记录文档）；真实 LLM 主链 E2E 仍 BLOCKED（owner item 137 待决策），不声称已完成 LLM 验证。 |
+| 2 | GitHub public 源码 | <https://github.com/AlfredChaos/super-atoms> | 链接来自 `docs/proposal.md`；已确认仓库为 **PUBLIC**；截至 GATE-FINAL `main` 与 `origin/main` 同步（`805a10a`），本次未 push/未开 PR。 |
 | 3 | 简明说明文档（README / DESIGN） | [`../README.md`](../README.md)；DESIGN 主体：[`proposal.md`](proposal.md) + [`architecture/README.md`](architecture/README.md) + [`adr/README.md`](adr/README.md) + [`api/README.md`](api/README.md) | 已重写 README：一句话/五支柱、线上链接、quickstart、架构与文档索引、已实现 vs 简化/未实现、后续扩展、安全与限额、独立声明、license。DESIGN 以提案 + ARC42/C4 架构 + ADR + API 契约为索引（README §4）。 |
 | 4 | 评测报告 | [`eval-report.md`](eval-report.md)；原始输出 [`implementation/evidence/w3/eval-mock.json`](implementation/evidence/w3/eval-mock.json) | 基于实际本地 `--mock` 运行：运行 ID `8889212e-b930-425e-b1af-275661a8247d`（triage-20）、`879612b0-ba50-4492-9573-f6cf8b44dafc`（judge-12）；含日期、provider/model（mock）、n、指标、0 失败、limitations、`--compare` 复核与未运行项。**真实 LLM / loopback 运行未进行**，报告中明确标注。复用并引用 W2 证据 [`implementation/evidence/w2/logs/eval-mock.txt`](implementation/evidence/w2/logs/eval-mock.txt)（同为 mock，不编造真实模型数字）。 |
 | 5 | 演示脚本（5 分钟）+ 可选录屏 | [`demo-script.md`](demo-script.md) | 覆盖 首页 → 一句话生成或 seed → 预览 → HITL/审批 → 发布 → 应用域 atomsdb → Console/Eval 2.0 → Canvas/Issues；每步标注路由/当前 UI 文案、前置条件与真实/mock 区分；附 2–3 分钟录屏大纲与 fallback。真实录制视频未制作（可选，由负责人决定）。 |
@@ -63,13 +63,13 @@
 | 简明说明文档（README / DESIGN） | <https://github.com/AlfredChaos/super-atoms/blob/main/README.md>（DESIGN 索引：`docs/proposal.md`、`docs/architecture/README.md`、`docs/adr/README.md`、`docs/api/README.md`） |
 | 评测报告 | <https://github.com/AlfredChaos/super-atoms/blob/main/docs/eval-report.md>（实际 mock 运行：`triage-20` f1=1.0，`judge-12` agreement=1.0，misrelease=0.0；真实 LLM 未运行已标注） |
 | 演示脚本 / 录屏 | <https://github.com/AlfredChaos/super-atoms/blob/main/docs/demo-script.md>；录屏为可选项，当前未制作，若录制后补链接 |
-| 完成度说明 | 主链、匿名首访、三栏工作区、sandbox 构建/页面验证、版本/预览/发布/atomsdb、Console、Eval mock、Canvas/Issues、连接器 mock/grants 已实现并验证（详见 README §5 与 `docs/implementation/gate-w2.md`）；真实 LLM 生成、真实 Composio、真实暂停 HITL 浏览器旅程、真实 GitHub 技能安装、真实 AIGC 未验证；P1/P2 与 `planned` Eval 套件明确未实现。 |
+| 完成度说明 | 主链、匿名首访、三栏工作区、sandbox 构建/页面验证、版本/预览/发布/atomsdb、Console、Eval mock、Canvas/Issues、连接器 mock/grants 已实现并验证（详见 README §5、`docs/implementation/gate-w2.md` 与 `docs/implementation/gate-final.md`）；真实 LLM 生成、真实 Composio、真实暂停 HITL 浏览器旅程、真实 GitHub 技能安装、真实 AIGC 未验证（真实 LLM 主链待 owner item 137 决策）；P1/P2 与 `planned` Eval 套件明确未实现。 |
 | 工程取舍与未实现项 | 单 Python 服务 + React SPA + stateless Node sandbox；匿名 owner 无登录；P0 本地资产存储；限额/限流/预算仅占位不执行；mock/loopback 与真实边界严格区分（见 README §5/§7）。 |
 | 后续扩展优先级 | ① 真实 Provider/loopback 与真实暂停 HITL 验证；② 真实 Composio 连接器与审批；③ `build-5`/`concierge-8`/`connector-6` Eval 与 CI 回归；④ 真实 AIGC/对象存储；⑤ 自定义 Agent 最小形态；⑥ 窄屏/编辑/性能；⑦ Always-on 深化（详见 README §6）。 |
 | 安全与限额说明 | 匿名 owner Cookie（HttpOnly/Secure/SameSite=Lax/无 Domain）、Origin+CSRF、跨 owner 404、应用子域隔离/CSP、沙箱无 DB/密钥/外网、连接器默认拒绝+写审批、Webhook HMAC+64KB、上传白名单/大小限制；产品级限流/预算拦截未实现（README §7）。 |
 | 许可 / 第三方声明 | MIT（`LICENSE`）；第三方依赖与 shadcn/ui、AI Elements 复制组件许可见 `THIRD_PARTY_NOTICES.md`；独立项目，非 DeepWisdom/Atoms 官方，致敬 Atoms 且未使用其品牌资产。 |
 | AI 工具账单截图（可选加分） | 由负责人按实际使用情况补充；本仓库不包含账单/账户信息，不代填。 |
-| 已知限制/备注 | 线上部署最后记录为 `main@3d9324b`（`docs/implementation/deploy.md` §13.5）；本分支文档提交未重新部署。真实 LLM/Composio 等需真实凭据，未配置时显式失败，不伪造成功。 |
+| 已知限制/备注 | 线上部署最后记录为 `main@d5457c0`（`docs/implementation/deploy.md` §14）；GATE-FINAL 文档提交未重新部署。真实 LLM 主链 E2E / 真实暂停 HITL / 真实 Composio / 真实 GitHub 技能安装 / 真实 AIGC 未验证（真实 LLM 待 owner item 137 决策）；真实 LLM/Composio 等需真实凭据，未配置时显式失败，不伪造成功。 |
 
 ## 5. 本分支改动范围与提交前确认
 
@@ -77,4 +77,4 @@
 - [x] 配置示例：`.env.example`（补充占位符；无真实值）。
 - [x] `LICENSE` 核对（MIT 保留，无改动）。
 - [x] 未修改 `app/`、`frontend/`、`builder_sandbox/`、`tests/`、`alembic/`、`deploy/`；未 push、未开 PR、未改飞书。
-- [ ] 负责人最终确认：线上用最终 `main` SHA 重新部署并复验；录制可选演示视频（如需）；填写飞书第 4 节并提交。
+- [ ] 负责人最终确认：真实 LLM E2E（item 137）决策/补验；录制可选演示视频（如需）；填写飞书第 4 节并提交。（GATE-FINAL 文档提交未重新部署；线上已用 `main@d5457c0` 最终部署并完成非 LLM 冒烟，见 `deploy.md` §14。）

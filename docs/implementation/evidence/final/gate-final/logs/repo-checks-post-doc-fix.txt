@@ -1,0 +1,18 @@
+=== post-doc-fix link check 2026-12-28T04:53:57Z ===
+files=68 relative_links=292 bad=0
+docs/implementation/gate-final.md: links=10 bad=[]
+docs/implementation/evidence/final/gate-final-verification.md: links=37 bad=[]
+=== stale delivery-doc line check ===
+(expected hits are only the new text stating the old placeholder was removed; 3d9324b / 395 passed / 204 tests / 画布占位 / W2-F1 接入 / 裁判审计占位 must not appear)
+(no stale SHA/test/placeholder matches)
+README.md:180:| **窄屏** | W3-02 已实现全路由 <1024px 紧凑顶栏 + 滑出式导航抽屉（Esc 关闭）与工作区「聊天/工作区」切换，移除旧“需要更宽的窗口”占位；GATE-FINAL `pages` journey 在 390×844 验证 15 路由 0 横向溢出（桌面视图仍更适合画布/表格演示）。 |
+docs/demo-script.md:8:1. **窗口**：优先使用 ≥ 1024px 宽桌面浏览器（推荐 1440×900）；W3-02 起 <1024px 改为紧凑顶栏 + 滑出式导航，工作区用「聊天 / 工作区」切换，390×844 可用（已移除旧“需要更宽的窗口”占位）；画布/表格等复杂页面在桌面视图更完整。
+docs/demo-script.md:68:| 窄屏布局与预期不同 | W3-02 已改为紧凑顶栏/滑出导航抽屉与工作区「聊天 / 工作区」切换（无“需要更宽的窗口”占位） | 点左上角菜单打开导航抽屉（Esc 关闭）；工作区点「聊天 / 工作区」切换；演示推荐调宽到 ≥1024px 以看到完整画布/表格 |
+=== secret scan (tracked files, excluding lockfiles/evidence) ===
+(no matches)
+=== secret scan on changed delivery docs ===
+docs/implementation/gate-final.md:122:- **通过项**：公开仓库 `AlfredChaos/super-atoms` 为 PUBLIC；`main == origin/main == 805a10a`；LICENSE 为 MIT © 2026 Alfred Chaos；`THIRD_PARTY_NOTICES.md` 含 shadcn/ui、AI Elements、open-bot-avatar、@xyflow/react、CodeMirror、Python 依赖版本/许可证声明（传递依赖与二进制分发前生成完整 NOTICE 的说明已写明）；`README.md`、`docs/implementation/plan.md`、`docs/eval-report.md`、`docs/demo-script.md`、`docs/submission-checklist.md` 均存在；交付文档与 skill 文档 68 文件 **292 条相对链接全部解析，0 缺失**（修文档后复跑）；`.env.example` 覆盖 `app/core/config.py` Settings **29/29** 字段，另含 `ASSET_MAX_BYTES`、`BUILDER_SANDBOX_TIMEOUT_SECONDS`、`GITHUB_TOKEN`（三者在代码中通过 `os.environ` 读取，已核对）；`.env` 未跟踪（仅 `.env.example` 与 `spikes/t0-02-procrastinate/.env.example`）；仓库无真实密钥/token/Cookie/个人邮箱/手机号（仅测试夹具 `sk-abcdef1234567890` 等假值与占位符，与 `submission-checklist` 记录一致）；本次新增证据目录无 Cookie/token 值。
+docs/submission-checklist.md:32:| 云/私钥/常见 token | `git grep -nE "sk-[A-Za-z0-9]{16,}\|ghp_[A-Za-z0-9]{20,}\|github_pat_\|AIza[0-9A-Za-z_-]{20,}\|xox[baprs]-\|-----BEGIN ... PRIVATE KEY-----\|AKIA[0-9A-Z]{16}"`（排除 lockfile） | 无真实命中；唯一普通命中为 `tests/test_logging_redaction.py:17` 的测试夹具 `sk-abcdef1234567890`（脱敏测试用假值） |
+=== tracked env files ===
+.env.example
+spikes/t0-02-procrastinate/.env.example

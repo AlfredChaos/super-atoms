@@ -176,19 +176,6 @@ def build_project_overview(
     conversation: Conversation | None = None,
 ) -> dict[str, Any]:
     """Build the full project overview payload (same shape as the API endpoint)."""
-    head_version: dict[str, Any] | None = None
-    if project.head_version_id:
-        version = session.get(Version, project.head_version_id)
-        if version is not None:
-            head_version = {
-                "id": str(version.id),
-                "number": version.number,
-                "status": version.status,
-                "branch": version.branch,
-                "summary": version.summary,
-                "eval_score": version.eval_score,
-            }
-
     if conversation is not None:
         agents = list(
             session.scalars(
@@ -230,6 +217,22 @@ def build_project_overview(
             .limit(100)
         ).all()
     )
+    head_version: dict[str, Any] | None = None
+    if project.head_version_id:
+        version = next(
+            (item for item in versions if item.id == project.head_version_id), None
+        )
+        if version is None:
+            version = session.get(Version, project.head_version_id)
+        if version is not None:
+            head_version = {
+                "id": str(version.id),
+                "number": version.number,
+                "status": version.status,
+                "branch": version.branch,
+                "summary": version.summary,
+                "eval_score": version.eval_score,
+            }
     nodes = [
         {
             "id": str(version.id),

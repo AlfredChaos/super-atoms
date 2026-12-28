@@ -137,10 +137,11 @@ def resolve_app_version(session: Session, route: HostRoute) -> Version | None:
                 Version.preview_enabled.is_(True),
             )
         )
-    project = session.scalar(select(Project).where(Project.slug == route.label))
-    if project is None or project.published_version_id is None:
-        return None
-    version = session.get(Version, project.published_version_id)
-    if version is None or version.project_id != project.id:
-        return None
-    return version
+    return session.scalar(
+        select(Version)
+        .join(Project, Project.id == Version.project_id)
+        .where(
+            Project.slug == route.label,
+            Project.published_version_id == Version.id,
+        )
+    )

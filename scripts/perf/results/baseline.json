@@ -1,0 +1,1179 @@
+{
+  "metadata": {
+    "label": "baseline",
+    "timestamp": "2026-12-28T15:58:47.862086+00:00",
+    "git_head": "61613ce7e31ebe6c39f6704d08f9ef949fca33ae",
+    "python": "3.13.7",
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "cpu_count": 8,
+    "db_url": "postgresql://postgres@127.0.0.1:<ephemeral>/super_atoms_perf",
+    "dataset": {
+      "projects": 20,
+      "issues_per_project": 15,
+      "versions_primary": 20,
+      "messages_primary": 50,
+      "post_conversations": 60
+    },
+    "concurrency": [
+      10,
+      25
+    ],
+    "samples": [
+      100,
+      150
+    ],
+    "warmup_rounds": 5,
+    "only": null,
+    "percentile_method": "nearest-rank",
+    "cold_definition": "one sequential request per endpoint on a fresh server process",
+    "warm_definition": "fixed sample count per endpoint after warmup on a fresh server process",
+    "sql_count_scope": "SQLAlchemy engine queries per request (excludes Procrastinate psycopg enqueue)",
+    "frontend_build": {
+      "returncode": 0,
+      "seconds": 5.04,
+      "stdout_tail": "        0.41 kB │ gzip:   0.27 kB\ndist/assets/calendar-clock-CkJuSfUy.js                              0.41 kB │ gzip:   0.28 kB\ndist/assets/NotFoundPage-B2WtITYJ.js                                0.71 kB │ gzip:   0.45 kB\ndist/assets/textarea-C8dT6yMp.js                                    0.76 kB │ gzip:   0.42 kB\ndist/assets/rolldown-runtime-BLXQ4ufn.js                            0.77 kB │ gzip:   0.44 kB\ndist/assets/input-D105xthi.js                                       0.88 kB │ gzip:   0.45 kB\ndist/assets/shield-exclamation-point-DJnXry6f.js                    0.93 kB │ gzip:   0.50 kB\ndist/assets/format-C2Y8bMRC.js                                      2.23 kB │ gzip:   1.09 kB\ndist/assets/SettingsPage-BCuf8Tgt.js                                3.78 kB │ gzip:   1.82 kB\ndist/assets/workspace-queries-CKg6-hv0.js                           4.22 kB │ gzip:   1.83 kB\ndist/assets/select-BgEjzha4.js                                      4.81 kB │ gzip:   2.19 kB\ndist/assets/eval-queries-B_l3Wc5p.js                                7.29 kB │ gzip:   3.10 kB\ndist/assets/HomePage-BLIFSSPx.js                                    8.19 kB │ gzip:   3.27 kB\ndist/assets/ProjectsPage-q5Scm-Vy.js                                9.20 kB │ gzip:   3.56 kB\ndist/assets/config-queries-WPdKVGMS.js                             13.00 kB │ gzip:   4.00 kB\ndist/assets/OverviewTab-DqKS1nyT.js                                13.58 kB │ gzip:   4.55 kB\ndist/assets/use-project-events-DLogAQZ6.js                         14.00 kB │ gzip:   4.77 kB\ndist/assets/ConnectorsPage-hp0-Ly2n.js                             14.29 kB │ gzip:   4.88 kB\ndist/assets/SchedulesPage-DJEem5SZ.js                              15.25 kB │ gzip:   4.94 kB\ndist/assets/FilesTab-BXtNyXI6.js                                   15.62 kB │ gzip:   5.84 kB\ndist/assets/sse-store-Cr1UviLm.js                                  16.44 kB │ gzip:   5.71 kB\ndist/assets/SkillsPage-Yg_LqTvL.js                                 17.68 kB │ gzip:   5.45 kB\ndist/assets/PreviewTab-X3s1yCyt.js                                 21.68 kB │ gzip:   6.82 kB\ndist/assets/dist-D45WIhXw.js                                       25.85 kB │ gzip:   9.53 kB\ndist/assets/dist-CqZE_PiB.js                                       26.73 kB │ gzip:  12.73 kB\ndist/assets/dist-yyW8fr__.js                                       26.98 kB │ gzip:   8.84 kB\ndist/assets/DiffPanel-BbCsPpTE.js                                  27.63 kB │ gzip:  10.00 kB\ndist/assets/AgentsPage-IEB0DRx0.js                                 29.44 kB │ gzip:   8.75 kB\ndist/assets/EvalPage-C66d5d1E.js                                   31.82 kB │ gzip:   8.90 kB\ndist/assets/dist-C5-_dW79.js                                       34.93 kB │ gzip:  12.28 kB\ndist/assets/CanvasTab-jxRpudBX.js                                  39.02 kB │ gzip:  11.80 kB\ndist/assets/ConsolePage-CUqB1p22.js                                46.37 kB │ gzip:  12.95 kB\ndist/assets/IssueDag-CyYEJyAk.js                                   55.32 kB │ gzip:  18.69 kB\ndist/assets/CodeViewer-Cvy83sHb.js                                 67.86 kB │ gzip:  22.80 kB\ndist/assets/dist-Bx4Vne-v.js                                       73.18 kB │ gzip:  26.50 kB\ndist/assets/ProjectIssuesPage-R2MEizrS.js                          83.47 kB │ gzip:  24.11 kB\ndist/assets/dist-CtIH0clD.js                                       84.56 kB │ gzip:  33.74 kB\ndist/assets/BotAvatar-Te70xNu6.js                                  84.97 kB │ gzip:  34.77 kB\ndist/assets/ProjectBadges-uxV39ig4.js                              89.09 kB │ gzip:  25.78 kB\ndist/assets/style-CsNGnTt4.js                                     245.67 kB │ gzip:  83.92 kB\ndist/assets/WorkspacePage-DMbgHt8P.js                             253.21 kB │ gzip:  75.46 kB\ndist/assets/editor-setup-q-FGdCXh.js                              289.39 kB │ gzip:  93.27 kB\ndist/assets/index-DRwPIaJ8.js                                     404.31 kB │ gzip: 129.20 kB\n\n✓ built in 2.25s\n",
+      "stderr_tail": "[MODULE_LEVEL_DIRECTIVE] The semantics of the module level directive \"use no memo\" in \"../../../../Users/alfredchaos/home/code/super-atoms/frontend/node_modules/.pnpm/react-compiler-runtime@1.0.0_react@19.3.1/node_modules/react-compiler-runtime/dist/index.js\" may not be preserved when bundling.\n    ╭─[ ../../../../Users/alfredchaos/home/code/super-atoms/frontend/node_modules/.pnpm/react-compiler-runtime@1.0.0_react@19.3.1/node_modules/react-compiler-runtime/dist/index.js:14:1 ]\n    │\n 14 │ \"use no memo\";\n    │ ───────┬──────  \n    │        ╰──────── module level directive may not be preserved\n    │ \n    │ Help: For more information, see https://rolldown.rs/in-depth/directives#other-directives\n────╯\n\n"
+    },
+    "frontend_dist": {
+      "total": {
+        "raw_bytes": 2525447,
+        "gzip_bytes": 900606
+      },
+      "by_kind": {
+        "js": {
+          "raw_bytes": 2209844,
+          "gzip_bytes": 724183,
+          "files": 56
+        },
+        "other": {
+          "raw_bytes": 144255,
+          "gzip_bytes": 144369,
+          "files": 17
+        },
+        "css": {
+          "raw_bytes": 170747,
+          "gzip_bytes": 31699,
+          "files": 2
+        },
+        "html": {
+          "raw_bytes": 601,
+          "gzip_bytes": 355,
+          "files": 1
+        }
+      },
+      "file_count": 76,
+      "largest_files": [
+        {
+          "path": "assets/index-DRwPIaJ8.js",
+          "kind": "js",
+          "raw_bytes": 404313,
+          "gzip_bytes": 127437
+        },
+        {
+          "path": "assets/editor-setup-q-FGdCXh.js",
+          "kind": "js",
+          "raw_bytes": 289392,
+          "gzip_bytes": 92113
+        },
+        {
+          "path": "assets/WorkspacePage-DMbgHt8P.js",
+          "kind": "js",
+          "raw_bytes": 253212,
+          "gzip_bytes": 74494
+        },
+        {
+          "path": "assets/style-CsNGnTt4.js",
+          "kind": "js",
+          "raw_bytes": 245673,
+          "gzip_bytes": 83095
+        },
+        {
+          "path": "assets/index-DhSUoek3.css",
+          "kind": "css",
+          "raw_bytes": 154715,
+          "gzip_bytes": 28997
+        },
+        {
+          "path": "assets/ProjectBadges-uxV39ig4.js",
+          "kind": "js",
+          "raw_bytes": 89092,
+          "gzip_bytes": 25540
+        },
+        {
+          "path": "assets/BotAvatar-Te70xNu6.js",
+          "kind": "js",
+          "raw_bytes": 84976,
+          "gzip_bytes": 34281
+        },
+        {
+          "path": "assets/dist-CtIH0clD.js",
+          "kind": "js",
+          "raw_bytes": 84565,
+          "gzip_bytes": 32601
+        },
+        {
+          "path": "assets/ProjectIssuesPage-R2MEizrS.js",
+          "kind": "js",
+          "raw_bytes": 83479,
+          "gzip_bytes": 23862
+        },
+        {
+          "path": "assets/dist-Bx4Vne-v.js",
+          "kind": "js",
+          "raw_bytes": 73184,
+          "gzip_bytes": 26052
+        },
+        {
+          "path": "assets/CodeViewer-Cvy83sHb.js",
+          "kind": "js",
+          "raw_bytes": 67862,
+          "gzip_bytes": 22603
+        },
+        {
+          "path": "assets/IssueDag-CyYEJyAk.js",
+          "kind": "js",
+          "raw_bytes": 55320,
+          "gzip_bytes": 18485
+        }
+      ],
+      "largest_js_path": "assets/index-DRwPIaJ8.js"
+    }
+  },
+  "cold": {
+    "GET /health/live": {
+      "ok": true,
+      "status": 200,
+      "ms": 35.236,
+      "sql_count": 0,
+      "sql_ms": 0.0,
+      "bytes": 42,
+      "error": null
+    },
+    "GET /api/session": {
+      "ok": true,
+      "status": 200,
+      "ms": 22.674,
+      "sql_count": 4,
+      "sql_ms": 4.07,
+      "bytes": 310,
+      "error": null
+    },
+    "GET /api/home": {
+      "ok": true,
+      "status": 200,
+      "ms": 43.503,
+      "sql_count": 25,
+      "sql_ms": 12.794,
+      "bytes": 5371,
+      "error": null
+    },
+    "GET /api/projects": {
+      "ok": true,
+      "status": 200,
+      "ms": 39.113,
+      "sql_count": 22,
+      "sql_ms": 12.787,
+      "bytes": 11464,
+      "error": null
+    },
+    "GET /api/projects/{id}": {
+      "ok": true,
+      "status": 200,
+      "ms": 39.607,
+      "sql_count": 3,
+      "sql_ms": 1.808,
+      "bytes": 660,
+      "error": null
+    },
+    "GET /api/projects/{id}/overview": {
+      "ok": true,
+      "status": 200,
+      "ms": 92.979,
+      "sql_count": 8,
+      "sql_ms": 14.376,
+      "bytes": 8910,
+      "error": null
+    },
+    "GET /api/conversations/{id}/messages": {
+      "ok": true,
+      "status": 200,
+      "ms": 104.828,
+      "sql_count": 4,
+      "sql_ms": 18.691,
+      "bytes": 20786,
+      "error": null
+    },
+    "POST /api/conversations/{id}/messages": {
+      "ok": true,
+      "status": 202,
+      "ms": 137.555,
+      "sql_count": 12,
+      "sql_ms": 11.63,
+      "bytes": 408,
+      "error": null
+    },
+    "GET /api/projects/{id}/versions/tree": {
+      "ok": true,
+      "status": 200,
+      "ms": 26.158,
+      "sql_count": 3,
+      "sql_ms": 3.408,
+      "bytes": 6654,
+      "error": null
+    },
+    "GET /api/versions/{id}": {
+      "ok": true,
+      "status": 200,
+      "ms": 20.24,
+      "sql_count": 4,
+      "sql_ms": 4.92,
+      "bytes": 639,
+      "error": null
+    },
+    "GET / (SPA index)": {
+      "ok": true,
+      "status": 200,
+      "ms": 13.12,
+      "sql_count": 0,
+      "sql_ms": 0.0,
+      "bytes": 601,
+      "error": null
+    },
+    "GET /app-host / (published index)": {
+      "ok": true,
+      "status": 200,
+      "ms": 16.231,
+      "sql_count": 4,
+      "sql_ms": 6.594,
+      "bytes": 59,
+      "error": null
+    },
+    "GET /app-host /assets/app.js": {
+      "ok": true,
+      "status": 200,
+      "ms": 5.303,
+      "sql_count": 3,
+      "sql_ms": 1.14,
+      "bytes": 24,
+      "error": null
+    },
+    "GET /assets/index-DRwPIaJ8.js (SPA asset)": {
+      "ok": true,
+      "status": 200,
+      "ms": 8.927,
+      "sql_count": 0,
+      "sql_ms": 0.0,
+      "bytes": 404313,
+      "error": null
+    }
+  },
+  "warm": {
+    "GET /health/live": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.0783,
+        "rps": 1276.68,
+        "ms": {
+          "min": 2.406,
+          "mean": 5.699,
+          "p50": 3.609,
+          "p95": 24.159,
+          "p99": 37.098,
+          "max": 40.074
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 42.0,
+          "max": 42
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.1467,
+        "rps": 1022.29,
+        "ms": {
+          "min": 5.728,
+          "mean": 16.336,
+          "p50": 8.531,
+          "p95": 73.638,
+          "p99": 93.533,
+          "max": 97.443
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 42.0,
+          "max": 42
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/session": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.2551,
+        "rps": 392.03,
+        "ms": {
+          "min": 12.683,
+          "mean": 23.0,
+          "p50": 18.214,
+          "p95": 50.733,
+          "p99": 61.523,
+          "max": 66.242
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 6.752
+        },
+        "response_bytes": {
+          "mean": 310.0,
+          "max": 310
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.4759,
+        "rps": 315.22,
+        "ms": {
+          "min": 18.368,
+          "mean": 66.825,
+          "p50": 64.605,
+          "p95": 115.307,
+          "p99": 170.466,
+          "max": 178.077
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 8.69
+        },
+        "response_bytes": {
+          "mean": 310.0,
+          "max": 310
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/home": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.9592,
+        "rps": 104.25,
+        "ms": {
+          "min": 53.737,
+          "mean": 92.992,
+          "p50": 86.983,
+          "p95": 138.398,
+          "p99": 155.038,
+          "max": 160.812
+        },
+        "sql": {
+          "avg_per_request": 25.0,
+          "max_per_request": 25,
+          "avg_ms_per_request": 52.327
+        },
+        "response_bytes": {
+          "mean": 5371.0,
+          "max": 5371
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 1.2163,
+        "rps": 123.33,
+        "ms": {
+          "min": 49.271,
+          "mean": 184.88,
+          "p50": 179.139,
+          "p95": 308.984,
+          "p99": 396.057,
+          "max": 498.355
+        },
+        "sql": {
+          "avg_per_request": 25.0,
+          "max_per_request": 25,
+          "avg_ms_per_request": 45.534
+        },
+        "response_bytes": {
+          "mean": 5371.0,
+          "max": 5371
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/projects": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.647,
+        "rps": 154.55,
+        "ms": {
+          "min": 25.975,
+          "mean": 61.698,
+          "p50": 59.416,
+          "p95": 83.455,
+          "p99": 89.907,
+          "max": 91.841
+        },
+        "sql": {
+          "avg_per_request": 22.0,
+          "max_per_request": 22,
+          "avg_ms_per_request": 35.454
+        },
+        "response_bytes": {
+          "mean": 11464.0,
+          "max": 11464
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 1.1825,
+        "rps": 126.85,
+        "ms": {
+          "min": 51.159,
+          "mean": 174.816,
+          "p50": 171.961,
+          "p95": 287.623,
+          "p99": 356.351,
+          "max": 371.204
+        },
+        "sql": {
+          "avg_per_request": 22.0,
+          "max_per_request": 22,
+          "avg_ms_per_request": 41.438
+        },
+        "response_bytes": {
+          "mean": 11464.0,
+          "max": 11464
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/projects/{id}": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.2102,
+        "rps": 475.7,
+        "ms": {
+          "min": 9.503,
+          "mean": 18.744,
+          "p50": 15.399,
+          "p95": 46.496,
+          "p99": 56.0,
+          "max": 60.842
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 3.961
+        },
+        "response_bytes": {
+          "mean": 660.0,
+          "max": 660
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.3607,
+        "rps": 415.91,
+        "ms": {
+          "min": 17.441,
+          "mean": 49.697,
+          "p50": 40.176,
+          "p95": 115.115,
+          "p99": 136.68,
+          "max": 174.423
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 4.634
+        },
+        "response_bytes": {
+          "mean": 660.0,
+          "max": 660
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/projects/{id}/overview": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.493,
+        "rps": 202.84,
+        "ms": {
+          "min": 18.719,
+          "mean": 44.707,
+          "p50": 32.308,
+          "p95": 162.706,
+          "p99": 180.372,
+          "max": 209.592
+        },
+        "sql": {
+          "avg_per_request": 8.0,
+          "max_per_request": 8,
+          "avg_ms_per_request": 18.006
+        },
+        "response_bytes": {
+          "mean": 8970.0,
+          "max": 8970
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.7942,
+        "rps": 188.88,
+        "ms": {
+          "min": 31.196,
+          "mean": 117.921,
+          "p50": 100.799,
+          "p95": 245.948,
+          "p99": 263.093,
+          "max": 304.423
+        },
+        "sql": {
+          "avg_per_request": 8.0,
+          "max_per_request": 8,
+          "avg_ms_per_request": 18.329
+        },
+        "response_bytes": {
+          "mean": 8970.0,
+          "max": 8970
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/conversations/{id}/messages": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.352,
+        "rps": 284.09,
+        "ms": {
+          "min": 10.456,
+          "mean": 31.645,
+          "p50": 27.005,
+          "p95": 62.368,
+          "p99": 73.201,
+          "max": 80.098
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 9.046
+        },
+        "response_bytes": {
+          "mean": 20786.0,
+          "max": 20786
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.4898,
+        "rps": 306.25,
+        "ms": {
+          "min": 21.353,
+          "mean": 70.094,
+          "p50": 64.491,
+          "p95": 127.115,
+          "p99": 143.445,
+          "max": 182.293
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 8.924
+        },
+        "response_bytes": {
+          "mean": 20786.0,
+          "max": 20786
+        },
+        "error_samples": []
+      }
+    },
+    "POST /api/conversations/{id}/messages": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "202": 100
+        },
+        "wall_seconds": 0.8156,
+        "rps": 122.61,
+        "ms": {
+          "min": 57.449,
+          "mean": 76.484,
+          "p50": 70.25,
+          "p95": 123.072,
+          "p99": 127.085,
+          "max": 130.959
+        },
+        "sql": {
+          "avg_per_request": 12.0,
+          "max_per_request": 12,
+          "avg_ms_per_request": 5.787
+        },
+        "response_bytes": {
+          "mean": 408.0,
+          "max": 408
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "202": 150
+        },
+        "wall_seconds": 1.2376,
+        "rps": 121.2,
+        "ms": {
+          "min": 128.692,
+          "mean": 187.222,
+          "p50": 168.311,
+          "p95": 257.56,
+          "p99": 299.559,
+          "max": 321.743
+        },
+        "sql": {
+          "avg_per_request": 12.0,
+          "max_per_request": 12,
+          "avg_ms_per_request": 8.677
+        },
+        "response_bytes": {
+          "mean": 408.0,
+          "max": 408
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/projects/{id}/versions/tree": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.2255,
+        "rps": 443.53,
+        "ms": {
+          "min": 11.502,
+          "mean": 20.261,
+          "p50": 18.098,
+          "p95": 40.733,
+          "p99": 43.359,
+          "max": 49.851
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 5.324
+        },
+        "response_bytes": {
+          "mean": 6654.0,
+          "max": 6654
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.381,
+        "rps": 393.74,
+        "ms": {
+          "min": 14.068,
+          "mean": 53.724,
+          "p50": 48.24,
+          "p95": 104.123,
+          "p99": 118.001,
+          "max": 118.546
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 6.141
+        },
+        "response_bytes": {
+          "mean": 6654.0,
+          "max": 6654
+        },
+        "error_samples": []
+      }
+    },
+    "GET /api/versions/{id}": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.2427,
+        "rps": 411.99,
+        "ms": {
+          "min": 12.549,
+          "mean": 21.775,
+          "p50": 20.689,
+          "p95": 34.48,
+          "p99": 41.794,
+          "max": 48.662
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 6.133
+        },
+        "response_bytes": {
+          "mean": 639.0,
+          "max": 639
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.5356,
+        "rps": 280.08,
+        "ms": {
+          "min": 18.138,
+          "mean": 74.139,
+          "p50": 59.116,
+          "p95": 163.269,
+          "p99": 200.04,
+          "max": 202.42
+        },
+        "sql": {
+          "avg_per_request": 4.0,
+          "max_per_request": 4,
+          "avg_ms_per_request": 8.931
+        },
+        "response_bytes": {
+          "mean": 639.0,
+          "max": 639
+        },
+        "error_samples": []
+      }
+    },
+    "GET / (SPA index)": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.1347,
+        "rps": 742.38,
+        "ms": {
+          "min": 2.697,
+          "mean": 11.055,
+          "p50": 5.257,
+          "p95": 41.82,
+          "p99": 54.043,
+          "max": 57.447
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 601.0,
+          "max": 601
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.3045,
+        "rps": 492.68,
+        "ms": {
+          "min": 7.479,
+          "mean": 42.453,
+          "p50": 17.047,
+          "p95": 193.473,
+          "p99": 209.062,
+          "max": 213.823
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 601.0,
+          "max": 601
+        },
+        "error_samples": []
+      }
+    },
+    "GET /app-host / (published index)": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.1706,
+        "rps": 586.32,
+        "ms": {
+          "min": 8.011,
+          "mean": 14.469,
+          "p50": 12.624,
+          "p95": 26.989,
+          "p99": 35.803,
+          "max": 37.866
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 0.354
+        },
+        "response_bytes": {
+          "mean": 59.0,
+          "max": 59
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.2883,
+        "rps": 520.25,
+        "ms": {
+          "min": 27.573,
+          "mean": 38.34,
+          "p50": 30.248,
+          "p95": 75.722,
+          "p99": 88.429,
+          "max": 90.241
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 0.329
+        },
+        "response_bytes": {
+          "mean": 59.0,
+          "max": 59
+        },
+        "error_samples": []
+      }
+    },
+    "GET /app-host /assets/app.js": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.1621,
+        "rps": 617.05,
+        "ms": {
+          "min": 4.247,
+          "mean": 13.798,
+          "p50": 12.033,
+          "p95": 24.277,
+          "p99": 32.122,
+          "max": 34.278
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 0.306
+        },
+        "response_bytes": {
+          "mean": 24.0,
+          "max": 24
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.3304,
+        "rps": 453.97,
+        "ms": {
+          "min": 28.3,
+          "mean": 45.092,
+          "p50": 38.154,
+          "p95": 80.658,
+          "p99": 93.967,
+          "max": 96.049
+        },
+        "sql": {
+          "avg_per_request": 3.0,
+          "max_per_request": 3,
+          "avg_ms_per_request": 0.417
+        },
+        "response_bytes": {
+          "mean": 24.0,
+          "max": 24
+        },
+        "error_samples": []
+      }
+    },
+    "GET /assets/index-DRwPIaJ8.js (SPA asset)": {
+      "10": {
+        "samples": 100,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 100
+        },
+        "wall_seconds": 0.159,
+        "rps": 629.12,
+        "ms": {
+          "min": 7.367,
+          "mean": 13.767,
+          "p50": 12.117,
+          "p95": 26.434,
+          "p99": 37.645,
+          "max": 41.897
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 404313.0,
+          "max": 404313
+        },
+        "error_samples": []
+      },
+      "25": {
+        "samples": 150,
+        "errors": 0,
+        "error_rate": 0.0,
+        "status_counts": {
+          "200": 150
+        },
+        "wall_seconds": 0.2593,
+        "rps": 578.38,
+        "ms": {
+          "min": 16.724,
+          "mean": 33.594,
+          "p50": 26.343,
+          "p95": 91.309,
+          "p99": 118.131,
+          "max": 118.21
+        },
+        "sql": {
+          "avg_per_request": 0.0,
+          "max_per_request": 0,
+          "avg_ms_per_request": 0.0
+        },
+        "response_bytes": {
+          "mean": 404313.0,
+          "max": 404313
+        },
+        "error_samples": []
+      }
+    }
+  },
+  "slow_sql": {
+    "count": 905,
+    "top": [
+      {
+        "sql": "SELECT owners.token_hash, owners.created_at, owners.updated_at FROM owners WHERE owners.token_hash = %(pk_1)s::VARCHAR",
+        "count": 264,
+        "max_ms": 66.384,
+        "avg_ms": 7.679
+      },
+      {
+        "sql": "SELECT versions.id, versions.project_id, versions.number, versions.status, versions.branch, versions.parent_version_id, versions.restored_from_version_id, versi",
+        "count": 29,
+        "max_ms": 62.362,
+        "avg_ms": 8.665
+      },
+      {
+        "sql": "SELECT projects.id, projects.owner_token_hash, projects.key, projects.name, projects.description, projects.status, projects.priority, projects.tags, projects.is",
+        "count": 50,
+        "max_ms": 62.299,
+        "avg_ms": 8.884
+      },
+      {
+        "sql": "UPDATE projects SET last_activity_at=%(last_activity_at)s::TIMESTAMP WITH TIME ZONE WHERE projects.id = %(projects_id)s::UUID",
+        "count": 22,
+        "max_ms": 24.092,
+        "avg_ms": 13.936
+      },
+      {
+        "sql": "SELECT project_events.seq, project_events.project_id, project_events.type, project_events.conversation_id, project_events.ticket_id, project_events.issue_id, pr",
+        "count": 13,
+        "max_ms": 18.92,
+        "avg_ms": 7.919
+      },
+      {
+        "sql": "SELECT requests.id, requests.project_id, requests.ticket_id, requests.card_id, requests.conversation_id, requests.issue_id, requests.kind, requests.status, requ",
+        "count": 12,
+        "max_ms": 17.281,
+        "avg_ms": 7.691
+      },
+      {
+        "sql": "SELECT message_attachments.message_id, message_attachments.asset_id, message_attachments.position, message_attachments.created_at, assets.id, assets.project_id,",
+        "count": 12,
+        "max_ms": 16.39,
+        "avg_ms": 7.278
+      },
+      {
+        "sql": "SELECT messages.id, messages.project_id, messages.conversation_id, messages.role, messages.agent_key, messages.status, messages.queue_order, messages.reply_to_m",
+        "count": 16,
+        "max_ms": 15.275,
+        "avg_ms": 6.906
+      },
+      {
+        "sql": "SELECT issues.status, count(*) AS count_1 FROM issues WHERE issues.project_id = %(project_id_1)s::UUID GROUP BY issues.status",
+        "count": 408,
+        "max_ms": 14.777,
+        "avg_ms": 6.606
+      },
+      {
+        "sql": "SELECT conversations.id, conversations.project_id, conversations.title, conversations.thread_key, conversations.status, conversations.current_branch, conversati",
+        "count": 24,
+        "max_ms": 14.57,
+        "avg_ms": 6.588
+      },
+      {
+        "sql": "SELECT builds.id, builds.project_id, builds.version_id, builds.status, builds.duration_ms, builds.error, builds.log, builds.started_at, builds.finished_at, buil",
+        "count": 5,
+        "max_ms": 13.598,
+        "avg_ms": 8.23
+      },
+      {
+        "sql": "SELECT count(*) AS count_1 FROM projects WHERE projects.owner_token_hash = %(owner_token_hash_1)s::VARCHAR",
+        "count": 10,
+        "max_ms": 12.277,
+        "avg_ms": 6.661
+      },
+      {
+        "sql": "SELECT agent_definitions.id, agent_definitions.owner_token_hash, agent_definitions.project_id, agent_definitions.is_template, agent_definitions.template_key, ag",
+        "count": 8,
+        "max_ms": 10.059,
+        "avg_ms": 6.962
+      },
+      {
+        "sql": "SELECT provider_configs.id, provider_configs.kind, provider_configs.scope, provider_configs.owner_token_hash, provider_configs.adapter, provider_configs.label, ",
+        "count": 11,
+        "max_ms": 8.653,
+        "avg_ms": 6.368
+      },
+      {
+        "sql": "SELECT count(*) AS count_1 FROM requests JOIN projects ON projects.id = requests.project_id WHERE projects.owner_token_hash = %(owner_token_hash_1)s::VARCHAR AN",
+        "count": 9,
+        "max_ms": 8.102,
+        "avg_ms": 6.25
+      }
+    ]
+  }
+}

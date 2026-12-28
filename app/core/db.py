@@ -34,11 +34,16 @@ def alembic_heads() -> frozenset[str]:
 
 
 def create_db_engine(url: str) -> Engine:
+    # Sync endpoints run on AnyIO's 40-token threadpool. A smaller pool can
+    # deadlock: every thread blocks on pool checkout while dependency teardown
+    # (session close) waits for a free thread token. Keep total capacity at the
+    # threadpool limit so a thread never waits on a connection it could starve.
     return create_engine(
         sqlalchemy_database_url(url),
         pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=5,
+        pool_size=20,
+        max_overflow=20,
+        pool_timeout=10,
         connect_args={"connect_timeout": 2},
     )
 

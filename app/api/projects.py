@@ -26,7 +26,7 @@ from app.core.errors import AppError
 from app.domain.models import Conversation, Project, ProjectEvent
 from app.domain.overview import build_project_overview
 from app.domain.publishing import validate_slug
-from app.domain.serialize import project_dict
+from app.domain.serialize import issue_progress_counts_by_project, project_dict
 from app.domain.workspace import create_project, set_default_project
 
 router = APIRouter(tags=["projects"])
@@ -93,8 +93,17 @@ def list_projects(
     )
     has_more = len(rows) > bounded_limit
     items = rows[:bounded_limit]
+    progress = issue_progress_counts_by_project(session, [item.id for item in items])
     return {
-        "items": [project_dict(session, project, settings) for project in items],
+        "items": [
+            project_dict(
+                session,
+                project,
+                settings,
+                issue_progress=progress.get(project.id),
+            )
+            for project in items
+        ],
         "next_cursor": _encode_cursor(offset + bounded_limit) if has_more else None,
     }
 

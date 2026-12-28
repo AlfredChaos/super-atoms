@@ -1,0 +1,523 @@
+{
+  "run": {
+    "task": "W7-LIVE-VERIFY (#81)",
+    "live_url": "https://super-atoms.alfred-develop.online",
+    "live_sha": "db80abd371295c2233ad90d567fb7f9b82ac4c67",
+    "deployed_at": "2026-12-28T18:16:44Z",
+    "started_at": "2026-12-28T18:22:55Z",
+    "finished_at": "2026-12-28T18:35:10Z",
+    "elapsed_minutes": 12.3,
+    "browser": "Playwright 1.63.0 + Chromium headless-shell 1255, viewport 1440x900, locale zh-CN",
+    "owner_mode": "demo_shared_owner=true (DEMO_SHARED_OWNER)",
+    "system_provider": {
+      "adapter": "openai_like",
+      "default_model": "deepseek-flash"
+    },
+    "llm_interactions": {
+      "generation_chains": 2,
+      "generation_notes": [
+        "主链：首页需求 -> decision/接待 -> Nova 构建 -> Pip 验收 -> V2（继承历史失败的 V1，第一条新版本为 V2）",
+        "迭代：同会话修改需求 -> Nova 构建 -> Pip 验收 -> V3"
+      ],
+      "milo_tool_planning": 1,
+      "auto_naming": 0,
+      "auto_naming_note": "项目与主会话在本次运行前已有名称（非占位符），命名 worker 按设计跳过；本轮未新建占位项目/会话 + 草稿版本组合，故未产生独立命名调用（见 C1 未验证）"
+    },
+    "shared_history": {
+      "note": "共享 owner 下已存在项目 山野咖啡品牌官网（创建于 2026-12-28T16:45Z，早于 db80abd 部署）及历史 V1 失败版本（eval 6/10，16:58Z，修复前）与 5 条 issues；本轮复用它作为 B/E 的载体，未改数据库"
+    }
+  },
+  "steps": [
+    {
+      "id": "A1-shared-owner",
+      "at": "2026-12-28T18:23:05Z",
+      "status": "PASS",
+      "detail": {
+        "session_features": {
+          "demo_shared_owner": true,
+          "demo_tools": false,
+          "custom_agents": false,
+          "aigc": "mock"
+        },
+        "session_http": 200,
+        "note": "/api/session 不返回 session.owner.id（API 只暴露 default_project_id/project_count/features）；改用等价断言验证共享身份",
+        "jar1_default_project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "jar2_bootstrap_http": 200,
+        "jar2_default_project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "jar2_owner_created": false,
+        "jar1_vs_jar2_home_identical": true,
+        "home_projects_after_seed": [
+          { "id": "31a5b150-51ae-493c-bacb-c8b0ac86573e", "name": "山野咖啡品牌官网", "is_default": true },
+          { "id": "f26057b2-6e5e-4ade-b914-e09a96b9e9e2", "name": "周末市集报名页", "is_default": false }
+        ],
+        "home_recent_conversations": [
+          { "id": "9a768b10-4a1f-465a-a3a3-770231c89d59", "title": "新会话", "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e" },
+          { "id": "b5c72f92-a404-4edc-8605-01f868953de0", "title": "山野咖啡官网搭建", "project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e" }
+        ],
+        "cross_jar_project_visibility": "jar2 GET /api/projects 返回 jar1 本轮通过 Milo 工具新建的 周末市集报名页（f26057b2-…）"
+      }
+    },
+    {
+      "id": "A2-health",
+      "at": "2026-12-28T18:23:10Z",
+      "status": "PASS",
+      "detail": {
+        "live_http": 200,
+        "live_body": { "status": "alive", "service": "super-atoms" },
+        "ready_http": 200,
+        "ready_checks": { "database": "ok", "migrations": "ok", "system_provider": "ok", "asset_store": "ok" },
+        "default_model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "A3-home-bundle",
+      "at": "2026-12-28T18:24:27Z",
+      "status": "PASS",
+      "detail": {
+        "js_bundles": [
+          "https://super-atoms.alfred-develop.online/assets/index-B01D9Qj9.js",
+          "/assets/rolldown-runtime-BLXQ4ufn.js",
+          "/assets/HomePage-Dg0PaJ4A.js",
+          "/assets/paperclip-Bsn1X7Dq.js"
+        ],
+        "css_bundles": ["/assets/index-BJv6rRmQ.css"],
+        "matches_deploy_record": true
+      }
+    },
+    {
+      "id": "B1-submit",
+      "at": "2026-12-28T18:24:27Z",
+      "status": "PASS",
+      "detail": {
+        "prompt": "做一个「山野咖啡」品牌官网：首页大图、本周菜单、到店预约表单（姓名/手机/到店时间），数据用 atomsdb 持久化，中文界面，适配手机。",
+        "landed_project_id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+        "landed_conversation_id": "b5c72f92-a404-4edc-8605-01f868953de0",
+        "note": "首页提交进入默认项目 山野咖啡品牌官网 的主会话（共享 owner 已有默认项目）"
+      }
+    },
+    {
+      "id": "B2-milo-streaming-and-markdown",
+      "at": "2026-12-28T18:24:31Z",
+      "status": "PASS",
+      "detail": {
+        "first_bot_text_ms": 4260,
+        "first_bot_text_length": 22,
+        "milo_reply_length": 548,
+        "streaming_attribute_seen": true,
+        "streaming_caret_seen": true,
+        "screenshots": ["02-milo-stream.png", "02b-milo-stream.png"],
+        "raw_markdown_markers_on_bot_messages": {
+          "bold_double_star": 0,
+          "underscore": 0,
+          "backtick": 0,
+          "heading_hash": 0
+        },
+        "note": "观察到流式属性与光标；回复最终以 Markdown 渲染（无裸 **/反引号/标题符）"
+      }
+    },
+    {
+      "id": "B2-avatars-and-activity",
+      "at": "2026-12-28T18:25:39Z",
+      "status": "PASS",
+      "detail": {
+        "avatar_states_sampled_during_run": {
+          "milo": ["处理中/思考中（截图 02-milo-stream.png、12b-tools-stream.png）；采样时已空闲 idle"],
+          "nova": ["thinking", "done"],
+          "pip": ["thinking", "working", "blocked", "done"]
+        },
+        "activity_cards": "Nova 正在工作 已处理 36 步 / 14 步等进度，Pip 正在工作 已处理 1 步；完成态 Nova 已处理 26 步 耗时 1 分 57 秒、Pip 已处理 20 步 耗时 1 分 8 秒",
+        "decision_card": "未出现独立 decision 卡（data-card-kind=decision）；Milo 在聊天中以自然语言给出「一处想跟你确认的细节」确认提示，流水线按 observe 模式继续",
+        "screenshots": ["03-activity.png", "04-v1-verified.png"]
+      }
+    },
+    {
+      "id": "B3-main-chain-verified",
+      "at": "2026-12-28T18:26:49Z",
+      "status": "PASS",
+      "detail": {
+        "submit_to_verified_ms": 141000,
+        "version_number": 2,
+        "version_id": "d1330c92-3681-43f1-bc19-076958ebb403",
+        "status": "verified",
+        "eval_score": "10/10",
+        "draft_created_at": "2026-12-28T18:24:35.121Z",
+        "verified_at": "2026-12-28T18:26:48.680Z",
+        "eval_report_verdict": "通过",
+        "hard_rules": {
+          "dist_ok": true,
+          "page_ok": true,
+          "paths_ok": true,
+          "limits_ok": true,
+          "all_passed": true,
+          "atomsdb_ok": true,
+          "artifact_ok": true,
+          "manifest_ok": true,
+          "page_errors": 0,
+          "console_errors": 0,
+          "failed_requests": 0,
+          "build_passed": true,
+          "sdk_script_ok": true
+        },
+        "screenshots": ["04-v1-verified.png"],
+        "history_note": "同项目历史 V1（16:58Z，db80abd 之前，eval 6/10）保持 failed；本轮新版本编号从 V2 起"
+      }
+    },
+    {
+      "id": "B4-preview-inline-without-publish",
+      "at": "2026-12-28T18:27:19Z",
+      "status": "PASS",
+      "detail": {
+        "action": "工作台点击「预览」tab，无需点击发布",
+        "iframe_src": "https://pv-e9672651b3779f2c.alfred-develop.online",
+        "publish_api_before": null,
+        "publish_api_after_preview": null,
+        "iframe_text_head": "山野咖啡 SHANYE COFFEE / 本周菜单 / 到店预约 / 门店信息 / 山谷里的第三空间 · 杭州龙井",
+        "screenshot": "05-preview-inline.png"
+      }
+    },
+    {
+      "id": "B5-publish-v2",
+      "at": "2026-12-28T18:27:20Z",
+      "status": "PASS",
+      "detail": {
+        "open_panel": "05b-publish-panel.png",
+        "publish_button": "发布 V2",
+        "slug": "app-a6786179",
+        "published_url": "https://app-a6786179.alfred-develop.online",
+        "published_version_id": "d1330c92-3681-43f1-bc19-076958ebb403",
+        "published_at": "2026-12-28T18:27:20.030Z",
+        "screenshot": "06-publish.png"
+      }
+    },
+    {
+      "id": "B6-published-app-and-atomsdb-persist",
+      "at": "2026-12-28T18:27:26Z",
+      "status": "PASS",
+      "detail": {
+        "app_url": "https://app-a6786179.alfred-develop.online/",
+        "app_title": "山野咖啡 · 山谷里的第三空间",
+        "sdk_script": "https://app-a6786179.alfred-develop.online/sdk.js",
+        "window_atomsdb_methods": ["get", "set", "remove", "list", "batch", "lastError", "clientId"],
+        "form_fields": ["姓名*", "手机号*", "到店时间*", "到店人数", "想喝的豆子 / 其他需求"],
+        "booking_written": {
+          "key": "bookings:bk_my7m0s0o_r71pr",
+          "name": "W7验收-60319",
+          "phone": "13800138000",
+          "time": "2026-12-30T15:30",
+          "guests": "2 位",
+          "note": "线上验收预约：靠窗位置"
+        },
+        "network": [
+          { "method": "PUT", "path": "/api/apps/app-a6786179/state/bookings%3Abk_my7m0s0o_r71pr", "status": 200 },
+          { "method": "GET", "path": "/api/apps/app-a6786179/state?client_id=…&prefix=bookings%3A&limit=1000", "status": 200 }
+        ],
+        "after_reload": {
+          "ui_contains_booking": true,
+          "atomsdb_list_returns_record": true,
+          "api_state_total": 1,
+          "api_state_http": 200
+        },
+        "screenshots": ["07-app-domain.png", "08a-booking-form-filled.png", "08b-booking-submitted.png", "08-atomsdb-persist.png"],
+        "note": "atomsdb 按设备 client_id 隔离；数据保存在服务端 /api/apps/{namespace}/state，刷新/curl 可读回"
+      }
+    },
+    {
+      "id": "B7-v2-iteration-v3",
+      "at": "2026-12-28T18:28:16Z",
+      "status": "PASS",
+      "detail": {
+        "message": "把主色换成陶土橙，预约按钮改成『预约到店』，其他保持不变。",
+        "version_number": 3,
+        "version_id": "ecc58d92-989b-450b-89e4-3b541a452468",
+        "parent_version_id": "d1330c92-3681-43f1-bc19-076958ebb403",
+        "status": "verified",
+        "eval_score": "10/10",
+        "draft_created_at": "2026-12-28T18:28:21.040Z",
+        "verified_at": "2026-12-28T18:29:02.499Z",
+        "elapsed_ms": 52084,
+        "diff_summary": "src/App.tsx 提交按钮文案 提交预约 -> 预约到店；src/styles.css 增加 --clay-soft、调整主色/墨色/阴影为陶土橙方向（31 增 30 删）",
+        "preview_iframe_src_v3": "https://pv-855c4cc77a460cb5.alfred-develop.online",
+        "preview_submit_button": { "text": "预约到店", "background": "rgb(196, 106, 58)" },
+        "screenshots": ["09-v2-verified.png", "09a-iteration-stream.png", "09b-iteration-running.png", "09c-preview-v3.png"]
+      }
+    },
+    {
+      "id": "B8-publish-v3-update",
+      "at": "2026-12-28T18:29:38Z",
+      "status": "PASS",
+      "detail": {
+        "publish_button": "更新线上（V3）",
+        "published_version_id": "ecc58d92-989b-450b-89e4-3b541a452468",
+        "published_url": "https://app-a6786179.alfred-develop.online",
+        "published_at": "2026-12-28T18:29:38.097Z",
+        "public_app_submit_button": { "text": "预约到店", "background": "rgb(196, 106, 58)", "color": "rgb(255, 250, 243)" },
+        "screenshots": ["09d-publish-update.png", "09e-app-v3.png"]
+      }
+    },
+    {
+      "id": "C1-auto-naming",
+      "at": "2026-12-28T18:28:10Z",
+      "status": "UNVERIFIED",
+      "detail": {
+        "project_name_before_after": "山野咖啡品牌官网 -> 山野咖啡品牌官网",
+        "project_description_before_after": "已存在（约 90 字）-> 277 字（E 步人工 PATCH 补全）",
+        "conversation_title_before_after": "山野咖啡官网搭建 -> 山野咖啡官网搭建",
+        "attempt": "尝试在第二次生成前通过 API 将项目名重置为「未命名项目」、描述清空、会话标题重置为「新会话 1」以触发命名 worker；PATCH 返回 403 invalid_origin（临时脚本漏带 Origin 头），重置未生效",
+        "result": "两次生成均在已命名项目/会话上发生，命名 worker 按设计跳过；无法独立验证 project/conversation 自动命名",
+        "related_finding": "D 步新建的纯工具会话（无草稿版本）标题保持「新会话」（见缺陷 P2-2）"
+      }
+    },
+    {
+      "id": "C2-conversation-tabs",
+      "at": "2026-12-28T18:30:55Z",
+      "status": "PASS",
+      "detail": {
+        "tabs_before": ["山野咖啡官网搭建"],
+        "create_new": "点击 + 新建会话 -> 新 URL conversation=9a768b10-4a1f-465a-a3a3-770231c89d59，tabs 变为 [山野咖啡官网搭建, 新会话]",
+        "close_button": "tabs > 1 时出现关闭按钮（aria-label=关闭会话 …）",
+        "close_test": "点击关闭「新会话」tab -> tabs 只剩 [山野咖啡官网搭建]；刷新后仍只剩该 tab（本地隐藏，会话数据保留）",
+        "screenshots": ["12b-tools-stream.png", "12-milo-tools.png", "12c-tab-closed.png"]
+      }
+    },
+    {
+      "id": "C3-chat-rail",
+      "at": "2026-12-28T18:30:55Z",
+      "status": "PASS",
+      "detail": {
+        "ticks": 28,
+        "hover_tooltip_visible": true,
+        "hover_tooltip_text": "你 做一个「山野咖啡」品牌官网：首屏大图与本周菜单、到店预约表单、门店信息；风格温暖…",
+        "click_tick_index": 14,
+        "scroll_top_before": 6270,
+        "scroll_top_after": 3466,
+        "scroll_changed": true,
+        "screenshot": "12a-chat-rail.png"
+      }
+    },
+    {
+      "id": "C4-canvas-tab",
+      "at": "2026-12-28T18:30:58Z",
+      "status": "PASS",
+      "detail": {
+        "empty_placeholder": false,
+        "react_flow_rendered": true,
+        "dom_nodes": 12,
+        "dom_edges": 2,
+        "canvas_api_nodes": 20,
+        "canvas_api_groups": 0,
+        "content": "Milo/Nova/Pip 节点、版本预览、验收报告、系统问题、版本节点；画布非空",
+        "known_issue": "标题版本标签显示 V2 / V1（当前 head 为 V3）——见缺陷 P2-1",
+        "screenshot": "13-canvas.png"
+      }
+    },
+    {
+      "id": "C5-files-tab",
+      "at": "2026-12-28T18:31:01Z",
+      "status": "PASS",
+      "detail": {
+        "layout": "VSCode 风格：右侧资源管理器文件树（main, src/App.tsx, atomsdb.ts, main.tsx, styles.css, vite-env.d.ts, index.html, package.json...）+ 中间编辑区 + 底部状态栏（HTML · 行数 / UTF-8 / LF）",
+        "file_count": 11,
+        "selected_file": "index.html（23 行，含 <script src=\"/sdk.js\">）",
+        "code_length": 811,
+        "screenshot": "14-files.png"
+      }
+    },
+    {
+      "id": "C6-pages-and-issues-dag",
+      "at": "2026-12-28T18:31:20Z",
+      "status": "PASS",
+      "detail": {
+        "routes": {
+          "projects": "/projects",
+          "project_detail": "/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e",
+          "issues": "/projects/31a5b150-51ae-493c-bacb-c8b0ac86573e/issues"
+        },
+        "pages_separated": true,
+        "project_detail": {
+          "background_text": "277 字中文描述完整显示（含「展开全文」）",
+          "tags": ["演示项目", "品牌官网", "atomsdb", "响应式"],
+          "current_version": "V3 · 已验证 · 自检 10/10",
+          "issue_progress": "2/7 完成 · 29%",
+          "screenshots": ["16-demo-project.png"]
+        },
+        "issues_dag": {
+          "default_tab": "看板（7 个）",
+          "dag_tab": "依赖图",
+          "rendered": true,
+          "nodes": 7,
+          "edges": 3,
+          "edge_paths": 3,
+          "layer_labels": ["L1 · 6 项可并发", "L2 · 1 项"],
+          "edges_detail": "SA-5 依赖 SA-2 / SA-3 / SA-4",
+          "screenshot": "11-issues-dag.png"
+        },
+        "screenshots": ["16a-projects.png", "16-demo-project.png", "11-issues-dag.png"]
+      }
+    },
+    {
+      "id": "C7-settings-badge",
+      "at": "2026-12-28T18:31:18Z",
+      "status": "PASS",
+      "detail": {
+        "route": "/settings",
+        "badge_testid": "demo-shared-owner-badge",
+        "badge_count": 1,
+        "badge_text": "演示模式 · 共享身份",
+        "screenshot": "15-settings-badge.png"
+      }
+    },
+    {
+      "id": "C8-global-select",
+      "at": "2026-12-28T18:31:13Z",
+      "status": "PASS",
+      "detail": {
+        "trigger_rect": { "x": 365, "y": 246.5, "width": 465, "height": 32 },
+        "arrow_rect": { "x": 807, "y": 255.5, "width": 14, "height": 14 },
+        "arrow_center_y": 262.5,
+        "trigger_center_y": 262.5,
+        "arrow_center_delta_px": 0,
+        "listbox_top": 282.5,
+        "trigger_bottom": 278.5,
+        "gap_px": 4,
+        "overlaps_input": false,
+        "screenshot": "17-select.png"
+      }
+    },
+    {
+      "id": "D-milo-tools",
+      "at": "2026-12-28T18:30:50Z",
+      "status": "PASS_WITH_NOTES",
+      "detail": {
+        "prompt": "帮我新建一个项目『周末市集报名页』，拆成 4 个 issues，并按依赖串起来；再给这个项目定一个工作日上午 9 点的每日巡检定时任务。",
+        "elapsed_ms": 13334,
+        "conversation_id": "9a768b10-4a1f-465a-a3a3-770231c89d59",
+        "reply_summary": "Milo 自然语言汇报：项目 P01 已建（描述、状态 in_progress、优先级 P1）、4 个 Issue 线性依赖、创建并启用「工作日上午 9 点每日巡检」cron 0 9 * * 1-5 Asia/Shanghai",
+        "created_project": {
+          "id": "f26057b2-6e5e-4ade-b914-e09a96b9e9e2",
+          "key": "P01",
+          "name": "周末市集报名页",
+          "description": "周末市集活动的报名落地页：介绍市集信息与摊主/参与者招募，提供报名表单并持久化报名记录，手机优先、兼顾桌面端。",
+          "status": "in_progress",
+          "priority": "P1"
+        },
+        "issues": [
+          { "key": "P01-1", "title": "页面骨架与首屏视觉实现", "status": "todo", "depends_on": [] },
+          { "key": "P01-2", "title": "报名表单与前端校验", "status": "todo", "depends_on": ["P01-1"] },
+          { "key": "P01-3", "title": "报名记录持久化与报名列表", "status": "todo", "depends_on": ["P01-2"] },
+          { "key": "P01-4", "title": "响应式适配与上线前自检", "status": "todo", "depends_on": ["P01-1", "P01-2", "P01-3"] }
+        ],
+        "dependency_edges": 3,
+        "schedules": [
+          { "id": "df3fe60d-89e4-4f73-a708-89f8270ad1a7", "name": "工作日上午 9 点每日巡检", "cron": "0 9 * * 1-5", "timezone": "Asia/Shanghai", "enabled": true, "next_run_at": "2026-12-29T01:00:00Z" }
+        ],
+        "tool_step_labels_in_chat": "无独立 tool_result 卡/步骤中文标签（DOM 无 tool-result-meta、无 activity 卡）；回复以自然语言列出结果并即时反映到项目列表",
+        "screenshots": ["12b-tools-stream.png", "12-milo-tools.png"]
+      }
+    },
+    {
+      "id": "E-seed-demo",
+      "at": "2026-12-28T18:30:35Z",
+      "status": "PASS",
+      "detail": {
+        "seed_via": "线上 API（PATCH project、PATCH issues、POST schedule、POST card dismiss）+ 线上 UI 生成/发布；无数据库直改",
+        "primary_project": {
+          "id": "31a5b150-51ae-493c-bacb-c8b0ac86573e",
+          "key": "SA",
+          "name": "山野咖啡品牌官网",
+          "is_default": true,
+          "description_chars": 277,
+          "tags": ["演示项目", "品牌官网", "atomsdb", "响应式"],
+          "status": "in_progress",
+          "priority": "P1",
+          "issue_count": 7,
+          "issue_status_counts": { "todo": 1, "in_progress": 1, "in_review": 3, "done": 2 },
+          "dependency_edges": 3,
+          "issues": [
+            { "key": "SA-1", "status": "in_progress", "depends_on": [] },
+            { "key": "SA-2", "status": "done", "depends_on": [] },
+            { "key": "SA-3", "status": "done", "depends_on": [] },
+            { "key": "SA-4", "status": "in_review", "depends_on": [] },
+            { "key": "SA-5", "status": "todo", "depends_on": ["SA-2", "SA-3", "SA-4"] },
+            { "key": "SA-6", "status": "in_review", "depends_on": [] },
+            { "key": "SA-7", "status": "in_review", "depends_on": [] }
+          ],
+          "schedule": { "id": "3301adb2-8377-4f83-ba3b-289eae07d2e1", "name": "每日预约巡检", "cron": "0 9 * * *", "timezone": "Asia/Shanghai", "enabled": true, "next_run_at": "2026-12-29T01:00:00Z" },
+          "versions": [
+            { "number": 1, "status": "failed", "eval_score": "6/10", "note": "历史（db80abd 之前）" },
+            { "number": 2, "status": "verified", "eval_score": "10/10" },
+            { "number": 3, "status": "verified", "eval_score": "10/10", "note": "当前 head 且已发布" }
+          ],
+          "published": { "version": "V3", "url": "https://app-a6786179.alfred-develop.online", "slug": "app-a6786179", "published_at": "2026-12-28T18:29:38.097Z" },
+          "conversations": [
+            { "id": "b5c72f92-a404-4edc-8605-01f868953de0", "title": "山野咖啡官网搭建", "real_records": "user 消息、Milo 接待/确认、Nova 交付消息、验收/版本卡、活动步骤" },
+            { "id": "9a768b10-4a1f-465a-a3a3-770231c89d59", "title": "新会话", "real_records": "D 步 Milo 工具规划消息" }
+          ],
+          "canvas": { "nodes": 20, "groups": 0 }
+        },
+        "secondary_project": {
+          "id": "f26057b2-6e5e-4ade-b914-e09a96b9e9e2",
+          "key": "P01",
+          "name": "周末市集报名页",
+          "source": "D 步 Milo 工具创建",
+          "issue_count": 4,
+          "dependency_edges": 3,
+          "schedule": { "name": "工作日上午 9 点每日巡检", "cron": "0 9 * * 1-5", "timezone": "Asia/Shanghai", "enabled": true }
+        },
+        "cleanup": "历史 V1 失败遗留的 system_problem 卡 2b15e85d-… 通过 POST /api/cards/{id}/actions {action:dismiss} 忽略（等同于页面「忽略」按钮）",
+        "not_modified": "未改产品代码、K8s/Secret/ConfigMap；未 push/PR"
+      }
+    }
+  ],
+  "defects": [
+    {
+      "id": "P2-1",
+      "severity": "P2",
+      "title": "画布页标题的版本标签显示旧版本（head=V3 时显示 V2 / V1）",
+      "repro": "项目存在 ≥3 个版本（V1 失败、V2、V3）→ 工作台 → 画布 tab → 标题显示「山野咖啡品牌官网 · V2 / V1」",
+      "expected": "显示最新两个版本（V3 / V2）或当前位置版本",
+      "evidence": "13-canvas.png；live DOM: [data-testid=canvas-tab] 文本首行「WORLD CANVAS / 山野咖啡品牌官网 · V2 / V1」；backing API /api/projects/{id}/versions 为 V3,V2,V1",
+      "cause_hint": "frontend/src/components/workspace/CanvasTab.tsx:175-177 对 versions.map(...).slice(-2) 取列表末尾两个；versions API 按新→旧排序，slice(-2) 取到最旧两个"
+    },
+    {
+      "id": "P2-2",
+      "severity": "P2",
+      "title": "纯工具对话（无草稿版本）的会话标题保留占位「新会话」",
+      "repro": "新建会话 → 让 Milo 用系统工具建项目/Issue/定时任务（不生成代码）→ GET /api/projects/{id}/conversations 该会话 title 仍为「新会话」；项目详情「关联会话」显示「新会话」；聊天标签页以首句消息截断作 fallback",
+      "expected": "会话标题异步自动生成（≤20 字）或至少不长期显示「新会话」",
+      "evidence": "12-milo-tools.png、16-demo-project.png；GET /api/conversations/9a768b10-… → title=\"新会话\"",
+      "cause_hint": "app/worker/attempt.py:868 仅在 draft_created 时 _enqueue_auto_name；工具规划不创建草稿版本，因此不触发命名"
+    },
+    {
+      "id": "P2-3",
+      "severity": "P2",
+      "title": "Milo 系统工具调用无独立中文步骤标签/工具卡",
+      "repro": "会话中让 Milo 调工具建项目+4 issues+依赖+定时任务 → 聊天流只有最终自然语言回复，无 tool_result 卡、无步骤列表（DOM 无 [data-testid=tool-result-meta]、无 activity-card）",
+      "expected": "按任务要求展示工具步骤中文标签（如 创建项目 / 创建 Issue / 添加依赖 / 创建定时任务）或工具结果卡",
+      "evidence": "12-milo-tools.png；GET /api/conversations/9a768b10-…/messages 仅 user + bot 两条文本消息"
+    },
+    {
+      "id": "P2-4",
+      "severity": "P2",
+      "title": "Milo 主动询问表单字段是否收窄，但流程未等待确认且最终仍为 5 项字段",
+      "repro": "首页提交仅要求「姓名/手机/到店时间」三项的预约需求 → Milo 回复「一处想跟你确认的细节…要不要我把它收窄成三项？」同时流水线继续生成；V2/V3 表单实际为 姓名/手机号/到店时间/到店人数/想喝的豆子或需求 五项",
+      "expected": "要么等待用户确认，要么按需求说明收窄为三项（或明确说明额外字段为可选）",
+      "evidence": "13-canvas.png、14-files.png（左侧聊天原文）；08a-booking-form-filled.png；V3 已发布页面同样为五项"
+    },
+    {
+      "id": "P2-5",
+      "severity": "P2",
+      "title": "CSP 拦截 Cloudflare Insights beacon，每次页面加载 2 条 console error",
+      "repro": "任意页面加载（首页/工作台/已发布应用）→ console error: Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/…' violates the following Content Security Policy directive: \"script-src 'self'\"；requestfailed err=csp",
+      "expected": "无控制台报错（或 CSP 放行/移除该注入脚本）",
+      "evidence": "steps 中 errors 记录；非本轮引入，延续 W7 旧发现"
+    }
+  ],
+  "unverified": [
+    "C1 项目名/会话标题异步自动生成：共享 owner 项目与主会话已有名称，重置占位符的测试脚本因缺 Origin 头返回 403 未生效；两次生成均未处于占位状态，因此无法独立复验命名 worker。建议后续在新建空项目/新会话+首次生成上单独验证。"
+  ],
+  "errors_summary": {
+    "main_chain_and_iteration": "无 5xx、无 pageerror、无白屏、无卡死；console error 仅 Cloudflare beacon 被 CSP 拦截",
+    "published_app": "无 pageerror；HTTP≥400 无；console error 仅 Cloudflare beacon CSP",
+    "cd_pages": "0 console / 0 page / 0 HTTP / 0 requestfailed"
+  }
+}

@@ -52,3 +52,10 @@ Accepted — 2026-12-28（负责人确认）。
 4. 手机框在右栏窄宽/全屏模式下布局正常；无外部 CDN/资源请求。
 
 **参考**：ADR-0003（构建与页面验证）、ADR-0004（子域隔离）、ADR-0005（CodeMirror 选型、否决 Monaco）；原型 v03 `prototype/CONCEPT.md`（预览设备切换、VS Code 风格文件 tab）。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 已实现：`frontend/src/components/workspace/PreviewTab.tsx` 内嵌 `pv-*` iframe、桌面/手机（390×844 + CSS 手机框）切换、刷新/新标签/页面选择/分享/发布/下线；verified 版本缺少预览链接时前端自动调用幂等 `POST .../preview-link`（失败显示错误与重试），不伪造预览。
+- 已实现：`FilesTab`/`files/` 用 CodeMirror 6 只读 + `@codemirror/merge` diff，文件树自建；Shiki 仅在聊天消息 `Markdown` 代码块高亮中使用，文件 tab 不重复引入。
+- 未实现（仍按决定）：Monaco、minimap、手动编辑文件。
+

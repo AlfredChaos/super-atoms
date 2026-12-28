@@ -10,10 +10,10 @@
 
 | 容器 | 技术与进程 | 主要数据 | 对外接口 | 失败域 / 备注 |
 |---|---|---|---|---|
-| Browser SPA | React 19 + Vite + TS；shadcn/ui + AI Elements；@xyflow/react；CodeMirror 6（`@codemirror/merge`）；静态文件由 Web 容器托管 | 本地 UI 状态；SSE 缓存；`sa_owner` Cookie（HttpOnly/host-only，JS 不可读）；画布位置缓存 | HTTPS REST + SSE；预览 tab/发布 iframe；文件 tab | 左侧全局导航 `首页/项目/定时/智能体/技能`；三栏工作区：左导航 / 中聊天会话 / 右项目工作区（概要/预览/画布/文件）；无独立时间线 tab；不直连 DB；`dnd-kit`/`dagre` 用于 Issues 看板/DAG（ADR-0011） |
+| Browser SPA | React 19 + Vite + TS；shadcn/ui + AI Elements；@xyflow/react；CodeMirror 6（`@codemirror/merge`）；静态文件由 Web 容器托管 | 本地 UI 状态；SSE 缓存；`sa_owner` Cookie（HttpOnly/host-only，JS 不可读）；画布位置缓存 | HTTPS REST + SSE；预览 tab/发布 iframe；文件 tab | 左侧全局导航 `首页/项目/定时/智能体/技能` + 底部设置入口（`/settings`、`/settings/console|eval|connectors`）；项目详情/Issues 在 `/projects/:id`，工作区在 `/projects/:id/workspace`；三栏工作区：左导航 / 中聊天会话（多会话 tab）/ 右项目工作区（概要/预览/画布/文件）；无独立时间线 tab；不直连 DB；`dnd-kit`/`dagre` 用于 Issues 看板/DAG（ADR-0011） |
 | FastAPI Web 容器 | Python；FastAPI；sse-starlette；Uvicorn | 读写全部领域表；写入 Procrastinate 任务 | `/api/*`、SSE、Webhook、Host 路由 | 无状态，可横向扩；不执行长时 Agent run |
 | Worker 容器 | 同代码库同镜像；`python -m app.worker`；Procrastinate + Agno SDK/AgentOS 机制 | 读写领域表；Agno `agno_*` 表；`tool_calls` / `llm_calls` | 无公网入站；读 Procrastinate 任务；内部 HTTP 调沙箱 | 可按队列分队列/副本；崩溃后任务重试 + 幂等 |
-| builder-sandbox | Node；Vite/React 模板离线依赖；Chromium/Playwright；Hono（或 Fastify） | **无持久化**；临时目录一次构建后清空 | 仅集群内 HTTP `POST /build-and-verify` | 无 DB / 无密钥 / 无外网 / 非 root；超时与大小限制 |
+| builder-sandbox | Node（内置 `http` 服务，`lib/server.js`）；Vite/React 模板离线依赖；Chromium/`playwright-core` | **无持久化**；临时目录一次构建后清空 | 仅集群内 HTTP `POST /internal/build-and-verify`（`GET /healthz`） | 无 DB / 无密钥 / 无外网 / 非 root；超时与大小限制 |
 | PostgreSQL | PostgreSQL；SQLAlchemy 2 + Alembic（我方）；Agno 自有迁移（`agno_*`）；Procrastinate schema | 领域表（含 `assets` 元数据、`canvas_items`/`canvas_groups`、`provider_configs`、`agent_tool_grants`、`issues`/`issue_dependencies`/`conversation_agents`、`message_attachments`、`project_events`、`webhook_endpoints`、`skill_catalog`/`owner_skills`/`skill_files`/`agent_skill_bindings`）、运行表、任务队列、`app_state` | 仅 Web / Worker 内网访问 | 单点（按 proposal）；备份/PITR 由 SRE 负责（T0 确认）；不存媒体二进制；技能文本快照入库（ADR-0012）；SSE 事件日志存 `project_events` |
 | 资产存储 | P0：`LocalDirAssetStore`（本地目录 / 共享 PVC）；P1：S3-compatible（MinIO / 平台 bucket） | 图片/视频等媒体文件与缩略图/首帧；按项目前缀隔离 | 仅 Web / Worker 内网访问（通过 `AssetStore` 抽象） | **对象存储降为 P1（ADR-0010）**；P0 跨 Pod 必须共享 PVC 或单副本；无公网桶；备份覆盖 DATA_DIR 与 DB |
 | 外部：LLM / AIGC / Composio | HTTPS / MCP streamable HTTP | 不落地敏感原件；调用摘要入审计表 | 由 Worker 的 Agno / media adapter 访问 | LLM 走 Provider Registry（system default 从 env seed；owner 可覆盖）；AIGC 开发期 mock；Composio mock MCP；真实配置验收阶段补 |
@@ -87,10 +87,10 @@ flowchart TB
 | 模块 | 拥有的组件 / 文件 | 允许依赖 | 禁止 / 边界 |
 |---|---|---|---|
 | `app/api/` | 路由、SSE 重放、匿名 Cookie 校验、bootstrap、Host 分流、Webhook 接收、健康检查、OpenAPI | `app/domain/` 服务；`agent_runtime` 仅调试门面 | 不执行长时 Agent run；不直接 import Agno；不绕过 domain 写表；不把 owner Cookie 下发应用子域 |
-| `app/domain/` | 数据模型/迁移、repo、状态机、卡片/请求、消息队列/停止/附件、Issue/Ticket 汇总、版本谱系/恢复/预览/发布、画布/资产、策略、Eval、记忆、调度、outbox、project_events | 标准库、SQLAlchemy、Pydantic | **不 import Agno**；不发起外部 HTTP（模型/沙箱/MCP 由 worker 或 runtime 执行） |
-| `app/agent_runtime/` | `factory.py`、`dispatch.py`、`events.py`、`hitl.py`、`mcp.py`、`models.py`（Provider 解析：Agent → owner default → system default）、`skills/` | Agno SDK/AgentOS、模型适配器、MCP 客户端 | 不写领域状态；不拥有卡片/版本语义；所有 Agno 调用收口于此 |
-| `app/worker/` | Procrastinate app、任务注册、`process_inbox`（会话锁/队列）/ `run_ticket_attempt` / `build_version` / `asset_job` / `run_eval` / `dispatch_outbox` / `watchdog_tick` | `app/domain/`、`app/agent_runtime/`、`builder_sandbox` HTTP client | 不暴露业务 HTTP；不执行任意 shell；任务必须幂等；停止信号须协调 run 中断与 draft 保留 |
-| `app/eval/` | 套件定义、运行器、指标计算、报告写入、裁判分歧队列投影 | Agno Evaluation、`app/domain/` | 不在请求路径同步跑长评测；结果写 `eval_runs`/`feedback`/`eval_disagreements` |
+| `app/domain/` | 数据模型/迁移、repo、状态机、卡片/请求、消息队列/停止/附件、Issue/Ticket 汇总、版本谱系/恢复/预览/发布、画布/资产、策略、Eval、记忆、调度、outbox、project_events | 标准库、SQLAlchemy、Pydantic | **不 import Agno**；不发起外部 HTTP（模型/沙箱/MCP 由 worker 或 runtime 执行；Provider 连通性探测在 `app/services/provider_probe.py`，连接器探测在 `app/connector_probe.py`） |
+| `app/agent_runtime/` | `runtime.py`、`factory.py`、`dispatch.py`、`events.py`、`event_helpers.py`、`hitl.py`、`mcp.py`、`models.py`（Provider 解析：Agent → owner default → system default）、`skills.py`、`materialize.py`、`recording.py`（`llm_calls`/`tool_calls` 审计）、`milo_tools.py`（Milo 24 个系统工具 + `MiloToolContext`）、`prompts.py`、`starter.py` | Agno SDK、模型适配器、MCP 客户端 | 不写业务领域状态（仅审计表 `llm_calls`/`tool_calls`）；不拥有卡片/版本语义；所有 Agno 调用收口于此 |
+| `app/worker/` | Procrastinate app、任务注册：`process_inbox`（会话锁/队列，含 Milo 结构化决策与流式回复）/ `run_ticket_attempt` / `resume_requirement` / `cancel_ticket` / `build_version`（Nova/Pip 流水线）/ `retry_card_action` / `asset_job` / `auto_name` / `run_eval` / `always_on`（`schedule_scan` / `watchdog_tick` / `dispatch_outbox` / `look_around` 及周期任务） | `app/domain/`、`app/agent_runtime/`、`builder_sandbox` HTTP client | 不暴露业务 HTTP；不执行任意 shell；任务必须幂等；停止信号须协调 run 中断与 draft 保留 |
+| `app/eval/` | 套件定义、运行器（`mock` 确定性规则 / 真实 Provider 两种模式；真实模式用 Agno `Agent`）、指标计算、报告写入、裁判分歧队列投影、CLI（`python -m app.eval`） | Agno SDK、`app/domain/` | 不在请求路径同步跑长评测；结果写 `eval_runs`/`feedback`/`eval_disagreements` |
 | `builder_sandbox/` | HTTP 入口、文件树处理、离线 npm build、Playwright 验证 | Node、Vite starter、Playwright | **无 DB / 无密钥 / 无外网 / 无业务 API** |
 
 ### 5.2.2 Agent Runtime 组件
@@ -127,8 +127,8 @@ flowchart LR
 
 | Bot | 角色 | 默认模型（配置可覆盖） | 工具 / 能力边界 | 主要输入 → 输出 |
 |---|---|---|---|---|
-| Milo | 管家 / Router / 准入与调度 | 默认 DeepSeek 快速模型（以 `provider_configs` 为准） | 结构化输出、记忆读取、决策审计；**默认无工具**，可按 `agent_tool_grants` 获得连接器只读/审批工具 | 事件批次 → `decisions`（accept/ignore/stop/would_accept） |
-| Nova | 编码者 / Builder | 默认 DeepSeek 较强模型（以 `provider_configs` 解析为准） | 文件工具 list/read/write/delete；Skills（`react-vite-starter`、`tailwind-ui`、`atomsdb`）；不执行 shell、不运行 `npm build`、不发布；可选 AIGC 工具（需 grant）；构建由 `builder-sandbox` 执行，Nova 读取构建/验证报告并修复（≤2 轮） | Ticket + 版本文件树 + 失败清单 + 资产引用 → 文件变更草稿 |
+| Milo | 管家 / Router / 准入与调度 + 对话 | 默认 DeepSeek 快速模型（以 `provider_configs` 为准） | 推断事件走结构化输出（`MiloDecision`，无工具）；显式 chat/home 对话轮可调 24 个内置系统工具（`MILO_TOOL_NAMES`：13 只读 + 11 低风险写，写入 `tool_calls` 审计），并可按 `agent_tool_grants` 获得连接器工具；高风险/破坏性/外部操作不暴露 | 事件 → `decisions`（accept/ignore/stop/would_accept）；显式消息 → 流式 Bot 回复（`message.delta`）+ 可选用工具操作项目 |
+| Nova | 编码者 / Builder | 默认 DeepSeek 较强模型（以 `provider_configs` 解析为准） | 文件工具 `file.list/read/write/delete` + `asset.use`；Skills（内置 `atomsdb-client`、`project-kickoff`、`project-brief`、`weekly-status` 及市场安装技能）；不执行 shell、不运行 `npm build`、不发布；可选 AIGC 工具（需 grant）；构建由 `builder-sandbox` 执行，Nova 读取构建/验证报告并修复（≤2 轮） | Ticket + 版本文件树 + 失败清单 + 资产引用 → 文件变更草稿 |
 | Pip | 质检 / 验收 / Verifier | 评审模型（按配置） | 硬规则（代码）；页面验证报告；LLM 清单逐项 judge（带证据，可 `uncertain`）；**上线前检查与验收结论**；不编辑代码、不执行部署；发布由 owner 通过 API 触发，服务端执行发布指针切换 | 版本 + 构建/页面验证报告 + 检查清单 → `eval_report` / 修复清单 |
 | Scout | 调研 / Research | 按配置（默认研究/检索友好模型） | 资料检索、事实核对、参考整理、来源引用；**默认无连接器 grant**；需要外部数据时由 owner grant 或经领域事件转交 | 调研任务 → `research_note` / 参考卡片 / 证据链接 |
 | 用户自定义 Agent（P1） | 用户克隆模板或自建 | 用户选择 provider_config + model | instructions、模型、工具/连接器 grants、触发器；owner 隔离；**不含任意代码/自定义工具** | 仅 owner 定义的触发器 → run |
@@ -141,7 +141,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  APP["AppShell：三栏工作区"] --> NAV["左：全局导航<br/>首页 / 项目 / 定时 / 智能体 / 技能"]
+  APP["AppShell：三栏工作区"] --> NAV["左：全局导航<br/>首页 / 项目 / 定时 / 智能体 / 技能 + 设置入口<br/>（设置内含 控制台 / Eval / 连接器）"]
   APP --> MID["中：聊天会话窗口<br/>多会话 tab"]
   APP --> RIGHT["右：项目工作区<br/>概要 / 预览 / 画布 / 文件"]
   MID --> CHAT["消息流 + 内联动态卡片<br/>shadcn AI Elements"]
@@ -157,11 +157,12 @@ flowchart TB
   APP --> CLIENT["API client + OpenAPI 类型"]
   CLIENT --> TQ["TanStack Query"]
   CLIENT --> PARSER
+  APP --> PAGES["页面路由<br/>/projects/:id（Issues 看板/DAG）<br/>/projects/:id/workspace<br/>/settings/{console,eval,connectors}"]
 ```
 
 | 前端模块 | 职责 | 使用的开源件 | 关键约束 |
 |---|---|---|---|
-| AppShell / 三栏布局 | 左全局导航（首页/项目/定时/智能体/技能）；中聊天会话；右项目工作区；`sa_owner` Cookie 由浏览器自动携带 | React Router / Vite 路由；shadcn/ui | Cookie 仅工作台域（HttpOnly/host-only）；JS 不可读、不写入子域；窄屏降级为单栏/tab |
+| AppShell / 三栏布局 | 左全局导航（首页/项目/定时/智能体/技能）+ 底部设置入口；中聊天会话（多会话 tab）；右项目工作区；`sa_owner` Cookie 由浏览器自动携带 | React Router / Vite 路由；shadcn/ui | Cookie 仅工作台域（HttpOnly/host-only）；JS 不可读、不写入子域；窄屏降级为单栏/tab |
 | 项目 / Issues 页面（v0.5） | 项目列表（状态/优先级/负责人/标签/Issue 进度）；项目详情看板+DAG+Issue 抽屉；默认项目 | `@dnd-kit`、`@dagrejs/dagre` + `@xyflow/react`、shadcn/ui | Issue 是产品对象，看板/DAG 只投影；逻辑分支/版本谱系（ADR-0011/0015） |
 | 智能体 / 技能页面（v0.5） | 智能体列表与配置（提示词/模型/技能勾选/连接器与 AIGC tool grants）；技能市场 + 我的技能库 | shadcn/ui、TanStack Query | 技能从 GitHub 链接安装为 owner 快照；运行期由 Agno `Skills + LocalSkills` 渐进加载（ADR-0012）；无 grant 默认不可用 |
 | 聊天会话窗口 | 项目级多会话 tab；消息流、内联卡片、Nova 步骤、输入/附件/停止、重连 | shadcn AI Elements Chat/Message/Tool/Trace/Prompt Input/Queue | **唯一聊天入口**；没有独立“时间线”tab；可编辑输入框 + 队列/停止/附件按 ADR-0014 接入；事件按 seq 重放 |
@@ -170,15 +171,15 @@ flowchart TB
 | 项目概要 tab | 团队卡片/配置（本会话可调度团队，Milo 固定）、当前项目摘要、当前会话分支/当前版本/自检、逻辑版本树、Needs you、最近动态 | shadcn/ui、TanStack Query | 只显示当前项目；会话级团队不复制 Agent 定义；分支/版本来自 ADR-0015 的 `conversations.current_*`；左侧全局首页名称为 `首页`，右侧 tab 名为 `概要` |
 | 文件 tab | 文件树、只读代码（CodeMirror 6）、`v1→v2` diff（`@codemirror/merge`）、构建/验收状态、`entry_route` 提示 | CodeMirror、AI Elements File Tree | 与画布同级；不嵌入画布；版本文件不可变；不引 Monaco/Shiki；不做 minimap（ADR-0013；原型 minimap 仅演示） |
 | Bot 名册 / 头像 | 四 Bot（Milo/Nova/Pip/Scout）状态、Needs you 角标、Home 入口 | **open-bot-avatar** | 状态映射集中在 `avatarState(status)`；reduced motion 静态 |
-| 控制台 / Eval | Needs you 聚合、Inbox、Tickets、Schedules、Policy、Memory、Eval 页 | shadcn/ui、TanStack Query、Recharts | 只显示 owner 项目；所有查询带 token |
+| 设置页（控制台 / Eval / 连接器） | `/settings` 下分区承载：Needs you 聚合、Inbox、Tickets、Policy、Memory、Outbox（`/settings/console`）；Eval 2.0 套件/运行/门禁/分歧（`/settings/eval`）；连接器账号与工具包（`/settings/connectors`）；旧路径 `/console`、`/eval`、`/connectors` 重定向到此；定时任务在 `/schedules` | shadcn/ui、TanStack Query、Recharts | 只显示 owner 项目；所有查询带 token；控制台不再占用全局导航一级项 |
 | SSE store | 订阅 `/api/projects/:id/events`；断线重放；合并卡片/头像状态 | Zustand + eventsource-parser 或 fetch-event-source | 服务端事件为唯一真相；不跨项目复用 |
-| Preview / 发布 | 预览 tab iframe（`pv-*`）、桌面/手机切换（手机 390×844 + 纯 CSS 手机框）、刷新/新标签、页面选择、分享（复制预览链接）、发布/更新线上/下线、atomsdb 客户端 | iframe + CSP + localStorage `client_id` | 不在工作台 `srcdoc` 渲染；Share≠Publish（ADR-0015）；子域隔离见 §7.3；手机框不进入发布产物（ADR-0013） |
+| Preview / 发布 | 预览 tab 内嵌 iframe（`pv-*`）、桌面/手机切换（手机 390×844 + 纯 CSS 手机框）、刷新/新标签、页面选择、分享（复制预览链接）、发布/更新线上/下线、atomsdb 客户端；verified 版本缺少预览链接时前端自动调用幂等 `POST .../preview-link`（失败显示错误与重试） | iframe + CSP + localStorage `client_id` | 不在工作台 `srcdoc` 渲染；Share≠Publish（ADR-0015）；子域隔离见 §7.3；手机框不进入发布产物（ADR-0013） |
 
 ### 5.2.4 Builder 沙箱组件
 
 ```mermaid
 flowchart LR
-  IN["POST /build-and-verify<br/>files + limits"] --> VAL["白名单 / 文件数 / 大小<br/>manifest 校验"]
+  IN["POST /internal/build-and-verify<br/>files + limits"] --> VAL["白名单 / 文件数 / 大小<br/>manifest 校验"]
   VAL --> WS["临时目录（每次清空）"]
   WS --> INST["npm install --offline<br/>--ignore-scripts"]
   INST --> BLD["npm run build<br/>120s 超时"]
@@ -577,7 +578,6 @@ erDiagram
 | `assets` | 领域 | 资产元数据（kind/source/status/storage_key/mime/bytes/sha256/宽高/时长/meta/来源 Agent/ticket/run） |
 | `asset_jobs` | 领域 | AIGC/媒体处理任务（asset_id/provider_config_id/prompt/status/error/attempts） |
 | `canvas_items` | 领域 | World Canvas 节点摆放（item_type/ref_id/x/y/width/height/z_index/group_id/data）；不存资产本体；删除节点只删摆放 |
-| `canvas_groups` | 领域 | 画布分组/素材框（label,x,y,width,height,z_index）；`canvas_items.group_id` 可空外键；删除分组不删节点/资产 |
 | `version_assets` | 领域 | 版本与资产路径/哈希的钉住关系；发布后不因画布删除而失效 |
 | `tool_calls` | 领域 + Agno hook | 工具调用审计：tool、args/result 摘要、approved_by、ok、run_id、ticket_id、agent_definition_id、connector_account_id、decision |
 | `llm_calls` | 领域 | 模型调用记账：provider/adapter/model/tokens/latency/run_id/capability |
@@ -591,6 +591,8 @@ erDiagram
 | `conversation_agents` | 领域 | `(conversation_id, agent_definition_id)` 会话级可调度团队；Milo 固定不可移除 |
 | `skill_catalog` / `owner_skills` / `skill_files` / `agent_skill_bindings` | 领域 | 技能市场链接、owner 安装快照、文本文件（path/content/sha256）、Agent 绑定（ADR-0012） |
 | `message_attachments` | 领域 | `(message_id, asset_id, position, created_at)`；消息附件复用资产；仅 ready 资产绑定（ADR-0014） |
+| `owners` | 领域 | 匿名 owner：主键为 `token_hash`（SHA-256），不存明文 token |
+| `idempotency_keys` | 领域 | 副作用 POST 的 `Idempotency-Key` 去重记录（owner + 路由 + key，保存响应 24h） |
 | `canvas_groups` | 领域 | 画布分组/素材框（label,x,y,width,height,z_index）；`canvas_items.group_id` 可空外键；删除分组不删节点/资产（ADR-0007 §4） |
 | `project_events` | 领域 | SSE 事件日志：`seq bigserial`、project_id、type、payload、created_at；供断线重放/`resync` |
 | `webhook_endpoints` | 领域 | 项目 webhook 端点：label、token hash、signing secret ref、enabled、last_received_at；入站签名校验 |
@@ -746,7 +748,7 @@ stateDiagram-v2
   queued --> running: worker 领取（Provider / mock adapter）
   running --> succeeded: 写入 assets + 状态 ready
   running --> failed: 超时 / 供应商错误 / 内容拒绝
-  failed --> queued: 可重试（有上限）
+  failed --> cancelled: 重试会创建新 job（旧 job 保留失败态）
   queued --> cancelled: owner 取消 / 项目关闭
   running --> cancelled: 取消信号
   succeeded --> [*]
@@ -773,7 +775,7 @@ stateDiagram-v2
 ```
 
 - `queue_order` 会话内唯一递增；同一会话同一时间只有一个 Ticket 处于 `working`；运行中追问在下一个安全轮次边界注入，不并发双写。
-- 只有 `queued` 消息允许 PATCH/DELETE；Bot 回复消息创建即 `completed`。停止时 `processing` 消息转 `cancelled`、未处理的 `queued` 默认取消（参数 `cancel_queued=false` 保留）。
+- 只有 `queued` 消息允许 PATCH/DELETE；Bot/系统回复消息通常创建即 `completed`，例外是 Milo 流式回复（先 `processing` + 空 `content`，经 `message.delta` 增量更新，最终 `completed` 或 `failed`）。停止时 `processing` 消息转 `cancelled`、未处理的 `queued` 默认取消（参数 `cancel_queued=false` 保留）。
 - 附件 `message_attachments` 只允许同项目 `ready` 且未归档的资产；详情见 ADR-0014。
 
 ### 5.5.6 版本（Version）

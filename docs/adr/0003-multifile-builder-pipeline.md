@@ -44,3 +44,10 @@ Accepted — 2026-12-27
 - 多文件全量生成对 Nova 的 token/工具调用预算要求更高（≤ 40 次工具调用、≤ 2 轮修复）；需要 starter 模板来降低方差。
 
 **状态**：构建/页面验证、Nova 文件工具、`versions/builds/artifacts` 进入 P0；用户自定义 Agent 的任意代码执行仍不在本轮。参考：`docs/proposal.md` 6.9、8.2。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 沙箱接口最终路径为 `POST /internal/build-and-verify`（另有 `GET /healthz`）；请求/响应与限制见 [`docs/api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)。
+- Nova 工具集：`file.list`/`file.read`/`file.write`/`file.delete` + `asset.use`（将项目资产钉入 `version_assets` 并交给构建烘焙）；Skills 实际为仓库内置的 `atomsdb-client`、`project-kickoff`、`project-brief`、`weekly-status` 及技能市场安装的技能（早期示例名 `react-vite-starter`/`tailwind-ui` 未作为内置技能存在）。
+- 构建/验证由 `app/worker/version_pipeline.py` 编排：构建失败最多 2 轮修复、Pip 硬规则 + LLM judge（重试最多 3 次、失败降级 `uncertain`，见 API 08 §6.6）；恢复版本复用已存 artifact 不重新构建。
+

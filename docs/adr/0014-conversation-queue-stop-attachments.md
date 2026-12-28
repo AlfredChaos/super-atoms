@@ -73,3 +73,12 @@ Accepted — 2026-12-28（补完原型 v03/v04 的会话输入缺口）
 4. 重复投递：同一 `dedupe_key` 重放不重复建 Ticket/消息。
 
 **参考**：原型 v03/v04 的中间聊天窗口；`docs/proposal.md` §4.1、§6.3；API [`docs/api/03-conversations.md`](../api/03-conversations.md)。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- 用户消息上限实际为 **32,000 字符**（`LIMITS.message_chars`，非草稿中的 16,000）；超长 422 `message_too_long`；队列上限 20 超过返回 **409 `message_queue_full`**（不是 429）。
+- 会话锁/队列实现于 `app/domain/messages.py` + `app/worker/inbox_processor.py`；`POST /api/conversations/{cid}/stop` 返回 `{stopped, ticket_id, cancelled_message_ids, preserved_draft_version_id}`（无活跃 run 返回 200 `stopped:false`，有活跃 run 返回 202）。
+- Bot 回复例外：Milo 在显式 chat/home 消息上使用流式回复，先创建 `role=bot, agent_key=milo, status=processing, content=""`，通过 SSE `message.delta` 增量更新 `content`，最终 `completed` 或 `failed`（附脱敏 `error`），详见 API 10 §3.2.1。
+- Worker 任务：`process_inbox` / `run_ticket_attempt` / `resume_requirement` / `cancel_ticket`；消息编辑 `PATCH /api/messages/{id}` 同样限制 32,000 字符。
+- 接口变化：Milo 对话轮对话（含工具调用）与工单流水线分开；`tool_calls` 审计覆盖两者，Milo 对话轮不产生 ticket 作用域 `run.step`。
+

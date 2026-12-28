@@ -47,6 +47,7 @@
 | 400 | `invalid_client_id` | app state API 缺/非法 client_id |
 | 400 | `invalid_key` | app state key 非法 |
 | 400 | `invalid_oauth_state` | OAuth 回调 state 失效/被篡改 |
+| 400 | `invalid_oauth_callback` | OAuth JSON 回调缺少 code（`Accept: application/json` 时 `{ok:false,status:"error",error}`，非统一错误信封） |
 | 401 | `unauthenticated` | 缺/无效 `sa_owner` Cookie（Owner API） |
 | 401 | `webhook_timestamp_invalid` | Webhook 时间戳缺失/偏差 >300s |
 | 401 | `webhook_signature_invalid` | Webhook HMAC 签名不匹配 |
@@ -54,7 +55,7 @@
 | 403 | `invalid_origin` | 修改请求 Origin/Referer 不是工作台 |
 | 403 | `system_provider_read_only` | 试图修改/删除 system scope Provider |
 | 404 | `not_found` | 通用不存在 |
-| 404 | `project_not_found` / `conversation_not_found` / `message_not_found` / `issue_not_found` / `dependency_not_found` / `card_not_found` / `request_not_found` / `agent_not_found` / `version_not_found` / `file_not_found` / `asset_not_found` / `canvas_node_not_found` / `canvas_group_not_found` / `schedule_not_found` / `webhook_not_found` / `provider_not_found` / `connector_account_not_found` / `ticket_not_found` / `decision_not_found` / `eval_run_not_found` / `disagreement_not_found` | 具体资源不存在或不属于当前 owner（两者不区分） |
+| 404 | `project_not_found` / `conversation_not_found` / `message_not_found` / `issue_not_found` / `dependency_not_found` / `card_not_found` / `request_not_found` / `agent_not_found` / `version_not_found` / `file_not_found` / `asset_not_found` / `canvas_node_not_found` / `canvas_group_not_found` / `schedule_not_found` / `webhook_not_found` / `provider_not_found` / `connector_account_not_found` / `ticket_not_found` / `decision_not_found` / `eval_run_not_found` / `disagreement_not_found` / `skill_not_found` / `owner_skill_not_found` | 具体资源不存在或不属于当前 owner（两者不区分） |
 | 404 | `state_not_found` | app state 单 key 不存在（GET） |
 | 404 | `app_not_found` / `namespace_host_mismatch` | 应用/namespace 不可用，或 Host 与 namespace 不匹配 |
 | 404 | `thumbnail_not_available` | 资产无缩略图/首帧 |
@@ -73,6 +74,8 @@
 | 409 | `provider_in_use` | 删除仍被 Agent/默认引用的 Provider |
 | 409 | `ticket_not_retryable` | 非 failed/blocked Ticket 重试 |
 | 409 | `job_not_retryable` / `job_not_cancellable` / `asset_not_retryable` | 资产/任务状态不允许 |
+| 409 | `asset_not_ready` / `asset_checksum_mismatch` | `use_asset` 引用非 ready/archived 资产；资产内容与记录 sha256 不一致 |
+| 409 | `media_provider_unavailable` | 未找到可用/启用的 media Provider（AIGC 生成） |
 | 409 | `schedule_disabled` | 对 disabled schedule 调 run-now |
 | 409 | `suite_not_ready` | 运行 planned 的 Eval 套件 |
 | 409 | `eval_run_not_cancellable` | 对终态 Eval run 取消 |
@@ -80,18 +83,20 @@
 | 410 | `request_expired` | 请求已过期 |
 | 413 | `payload_too_large` / `file_too_large` / `skill_too_large` / `app_state_quota_exceeded` | 请求/文件/技能/应用状态超限 |
 | 415 | `unsupported_media_type` / `binary_file` | 上传 MIME 不在白名单；版本文件为非文本 |
+| 416 | `range_not_satisfiable` | `GET /api/assets/{id}/content` 的 `Range` 不合法/越界 |
 | 422 | `validation_error` / `empty_message` / `message_too_long` | 字段校验失败；内容为空/超长 |
 | 422 | `invalid_slug` / `slug_reserved` | slug 格式不合法 / 命中保留词 |
 | 422 | `invalid_attachment` / `invalid_assignee` / `invalid_grant` / `invalid_action` / `invalid_schedule` / `invalid_slug` / `invalid_skill` / `invalid_api_key_ref` / `invalid_agent` / `tool_not_allowed` / `skill_not_installed` | 领域参数/授权/技能/模型配置不合法 |
+| 422 | `path_invalid` / `asset_not_bakeable` | 版本/Skills/资产目标路径不合法；资产类型不能烘焙进版本构建（`use_asset`） |
 | 422 | `issue_not_assigned` / `issue_self_dependency` / `issue_not_in_project` / `issue_dependency_cycle` | Issue 派发/依赖不合法 |
 | 422 | `branch_version_mismatch` / `readonly_field` / `card_action_not_supported` / `item_type_not_supported` | 分支与版本不一致/只读字段/卡片不支持动作/画布类型不支持 |
 | 422 | `connector_account_not_connected` / `unsupported_toolkit` | 连接器账号未连接/未知 toolkit |
 | 422 | `invalid_schedule` | cron/timezone 非法 |
 | 422 | `validation_error` | webhook / eval / 通用字段校验（同上，按端点 `details` 指明字段） |
-| 429 | `rate_limited` | 工程性限流（产品配额未实现；若触发） |
+| 429 | `rate_limited` | 保留给工程性限流（当前未实现限流，不会主动返回） |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
-| 503 | `provider_not_configured` / `connector_unavailable` / `media_provider_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器/媒体 Provider 不可用、依赖不可用（含 `/health/ready` 503） |
+| 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺失配置）、依赖不可用（含 `/health/ready` 503） |
 
 > 契约：任何新错误码先在本表登记，再进入代码；错误文案不泄露密钥、内部路径/堆栈、其他租户信息。
 
@@ -178,7 +183,8 @@
 | 所有 Owner API | Cookie 必须有效；修改请求 Origin 必须为工作台 origin；资源必须属于 owner；跨 owner 返回 404/403（不得泄露存在性） |
 | 应用数据 API | Host 必须匹配 namespace；无 Cookie；`client_id`/key 校验；每 client 256 key/64KB value；单次 batch ≤50 |
 | 文件路径 | 沙箱/版本文件均为相对路径，禁止 `..`/绝对路径/空/反斜杠；URL 路径参数要 encode |
-| 文本长度 | 消息 32,000 字符；项目 description 4000；Issue title 200/description 4000；Issue checklist 项 500；schedule instruction 4000；memory 64KB；`note` 4000；prompt 4000；API body 1MB |
+| 请求体大小 | 应用层未统一强制 1MB JSON 请求体上限；各端点自有上限（webhook 64KB、app state 单值 64KB、资产上传默认 25MB、画布/skills 各自限制） |
+| 文本长度 | 消息 32,000 字符；项目 description 4000；Issue title 200 / description 20,000 / checklist 项 500 / 标签 ≤20×32 / estimate ≤1000；Agent instructions 32,000；schedule instruction 4000；memory 64KB；`note` 4000；AIGC prompt 4000；反馈 `correction` ≤4KB |
 | 上传 | MIME 白名单；50MB 上限按部署（默认 25MB）；拒绝 SVG/HTML/JS；图片重编码/去 EXIF；媒体不入 PostgreSQL |
 | 画布 | `base_revision` 必填；item_type P0 5 种；node `(project_id,item_type,ref_id)` 唯一；坐标/宽高/缩放范围见 06 |
 | 版本/发布 | 只有 verified 版本可预览/发布/恢复/成为 head/current；发布要求 entry_route ∈ pages；slug 全局唯一且首次发布后锁定 |

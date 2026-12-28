@@ -8,7 +8,7 @@ from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.models import (
@@ -20,7 +20,11 @@ from app.domain.models import (
 )
 from app.domain.models import Request as HitlRequest
 from app.domain.templates import FEATURES_BASE, LIMITS
-from app.domain.workspace import OWNER_COOKIE_NAME, hash_owner_token
+from app.domain.workspace import (
+    OWNER_COOKIE_NAME,
+    demo_shared_owner_token_hash,
+    hash_owner_token,
+)
 
 
 def parse_uuid(value: str) -> uuid.UUID | None:
@@ -31,6 +35,14 @@ def parse_uuid(value: str) -> uuid.UUID | None:
 
 
 def authenticate_owner(request: Request, session: Session) -> str:
+    settings = get_settings()
+    if settings.demo_shared_owner:
+        # ADR-0017: every visitor resolves to the shared demo owner; any
+        # per-device cookie is ignored (no new owner rows are created here).
+        token_hash = demo_shared_owner_token_hash(settings)
+        if session.get(Owner, token_hash) is None:
+            raise AppError("unauthenticated", "Authentication required", status_code=401)
+        return token_hash
     token = request.cookies.get(OWNER_COOKIE_NAME)
     if not token:
         raise AppError("unauthenticated", "Authentication required", status_code=401)
@@ -133,6 +145,7 @@ def features_payload(settings: Settings) -> dict[str, object]:
     return {
         **FEATURES_BASE,
         "demo_tools": bool(settings.demo_tools_enabled),
+        "demo_shared_owner": bool(settings.demo_shared_owner),
         "aigc": "mock",
         "custom_agents": False,
     }

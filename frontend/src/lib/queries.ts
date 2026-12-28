@@ -1,4 +1,10 @@
-import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import {
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type Query,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import {
   compareMessages,
@@ -135,11 +141,21 @@ export function useProject(projectId: string | undefined) {
   });
 }
 
-export function useOverview(projectId: string | undefined, conversationId?: string | null) {
+export type RefetchIntervalOption<TData> =
+  | number
+  | false
+  | ((query: Query<TData, Error, TData>) => number | false | undefined);
+
+export function useOverview(
+  projectId: string | undefined,
+  conversationId?: string | null,
+  options?: { refetchInterval?: RefetchIntervalOption<ProjectOverview> },
+) {
   return useQuery<ProjectOverview>({
     queryKey: qk.overview(projectId ?? "", conversationId ?? null),
     queryFn: () => getProjectOverview(projectId as string, conversationId),
     enabled: Boolean(projectId),
+    refetchInterval: options?.refetchInterval,
   });
 }
 
@@ -151,11 +167,15 @@ export function useConversations(projectId: string | undefined) {
   });
 }
 
-export function useMessages(conversationId: string | null | undefined) {
+export function useMessages(
+  conversationId: string | null | undefined,
+  options?: { refetchInterval?: RefetchIntervalOption<Message[]> },
+) {
   return useQuery<Message[]>({
     queryKey: qk.messages(conversationId ?? ""),
     queryFn: () => fetchAllMessages(conversationId as string),
     enabled: Boolean(conversationId),
+    refetchInterval: options?.refetchInterval,
   });
 }
 

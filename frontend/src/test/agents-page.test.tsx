@@ -191,6 +191,10 @@ describe("AgentsPage", () => {
     for (const key of ["milo", "nova", "pip", "scout"]) {
       expect(screen.getByTestId(`agent-list-item-${key}`)).toBeInTheDocument();
     }
+    expect(within(screen.getByTestId("agent-list-item-milo")).getByText("管家 · 接待、调度、汇总")).toBeInTheDocument();
+    expect(within(screen.getByTestId("agent-list-item-nova")).getByText("编码 · 页面与文件")).toBeInTheDocument();
+    expect(within(screen.getByTestId("agent-list-item-milo")).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "milo");
+    expect(within(screen.getByTestId("agent-list-item-nova")).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "nova");
 
     const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
     await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));

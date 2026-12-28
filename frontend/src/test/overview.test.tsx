@@ -3,10 +3,6 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("open-bot-avatar/dom", () => ({
-  mountAvatar: () => ({ update: () => undefined, destroy: () => undefined }),
-}));
-
 import OverviewTab from "@/components/workspace/OverviewTab";
 import { createQueryClient } from "@/lib/query-client";
 import { useProjectEvents } from "@/lib/sse-store";
@@ -98,8 +94,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("OverviewTab roster, needs-you and version tree", () => {
-  it("renders conversation team with Milo fixed, six-state avatar, needs-you badge, hover detail and config link", async () => {
+describe("OverviewTab prototype team card and version tree", () => {
+  it("renders the prototype roster (avatars, roles, flags, config link), live state and no needs-you surfaces", async () => {
     const store = useProjectEvents.getState();
     store.applyEvent(
       envelope(1, "run.step", {
@@ -119,19 +115,43 @@ describe("OverviewTab roster, needs-you and version tree", () => {
     expect(screen.getByTestId("bot-nova")).toBeInTheDocument();
     expect(screen.getByTestId("bot-scout")).toBeInTheDocument();
     expect(screen.queryByTestId("bot-pip")).not.toBeInTheDocument();
-    expect(screen.getByTestId("bot-milo")).toHaveTextContent("固定");
+
+    const roster = screen.getByTestId("bot-roster");
+    expect(roster).toHaveTextContent("团队");
+    expect(roster).toHaveTextContent("本会话可调度");
+    expect(screen.getByTestId("team-config-link")).toHaveAttribute("href", "/agents");
+    expect(screen.getByTestId("team-config-link")).toHaveTextContent("配置");
+    expect(screen.getByTestId("bot-flag-milo")).toHaveTextContent("当前对话");
+    expect(screen.getByTestId("bot-flag-nova")).toHaveTextContent("按需调度");
+    expect(screen.getByTestId("bot-flag-scout")).toHaveTextContent("按需调度");
+
+    // Prototype role labels are used even when the API returns older role text.
+    expect(screen.getByTestId("bot-nova")).toHaveTextContent("编码 · 页面与文件");
+    expect(screen.getByTestId("bot-scout")).toHaveTextContent("调研 · 资料与参考");
+    expect(screen.getByTestId("bot-milo")).toHaveTextContent("管家 · 接待、调度、汇总");
     expect(screen.getByTestId("bot-milo")).toHaveAttribute("href", "/agents?agent=milo");
+
+    // Prototype SVG glyphs.
+    const miloAvatar = screen.getByTestId("bot-milo").querySelector("[data-testid='bot-avatar']");
+    expect(miloAvatar).toHaveAttribute("viewBox", "0 0 100 100");
+    expect(miloAvatar?.querySelector("path")?.getAttribute("fill")).toBe("#f8a01c");
+    expect(screen.getByTestId("bot-nova").querySelector("path")?.getAttribute("fill")).toBe("#1f7cf2");
 
     const nova = screen.getByTestId("bot-nova");
     expect(nova).toHaveAttribute("data-bot-state", "working");
-    expect(nova).toHaveAttribute("data-bot-needs-you", "true");
-    expect(nova).toHaveAttribute("href", "/agents?agent=nova");
+    expect(nova).not.toHaveAttribute("data-bot-needs-you");
     expect(nova).toHaveAttribute("title", expect.stringContaining("Nova"));
-    expect(screen.getByTestId("bot-needs-you")).toHaveTextContent("1");
-    expect(screen.getByTestId("bot-needs-you-label")).toHaveTextContent("Needs you");
-    expect(screen.getByTestId("bot-milo")).toHaveAttribute("data-bot-needs-you", "false");
-    expect(document.getElementById("bot-detail-nova")).toHaveTextContent("编码");
-    expect(document.getElementById("bot-detail-nova")).toHaveTextContent("待你处理：1 个");
+    expect(document.getElementById("bot-detail-nova")).toHaveTextContent("编码 · 页面与文件");
+    expect(document.getElementById("bot-detail-nova")).not.toHaveTextContent("待你处理");
+
+    // Needs-you only lives in the conversation tab; overview/roster must not show it.
+    expect(screen.queryByTestId("overview-needs-you")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("needs-you-item")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("bot-needs-you")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("bot-needs-you-label")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Needs you/i)).not.toBeInTheDocument();
+    expect(roster).not.toHaveTextContent("待你处理");
+    expect(roster).not.toHaveTextContent("把预约表单接入项目数据");
 
     // Live SSE updates move the avatar state without losing the roster entry.
     act(() => {
@@ -156,29 +176,27 @@ describe("OverviewTab roster, needs-you and version tree", () => {
     expect(nodes[1]).toHaveTextContent("父版本 V1");
     expect(nodes[1]).toHaveStyle({ marginLeft: "14px" });
 
-    // Needs you links into the conversation; recent activity is listed.
-    const need = screen.getByTestId("needs-you-item");
-    expect(need).toHaveAttribute("href", `/projects/${PROJECT_ID}?conversation=${CONVERSATION_ID}`);
-    expect(need).toHaveTextContent("把预约表单接入项目数据");
-    expect(screen.getByTestId("overview-needs-you")).toHaveTextContent("1");
     expect(screen.getByTestId("recent-activity")).toHaveTextContent("版本 V2 草稿创建");
   });
 
-  it("falls back to all four bots with Milo first when the team list is empty", async () => {
+  it("falls back to all four bots with Milo first and prototype flags when the team list is empty", async () => {
     installOverviewApi({ ...OVERVIEW, team: [] });
     renderOverview();
     expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
-    const ids = (screen.getByTestId("bot-roster").querySelectorAll("a[data-testid^='bot-']"));
+    const ids = screen.getByTestId("bot-roster").querySelectorAll("a[data-testid^='bot-']");
     expect([...ids].map((node) => node.getAttribute("data-testid"))).toEqual([
       "bot-milo",
       "bot-nova",
       "bot-pip",
       "bot-scout",
     ]);
-    expect(screen.getByTestId("bot-milo")).toHaveTextContent("固定");
+    expect(screen.getByTestId("bot-flag-milo")).toHaveTextContent("当前对话");
+    expect(screen.getByTestId("bot-flag-nova")).toHaveTextContent("按需调度");
+    expect(screen.getByTestId("bot-pip")).toHaveTextContent("质检 · 验收与部署");
+    expect(screen.getByTestId("bot-scout")).toHaveTextContent("调研 · 资料与参考");
   });
 
-  it("assigns Needs you to Milo when no SSE ticket mapping is available (reload case)", async () => {
+  it("keeps pending requests out of the overview on reload (needs-you lives in the conversation tab)", async () => {
     installOverviewApi({
       ...OVERVIEW,
       team: [],
@@ -194,9 +212,9 @@ describe("OverviewTab roster, needs-you and version tree", () => {
     });
     renderOverview();
     expect(await screen.findByTestId("overview-tab")).toBeInTheDocument();
-    expect(screen.getByTestId("bot-milo")).toHaveAttribute("data-bot-needs-you", "true");
-    expect(screen.getByTestId("bot-milo")).toHaveTextContent("Needs you");
-    expect(screen.getByTestId("bot-nova")).toHaveAttribute("data-bot-needs-you", "false");
-    expect(screen.getByTestId("overview-needs-you")).toHaveTextContent("1");
+    expect(screen.queryByTestId("overview-needs-you")).not.toBeInTheDocument();
+    expect(screen.queryByText("刷新后仍未处理的请求")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Needs you/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("bot-milo")).not.toHaveAttribute("data-bot-needs-you");
   });
 });

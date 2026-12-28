@@ -1,0 +1,332 @@
+export type StepPhase = "done" | "working" | "failed" | "pending";
+
+export interface RunStepLike {
+  key: string;
+  ticket_id: string | null;
+  assignment_id: string | null;
+  agent_key: string;
+  step_index: number;
+  title: string;
+  status: string;
+  detail: string | null;
+  started_at: number;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+export interface ActivityStepView {
+  key: string;
+  /** 1-based ordinal in the group (step_index may start at 0). */
+  number: number;
+  phase: StepPhase;
+  title: string;
+  pillLabel: string | null;
+  pillValue: string | null;
+  startedAt: number;
+}
+
+export interface ActivityGroup {
+  key: string;
+  ticketId: string | null;
+  assignmentId: string | null;
+  agentKey: string;
+  status: "working" | "done" | "failed";
+  steps: ActivityStepView[];
+  startedAt: number;
+  finishedAt: number | null;
+}
+
+interface ToolSpec {
+  title: string;
+  verb: string;
+}
+
+const TOOL_SPECS: Record<string, ToolSpec> = {
+  file_write: { title: "写入文件", verb: "写入" },
+  write_file: { title: "写入文件", verb: "写入" },
+  create_file: { title: "写入文件", verb: "写入" },
+  write: { title: "写入文件", verb: "写入" },
+  file_edit: { title: "更新文件", verb: "更新" },
+  edit_file: { title: "更新文件", verb: "更新" },
+  str_replace: { title: "更新文件", verb: "更新" },
+  replace_in_file: { title: "更新文件", verb: "更新" },
+  apply_patch: { title: "更新文件", verb: "更新" },
+  file_read: { title: "读取文件", verb: "读取" },
+  read_file: { title: "读取文件", verb: "读取" },
+  view_file: { title: "读取文件", verb: "读取" },
+  file_list: { title: "浏览文件", verb: "浏览" },
+  list_files: { title: "浏览文件", verb: "浏览" },
+  list_dir: { title: "浏览文件", verb: "浏览" },
+  glob: { title: "浏览文件", verb: "浏览" },
+  search_files: { title: "浏览文件", verb: "浏览" },
+  file_delete: { title: "删除文件", verb: "删除" },
+  delete_file: { title: "删除文件", verb: "删除" },
+  remove_file: { title: "删除文件", verb: "删除" },
+  run_command: { title: "运行命令", verb: "运行" },
+  shell: { title: "运行命令", verb: "运行" },
+  bash: { title: "运行命令", verb: "运行" },
+  terminal: { title: "运行命令", verb: "运行" },
+  exec: { title: "运行命令", verb: "运行" },
+  command: { title: "运行命令", verb: "运行" },
+  web_search: { title: "搜索资料", verb: "搜索" },
+  search_web: { title: "搜索资料", verb: "搜索" },
+  build_version: { title: "构建版本", verb: "构建" },
+  build: { title: "构建版本", verb: "构建" },
+  verify: { title: "验收检查", verb: "验收" },
+  acceptance_check: { title: "验收检查", verb: "验收" },
+};
+
+const MAX_TITLE_CHARS = 80;
+const MAX_PILL_CHARS = 72;
+const MAX_PLAIN_DETAIL_CHARS = 120;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function parseJson(value: string | null | undefined): unknown {
+  const text = (value ?? "").trim();
+  if (!text || (text[0] !== "{" && text[0] !== "[")) return undefined;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function pickString(record: Record<string, unknown> | null, keys: string[]): string | null {
+  if (!record) return null;
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+function cleanToken(value: string | null | undefined, maxChars: number): string | null {
+  if (!value) return null;
+  const text = value.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  if (/[\r\n]/.test(value)) return null;
+  if (text.startsWith("{") || text.startsWith("[")) return null;
+  return text.length > maxChars ? `${text.slice(0, maxChars - 1)}…` : text;
+}
+
+function toolNameFrom(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const normalized = raw.trim().toLowerCase();
+  const last = normalized.includes(".") ? normalized.slice(normalized.lastIndexOf(".") + 1) : normalized;
+  if (last in TOOL_SPECS) return last;
+  return null;
+}
+
+function extractArgs(parsed: Record<string, unknown> | null): Record<string, unknown> {
+  if (!parsed) return {};
+  const nested =
+    asRecord(parsed.args) ??
+    asRecord(parsed.arguments) ??
+    asRecord(parsed.input) ??
+    asRecord(parsed.params) ??
+    {};
+  const merged: Record<string, unknown> = { ...nested };
+  for (const key of ["path", "file_path", "file", "filename", "target", "dir", "command", "cmd", "query", "url"]) {
+    if (typeof parsed[key] === "string" && !(key in merged)) merged[key] = parsed[key];
+  }
+  return merged;
+}
+
+function targetFromArgs(args: Record<string, unknown>): string | null {
+  const picked = pickString(args, [
+    "path",
+    "file_path",
+    "file",
+    "filename",
+    "target",
+    "dir",
+    "directory",
+    "command",
+    "cmd",
+    "query",
+    "url",
+  ]);
+  return cleanToken(picked, MAX_PILL_CHARS);
+}
+
+function inferDetailLabel(value: string): string {
+  if (/^(npm|pnpm|yarn|node|npx|vite|python|pytest|uv|python3|git)\b/i.test(value)) return "命令";
+  const tokens = value.split(/\s*[·,]\s*|\s+/).filter(Boolean);
+  const looksLikePaths =
+    tokens.length > 0 &&
+    tokens.every(
+      (token) =>
+        /^[\w./@+\\-]+$/.test(token) &&
+        (/[/\\]/.test(token) || /\.[a-z0-9]{1,8}$/i.test(token)),
+    );
+  return looksLikePaths ? "文件" : "说明";
+}
+
+function safePlainDetail(detail: string | null | undefined): string | null {
+  const raw = (detail ?? "").trim();
+  if (!raw) return null;
+  if (/[\r\n]/.test(raw)) return null;
+  if (raw.startsWith("{") || raw.startsWith("[")) {
+    const parsed = asRecord(parseJson(raw));
+    if (!parsed) return null;
+    const args = extractArgs(parsed);
+    return cleanToken(targetFromArgs(args), MAX_PILL_CHARS);
+  }
+  if (raw.length > MAX_PLAIN_DETAIL_CHARS) return null;
+  if (/^\s*(<!doctype|<html|<svg|<script)/i.test(raw)) return null;
+  return cleanToken(raw, MAX_PILL_CHARS);
+}
+
+interface HumanizedStep {
+  title: string;
+  pillLabel: string | null;
+  pillValue: string | null;
+}
+
+/**
+ * Convert run.step rows into human-readable timeline copy.
+ * Tool names and tool-call JSON become Chinese labels; raw JSON and long file
+ * contents are never returned.
+ */
+export function humanizeRunStep(
+  rawTitle: string | null | undefined,
+  rawDetail?: string | null,
+): HumanizedStep {
+  const titleText = (rawTitle ?? "").trim();
+  const detailText = rawDetail ?? null;
+  const parsedTitle = asRecord(parseJson(titleText));
+  const parsedDetail = asRecord(parseJson(detailText));
+
+  let toolName: string | null = null;
+  if (parsedTitle) {
+    toolName =
+      toolNameFrom(pickString(parsedTitle, ["tool", "name", "tool_name", "action", "type"])) ??
+      toolNameFrom(pickString(parsedDetail, ["tool", "name", "tool_name", "action", "type"]));
+  } else if (parsedDetail) {
+    toolName = toolNameFrom(pickString(parsedDetail, ["tool", "name", "tool_name", "action", "type"]));
+  }
+  if (!toolName && titleText && !/\s/.test(titleText)) {
+    toolName = toolNameFrom(titleText);
+  }
+
+  const args = {
+    ...extractArgs(parsedDetail),
+    ...extractArgs(parsedTitle),
+  };
+  const target = targetFromArgs(args);
+
+  if (toolName) {
+    const spec = TOOL_SPECS[toolName];
+    const plain = safePlainDetail(detailText);
+    return {
+      title: spec.title,
+      pillLabel: spec.verb,
+      pillValue: target ?? plain,
+    };
+  }
+
+  // JSON title that did not name a known tool must not leak raw JSON.
+  if (parsedTitle || titleText.startsWith("{") || titleText.startsWith("[")) {
+    const plain = safePlainDetail(detailText);
+    return {
+      title: "执行步骤",
+      pillLabel: plain ? inferDetailLabel(plain) : null,
+      pillValue: plain,
+    };
+  }
+
+  // Unknown snake_case tool identifiers are technical noise, not human titles.
+  if (titleText && /^[a-z][a-z0-9_]*$/.test(titleText) && (titleText.includes("_") || titleText.length <= 24)) {
+    return { title: "执行步骤", pillLabel: null, pillValue: target ?? safePlainDetail(detailText) };
+  }
+
+  const cleanTitle = cleanToken(titleText, MAX_TITLE_CHARS) ?? "执行步骤";
+  const plainDetail = safePlainDetail(detailText);
+  return {
+    title: cleanTitle,
+    pillLabel: plainDetail || target ? inferDetailLabel(plainDetail ?? target ?? "") : null,
+    pillValue: plainDetail ?? target,
+  };
+}
+
+export function stepPhase(status: string | null | undefined): StepPhase {
+  switch (status) {
+    case "done":
+    case "completed":
+      return "done";
+    case "failed":
+    case "error":
+      return "failed";
+    case "working":
+    case "running":
+      return "working";
+    default:
+      return "pending";
+  }
+}
+
+export function isActiveStepStatus(status: string | null | undefined): boolean {
+  const phase = stepPhase(status);
+  return phase === "working" || phase === "pending";
+}
+
+export function activityGroupKey(step: {
+  ticket_id: string | null;
+  assignment_id: string | null;
+  agent_key: string;
+}): string {
+  return `${step.ticket_id ?? "ticket"}:${step.assignment_id ?? "assignment"}:${step.agent_key}`;
+}
+
+/** Group run steps by ticket/assignment (and agent when an assignment carries multiple) in chronological order. */
+export function groupRunSteps(steps: RunStepLike[]): ActivityGroup[] {
+  const buckets = new Map<string, RunStepLike[]>();
+  for (const step of steps) {
+    const key = activityGroupKey(step);
+    const bucket = buckets.get(key);
+    if (bucket) bucket.push(step);
+    else buckets.set(key, [step]);
+  }
+  const groups: ActivityGroup[] = [];
+  for (const [key, bucket] of buckets) {
+    const sorted = [...bucket].sort(
+      (a, b) => a.step_index - b.step_index || a.started_at - b.started_at || a.key.localeCompare(b.key),
+    );
+    const views: ActivityStepView[] = sorted.map((step, index) => {
+      const human = humanizeRunStep(step.title, step.detail);
+      return {
+        key: step.key,
+        number: index + 1,
+        phase: stepPhase(step.status),
+        title: human.title,
+        pillLabel: human.pillLabel,
+        pillValue: human.pillValue,
+        startedAt: step.started_at,
+      };
+    });
+    const hasActive = views.some((step) => step.phase === "working" || step.phase === "pending");
+    const hasFailed = views.some((step) => step.phase === "failed");
+    const status: ActivityGroup["status"] = hasActive ? "working" : hasFailed ? "failed" : "done";
+    const startedAt = Math.min(...sorted.map((step) => step.started_at));
+    const terminalTimes = sorted
+      .map((step) => step.finished_at ?? step.updated_at)
+      .filter((value): value is number => Number.isFinite(value));
+    const last = sorted[sorted.length - 1];
+    groups.push({
+      key,
+      ticketId: last?.ticket_id ?? null,
+      assignmentId: last?.assignment_id ?? null,
+      agentKey: last?.agent_key ?? "milo",
+      status,
+      steps: views,
+      startedAt,
+      finishedAt: status === "working" ? null : Math.max(...terminalTimes, startedAt),
+    });
+  }
+  return groups.sort((a, b) => a.startedAt - b.startedAt || a.key.localeCompare(b.key));
+}

@@ -43,7 +43,7 @@ export default function HomePage() {
   const promptRef = useRef<HTMLTextAreaElement>(null);
   const keyRef = useRef<string | null>(null);
 
-  const maxChars = session?.limits?.message_chars ?? 16000;
+  const maxChars = session?.limits?.message_chars ?? 32000;
   const sending = sendHomeMessage.isPending;
   const home = homeQuery.data;
   const suggestions = home?.suggestions ?? [];
@@ -203,9 +203,6 @@ export default function HomePage() {
                 由 Milo 接待 · 默认项目：{home?.default_project?.name ?? "未命名项目"}
               </span>
               <span className="ml-auto flex items-center gap-2">
-                <span className="text-[11px] tabular-nums text-muted-foreground">
-                  {prompt.length}/{maxChars}
-                </span>
                 <button
                   type="button"
                   disabled

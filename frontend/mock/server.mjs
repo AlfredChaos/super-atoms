@@ -32,7 +32,7 @@ const OWNER_TOKEN = "mock-owner-token";
 const COOKIE = `sa_owner=${OWNER_TOKEN}; HttpOnly; Path=/; SameSite=Lax`;
 
 const LIMITS = {
-  message_chars: 16000,
+  message_chars: 32000,
   conversation_queue: 20,
   message_attachments: 4,
   quota_enforcement: "placeholder",
@@ -1088,6 +1088,21 @@ function overviewView(projectId, conversationId) {
   const edges = versions
     .filter((version) => version.parent_version_id)
     .map((version) => ({ from: version.parent_version_id, to: version.id, edge_type: "parent" }));
+  const runSteps = conversationId
+    ? Object.values(state.runSteps.get(projectId) ?? {})
+        .filter((step) => step.conversation_id === conversationId)
+        .sort((a, b) => a.started_at - b.started_at || a.step_index - b.step_index)
+        .map((step) => ({
+          ticket_id: step.ticket_id,
+          assignment_id: step.assignment_id,
+          agent_key: step.agent_key,
+          step_index: step.step_index,
+          title: step.title,
+          status: step.status,
+          detail: step.detail,
+          created_at: new Date(step.updated_at ?? step.started_at).toISOString(),
+        }))
+    : [];
   return {
     project: {
       id: proj.id,
@@ -1127,6 +1142,7 @@ function overviewView(projectId, conversationId) {
     issue_progress: issueProgress(projectId),
     needs_you: needsYou,
     recent_activity: state.activity.get(projectId) ?? [],
+    run_steps: runSteps,
   };
 }
 

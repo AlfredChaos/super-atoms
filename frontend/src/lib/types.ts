@@ -190,6 +190,18 @@ export interface RecentActivityItem {
   summary?: string;
 }
 
+/** Snapshot row returned by GET /overview?conversation_id=... (W4-1 `run_steps`). */
+export interface OverviewRunStep {
+  ticket_id?: string | null;
+  assignment_id?: string | null;
+  agent_key: string;
+  step_index: number;
+  title: string;
+  status: string;
+  detail?: string | null;
+  created_at?: string | null;
+}
+
 export interface ProjectOverview {
   project: {
     id: string;
@@ -208,6 +220,7 @@ export interface ProjectOverview {
   };
   needs_you?: NeedsYouItem[];
   recent_activity?: RecentActivityItem[];
+  run_steps?: OverviewRunStep[];
 }
 
 /* ------------------------------------------------------------------ */

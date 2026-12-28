@@ -1,8 +1,8 @@
-import type { AvatarState } from "open-bot-avatar";
+import type { AvatarState } from "@/lib/avatar-state";
 
 /**
  * Map ticket stages / run steps / request statuses onto the six
- * open-bot-avatar states (docs/api/10-events-sse.md §3.3, docs/api/12).
+ * avatar states (docs/api/10-events-sse.md §3.3, docs/api/12).
  * Returns null when the value carries no avatar meaning.
  */
 export function avatarStateForTicketStage(stage: string | null | undefined): AvatarState | null {

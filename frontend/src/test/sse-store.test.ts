@@ -154,4 +154,106 @@ describe("project SSE store", () => {
     expect(useProjectEvents.getState().needsResync).toBe(false);
     expect(useProjectEvents.getState().lastSeq).toBe(60);
   });
+
+  it("hydrates overview run_steps by key and keeps the newest timestamp during SSE merge", () => {
+    const store = useProjectEvents.getState();
+    // Newer SSE step (04:00:05) must not be overwritten by an older snapshot row (04:00:02).
+    store.applyEvent(
+      envelope(1, "run.step", {
+        ticket_id: "t_1",
+        assignment_id: "a_1",
+        agent_key: "nova",
+        step_index: 0,
+        title: "file_write",
+        status: "working",
+        detail: "src/App.tsx",
+      }),
+    );
+    const sseStep = useProjectEvents.getState().runSteps["t_1:a_1:0"];
+    expect(sseStep.status).toBe("working");
+    // envelope seq1 -> created_at 04:00:01; force a known clock gap with a later envelope.
+    store.applyEvent({
+      seq: 2,
+      type: "run.step",
+      project_id: P1,
+      conversation_id: "c_1",
+      ticket_id: "t_1",
+      issue_id: null,
+      created_at: "2026-12-28T04:00:05Z",
+      data: {
+        ticket_id: "t_1",
+        assignment_id: "a_1",
+        agent_key: "nova",
+        step_index: 0,
+        title: "file_write",
+        status: "done",
+        detail: "src/App.tsx",
+      },
+    });
+    expect(useProjectEvents.getState().runSteps["t_1:a_1:0"].status).toBe("done");
+
+    store.hydrateRunSteps(P1, "c_1", [
+      {
+        ticket_id: "t_1",
+        assignment_id: "a_1",
+        agent_key: "nova",
+        step_index: 0,
+        title: "file_write",
+        status: "working",
+        detail: "stale",
+        created_at: "2026-12-28T04:00:02Z",
+      },
+      {
+        ticket_id: "t_1",
+        assignment_id: "a_1",
+        agent_key: "nova",
+        step_index: 1,
+        title: "构建版本",
+        status: "done",
+        detail: "vite build",
+        created_at: "2026-12-28T04:00:06Z",
+      },
+    ]);
+
+    const steps = useProjectEvents.getState().runSteps;
+    expect(Object.keys(steps).sort()).toEqual(["t_1:a_1:0", "t_1:a_1:1"]);
+    expect(steps["t_1:a_1:0"].status).toBe("done");
+    expect(steps["t_1:a_1:0"].detail).toBe("src/App.tsx");
+    expect(steps["t_1:a_1:0"].conversation_id).toBe("c_1");
+    expect(steps["t_1:a_1:1"]).toMatchObject({
+      status: "done",
+      title: "构建版本",
+      conversation_id: "c_1",
+    });
+    expect(steps["t_1:a_1:1"].finished_at).not.toBeNull();
+
+    // Newer snapshot row (04:00:08) updates an existing key.
+    store.hydrateRunSteps(P1, "c_1", [
+      {
+        ticket_id: "t_1",
+        assignment_id: "a_1",
+        agent_key: "nova",
+        step_index: 1,
+        title: "构建版本",
+        status: "failed",
+        detail: "build failed",
+        created_at: "2026-12-28T04:00:08Z",
+      },
+    ]);
+    expect(useProjectEvents.getState().runSteps["t_1:a_1:1"].status).toBe("failed");
+
+    // Rows for another project are ignored.
+    store.hydrateRunSteps("p_other", "c_1", [
+      {
+        ticket_id: "t_9",
+        assignment_id: "a_9",
+        agent_key: "pip",
+        step_index: 0,
+        title: "验收检查",
+        status: "working",
+        created_at: "2026-12-28T04:01:00Z",
+      },
+    ]);
+    expect(useProjectEvents.getState().runSteps["t_9:a_9:0"]).toBeUndefined();
+  });
 });

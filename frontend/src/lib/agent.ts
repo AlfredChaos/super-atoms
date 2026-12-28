@@ -5,7 +5,6 @@ const FALLBACK_PROFILE: BotProfile = {
   name: "Bot",
   role: "",
   color: "#70665d",
-  exampleId: "mug",
 };
 
 export function normalizedBotId(agentKey: string | null | undefined): BotId | null {

@@ -1,15 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("open-bot-avatar/dom", () => ({
-  mountAvatar: () => ({ update: () => undefined, destroy: () => undefined }),
-}));
-
 import { ChatPane, type ChatPaneProps } from "@/components/ChatPane";
+import { applyProjectEventToCache } from "@/lib/event-bridge";
 import { createQueryClient } from "@/lib/query-client";
 import { useProjectEvents } from "@/lib/sse-store";
-import type { Card, Conversation, Message } from "@/lib/types";
+import type { Card, Conversation, Message, ProjectOverview, SessionResponse } from "@/lib/types";
 import {
   APPROVAL_CARD,
   CARDS,
@@ -62,7 +59,8 @@ interface MockState {
   conversations: Conversation[];
   messages: Record<string, Message[]>;
   cards: Card[];
-  overview?: typeof OVERVIEW;
+  overview?: ProjectOverview;
+  session?: SessionResponse | null;
   onPostMessage?: (request: MockRequest) => Response | Promise<Response>;
   onPostStop?: (request: MockRequest) => Response | Promise<Response>;
   onPatchMessage?: (request: MockRequest) => Response | Promise<Response>;
@@ -121,7 +119,10 @@ function installChatApi(state: MockState) {
       if (state.onGetAsset) return state.onGetAsset(assetId);
       return jsonResponse({ ...(uploadedAssets.get(assetId) ?? { id: assetId, kind: "image", original_filename: "asset.png", mime: "image/png" }), status: "ready" });
     }
-    if (method === "GET" && path === "/api/session") return jsonResponse(SESSION);
+    if (method === "GET" && path === "/api/session") {
+      if (state.session === null) return apiError(500, "session_error");
+      return jsonResponse(state.session ?? SESSION);
+    }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/conversations`) {
       return jsonResponse({ items: state.conversations, next_cursor: null });
     }
@@ -237,7 +238,7 @@ afterEach(() => {
 });
 
 describe("ChatPane messages", () => {
-  it("renders message roles/statuses, sorts queued messages by queue_order and shows cards", async () => {
+  it("renders roles, sorts queued messages by queue_order, hides decision cards and keeps visible cards", async () => {
     const messages: Message[] = [
       makeMessage({ id: "m_user", content: "帮我做一个品牌官网", created_at: "2026-12-28T04:01:00Z", queue_order: 1 }),
       makeMessage({
@@ -283,30 +284,35 @@ describe("ChatPane messages", () => {
 
     expect(await screen.findByText("收到，已交给 Nova 执行。")).toBeInTheDocument();
     const userMessage = screen.getByTestId("message-m_user");
-    expect(within(userMessage).getByTestId("message-status")).toHaveTextContent("已完成");
     expect(userMessage).toHaveAttribute("data-message-role", "user");
+    expect(userMessage).toHaveAttribute("data-message-status", "completed");
+    expect(within(userMessage).queryByTestId("message-status")).not.toBeInTheDocument();
+    expect(within(userMessage).queryByTestId("queue-order")).not.toBeInTheDocument();
+    expect(within(userMessage).queryByText("已完成")).not.toBeInTheDocument();
 
     const botMessage = screen.getByTestId("message-m_bot");
     expect(botMessage).toHaveAttribute("data-message-role", "bot");
     expect(within(botMessage).getByText("Milo")).toBeInTheDocument();
+    expect(within(botMessage).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "milo");
 
-    // Same created_at -> queue_order decides order (2 before 3).
-    const queueBadges = screen.getAllByTestId("queue-order");
-    expect(queueBadges.map((node) => node.textContent)).toEqual(["队列 #2", "队列 #3"]);
+    // Same created_at -> queue_order decides order (2 before 3); no queue-order or status chips leak.
+    expect(screen.queryAllByTestId("queue-order")).toHaveLength(0);
+    expect(screen.queryAllByTestId("message-status")).toHaveLength(0);
     const q2 = screen.getByTestId("message-m_q2");
-    expect(within(q2).getByTestId("message-status")).toHaveTextContent("排队中");
+    const q3 = screen.getByTestId("message-m_q3");
+    expect(q2.compareDocumentPosition(q3) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(q2).queryByText("排队中")).not.toBeInTheDocument();
     expect(within(q2).getByRole("button", { name: "编辑消息" })).toBeInTheDocument();
     expect(within(q2).getByRole("button", { name: "删除排队消息" })).toBeInTheDocument();
-    expect(within(screen.getByTestId("message-m_q3")).getByTestId("message-status")).toHaveTextContent("排队中");
 
     const failed = screen.getByTestId("message-m_failed");
-    expect(within(failed).getByTestId("message-status")).toHaveTextContent("失败");
+    expect(within(failed).queryByTestId("message-status")).not.toBeInTheDocument();
     expect(within(failed).getByText(/模型调用超时/)).toBeInTheDocument();
     expect(within(failed).getByRole("button", { name: /重试/ })).toBeInTheDocument();
-    expect(within(screen.getByTestId("message-m_cancel")).getByTestId("message-status")).toHaveTextContent("已取消");
+    expect(screen.getByTestId("message-m_cancel")).toHaveAttribute("data-message-status", "cancelled");
 
-    // Cards render in the timeline with version lookup from GET /versions.
-    expect(await screen.findByTestId("card-decision")).toBeInTheDocument();
+    // Decision cards stay in the data/console but never render in the timeline.
+    expect(screen.queryByTestId("card-decision")).not.toBeInTheDocument();
     expect(await screen.findByTestId("card-preview")).toBeInTheDocument();
     expect(screen.getByText("版本 V1")).toBeInTheDocument();
 
@@ -333,7 +339,7 @@ describe("ChatPane messages", () => {
 });
 
 describe("ChatPane queue / STOP / send", () => {
-  it("sends a queued message while running with Enter and shows queue_order", async () => {
+  it("sends a queued message while running with Enter without queue hint/order/status text", async () => {
     const fetchMock = installChatApi({
       conversations: [CONVERSATION],
       messages: {
@@ -347,7 +353,8 @@ describe("ChatPane queue / STOP / send", () => {
 
     expect(await screen.findByTestId("message-m_proc")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止当前运行" })).toBeInTheDocument();
-    expect(screen.getByTestId("queue-hint")).toHaveTextContent("运行中 · 新消息会排队");
+    expect(screen.queryByTestId("queue-hint")).not.toBeInTheDocument();
+    expect(screen.queryByText(/运行中 · 新消息会排队/)).not.toBeInTheDocument();
 
     const composer = screen.getByLabelText("继续和 Milo 说");
     fireEvent.change(composer, { target: { value: "再加一个预约表单" } });
@@ -356,8 +363,9 @@ describe("ChatPane queue / STOP / send", () => {
     const created = await screen.findByTestId("message-m_new");
     expect(created).toHaveAttribute("data-message-status", "queued");
     expect(within(created).getByText("再加一个预约表单")).toBeInTheDocument();
-    expect(within(created).getByText("排队中")).toBeInTheDocument();
-    expect(within(created).getByText("队列 #9")).toBeInTheDocument();
+    expect(within(created).queryByText("排队中")).not.toBeInTheDocument();
+    expect(within(created).queryByText("队列 #9")).not.toBeInTheDocument();
+    expect(within(created).queryByTestId("message-status")).not.toBeInTheDocument();
 
     const call = fetchCalls(fetchMock).find(([url, init]) => url.endsWith("/messages") && init.method === "POST")!;
     expect(call[0]).toBe(`/api/conversations/${CONVERSATION_ID}/messages`);
@@ -831,7 +839,224 @@ describe("ChatPane card integration", () => {
     expect(JSON.parse(call[1].body as string)).toEqual({ current_version_id: "v_1" });
   });
 
-  it("renders live run.step progress rows from the SSE store", async () => {
+  it("filters decision cards created via SSE cache updates out of the timeline", async () => {
+    installChatApi({ conversations: [CONVERSATION], messages: { [CONVERSATION_ID]: [] }, cards: [] });
+    const { queryClient } = renderChat();
+    await screen.findByTestId("chat-empty");
+    act(() => {
+      applyProjectEventToCache(queryClient, {
+        seq: 1,
+        type: "card.created",
+        project_id: PROJECT_ID,
+        conversation_id: CONVERSATION_ID,
+        ticket_id: "t_live",
+        issue_id: null,
+        created_at: "2026-12-28T04:10:00Z",
+        data: {
+          card: {
+            id: "card_live_decision",
+            conversation_id: CONVERSATION_ID,
+            kind: "decision",
+            state: "completed",
+            payload: { outcome: "ignore", reason: "仅闲聊，不创建工单" },
+            created_at: "2026-12-28T04:10:00Z",
+          },
+        },
+      });
+    });
+    expect(screen.queryByTestId("card-decision")).not.toBeInTheDocument();
+    expect(screen.queryByText(/仅闲聊，不创建工单/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/准入决策/)).not.toBeInTheDocument();
+  });
+
+  it("hydrates run steps from overview, humanizes tools, omits raw JSON and keeps the latest 6 while working", async () => {
+    const runSteps: NonNullable<ProjectOverview["run_steps"]> = [
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 0, title: "file_read", status: "done", detail: "README.md", created_at: "2026-12-28T04:10:00Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 1, title: "file_list", status: "done", detail: "src/", created_at: "2026-12-28T04:10:01Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 2, title: "步骤 3", status: "done", detail: "检查配置", created_at: "2026-12-28T04:10:02Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 3, title: "步骤 4", status: "done", detail: "检查配置", created_at: "2026-12-28T04:10:03Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 4, title: "步骤 5", status: "done", detail: "检查配置", created_at: "2026-12-28T04:10:04Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 5, title: "步骤 6", status: "done", detail: "检查配置", created_at: "2026-12-28T04:10:05Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 6, title: "file_list", status: "done", detail: "src/components", created_at: "2026-12-28T04:10:06Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 7, title: "file_write", status: "working", detail: JSON.stringify({ path: "src/App.tsx", content: "SECRET_FILE_CONTENT".repeat(30) }), created_at: "2026-12-28T04:10:07Z" },
+      { ticket_id: "t_act", assignment_id: "a_act", agent_key: "nova", step_index: 8, title: "构建版本", status: "working", detail: "vite build", created_at: "2026-12-28T04:10:08Z" },
+    ];
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+      overview: { ...OVERVIEW, run_steps: runSteps },
+    });
+    renderChat();
+
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveTextContent("Nova 正在工作");
+    expect(card).toHaveTextContent("已处理 9 步");
+    expect(card).toHaveAttribute("data-activity-status", "working");
+    expect(card).toHaveTextContent("写入文件");
+    expect(card).toHaveTextContent("src/App.tsx");
+    expect(card).toHaveTextContent("构建版本");
+    expect(card).not.toHaveTextContent("SECRET_FILE_CONTENT");
+    expect(card).not.toHaveTextContent('"content"');
+    expect(card).not.toHaveTextContent("{");
+
+    // Working groups show the latest 6 steps and offer an explicit expand-all action.
+    let steps = within(card).getAllByTestId("activity-step");
+    expect(steps).toHaveLength(6);
+    expect(steps[0]).toHaveAttribute("data-step-index", "4");
+    expect(steps[5]).toHaveAttribute("data-step-index", "9");
+    expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "indeterminate");
+    expect(screen.queryByTestId("activity-placeholder")).not.toBeInTheDocument();
+
+    expect(within(card).getByTestId("activity-toggle-all")).toHaveTextContent("展开全部 9 步");
+    fireEvent.click(within(card).getByTestId("activity-toggle-all"));
+    steps = within(card).getAllByTestId("activity-step");
+    expect(steps).toHaveLength(9);
+    expect(within(card).getByTestId("activity-toggle-all")).toHaveTextContent("收起步骤");
+
+    // Newer SSE steps merge by key and move the group to completed.
+    act(() => {
+      useProjectEvents.getState().applyEvent({
+        seq: 1,
+        type: "run.step",
+        project_id: PROJECT_ID,
+        conversation_id: CONVERSATION_ID,
+        ticket_id: "t_act",
+        issue_id: null,
+        created_at: "2026-12-28T04:11:00Z",
+        data: {
+          ticket_id: "t_act",
+          assignment_id: "a_act",
+          agent_key: "nova",
+          step_index: 7,
+          title: "file_write",
+          status: "done",
+          detail: JSON.stringify({ path: "src/App.tsx" }),
+        },
+      });
+      useProjectEvents.getState().applyEvent({
+        seq: 2,
+        type: "run.step",
+        project_id: PROJECT_ID,
+        conversation_id: CONVERSATION_ID,
+        ticket_id: "t_act",
+        issue_id: null,
+        created_at: "2026-12-28T04:11:01Z",
+        data: {
+          ticket_id: "t_act",
+          assignment_id: "a_act",
+          agent_key: "nova",
+          step_index: 8,
+          title: "构建版本",
+          status: "done",
+          detail: "vite build",
+        },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("activity-card")).toHaveAttribute("data-activity-status", "done"),
+    );
+    expect(screen.getByTestId("activity-card")).toHaveTextContent("Nova 已完成");
+    expect(screen.getByTestId("activity-progress")).toHaveAttribute("data-progress", "complete");
+  });
+
+  it("renders completed groups collapsed by default and expands on click", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+      overview: {
+        ...OVERVIEW,
+        run_steps: [
+          { ticket_id: "t_done", assignment_id: "a_done", agent_key: "nova", step_index: 0, title: "file_read", status: "done", detail: "src/App.tsx", created_at: "2026-12-28T04:10:00Z" },
+          { ticket_id: "t_done", assignment_id: "a_done", agent_key: "nova", step_index: 1, title: "验收检查", status: "done", detail: "5/5 通过", created_at: "2026-12-28T04:10:01Z" },
+        ],
+      },
+    });
+    renderChat();
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveTextContent("Nova 已完成");
+    expect(card).toHaveTextContent("已处理 2 步");
+    expect(card).toHaveAttribute("data-activity-status", "done");
+    expect(within(card).queryByTestId("activity-step")).not.toBeInTheDocument();
+    expect(within(card).getByTestId("activity-card-header")).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(within(card).getByTestId("activity-card-header"));
+    expect(within(card).getByTestId("activity-card-header")).toHaveAttribute("aria-expanded", "true");
+    const steps = within(card).getAllByTestId("activity-step");
+    expect(steps).toHaveLength(2);
+    expect(within(card).getByText("读取文件")).toBeInTheDocument();
+    expect(within(card).getByText("src/App.tsx")).toBeInTheDocument();
+    expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "complete");
+  });
+
+  it("shows a placeholder activity card while a processing message has no steps yet", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({ id: "m_proc", content: "帮我做一个网站", status: "processing", queue_order: 1 }),
+        ],
+      },
+      cards: [],
+    });
+    renderChat();
+    await screen.findByTestId("message-m_proc");
+    const placeholder = await screen.findByTestId("activity-placeholder");
+    expect(placeholder).toHaveTextContent("Milo 正在处理…");
+
+    act(() => {
+      useProjectEvents.getState().applyEvent({
+        seq: 1,
+        type: "bot.status",
+        project_id: PROJECT_ID,
+        conversation_id: CONVERSATION_ID,
+        ticket_id: null,
+        issue_id: null,
+        created_at: "2026-12-28T04:10:00Z",
+        data: { agent_key: "nova", status: "thinking" },
+      });
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("activity-placeholder")).toHaveTextContent("Nova 正在准备…"),
+    );
+  });
+
+  it("removes the footer divider, queue hints/counts, char counters and simplifies the placeholder", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+    });
+    renderChat();
+    await screen.findByTestId("chat-empty");
+    const pane = screen.getByTestId("chat-pane");
+    const footer = pane.querySelector("footer");
+    expect(footer).not.toBeNull();
+    expect(footer?.className).not.toContain("border-t");
+    const composer = screen.getByLabelText("继续和 Milo 说") as HTMLTextAreaElement;
+    expect(composer).toHaveAttribute("placeholder", "继续和 Milo 说…");
+    await waitFor(() => expect(composer.maxLength).toBe(SESSION.limits.message_chars));
+    expect(screen.queryByTestId("queue-hint")).not.toBeInTheDocument();
+    expect(screen.queryByText(/排队/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/\/\s*\d+/)).not.toBeInTheDocument();
+  });
+
+  it("falls back to a 32000-char hidden limit when session limits are unavailable", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+      session: null,
+    });
+    renderChat();
+    await screen.findByTestId("chat-empty");
+    const composer = screen.getByLabelText("继续和 Milo 说") as HTMLTextAreaElement;
+    expect(composer.maxLength).toBe(32000);
+    expect(screen.queryByText(/32000/)).not.toBeInTheDocument();
+  });
+
+  it("renders live run.step progress in the prototype activity card", async () => {
     const store = useProjectEvents.getState();
     store.resetForProject(PROJECT_ID);
     store.applyEvent({
@@ -871,13 +1096,17 @@ describe("ChatPane card integration", () => {
     installChatApi({ conversations: [CONVERSATION], messages: { [CONVERSATION_ID]: [] }, cards: [] });
     renderChat();
 
-    const panel = await screen.findByTestId("run-steps");
-    const steps = within(panel).getAllByTestId("run-step");
+    const card = await screen.findByTestId("activity-card");
+    expect(card).toHaveTextContent("Nova 正在工作");
+    expect(card).toHaveTextContent("已处理 2 步");
+    expect(card).toHaveAttribute("data-activity-status", "working");
+    const steps = within(card).getAllByTestId("activity-step");
     expect(steps).toHaveLength(2);
     expect(steps[0]).toHaveAttribute("data-step-status", "done");
     expect(within(steps[0]).getByText(/写入预约表单/)).toBeInTheDocument();
-    expect(within(steps[0]).getByText("Nova")).toBeInTheDocument();
+    expect(within(card).getByText("Nova 正在工作")).toBeInTheDocument();
     expect(steps[1]).toHaveAttribute("data-step-status", "working");
-    expect(screen.getByText("运行中")).toBeInTheDocument();
+    expect(within(card).getByTestId("activity-progress")).toHaveAttribute("data-progress", "indeterminate");
+    expect(screen.getByTestId("running-indicator")).toHaveTextContent("运行中");
   });
 });

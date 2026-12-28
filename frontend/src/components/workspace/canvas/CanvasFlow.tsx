@@ -17,6 +17,7 @@ import "@xyflow/react/dist/style.css";
 import { Maximize2Icon, MinusIcon, PlusIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { isHiddenChatCardKind } from "@/lib/card-filters";
 import {
   CANVAS_ZOOM_MAX,
   CANVAS_ZOOM_MIN,
@@ -97,6 +98,16 @@ function CanvasFlowCanvas({
   const { zoomIn, zoomOut, fitView } = useReactFlow();
   const viewport = useViewport();
 
+  const hiddenCardNodeIds = useMemo(() => {
+    const hidden = new Set<string>();
+    const kindByCardId = new Map(cards.map((card) => [card.id, card.kind]));
+    for (const node of snapshot.nodes) {
+      if (node.item_type !== "card") continue;
+      if (isHiddenChatCardKind(kindByCardId.get(node.ref_id))) hidden.add(node.id);
+    }
+    return hidden;
+  }, [snapshot.nodes, cards]);
+
   const flowNodes = useMemo<CanvasFlowNode[]>(() => {
     const rawById = new Map(snapshot.nodes.map((node) => [node.id, node]));
     const versionById = new Map(versions.map((version) => [version.id, version]));
@@ -121,6 +132,7 @@ function CanvasFlowCanvas({
     }
 
     for (const node of graph.nodes) {
+      if (hiddenCardNodeIds.has(node.id)) continue;
       const kind = KIND_BY_ITEM[node.itemType] ?? "unknown";
       const data: CanvasFlowNodeData = {
         kind,
@@ -172,11 +184,13 @@ function CanvasFlowCanvas({
       });
     }
     return result;
-  }, [graph, snapshot.nodes, versions, assets, cards, team, botStates, placeholders]);
+  }, [graph, snapshot.nodes, versions, assets, cards, team, botStates, placeholders, hiddenCardNodeIds]);
 
   const flowEdges = useMemo<Edge[]>(
     () =>
-      graph.edges.map((edge) => ({
+      graph.edges
+        .filter((edge) => !hiddenCardNodeIds.has(edge.source) && !hiddenCardNodeIds.has(edge.target))
+        .map((edge) => ({
         id: edge.id,
         source: edge.source,
         target: edge.target,
@@ -191,7 +205,7 @@ function CanvasFlowCanvas({
         labelBgStyle: { fill: "#faf6f1", fillOpacity: 0.92 },
         labelBgPadding: [4, 2] as [number, number],
       })),
-    [graph.edges],
+    [graph.edges, hiddenCardNodeIds],
   );
 
   const handleNodesChange = useCallback<OnNodesChange<CanvasFlowNode>>(

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import CanvasTab from "@/components/workspace/CanvasTab";
 import { createQueryClient } from "@/lib/query-client";
-import type { Asset } from "@/lib/workspace-types";
+import type { Asset, CanvasSnapshot } from "@/lib/workspace-types";
 import {
   CARDS,
   OVERVIEW,
@@ -32,7 +32,7 @@ function mockNarrowViewport(matches: boolean) {
   }));
 }
 
-function installCanvasApi() {
+function installCanvasApi(options: { snapshot?: CanvasSnapshot } = {}) {
   const assets = new Map<string, Asset>([
     [ASSET_HERO.id, ASSET_HERO],
     [ASSET_FAILED.id, ASSET_FAILED],
@@ -41,7 +41,7 @@ function installCanvasApi() {
   const fetchMock = installFetch((request: MockRequest) => {
     const { method, path } = request;
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/canvas`) {
-      return jsonResponse(CANVAS_SNAPSHOT);
+      return jsonResponse(options.snapshot ?? CANVAS_SNAPSHOT);
     }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/versions`) {
       return jsonResponse({
@@ -100,12 +100,15 @@ function installCanvasApi() {
   return { fetchMock, assets };
 }
 
-function renderCanvasTab(props: Partial<Parameters<typeof CanvasTab>[0]> = {}) {
+function renderCanvasTab(
+  props: Partial<Parameters<typeof CanvasTab>[0]> = {},
+  options: { snapshot?: CanvasSnapshot } = {},
+) {
   const queryClient = createQueryClient();
   const onOpenPreview = vi.fn();
   const onOpenCard = vi.fn();
   const onOpenBot = vi.fn();
-  const api = installCanvasApi();
+  const api = installCanvasApi(options);
   const view = render(
     <QueryClientProvider client={queryClient}>
       <CanvasTab
@@ -216,6 +219,30 @@ describe("CanvasTab narrow list fallback (<1024px)", () => {
     expect(await screen.findByTestId("canvas-action-notice")).toHaveTextContent("已提交 mock AIGC");
     expect((screen.getByTestId("canvas-aigc-prompt") as HTMLInputElement).value).toBe("");
     expect(await screen.findByText(/素材 · 山间晨雾/)).toBeInTheDocument();
+  });
+
+  it("hides decision card nodes from canvas rendering while keeping preview card nodes", async () => {
+    const decisionCard = CARDS.find((card) => card.kind === "decision")!;
+    const snapshot: CanvasSnapshot = {
+      ...CANVAS_SNAPSHOT,
+      nodes: [
+        ...CANVAS_SNAPSHOT.nodes,
+        {
+          ...CANVAS_SNAPSHOT.nodes[0],
+          id: "cn_card_decision",
+          item_type: "card",
+          ref_id: decisionCard.id,
+          x: 300,
+          y: 610,
+        },
+      ],
+    };
+    renderCanvasTab({}, { snapshot });
+    await screen.findByTestId("canvas-list-fallback");
+    const cards = listItemsOfType("card");
+    expect(cards).toHaveLength(1);
+    expect(cards[0]).toHaveTextContent("初始化山野咖啡官网与预约表单");
+    expect(screen.queryByText(/仅闲聊|已忽略|准入决策/)).not.toBeInTheDocument();
   });
 
   it("surfaces upload API errors (415 unsupported media type) instead of swallowing them", async () => {

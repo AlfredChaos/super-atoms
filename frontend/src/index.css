@@ -156,6 +156,69 @@
 .react-flow__node {
   font-family: inherit;
 }
+
+/* Prototype flat avatars: subtle state motion only when motion is allowed. */
+@media (prefers-reduced-motion: no-preference) {
+  .bot-avatar[data-state="working"] {
+    animation: bot-avatar-bob 1.5s ease-in-out infinite;
+    transform-origin: 50% 85%;
+  }
+  .bot-avatar[data-state="thinking"] {
+    animation: bot-avatar-tilt 2.2s ease-in-out infinite;
+    transform-origin: 50% 70%;
+  }
+  .bot-avatar[data-state="waiting"] {
+    animation: bot-avatar-breathe 2.4s ease-in-out infinite;
+    transform-origin: 50% 70%;
+  }
+  .activity-bar-indeterminate {
+    animation: activity-indeterminate 1.5s ease-in-out infinite;
+  }
+}
+
+@keyframes bot-avatar-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes bot-avatar-tilt {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes bot-avatar-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes activity-indeterminate {
+  0% {
+    transform: translateX(-110%);
+    width: 45%;
+  }
+  50% {
+    width: 65%;
+  }
+  100% {
+    transform: translateX(230%);
+    width: 45%;
+  }
+}
 .react-flow__attribution {
   background: transparent;
 }

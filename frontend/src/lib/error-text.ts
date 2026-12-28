@@ -54,6 +54,17 @@ const ERROR_MESSAGES: Record<string, string> = {
   provider_not_found: "Provider 配置不存在或当前账号不可用。",
   provider_in_use: "Provider 仍被智能体或默认配置引用，不能删除。",
   system_provider_read_only: "系统 Provider 为只读配置，不能修改或删除。",
+  issue_not_found: "Issue 不存在或已被移除。",
+  issue_blocked: "依赖尚未全部完成，暂时不能派发。",
+  issue_not_assigned: "需要先把 Issue 指派给一个 Agent 才能派发。",
+  issue_has_active_ticket: "该 Issue 已有活跃 Ticket，不能重复派发。",
+  project_paused: "项目已暂停（paused=true），无法派发或自动处理。",
+  invalid_assignee: "负责人必须是同项目的 Agent。",
+  issue_dependency_cycle: "添加该依赖会形成循环依赖。",
+  issue_dependency_exists: "该依赖已经存在。",
+  issue_self_dependency: "Issue 不能依赖自身。",
+  issue_not_in_project: "依赖项必须属于同一项目。",
+  dependency_not_found: "依赖关系不存在。",
   ticket_not_found: "工单不存在或已被移除。",
   ticket_not_retryable: "只有 failed / blocked 状态的工单可以重试。",
   request_not_found: "请求不存在或已被移除。",
@@ -64,7 +75,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   disagreement_not_found: "分歧记录不存在。",
   disagreement_already_resolved: "该分歧已用不同结论裁决，请刷新查看最新结果。",
   payload_too_large: "内容超过大小限制（记忆文件上限 64 KB）。",
-  project_paused: "项目已暂停自动处理（paused=true）。",
 };
 
 /** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */

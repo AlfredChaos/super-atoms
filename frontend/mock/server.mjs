@@ -62,6 +62,7 @@ const state = {
   runs: new Map(), // conversationId -> run
   appState: new Map(), // namespace -> Map(clientId -> Map(key -> {value, updated_at}))
   activity: new Map(), // projectId -> [{seq,type,created_at,summary}]
+  issues: new Map(), // issueId -> issue record
   assets: new Map(), // assetId -> { asset, bytes: Buffer }
 };
 
@@ -103,6 +104,130 @@ state.publishes.set(project.id, {
 state.botStates.set(project.id, { milo: "idle", nova: "idle", pip: "idle", scout: "idle" });
 state.runSteps.set(project.id, {});
 state.activity.set(project.id, []);
+
+const PROJECT_AGENTS = [
+  { id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", avatar: "open-bot-avatar:milo" },
+  { id: "a_nova", key: "nova", name: "Nova", role: "编码", avatar: "open-bot-avatar:nova" },
+  { id: "a_pip", key: "pip", name: "Pip", role: "质检 / 验收与部署", avatar: "open-bot-avatar:pip" },
+  { id: "a_scout", key: "scout", name: "Scout", role: "调研", avatar: "open-bot-avatar:scout" },
+];
+
+function projectAgents(projectId) {
+  return PROJECT_AGENTS.map((agent) => ({ ...agent, project_id: projectId }));
+}
+
+function defaultProjectRecord() {
+  return (
+    [...state.projects.values()].find((proj) => proj.is_default) ??
+    state.projects.get("p_demo") ??
+    [...state.projects.values()][0]
+  );
+}
+
+function seedIssue(input) {
+  const created = input.created_at ?? now();
+  const issue = {
+    id: input.id,
+    project_id: input.project_id,
+    number: input.number,
+    key: input.key,
+    title: input.title,
+    description: input.description ?? "",
+    status: input.status ?? "todo",
+    priority: input.priority ?? "medium",
+    assignee_type: input.assignee_type ?? "none",
+    assignee_agent_id: input.assignee_agent_id ?? null,
+    labels: input.labels ?? [],
+    estimate: input.estimate ?? null,
+    branch: input.branch ?? null,
+    acceptance_checklist: input.acceptance_checklist ?? [],
+    source_ticket_id: null,
+    depends_on: input.depends_on ?? [],
+    tickets: input.tickets ?? [],
+    created_at: created,
+    updated_at: input.updated_at ?? created,
+    completed_at: input.completed_at ?? null,
+  };
+  state.issues.set(issue.id, issue);
+  return issue;
+}
+
+const SEED_T0 = "2026-12-28T04:00:00Z";
+seedIssue({
+  id: "i_demo_1",
+  project_id: "p_demo",
+  number: 1,
+  key: "SA-1",
+  title: "初始化项目与页面骨架",
+  description: "创建 Vite 模板、基础路由与样式变量。",
+  status: "done",
+  priority: "medium",
+  assignee_type: "agent",
+  assignee_agent_id: "a_nova",
+  labels: ["基础"],
+  estimate: 2,
+  branch: "feat/init",
+  acceptance_checklist: [{ id: "c1", text: "本地构建通过", done: true }],
+  created_at: SEED_T0,
+  updated_at: "2026-12-28T04:05:00Z",
+  completed_at: "2026-12-28T04:05:00Z",
+});
+seedIssue({
+  id: "i_demo_2",
+  project_id: "p_demo",
+  number: 2,
+  key: "SA-2",
+  title: "到店预约表单与校验",
+  description: "增加表单字段、校验与提交反馈。",
+  status: "in_progress",
+  priority: "high",
+  assignee_type: "agent",
+  assignee_agent_id: "a_nova",
+  labels: ["前端", "表单"],
+  estimate: 3,
+  branch: "feat/booking-form",
+  acceptance_checklist: [
+    { id: "c1", text: "必填项缺失时提示错误", done: false },
+    { id: "c2", text: "提交成功后显示确认", done: false },
+  ],
+  depends_on: ["i_demo_1"],
+  tickets: [{ id: "t_demo_booking", stage: "working", outcome: null, source_type: "issue", created_at: "2026-12-28T04:10:00Z" }],
+  created_at: "2026-12-28T04:08:00Z",
+  updated_at: "2026-12-28T04:12:00Z",
+});
+seedIssue({
+  id: "i_demo_3",
+  project_id: "p_demo",
+  number: 3,
+  key: "SA-3",
+  title: "菜单页视觉调整",
+  description: "调整菜单卡片间距与响应式排版。",
+  status: "todo",
+  priority: "medium",
+  assignee_type: "owner",
+  labels: ["视觉"],
+  depends_on: ["i_demo_2"],
+  acceptance_checklist: [{ id: "c1", text: "窄屏下菜单单列展示", done: false }],
+  created_at: "2026-12-28T04:14:00Z",
+  updated_at: "2026-12-28T04:14:00Z",
+});
+seedIssue({
+  id: "i_demo_4",
+  project_id: "p_demo",
+  number: 4,
+  key: "SA-4",
+  title: "上线前验收检查",
+  description: "检查构建、可访问性与发布链接。",
+  status: "todo",
+  priority: "low",
+  assignee_type: "agent",
+  assignee_agent_id: "a_pip",
+  labels: ["验收"],
+  estimate: 2,
+  depends_on: ["i_demo_1", "i_demo_2"],
+  created_at: "2026-12-28T04:16:00Z",
+  updated_at: "2026-12-28T04:16:00Z",
+});
 
 /* ------------------------------------------------------------------ */
 /* W2-F3 config mock state (stand-in for docs/api/04 + 07)             */
@@ -536,7 +661,7 @@ function emit(projectId, type, data, context = {}) {
     project_id: projectId,
     conversation_id: context.conversation_id ?? data?.conversation_id ?? null,
     ticket_id: context.ticket_id ?? data?.ticket_id ?? null,
-    issue_id: null,
+    issue_id: context.issue_id ?? data?.issue_id ?? null,
     created_at: now(),
     data,
   };
@@ -576,6 +701,12 @@ function activitySummary(type, data) {
       return "创建执行工单";
     case "ticket.updated":
       return `工单状态：${data.ticket?.stage ?? ""}`;
+    case "issue.created":
+      return `创建 Issue ${data.issue?.key ?? ""}`;
+    case "issue.updated":
+      return `更新 Issue ${data.issue?.key ?? ""}`;
+    case "issue.dispatched":
+      return "派发 Issue";
     default:
       return type;
   }
@@ -935,20 +1066,209 @@ function overviewView(projectId, conversationId) {
         },
     team,
     version_tree: { nodes, edges },
+    issue_progress: issueProgress(projectId),
     needs_you: needsYou,
     recent_activity: state.activity.get(projectId) ?? [],
   };
 }
 
+function issueProgress(projectId) {
+  const progress = { total: 0, done: 0, todo: 0, in_progress: 0, in_review: 0 };
+  for (const issue of state.issues.values()) {
+    if (issue.project_id !== projectId) continue;
+    progress.total += 1;
+    if (issue.status in progress) progress[issue.status] += 1;
+  }
+  return progress;
+}
+
+function issueDependents(issueId) {
+  return [...state.issues.values()]
+    .filter((issue) => issue.depends_on.includes(issueId))
+    .sort((a, b) => a.number - b.number)
+    .map((issue) => issue.id);
+}
+
+function activeIssueTickets(issue) {
+  return (issue.tickets ?? []).filter((ticket) =>
+    ["queued", "working", "awaiting_answer", "awaiting_review"].includes(ticket.stage),
+  );
+}
+
+function issueView(issue) {
+  const dependsOn = issue.depends_on.filter((id) => state.issues.has(id));
+  const blockedBy = dependsOn.filter((id) => state.issues.get(id)?.status !== "done");
+  const agent = PROJECT_AGENTS.find((item) => item.id === issue.assignee_agent_id) ?? null;
+  const activeTicket = activeIssueTickets(issue).slice(-1)[0] ?? null;
+  return {
+    id: issue.id,
+    project_id: issue.project_id,
+    number: issue.number,
+    key: issue.key,
+    title: issue.title,
+    description: issue.description ?? "",
+    status: issue.status,
+    priority: issue.priority,
+    assignee_type: issue.assignee_type,
+    assignee_agent_id: issue.assignee_agent_id,
+    assignee_agent_key: agent?.key ?? null,
+    labels: [...(issue.labels ?? [])],
+    estimate: issue.estimate,
+    branch: issue.branch,
+    acceptance_checklist: (issue.acceptance_checklist ?? []).map((item, index) => ({
+      id: item.id ?? `c${index + 1}`,
+      text: item.text,
+      done: Boolean(item.done),
+    })),
+    source_ticket_id: issue.source_ticket_id ?? null,
+    depends_on: dependsOn,
+    dependents: issueDependents(issue.id),
+    blocked: blockedBy.length > 0,
+    blocked_by: blockedBy,
+    active_ticket_id: activeTicket?.id ?? null,
+    created_at: issue.created_at,
+    updated_at: issue.updated_at,
+    completed_at: issue.completed_at,
+  };
+}
+
+function issueDetailView(issue) {
+  const base = issueView(issue);
+  return {
+    ...base,
+    tickets: issue.tickets ?? [],
+    dependencies: base.depends_on.map((id) => {
+      const dep = state.issues.get(id);
+      return { id: dep.id, key: dep.key, title: dep.title, status: dep.status };
+    }),
+  };
+}
+
+function issueEventSummary(issue) {
+  const view = issueView(issue);
+  return {
+    id: view.id,
+    project_id: view.project_id,
+    number: view.number,
+    key: view.key,
+    title: view.title,
+    status: view.status,
+    priority: view.priority,
+    assignee_type: view.assignee_type,
+    assignee_agent_id: view.assignee_agent_id,
+    assignee_agent_key: view.assignee_agent_key,
+    labels: view.labels,
+    estimate: view.estimate,
+    branch: view.branch,
+    source_ticket_id: view.source_ticket_id,
+    depends_on: view.depends_on,
+    dependents: view.dependents,
+    blocked: view.blocked,
+    blocked_by: view.blocked_by,
+    active_ticket_id: view.active_ticket_id,
+  };
+}
+
+function emitIssueUpdated(projectId, issue, changedFields) {
+  emit(
+    projectId,
+    "issue.updated",
+    {
+      issue: issueEventSummary(issue),
+      ...(changedFields ? { changed_fields: changedFields } : {}),
+      summary: `更新 Issue ${issue.key}`,
+    },
+    { issue_id: issue.id },
+  );
+}
+
+function emitIssueDependencies(projectId, issue) {
+  const view = issueView(issue);
+  emit(
+    projectId,
+    "issue.dependencies.updated",
+    {
+      issue_id: view.id,
+      depends_on: view.depends_on,
+      dependents: view.dependents,
+      blocked: view.blocked,
+      blocked_by: view.blocked_by,
+      summary: `更新 Issue ${issue.key} 依赖`,
+    },
+    { issue_id: issue.id },
+  );
+}
+
+function notifyIssueDependents(projectId, depIssue) {
+  for (const dependentId of issueDependents(depIssue.id)) {
+    const dependent = state.issues.get(dependentId);
+    if (!dependent) continue;
+    emitIssueDependencies(projectId, dependent);
+  }
+}
+
+function dagLayers(items) {
+  const idSet = new Set(items.map((item) => item.id));
+  const depsInSet = new Map(
+    items.map((item) => [item.id, item.depends_on.filter((dep) => idSet.has(dep))]),
+  );
+  let remaining = items.map((item) => item.id);
+  const placed = new Set();
+  const layers = [];
+  while (remaining.length > 0) {
+    const ready = remaining.filter((id) => depsInSet.get(id).every((dep) => placed.has(dep)));
+    if (ready.length === 0) {
+      layers.push(remaining);
+      break;
+    }
+    layers.push(ready);
+    ready.forEach((id) => placed.add(id));
+    remaining = remaining.filter((id) => !placed.has(id));
+  }
+  return layers;
+}
+
+function wouldCreateIssueCycle(projectId, issueId, dependsOnId) {
+  const stack = [dependsOnId];
+  const seen = new Set();
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === issueId) return true;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const depIssue = state.issues.get(current);
+    if (!depIssue || depIssue.project_id !== projectId) continue;
+    for (const next of depIssue.depends_on) stack.push(next);
+  }
+  return false;
+}
+
+function normalizeChecklist(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 50) return null;
+  const seen = new Set();
+  const items = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    if (!entry || typeof entry.text !== "string") return null;
+    const text = entry.text.trim();
+    if (!text || text.length > 500) return null;
+    let id = typeof entry.id === "string" && entry.id.trim() ? entry.id.trim().slice(0, 64) : `c${index + 1}`;
+    while (seen.has(id)) id = `${id}_${index + 1}`;
+    seen.add(id);
+    items.push({ id, text, done: Boolean(entry.done) });
+  }
+  return items;
+}
+
 function projectView(proj) {
-  const issuesDone = 0;
   const versions = state.versions.get(proj.id) ?? [];
   const published = publishView(proj.id);
   return {
     ...proj,
     slug: proj.slug,
     published_url: published.published_url,
-    issue_progress: { total: 0, done: issuesDone, todo: 0, in_progress: 0, in_review: 0 },
+    issue_progress: issueProgress(proj.id),
     published_version_id: published.published_version_id,
     published_entry_route: published.published_entry_route,
     published_at: published.published_at,
@@ -1836,8 +2156,11 @@ async function handleApi(req, res, url) {
   }
 
   if (method === "POST" && pathname === "/api/session/bootstrap") {
-    if (state.projects.size > 0) state.projects.forEach((proj) => (proj.is_default = proj.id === "p_demo"));
-    const proj = state.projects.get("p_demo");
+    if (!defaultProjectRecord()?.is_default) {
+      const fallback = state.projects.get("p_demo") ?? defaultProjectRecord();
+      if (fallback) fallback.is_default = true;
+    }
+    const proj = defaultProjectRecord();
     return sendJson(
       res,
       200,
@@ -1862,7 +2185,7 @@ async function handleApi(req, res, url) {
   if (method === "GET" && pathname === "/api/session") {
     return sendJson(res, 200, {
       authenticated: true,
-      default_project_id: "p_demo",
+      default_project_id: defaultProjectRecord()?.id ?? "p_demo",
       project_count: state.projects.size,
       system_provider_ok: true,
       features: FEATURES,
@@ -1884,10 +2207,12 @@ async function handleApi(req, res, url) {
         title: conversation.title,
         last_message_at: conversation.last_message_at,
       }));
-    const needsYou = overviewView("p_demo", null).needs_you.length;
-    const proj = state.projects.get("p_demo");
+    const proj = defaultProjectRecord();
+    const needsYou = overviewView(proj?.id ?? "p_demo", null).needs_you.length;
     return sendJson(res, 200, {
-      default_project: { id: proj.id, key: proj.key, name: proj.name, is_default: true },
+      default_project: proj
+        ? { id: proj.id, key: proj.key, name: proj.name, is_default: true }
+        : null,
       projects,
       needs_you_count: needsYou,
       recent_conversations: recentConversations,
@@ -1991,6 +2316,412 @@ async function handleApi(req, res, url) {
     const projectId = parseBodyId(match[1]);
     if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
     return sendJson(res, 200, overviewView(projectId, url.searchParams.get("conversation_id")));
+  }
+
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/set-default$/);
+  if (match && method === "POST") {
+    const projectId = parseBodyId(match[1]);
+    const proj = state.projects.get(projectId);
+    if (!proj) return sendError(res, 404, "project_not_found", "project not found");
+    for (const item of state.projects.values()) item.is_default = item.id === proj.id;
+    proj.updated_at = now();
+    emit(proj.id, "project.updated", {
+      project_id: proj.id,
+      name: proj.name,
+      status: proj.status,
+      priority: proj.priority,
+      slug: proj.slug,
+      head_version_id: proj.head_version_id,
+      published_version_id: proj.published_version_id,
+    });
+    return sendJson(res, 200, projectView(proj));
+  }
+
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/agents$/);
+  if (match && method === "GET") {
+    const projectId = parseBodyId(match[1]);
+    if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
+    return sendJson(res, 200, { items: projectAgents(projectId) });
+  }
+
+  /* Issues (mock stand-in for docs/api/02 §4) */
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/issues$/);
+  if (match && method === "GET") {
+    const projectId = parseBodyId(match[1]);
+    const proj = state.projects.get(projectId);
+    if (!proj) return sendError(res, 404, "project_not_found", "project not found");
+    const view = url.searchParams.get("view") ?? "board";
+    if (!["board", "dag"].includes(view)) {
+      return sendError(res, 422, "validation_error", "view must be board or dag");
+    }
+    const statusFilter = url.searchParams.get("status");
+    const priorityFilter = url.searchParams.get("priority");
+    const assigneeFilter = url.searchParams.get("assignee_type");
+    const labelFilter = url.searchParams.get("label");
+    let issues = [...state.issues.values()]
+      .filter((issue) => issue.project_id === projectId)
+      .filter((issue) => !statusFilter || issue.status === statusFilter)
+      .filter((issue) => !priorityFilter || issue.priority === priorityFilter)
+      .filter((issue) => !assigneeFilter || issue.assignee_type === assigneeFilter)
+      .filter((issue) => !labelFilter || issue.labels.includes(labelFilter))
+      .sort((a, b) => a.number - b.number);
+    if (view === "dag") {
+      const items = issues.map(issueView);
+      const idSet = new Set(items.map((item) => item.id));
+      return sendJson(res, 200, {
+        items,
+        layers: dagLayers(issues),
+        edges: items.flatMap((item) =>
+          item.depends_on
+            .filter((dep) => idSet.has(dep))
+            .map((dep) => ({ issue_id: item.id, depends_on_issue_id: dep })),
+        ),
+        next_cursor: null,
+      });
+    }
+    return sendJson(res, 200, { items: issues.map(issueView), next_cursor: null });
+  }
+  if (match && method === "POST") {
+    const projectId = parseBodyId(match[1]);
+    const proj = state.projects.get(projectId);
+    if (!proj) return sendError(res, 404, "project_not_found", "project not found");
+    const body = await readJson(req);
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title || title.length > 200) {
+      return sendError(res, 422, "validation_error", "title must be 1-200 characters", { field: "title" });
+    }
+    const priority = body.priority === undefined || body.priority === null ? "medium" : body.priority;
+    if (!["low", "medium", "high"].includes(priority)) {
+      return sendError(res, 422, "validation_error", "invalid priority", { field: "priority" });
+    }
+    const assigneeType = body.assignee_type === undefined || body.assignee_type === null ? "none" : body.assignee_type;
+    if (!["none", "owner", "agent"].includes(assigneeType)) {
+      return sendError(res, 422, "validation_error", "invalid assignee_type", { field: "assignee_type" });
+    }
+    let assigneeAgentId = null;
+    if (assigneeType === "agent") {
+      if (!PROJECT_AGENTS.some((agent) => agent.id === body.assignee_agent_id)) {
+        return sendError(res, 422, "invalid_assignee", "assignee must be a project agent");
+      }
+      assigneeAgentId = body.assignee_agent_id;
+    }
+    const description = typeof body.description === "string" ? body.description : "";
+    if (description.length > 20000) {
+      return sendError(res, 422, "validation_error", "description is too long", { field: "description" });
+    }
+    const labels = [];
+    if (body.labels !== undefined && body.labels !== null) {
+      if (!Array.isArray(body.labels) || body.labels.length > 20) {
+        return sendError(res, 422, "validation_error", "invalid labels", { field: "labels" });
+      }
+      for (const raw of body.labels) {
+        const label = typeof raw === "string" ? raw.trim() : "";
+        if (!label || label.length > 32) {
+          return sendError(res, 422, "validation_error", "invalid label", { field: "labels" });
+        }
+        if (!labels.includes(label)) labels.push(label);
+      }
+    }
+    let estimate = body.estimate === undefined ? null : body.estimate;
+    if (estimate !== null) {
+      if (!Number.isInteger(estimate) || estimate < 0 || estimate > 1000) {
+        return sendError(res, 422, "validation_error", "estimate must be 0-1000", { field: "estimate" });
+      }
+    }
+    let branch = null;
+    if (body.branch !== undefined && body.branch !== null) {
+      if (typeof body.branch !== "string") {
+        return sendError(res, 422, "validation_error", "branch must be a string", { field: "branch" });
+      }
+      const trimmed = body.branch.trim();
+      if (trimmed && !/^[a-z0-9][a-z0-9._/-]{0,63}$/.test(trimmed)) {
+        return sendError(res, 422, "validation_error", "branch format is invalid", { field: "branch" });
+      }
+      branch = trimmed || null;
+    }
+    const checklist = normalizeChecklist(body.acceptance_checklist);
+    if (checklist === null) {
+      return sendError(res, 422, "validation_error", "invalid acceptance_checklist", { field: "acceptance_checklist" });
+    }
+    const dependsOn = [];
+    if (body.depends_on !== undefined && body.depends_on !== null) {
+      if (!Array.isArray(body.depends_on)) {
+        return sendError(res, 422, "validation_error", "depends_on must be an array", { field: "depends_on" });
+      }
+      for (const raw of body.depends_on) {
+        const dep = typeof raw === "string" ? state.issues.get(raw) : null;
+        if (!dep || dep.project_id !== projectId) {
+          return sendError(res, 422, "issue_not_in_project", "dependency must belong to the same project");
+        }
+        if (!dependsOn.includes(dep.id)) dependsOn.push(dep.id);
+      }
+    }
+    const number = [...state.issues.values()]
+      .filter((issue) => issue.project_id === projectId)
+      .reduce((max, issue) => Math.max(max, issue.number), 0) + 1;
+    const timestamp = now();
+    const issue = {
+      id: uid("i"),
+      project_id: projectId,
+      number,
+      key: `${proj.key}-${number}`,
+      title,
+      description,
+      status: "todo",
+      priority,
+      assignee_type: assigneeType,
+      assignee_agent_id: assigneeAgentId,
+      labels,
+      estimate,
+      branch,
+      acceptance_checklist: checklist,
+      source_ticket_id: null,
+      depends_on: dependsOn,
+      tickets: [],
+      created_at: timestamp,
+      updated_at: timestamp,
+      completed_at: null,
+    };
+    state.issues.set(issue.id, issue);
+    emit(
+      projectId,
+      "issue.created",
+      { issue: issueEventSummary(issue), summary: `创建 Issue ${issue.key}` },
+      { issue_id: issue.id },
+    );
+    return sendJson(res, 201, issueView(issue));
+  }
+
+  match = pathname.match(/^\/api\/issues\/([^/]+)$/);
+  if (match && method === "GET") {
+    const issue = state.issues.get(parseBodyId(match[1]));
+    if (!issue) return sendError(res, 404, "issue_not_found", "Issue not found");
+    return sendJson(res, 200, issueDetailView(issue));
+  }
+  if (match && method === "PATCH") {
+    const issue = state.issues.get(parseBodyId(match[1]));
+    if (!issue) return sendError(res, 404, "issue_not_found", "Issue not found");
+    const body = await readJson(req);
+    const readOnly = ["project_id", "number", "key", "source_ticket_id"].filter((name) => name in body);
+    if (readOnly.length > 0) {
+      return sendError(res, 422, "readonly_field", "fields are read-only", { fields: readOnly });
+    }
+    const changed = [];
+    if ("title" in body) {
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      if (!title || title.length > 200) {
+        return sendError(res, 422, "validation_error", "title must be 1-200 characters", { field: "title" });
+      }
+      if (title !== issue.title) {
+        issue.title = title;
+        changed.push("title");
+      }
+    }
+    if ("description" in body) {
+      if (typeof body.description !== "string" || body.description.length > 20000) {
+        return sendError(res, 422, "validation_error", "invalid description", { field: "description" });
+      }
+      if (body.description !== issue.description) {
+        issue.description = body.description;
+        changed.push("description");
+      }
+    }
+    if ("priority" in body) {
+      if (!["low", "medium", "high"].includes(body.priority)) {
+        return sendError(res, 422, "validation_error", "invalid priority", { field: "priority" });
+      }
+      if (body.priority !== issue.priority) {
+        issue.priority = body.priority;
+        changed.push("priority");
+      }
+    }
+    let statusChangedToDone = false;
+    if ("status" in body) {
+      if (!["todo", "in_progress", "in_review", "done"].includes(body.status)) {
+        return sendError(res, 422, "validation_error", "invalid status", { field: "status" });
+      }
+      if (body.status !== issue.status) {
+        if (body.status === "done") {
+          issue.completed_at = now();
+          statusChangedToDone = true;
+        } else if (issue.status === "done") {
+          issue.completed_at = null;
+        }
+        issue.status = body.status;
+        changed.push("status");
+      }
+    }
+    if ("labels" in body) {
+      if (!Array.isArray(body.labels) || body.labels.length > 20) {
+        return sendError(res, 422, "validation_error", "invalid labels", { field: "labels" });
+      }
+      const labels = [];
+      for (const raw of body.labels) {
+        const label = typeof raw === "string" ? raw.trim() : "";
+        if (!label || label.length > 32) {
+          return sendError(res, 422, "validation_error", "invalid label", { field: "labels" });
+        }
+        if (!labels.includes(label)) labels.push(label);
+      }
+      if (JSON.stringify(labels) !== JSON.stringify(issue.labels)) {
+        issue.labels = labels;
+        changed.push("labels");
+      }
+    }
+    if ("estimate" in body) {
+      if (body.estimate !== null && (!Number.isInteger(body.estimate) || body.estimate < 0 || body.estimate > 1000)) {
+        return sendError(res, 422, "validation_error", "estimate must be 0-1000", { field: "estimate" });
+      }
+      if (body.estimate !== issue.estimate) {
+        issue.estimate = body.estimate;
+        changed.push("estimate");
+      }
+    }
+    if ("branch" in body) {
+      let branch = null;
+      if (body.branch !== null) {
+        if (typeof body.branch !== "string") {
+          return sendError(res, 422, "validation_error", "branch must be a string", { field: "branch" });
+        }
+        const trimmed = body.branch.trim();
+        if (trimmed && !/^[a-z0-9][a-z0-9._/-]{0,63}$/.test(trimmed)) {
+          return sendError(res, 422, "validation_error", "branch format is invalid", { field: "branch" });
+        }
+        branch = trimmed || null;
+      }
+      if (branch !== issue.branch) {
+        issue.branch = branch;
+        changed.push("branch");
+      }
+    }
+    if ("acceptance_checklist" in body) {
+      const checklist = normalizeChecklist(body.acceptance_checklist);
+      if (checklist === null) {
+        return sendError(res, 422, "validation_error", "invalid acceptance_checklist", { field: "acceptance_checklist" });
+      }
+      if (JSON.stringify(checklist) !== JSON.stringify(issue.acceptance_checklist)) {
+        issue.acceptance_checklist = checklist;
+        changed.push("acceptance_checklist");
+      }
+    }
+    if ("assignee_type" in body || "assignee_agent_id" in body) {
+      let nextType = "assignee_type" in body ? body.assignee_type : issue.assignee_type;
+      let nextAgent = "assignee_agent_id" in body ? body.assignee_agent_id : issue.assignee_agent_id;
+      if (!["none", "owner", "agent"].includes(nextType)) {
+        return sendError(res, 422, "validation_error", "invalid assignee_type", { field: "assignee_type" });
+      }
+      if (nextAgent && !("assignee_type" in body) && nextType !== "agent") nextType = "agent";
+      if (nextType === "agent") {
+        if (!nextAgent || !PROJECT_AGENTS.some((agent) => agent.id === nextAgent)) {
+          return sendError(res, 422, "invalid_assignee", "assignee must be a project agent");
+        }
+      } else {
+        nextAgent = null;
+      }
+      if (nextType !== issue.assignee_type) {
+        issue.assignee_type = nextType;
+        changed.push("assignee_type");
+      }
+      if (nextAgent !== issue.assignee_agent_id) {
+        issue.assignee_agent_id = nextAgent;
+        changed.push("assignee_agent_id");
+      }
+    }
+    if (changed.length > 0) {
+      issue.updated_at = now();
+      emitIssueUpdated(issue.project_id, issue, changed);
+      if (statusChangedToDone) notifyIssueDependents(issue.project_id, issue);
+    }
+    return sendJson(res, 200, issueView(issue));
+  }
+
+  match = pathname.match(/^\/api\/issues\/([^/]+)\/dependencies$/);
+  if (match && method === "POST") {
+    const issue = state.issues.get(parseBodyId(match[1]));
+    if (!issue) return sendError(res, 404, "issue_not_found", "Issue not found");
+    const body = await readJson(req);
+    const depId = typeof body.depends_on_issue_id === "string" ? body.depends_on_issue_id : "";
+    const dep = state.issues.get(depId);
+    if (!dep || dep.project_id !== issue.project_id) {
+      return sendError(res, 422, "issue_not_in_project", "dependency must belong to the same project");
+    }
+    if (dep.id === issue.id) {
+      return sendError(res, 422, "issue_self_dependency", "an issue cannot depend on itself");
+    }
+    if (issue.depends_on.includes(dep.id)) {
+      return sendError(res, 409, "issue_dependency_exists", "dependency already exists");
+    }
+    if (wouldCreateIssueCycle(issue.project_id, issue.id, dep.id)) {
+      return sendError(res, 422, "issue_dependency_cycle", "dependency would create a cycle");
+    }
+    issue.depends_on.push(dep.id);
+    issue.updated_at = now();
+    emitIssueUpdated(issue.project_id, issue, ["depends_on", "blocked"]);
+    emitIssueDependencies(issue.project_id, issue);
+    return sendJson(res, 201, issueView(issue));
+  }
+
+  match = pathname.match(/^\/api\/issues\/([^/]+)\/dependencies\/([^/]+)$/);
+  if (match && method === "DELETE") {
+    const issue = state.issues.get(parseBodyId(match[1]));
+    if (!issue) return sendError(res, 404, "issue_not_found", "Issue not found");
+    const depId = parseBodyId(match[2]);
+    if (!issue.depends_on.includes(depId)) {
+      return sendError(res, 404, "dependency_not_found", "dependency not found");
+    }
+    issue.depends_on = issue.depends_on.filter((id) => id !== depId);
+    issue.updated_at = now();
+    emitIssueUpdated(issue.project_id, issue, ["depends_on", "blocked"]);
+    emitIssueDependencies(issue.project_id, issue);
+    return sendJson(res, 200, issueView(issue));
+  }
+
+  match = pathname.match(/^\/api\/issues\/([^/]+)\/dispatch$/);
+  if (match && method === "POST") {
+    const issue = state.issues.get(parseBodyId(match[1]));
+    if (!issue) return sendError(res, 404, "issue_not_found", "Issue not found");
+    if (issue.assignee_type !== "agent" || !issue.assignee_agent_id) {
+      return sendError(res, 422, "issue_not_assigned", "issue must be assigned to an agent before dispatch");
+    }
+    const view = issueView(issue);
+    if (view.blocked) {
+      return sendError(res, 409, "issue_blocked", "issue has unfinished dependencies", { blocked_by: view.blocked_by });
+    }
+    if (view.active_ticket_id) {
+      return sendError(res, 409, "issue_has_active_ticket", "issue already has an active ticket");
+    }
+    const timestamp = now();
+    const ticket = {
+      id: uid("t"),
+      stage: "working",
+      outcome: null,
+      source_type: "manual",
+      created_at: timestamp,
+    };
+    issue.tickets.push(ticket);
+    if (issue.status === "todo") issue.status = "in_progress";
+    issue.updated_at = timestamp;
+    emit(
+      issue.project_id,
+      "ticket.created",
+      { ticket: { ...ticket, issue_id: issue.id }, summary: "创建工单（manual）" },
+      { issue_id: issue.id, ticket_id: ticket.id },
+    );
+    emitIssueUpdated(issue.project_id, issue, ["status"]);
+    setTimeout(() => {
+      ticket.stage = "done";
+      ticket.outcome = "delivered";
+      if (issue.status !== "done") issue.status = "in_review";
+      issue.updated_at = now();
+      emit(
+        issue.project_id,
+        "ticket.updated",
+        { ticket: { ...ticket, issue_id: issue.id }, summary: "工单完成（delivered）" },
+        { issue_id: issue.id, ticket_id: ticket.id },
+      );
+      emitIssueUpdated(issue.project_id, issue, ["status"]);
+    }, 1200);
+    return sendJson(res, 202, { event_id: uid("ev"), issue_id: issue.id, queued: true });
   }
 
   /* Assets (mock upload: pending → ready via setTimeout) */

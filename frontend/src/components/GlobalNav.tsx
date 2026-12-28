@@ -107,7 +107,9 @@ export function GlobalNav() {
           {!projectsQuery.isLoading &&
             !projectsQuery.error &&
             projects.map((project) => {
-              const active = location.pathname === `/projects/${project.id}`;
+              const active =
+                location.pathname === `/projects/${project.id}` ||
+                location.pathname.startsWith(`/projects/${project.id}/`);
               return (
                 <Link
                   key={project.id}

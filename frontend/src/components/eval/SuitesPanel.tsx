@@ -51,7 +51,6 @@ export function SuitesPanel({
   return (
     <PanelSection
       title="评测套件"
-      description="ready 套件可创建运行（异步执行）；planned 套件暂不可运行。阈值为暂定目标（未实测）。"
       testId="suites-panel"
       actions={
         <Button
@@ -74,11 +73,7 @@ export function SuitesPanel({
       ) : query.error ? (
         <ErrorState message={describeError(query.error)} onRetry={() => void query.refetch()} />
       ) : suites.length === 0 ? (
-        <EmptyState
-          icon={<FlaskConicalIcon className="size-4" />}
-          title="该分类暂无评测套件"
-          description="切换到另一个评测 tab 查看其他套件。"
-        />
+        <EmptyState icon={<FlaskConicalIcon className="size-4" />} title="该分类暂无评测套件" />
       ) : (
         <ul className="space-y-2" data-testid="suite-list">
           {suites.map((suite) => {
@@ -97,47 +92,52 @@ export function SuitesPanel({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <h3 className="text-sm font-medium text-foreground">{suite.name}</h3>
-                      <span className="font-mono text-[10px] text-muted-foreground">{suite.id}</span>
                       <Pill tone={ready ? "success" : "neutral"}>{ready ? "就绪" : "计划中"}</Pill>
                     </div>
-                    <p className="mt-1 text-[11px] leading-relaxed text-body">{suite.description}</p>
                   </div>
                   <Button
                     size="sm"
                     data-testid={`suite-run-${suite.id}`}
                     disabled={!ready || createRun.isPending}
-                    title={ready ? "创建一次评测运行（异步）" : "planned 套件暂不可运行"}
+                    title={ready ? "运行一次评测" : "暂不可运行"}
                     onClick={() => void runSuite(suite.id)}
                   >
                     {pending ? "创建中…" : "运行评测"}
                   </Button>
                 </div>
-                <dl className="mt-2 grid gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:grid-cols-2">
-                  <div>
-                    <dt className="inline">用例数：</dt>
-                    <dd className="inline text-body">{suite.case_count}</dd>
-                  </div>
-                  <div>
-                    <dt className="inline">指标：</dt>
-                    <dd className="inline font-mono text-[10px] text-body">
-                      {suite.metrics.length > 0 ? suite.metrics.join(" · ") : "—"}
-                    </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="inline">
-                      门禁阈值{suite.gate.enabled ? "（暂定目标，未实测）" : ""}：
-                    </dt>
-                    <dd className="inline text-body">
-                      {!suite.gate.enabled
-                        ? "无门禁"
-                        : thresholds.length === 0
-                          ? "未配置阈值"
-                          : thresholds
-                              .map(([metric, threshold]) => `${metric} = ${formatMetricValue(threshold)}`)
-                              .join(" · ")}
-                    </dd>
-                  </div>
-                </dl>
+                <details
+                  data-testid="suite-metrics"
+                  className="mt-2 rounded-lg border border-border bg-background/60 px-3 py-2 text-[11px] text-muted-foreground"
+                >
+                  <summary className="cursor-pointer select-none text-body">指标</summary>
+                  {suite.description && (
+                    <p className="mt-1.5 leading-relaxed text-body">{suite.description}</p>
+                  )}
+                  <dl className="mt-1.5 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                    <div>
+                      <dt className="inline">用例数：</dt>
+                      <dd className="inline text-body">{suite.case_count}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">指标：</dt>
+                      <dd className="inline font-mono text-[10px] text-body">
+                        {suite.metrics.length > 0 ? suite.metrics.join(" · ") : "—"}
+                      </dd>
+                    </div>
+                    <div className="sm:col-span-2">
+                      <dt className="inline">门禁阈值：</dt>
+                      <dd className="inline text-body">
+                        {!suite.gate.enabled
+                          ? "无门禁"
+                          : thresholds.length === 0
+                            ? "未配置阈值"
+                            : thresholds
+                                .map(([metric, threshold]) => `${metric} = ${formatMetricValue(threshold)}`)
+                                .join(" · ")}
+                      </dd>
+                    </div>
+                  </dl>
+                </details>
               </li>
             );
           })}
@@ -145,7 +145,7 @@ export function SuitesPanel({
       )}
       {notice?.tone === "error" && !mockRun && (
         <p className="mt-2 text-[11px] text-muted-foreground">
-          提示：真实运行需要可用的模型 Provider；仅本地演示/CI 可勾选顶部「使用 mock 运行」（确定性规则，不代表真实 LLM 行为）。
+          真实运行需要可用的模型服务；本地演示可勾选顶部「使用 mock 运行」。
         </p>
       )}
     </PanelSection>

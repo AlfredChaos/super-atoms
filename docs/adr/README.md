@@ -20,3 +20,6 @@
 | [ADR-0014](0014-conversation-queue-stop-attachments.md) | 会话消息队列、停止与附件语义；保留停止前的 draft 工作；附件复用资产管线 | Accepted — 2026-12-28 |
 | [ADR-0015](0015-version-preview-publish.md) | 版本谱系/逻辑分支/恢复；Preview 与 Share 是预览链接，Publish 是稳定短域；版本指针与会话/项目 head | Accepted — 2026-12-28 |
 | [ADR-0016](0016-anonymous-owner-bootstrap.md) | 首访匿名 owner 初始化 + 系统默认 Provider；无自动种子项目；DEMO_TOOLS_ENABLED 仅开发开关 | Accepted — 2026-12-28 |
+| [ADR-0017](0017-demo-shared-owner-mode.md) | 演示共享身份模式（`DEMO_SHARED_OWNER`）：默认保持每设备匿名隔离，开启时所有访客共享一个演示 owner | Accepted — 2026-12-28 |
+
+> **实现核对（2026-12-28 W7-DOCS）**：既有 16 份 ADR 已与当前实现核对；决策已变更/实现有差异的 ADR 在文末追加了「实现状态补充（2026-12-28 W7 核对）」，不改写原始决策历史。核对记录见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)。ADR-0017 为本轮新增。

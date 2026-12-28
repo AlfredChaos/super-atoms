@@ -17,7 +17,8 @@ import type { EvalRun } from "@/lib/types";
  * targets; unrun gates stay `unknown` (never rendered as pass).
  */
 export default function EvalPage({ embedded = false }: { embedded?: boolean } = {}) {
-  const [tab, setTab] = useState<EvalTabId>("artifact");
+  const [view, setView] = useState<EvalTabId | "more">("artifact");
+  const tab: EvalTabId = view === "more" ? "artifact" : view;
   const [mockRun, setMockRun] = useState(false);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [feedbackProjectId, setFeedbackProjectId] = useState("");
@@ -50,6 +51,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
       projectId: run.project_id ?? null,
     });
     if (run.project_id) setFeedbackProjectId(run.project_id);
+    setView("more");
   }
 
   return (
@@ -76,28 +78,23 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
           }
         >
           {!embedded && (
-            <div>
-              <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-                <FlaskConicalIcon className="size-5 text-primary" aria-hidden="true" />
-                评测
-              </h1>
-              <p className="mt-1 text-sm text-body">
-                Eval 2.0：产物评测 / Agent 评测套件、运行报告、门禁、裁判分歧与人工反馈。
-              </p>
-            </div>
+            <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight">
+              <FlaskConicalIcon className="size-5 text-primary" aria-hidden="true" />
+              评测
+            </h1>
           )}
-          <label className="flex max-w-sm items-start gap-2 rounded-lg border border-border bg-card px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+          <label
+            className="flex max-w-sm items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground"
+            title="使用确定性规则，不调用模型；仅用于本地演示或 CI，结果会标注限制"
+          >
             <input
               type="checkbox"
-              className="mt-0.5"
+              className="size-3.5"
               data-testid="eval-mock-toggle"
               checked={mockRun}
               onChange={(event) => setMockRun(event.target.checked)}
             />
-            <span>
-              <span className="font-medium text-foreground">使用 mock 运行</span>
-              （确定性规则，不调用 LLM；仅本地演示 / CI，结果会标注 limitations）
-            </span>
+            <span className="font-medium text-foreground">使用 mock 运行</span>
           </label>
         </div>
 
@@ -107,7 +104,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
           className="flex flex-wrap gap-1 border-b border-border pb-2"
         >
           {EVAL_TABS.map((item) => {
-            const active = tab === item.id;
+            const active = view === item.id;
             return (
               <button
                 key={item.id}
@@ -115,7 +112,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
                 role="tab"
                 aria-selected={active}
                 data-testid={`eval-tab-${item.id}`}
-                onClick={() => setTab(item.id)}
+                onClick={() => setView(item.id)}
                 className={`rounded-full px-3 py-1.5 text-xs transition-colors ${
                   active
                     ? "bg-secondary font-medium text-foreground"
@@ -126,18 +123,36 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
               </button>
             );
           })}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "more"}
+            data-testid="eval-tab-more"
+            onClick={() => setView("more")}
+            className={`rounded-full px-3 py-1.5 text-xs transition-colors ${
+              view === "more"
+                ? "bg-secondary font-medium text-foreground"
+                : "text-body hover:bg-muted hover:text-foreground"
+            }`}
+          >
+            分歧与反馈
+          </button>
         </div>
 
-        <GateSummaryPanel onOpenRun={openRun} />
+        {view !== "more" && (
+          <>
+            <GateSummaryPanel onOpenRun={openRun} />
 
-        <div
-          role="tabpanel"
-          aria-label={EVAL_TABS.find((item) => item.id === tab)?.label}
-          className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]"
-        >
-          <SuitesPanel tab={tab} mockRun={mockRun} onRunCreated={openRun} />
-          <RunsPanel tab={tab} selectedRunId={selectedRunId} onSelectRun={openRun} />
-        </div>
+            <div
+              role="tabpanel"
+              aria-label={EVAL_TABS.find((item) => item.id === tab)?.label}
+              className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]"
+            >
+              <SuitesPanel tab={tab} mockRun={mockRun} onRunCreated={openRun} />
+              <RunsPanel tab={tab} selectedRunId={selectedRunId} onSelectRun={openRun} />
+            </div>
+          </>
+        )}
 
         {selectedRunId && (
           <div id="eval-run-detail">
@@ -145,16 +160,19 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
           </div>
         )}
 
-        <DisagreementsPanel onOpenRun={openRun} />
-
-        <FeedbackPanel
-          key={feedbackContext ? `${feedbackContext.runId}:${feedbackContext.caseId ?? "run"}` : "no-context"}
-          projects={projects}
-          projectId={effectiveFeedbackProjectId}
-          onProjectChange={(next) => setFeedbackProjectId(next)}
-          context={feedbackContext}
-          onClearContext={() => setFeedbackContext(null)}
-        />
+        {view === "more" && (
+          <div role="tabpanel" aria-label="分歧与反馈" className="space-y-4">
+            <DisagreementsPanel onOpenRun={openRun} />
+            <FeedbackPanel
+              key={feedbackContext ? `${feedbackContext.runId}:${feedbackContext.caseId ?? "run"}` : "no-context"}
+              projects={projects}
+              projectId={effectiveFeedbackProjectId}
+              onProjectChange={(next) => setFeedbackProjectId(next)}
+              context={feedbackContext}
+              onClearContext={() => setFeedbackContext(null)}
+            />
+          </div>
+        )}
       </div>
     </div>
   );

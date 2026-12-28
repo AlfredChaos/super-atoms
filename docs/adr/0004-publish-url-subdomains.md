@@ -47,3 +47,11 @@ Accepted — 2026-12-27
 - 回退到主域 path 时存在安全降级（与工作台同源、iframe 不能带 `allow-same-origin`、atomsdb localStorage 受限），必须在文档与演示中写明。
 
 **参考**：`docs/proposal.md` 6.9；Item #113 记录负责人对「短子域」的确认。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- Host 路由已实现（`app/domain/host.py`、`app/api/app_host.py`）：`<slug>` 服务已发布版本 dist + `/api/apps/<slug>/state` + `/sdk.js`；`pv-<preview_slug>` 仅对 `status=verified` 且 `preview_enabled=true` 的版本生效；工作台域 `/api/apps/*` 返回 404 `namespace_host_mismatch`，应用域访问 owner API 返回 401。
+- 预览 slug 实际为 **16 位 hex 字符**（`secrets.token_hex(8)`，≥16 字符；非早期设想的 8 位），随机且全局唯一；支持 `POST .../preview-link` 轮换与 `DELETE` 关闭。
+- slug 规则实现为 `^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符）、保留词 + `pv-` 前缀禁止、全局唯一；**首次发布（`published_at` 非空）后 P0 锁定 slug**（`slug_locked`），需先 unpublish 才能改（与上文“修改 slug 后旧链 404”不同）。
+- 应用 Host 响应带 CSP（`frame-ancestors` 允许工作台 origin）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；`index.html` 为 `no-store`，带哈希静态资源长缓存。
+

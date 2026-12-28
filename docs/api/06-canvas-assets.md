@@ -180,7 +180,7 @@
 
 ### `GET /api/assets/{asset_id}/content`
 
-Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Length`、`ETag: "<sha256>"`）。支持 `Range`（视频/音频）→ 206/416；`?download=1` 添加 `Content-Disposition: attachment`。已归档资产仍可读（供历史消息/画布查看，策略见下）；已物理删除返回 404。`Cache-Control: private, max-age=3600`。
+Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Length`、`ETag: "<sha256>"`）。支持 `HEAD`、`If-None-Match`（匹配返回 304）与 `Range`（视频/音频）→ 206/416；`?download=1` 添加 `Content-Disposition: attachment`。已归档资产仍可读（供历史消息/画布查看，策略见下）；已物理删除返回 404。`Cache-Control: private, max-age=3600`。
 
 ### `GET /api/assets/{asset_id}/thumbnail`
 

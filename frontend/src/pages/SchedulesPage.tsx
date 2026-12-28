@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { ClockIcon, PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-react";
 
+import { BotAvatar } from "@/components/BotAvatar";
 import { ScheduleForm } from "@/components/config/ScheduleForm";
-import { ErrorBanner, InfoBanner, SuccessBanner } from "@/components/config/ui";
+import { ErrorBanner, SuccessBanner } from "@/components/config/ui";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,8 +42,6 @@ export default function SchedulesPage() {
   const [rowError, setRowError] = useState<{ scheduleId: string; error: unknown } | null>(null);
   const [busy, setBusy] = useState<{ scheduleId: string; action: "toggle" | "run" | "delete" } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-
-  const activeProject = projects.find((project) => project.id === activeProjectId);
 
   function openCreate() {
     setEditing(null);
@@ -99,10 +98,8 @@ export default function SchedulesPage() {
     setNotice(null);
     setBusy({ scheduleId: schedule.id, action: "run" });
     try {
-      const result = await runNow.mutateAsync(schedule.id);
-      setNotice(
-        `已触发「${schedule.name}」：写入收件箱（event ${result.event_id}），默认由 Milo 接手处理。`,
-      );
+      await runNow.mutateAsync(schedule.id);
+      setNotice(`已触发「${schedule.name}」，由 Milo 接手处理。`);
     } catch (cause) {
       setRowError({ scheduleId: schedule.id, error: cause });
     } finally {
@@ -133,12 +130,9 @@ export default function SchedulesPage() {
   return (
     <div data-testid="schedules-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
       <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
-        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-          <div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-semibold tracking-tight">定时</h1>
-            <p className="mt-1 text-sm text-body">
-              触发 / 下次运行 / 最近运行 / 启用 · {activeProject ? activeProject.name : "当前项目"}
-            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {projects.length > 1 && (
@@ -178,10 +172,13 @@ export default function SchedulesPage() {
           </div>
         </div>
 
-        <InfoBanner className="mb-4" testId="milo-default-note">
-          <strong>默认由 Milo 执行：</strong>定时任务没有执行者字段；到期（或手动 run-now）只写入收件箱事件，
-          Milo 会接手判断并调度 Nova / Pip / Scout。时间由服务端按 cron + IANA 时区计算，停用时不计算下次运行。
-        </InfoBanner>
+        <div
+          data-testid="milo-default-note"
+          className="mb-4 flex items-center gap-2 text-xs text-muted-foreground"
+        >
+          <BotAvatar agent="milo" size={20} label="Milo avatar" />
+          <span>由 Milo 接手执行</span>
+        </div>
 
         {notice && <SuccessBanner className="mb-4" message={notice} testId="schedules-success" />}
 
@@ -214,7 +211,6 @@ export default function SchedulesPage() {
           <EmptyState
             icon={<ClockIcon className="size-4" />}
             title="还没有定时任务"
-            description="新建一个定时任务，按 cron + 时区到期写入收件箱，由 Milo 接手执行。"
             action={
               <Button type="button" size="sm" data-testid="empty-new-schedule" onClick={openCreate}>
                 <PlusIcon className="size-3.5" aria-hidden="true" />
@@ -355,7 +351,7 @@ export default function SchedulesPage() {
 
                     {confirming && (
                       <p className="mt-2 text-[11px] text-muted-foreground">
-                        删除后不再产生新事件；历史收件箱/工单保留。点击「确认删除」完成删除。
+                        删除后不再产生新事件；历史记录保留。
                       </p>
                     )}
                     {error != null && (

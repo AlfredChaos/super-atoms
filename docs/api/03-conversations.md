@@ -138,7 +138,7 @@
 ```
 
 - `title` 可选默认「新会话」；`agent_ids` 可选，默认项目全部 Agent（Milo/Nova/Pip/Scout）；必须都是同项目 Agent；Milo 若未提供会自动加入。
-- **201** Conversation（`current_branch` 继承项目 `default_branch`、`current_version_id` 为空或项目 head？定义：新会话 `current_version_id = project.head_version_id`（若有）以继承当前基线；`current_branch = project.default_branch`）。
+- **201** Conversation：新会话 `current_branch = project.default_branch`、`current_version_id = project.head_version_id`（若有）以继承当前基线。
 - 404 项目不存在；422 Agent 无效。
 
 ### `GET /api/conversations/{conversation_id}`
@@ -194,7 +194,7 @@ Body `{"agent_ids": ["a_milo", "a_nova", "a_pip"]}`。整体替换会话可调�
 
 ### `PATCH /api/messages/{message_id}`
 
-仅允许用户消息且 `status=queued`：修改 `content`（≤16k）与 `attachment_ids`（传则整体替换；≤4 个 ready 资产）。**200** 返回更新后的 Message；非 queued → 409 `message_not_editable`；Bot/系统消息 → 403 `forbidden`；内容校验同 POST。
+仅允许用户消息且 `status=queued`：修改 `content`（≤32,000 字符，校验同 POST）与 `attachment_ids`（传则整体替换；≤4 个 ready 资产）。**200** 返回更新后的 Message；非 queued → 409 `message_not_editable`；Bot/系统消息 → 403 `forbidden`。
 
 ### `DELETE /api/messages/{message_id}`
 

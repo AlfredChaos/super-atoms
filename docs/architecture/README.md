@@ -1,9 +1,9 @@
 # Super Atoms 架构文档
 
-> **版本**：v1.4 · 2026-12-28（原型 v03/v04 复核、架构缺口关闭、API 契约完成）  
+> **版本**：v1.5 · 2026-12-28（W7-DOCS 实现一致性核对：架构/ADR/API 与 W4–W6 实现对齐，记录见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）  
 > **方法**：ARC42（章节结构）+ C4 Model（L1 系统上下文 / L2 容器 / L3 组件）  
 > **基线**：[`docs/proposal.md`](../proposal.md) v0.5、[`docs/adr/`](../adr/) ADR-0001–0016（全部 Accepted）、[`docs/api/`](../api/README.md) API 契约  
-> **状态**：架构基线（T0 spike 前）；本文档描述目标架构，未实测处明确标注。**2026-12-28 已补齐原型复核中列出的 10 类缺口（附录 A.7）。**
+> **状态**：架构基线与当前实现已核对（2026-12-28 W7-DOCS）；未验证/仍为计划的内容逐处标注。**2026-12-28 已补齐原型复核中列出的 10 类缺口（附录 A.7），实现后差异见附录 A.8。**
 
 ## 1. 文档地图
 
@@ -18,7 +18,7 @@
 | [`05-deployment-crosscutting.md`](05-deployment-crosscutting.md) | §7 部署视图、§8 横切概念 | K8s 拓扑、域名/证书、CI/CD、多租户隔离、安全、可观测性、一致性、性能、许可 | 部署 SVG、信任边界 Mermaid、CI/CD Mermaid |
 | [`06-decisions-quality.md`](06-decisions-quality.md) | §9 架构决策、§10 质量要求 | ADR 索引、被否决方案、质量树、质量场景与指标 | 质量树 Mermaid、质量场景表 |
 | [`07-risks-glossary.md`](07-risks-glossary.md) | §11 风险与技术债、§12 术语表 | 风险登记、技术债与待验证项、演进路线、术语 | 风险矩阵、演进路线表、术语表 |
-| [`08-prototype-v03-review.md`](08-prototype-v03-review.md) | 附录 A：原型 v03/v04 对齐复核与缺口关闭 | 原型新增面、Issues、Skills、预览手机框、CodeMirror、对象存储 P1、10 类缺口关闭清单 | 复核表、Issues ER、Skills 流程、G1–G10 清单 |
+| [`08-prototype-v03-review.md`](08-prototype-v03-review.md) | 附录 A：原型 v03/v04 对齐复核与缺口关闭 | 原型新增面、Issues、Skills、预览手机框、CodeMirror、对象存储 P1、10 类缺口关闭清单、实现后补充（A.8） | 复核表、Issues ER、Skills 流程、G1–G10 清单 |
 | [`../api/README.md`](../api/README.md) | API 契约（独立文档集） | 认证/bootstrap、项目/Issue、会话/队列/附件、Agent/技能/Provider、版本/预览/发布、画布/资产、定时/连接器/Eval、公开应用/atomsdb、SSE/错误/内部沙箱 | API 索引、端点矩阵、Schema/错误/SSE |
 
 ### 1.2 阅读路径
@@ -54,9 +54,9 @@
 
 | 容器 / 运行单元 | 技术 | 负责 | 明确不负责 |
 |---|---|---|---|
-| Browser SPA | React 19 + Vite + shadcn/ui + AI Elements + @xyflow/react + open-bot-avatar + CodeMirror | 左导航、聊天会话、项目工作区（概要/预览/画布/文件）、World Canvas（含资产节点）、卡片、控制台、SSE 展示 | 不直接访问数据库或模型；不执行用户代码；不做时间线 tab |
+| Browser SPA | React 19 + Vite + TypeScript + Tailwind + shadcn/ui + AI Elements + @xyflow/react + open-bot-avatar + CodeMirror 6 + dnd-kit/dagre + TanStack Query/Zustand/Zod | 左导航（首页/项目/定时/智能体/技能 + 设置页）、聊天会话（多会话 tab）、项目详情/Issues、项目工作区（概要/预览/画布/文件）、World Canvas（含资产节点）、卡片、设置页（控制台/Eval/连接器）、SSE 展示 | 不直接访问数据库或模型；不执行用户代码；不做时间线 tab |
 | FastAPI Web 容器 | Python + FastAPI + sse-starlette | REST API、SSE、Host 路由、匿名 owner Cookie（bootstrap）、写领域表、入队任务、资产元数据与签名访问 | 不执行长时 Agent run / 构建 / 页面验证 |
-| Worker 容器 | 同镜像进程 + Procrastinate + Agno（SDK/AgentOS 机制） | Inbox、Milo/Nova/Pip/Scout run、HITL 暂停/恢复、按 Agent grants 构造 MCPTools、构建编排、AIGC/资产 job、Eval、Outbox、Watchdog | 不对外提供业务 HTTP；不执行 `npm`（交给沙箱） |
+| Worker 容器 | 同镜像进程 + Procrastinate + Agno（SDK 执行层） | Inbox（含 Milo 结构化决策与流式对话轮）、Nova/Pip/Scout run、HITL 暂停/恢复、按 Agent grants 构造 MCPTools、构建编排、AIGC/资产 job、Eval、自动命名、Outbox、Watchdog/定时扫描/Look around | 不对外提供业务 HTTP；不执行 `npm`（交给沙箱） |
 | builder-sandbox | Node + Vite 模板 + Chromium/Playwright；**stateless HTTP** | 离线构建、无头浏览器页面验证、返回 dist 与报告 | 不连接数据库、不持密钥、不访问业务 API、不出外网 |
 | PostgreSQL | PostgreSQL + SQLAlchemy/Alembic；Agno 自有 `agno_*` 表 | 领域真相（含 `assets` 元数据/`canvas_items`/`provider_configs`/`agent_tool_grants`；v0.5 增补 issues/skills 表）、Agno 执行真相、Procrastinate 队列、`app_state` | 不存媒体二进制（P0 本地/PVC、P1 对象存储）；技能文本快照例外；不存构建临时文件（dist 存 `artifacts`） |
 | 资产存储 | P0 本地目录/共享 PVC；P1 S3-compatible（MinIO/平台 bucket） | 图片/视频等媒体资产与缩略图/首帧；按项目前缀隔离 | P0 跨 Pod 必须共享卷或单副本；P1 不暴露公网桶；不直接给匿名访客；不存业务元数据（ADR-0010） |
@@ -92,5 +92,5 @@ flowchart LR
 
 - **架构优先于提案**：本目录是架构基线；产品需求变化先改 [`docs/proposal.md`](../proposal.md)，架构变更先写 ADR，再改本目录对应章节。
 - **T0 前口径**：章节中的“T0 验证”表示尚未实测，不得在实现说明/演示中写成已完成；环境细节（K8s namespace、IngressClass、密钥名、P0 共享卷/P1 对象存储）以 T0 实测为准。
-- **API 契约同步**：所有对外 REST/SSE/公开应用接口以 [`docs/api/`](../api/README.md) 为当前冻结草案；实现后由 FastAPI 生成 OpenAPI 并与文档做差异检查；文档中的路径示例统一使用 `/api` 前缀。
+- **API 契约同步**：所有对外 REST/SSE/公开应用接口以 [`docs/api/`](../api/README.md) 为准（已按 2026-12-28 W7-DOCS 与实现核对）；OpenAPI 由 FastAPI 生成（`app.main:app`）；文档中的路径示例统一使用 `/api` 前缀。差异与待确认项记录在 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)。
 - **图与表优先**：新增设计先补图/表；正文只写图表达不了的取舍、风险与例外。

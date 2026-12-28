@@ -7,7 +7,7 @@
 **Super Atoms 是一个“Always-on Super-agent App Studio”**：用户用一句话描述想法，Agent 团队生成可预览的多文件前端应用、构建并验证、发布到公网子域；用户离开后，系统仍可按定时、Webhook 或连接器事件主动唤醒并处理工作。
 
 - **产品支柱**：Build（生成应用）/ Alive（常驻事件运行时）/ Team（Bot 名册与动态头像）/ Trust（Eval 2.0）/ Connect（Composio MCP 连接器）。
-- **工作台**：左侧全局导航（`首页 / 项目 / 定时 / 智能体 / 技能`）+ 中间聊天会话窗口 + 右侧项目工作区（`概要 / 预览 / 画布 / 文件`）；**World Canvas** 是唯一无限画布，资产节点并入其中；原型 v03/v04 对齐与缺口关闭见 [附录 A](08-prototype-v03-review.md)。
+- **工作台**：左侧全局导航（`首页 / 项目 / 定时 / 智能体 / 技能` + 底部设置入口，设置页内含 `控制台 / Eval / 连接器` 分区）+ 中间聊天会话窗口（多会话 tab）+ 右侧项目工作区（`概要 / 预览 / 画布 / 文件`）；项目详情/Issue 看板在 `/projects/:id`，工作区在 `/projects/:id/workspace`；**World Canvas** 是唯一无限画布，资产节点并入其中；原型 v03/v04 对齐与缺口关闭见 [附录 A](08-prototype-v03-review.md)。
 - **不是**：不是“用 Atoms 做 Atoms”，也不是单次聊天生成器；核心是将事件、Agent、工单、卡片、版本、资产、评测串成一条可审计的交付链。
 
 ## 1.2 业务与评分目标
@@ -62,7 +62,7 @@
 | 模型供应商 | **Provider Registry**：Agno 原生适配优先 + `OpenAILike` 兜底；不按供应商写 `Literal` 分支；不引 Pi / LiteLLM | ADR-0006 |
 | 普通任务队列 | **Procrastinate**（仅 Postgres，at-least-once）；用户 Routine 用 `schedules` + croniter | ADR-0005 |
 | 数据 | PostgreSQL 单库：领域表 + `agno_*` 运行表 + Procrastinate 任务表；SQLAlchemy 2 + Alembic | ADR-0001 / ADR-0005 |
-| 前端 | React 19 + Vite + TypeScript SPA；shadcn/ui + shadcn AI Elements；@xyflow/react；open-bot-avatar | ADR-0005 / ADR-0007 |
+| 前端 | React 19 + Vite + TypeScript SPA；shadcn/ui + shadcn AI Elements；@xyflow/react；open-bot-avatar；CodeMirror 6 + `@codemirror/merge`；`@dnd-kit` + `@dagrejs/dagre`；TanStack Query + Zustand + Zod；react-markdown + Shiki（代码块高亮） | ADR-0005 / ADR-0007 / ADR-0011 / ADR-0013 |
 | 工作区 | 三栏：左导航 + 中间聊天会话 + 右侧 `概要 / 预览 / 画布 / 文件`；没有独立时间线 tab，画布内不放聊天/代码 | ADR-0007 |
 | Builder 产物 | **Vite + React + TS + Tailwind** 多文件工程；依赖白名单；官方 Vite 模板 | ADR-0003 |
 | 构建 / 验证 | **builder-sandbox**：独立 Deployment 的 **stateless HTTP** 服务，无 DB 权限、无密钥、无外网；Node + Playwright/Chromium | ADR-0003 / ADR-0005 |
@@ -96,9 +96,9 @@
 | AIGC Provider | 图片/视频生成素材 | 开发期 mock adapter；真实厂商验收/后续接入 | mock 生成/上传占位；不阻塞画布与版本链路 |
 | Composio Session MCP | Gmail / Calendar / Slack 等工具代理 | 先按文档实现；真实 key/OAuth 验收阶段补；开发期 mock MCP | mock MCP 同协议；Scout 保留为调研 Bot，不拥有连接器 |
 | 本地资产存储（P0）/ S3（P1） | 图片/视频等媒体资产 | P0 本地目录/共享 PVC；对象存储已降为 P1（ADR-0010） | 跨 Pod 共享 PVC；否则单副本并记录限制；P1 再接 S3 |
-| 单级通配子域 + TLS | 预览/发布隔离 | 通配 DNS 与证书已就绪；T0 实测 Ingress TLS | 回退主域 `/s/<slug>`（安全降级并文档说明） |
-| Bangkok K8s + Ingress | 线上部署 | T0 部署空壳验证 | 本地 `docker compose` / 本地进程先联调（文档写明） |
-| Chromium + Node 离线依赖 | 构建与页面验证 | 沙箱镜像计划在 T0 验证 | 回退静态多文件无构建（`index.html` + `styles.css` + `app.js`） |
+| 单级通配子域 + TLS | 预览/发布隔离 | 已部署并验证：通配 DNS/证书 + Ingress 按 Host 路由（见 `docs/implementation/deploy.md`） | 回退主域 `/s/<slug>`（安全降级并文档说明） |
+| Bangkok K8s + Ingress | 线上部署 | 已部署：`deploy/k8s`（web/worker/sandbox 各 1 副本、migrate Job、PVC、NetworkPolicy、Ingress）；发布记录见 `docs/implementation/deploy.md` | 本地 `docker compose` / 本地进程先联调（文档写明） |
+| Chromium + Node 离线依赖 | 构建与页面验证 | 已实现：`builder_sandbox` 离线 npm build + Chromium/Playwright 页面验证，CI 每个 PR 运行其测试 | 回退静态多文件无构建（`index.html` + `styles.css` + `app.js`） |
 
 ## 2.5 约束对架构的驱动
 

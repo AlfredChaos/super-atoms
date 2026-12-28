@@ -241,20 +241,24 @@ Body `{"content": "..."}`；≤64 KB；返回更新后的文件；记录事件 `
 }
 ```
 
-校验：`title` 1–200 字符；`priority` 默认 `medium`；`assignee_type` 默认 `none`；`agent` 时 `assignee_agent_id` 必填且属于同项目；`branch` 可选，符合 ADR-0015 分支正则；`depends_on` 中的 id 必须属于同项目且不能自指/成环；`acceptance_checklist` 每项 ≤500 字符。
+校验：`title` 1–200 字符；`description` ≤20,000 字符；`priority` 默认 `medium`；`assignee_type` 默认 `none`；`agent` 时 `assignee_agent_id` 必填且属于同项目；`branch` 可选，符合 ADR-0015 分支正则；`labels` ≤20 项（每项 ≤32 字符）；`estimate` 0–1000；`depends_on` 中的 id 必须属于同项目且不能自指/成环；`acceptance_checklist` ≤50 项、每项 ≤500 字符。
 **副作用**：分配 `number`（`UNIQUE(project_id, number)`）并生成 `key`；若分配了 agent 且依赖全部完成且项目未暂停，写 `inbox_events(source=issue)`；依赖未完成则 `blocked=true`，不创建 Ticket，稍后依赖完成时派发。
 **201**：Issue（`status:"todo"`，`blocked` 按依赖计算，`active_ticket_id` 可能为 null——Ticket 异步创建）。
 **错误**：404 `project_not_found`、422 `issue_dependency_cycle`/`validation_error`、409? 无。
 
 ### `GET /api/issues/{issue_id}`
 
-返回 Issue 详情（字段同上）+ `tickets` 摘要数组：
+返回 Issue 详情（字段同上）+ `tickets`、`dependencies` 浅摘要数组；响应直接是 Issue 对象并加这两个字段，无额外包装（列表端点不返回 `tickets` 全量）：
 
 ```json
-{"issue": {"...": "Issue 字段"}, "tickets": [{"id": "t_...", "stage": "working", "outcome": null, "source_type": "issue", "created_at": "..."}], "dependencies": [{"id": "i_...", "key": "SA-97", "title": "...", "status": "done"}], "blocked": false}
+{
+  "id": "i_...", "project_id": "9d1e...", "number": 98, "key": "SA-98",
+  "title": "到店预约表单与校验", "status": "in_progress", "blocked": false,
+  "...": "其余 Issue 字段同上",
+  "tickets": [{"id": "t_...", "stage": "working", "outcome": null, "source_type": "issue", "created_at": "..."}],
+  "dependencies": [{"id": "i_...", "key": "SA-97", "title": "...", "status": "done"}]
+}
 ```
-
-为保持统一，响应直接是 Issue 对象并加 `tickets`、`dependencies`（浅摘要）字段；无额外包装。列表端点不返回 `tickets` 全量。
 
 ### `PATCH /api/issues/{issue_id}`
 

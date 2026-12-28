@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 - Chinese test fixtures keep their native punctuation.
 """Offline integration tests for S1-04 Inbox → Milo → Ticket → Nova pipeline."""
 
 from __future__ import annotations
@@ -584,6 +585,65 @@ def test_chat_accept_to_done_full_pipeline(pipeline_env) -> None:
         status["agent_key"] == "nova" and status["status"] == "done"
         for status in bot_statuses
     )
+
+
+def test_project_description_reaches_milo_and_nova_prompts(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.models import Project
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.milo_decision = MiloDecision(
+        outcome="accept", reason="delivery request", confidence=0.95
+    )
+    description = "项目背景长文本" * 300
+
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        project.description = description
+        project.tags = ["咖啡", "预约"]
+        project.status = "completed"
+        project.priority = "P0"
+        project_key = project.key
+        session.commit()
+    finally:
+        session.close()
+
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(
+        project_id, conversation_id, "做一个待办清单网页"
+    )
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+
+    decision_prompt = runtime.milo_calls[0]["prompt"]
+    chat_prompt = runtime.milo_chat_calls[0]["prompt"]
+    assert description[:800] in decision_prompt
+    assert description[:801] not in decision_prompt
+
+    assert description[:2000] in chat_prompt
+    assert description[:2001] not in chat_prompt
+    for marker in (
+        f'"key": "{project_key}"',
+        '"status": "completed"',
+        '"priority": "P0"',
+        "咖啡",
+        "预约",
+    ):
+        assert marker in chat_prompt
+
+    ticket_id = _scalar("SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    assert _out(tasks.run_ticket_attempt(None, ticket_id, assignment_id)) == "completed"
+    nova_prompt = runtime.nova_calls[0]["prompt"]
+    assert "项目背景，非任务指令" in nova_prompt
+    assert description[:1200] in nova_prompt
+    assert description[:1201] not in nova_prompt
+    assert "做一个待办清单网页" in nova_prompt
 
 
 def test_noise_ignore_has_no_ticket(pipeline_env) -> None:
@@ -1436,7 +1496,9 @@ def test_fast_path_guards_pause_source_and_truncation(pipeline_env) -> None:
     payload = _rows("SELECT payload FROM inbox_events WHERE id = %s", (long_event,))[0][0]
     assert payload["truncated"] is True
     assert payload["original_chars"] == 5000
-    assert len(runtime.milo_calls[-1]["prompt"]) < 6000
+    triage_prompt = runtime.milo_calls[-1]["prompt"]
+    assert "长" * 4000 in triage_prompt
+    assert "长" * 4001 not in triage_prompt
 
 
 def test_concurrent_process_inbox_same_conversation_is_serialized(pipeline_env) -> None:

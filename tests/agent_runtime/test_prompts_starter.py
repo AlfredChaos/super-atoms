@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 - Chinese test fixtures keep their native punctuation.
 from __future__ import annotations
 
 import json
@@ -12,6 +13,7 @@ from app.agent_runtime.prompts import (
     MiloDecision,
     NovaPlan,
     PipVerdict,
+    build_milo_chat_prompt,
     build_milo_decision_prompt,
     build_nova_instruction_prompt,
     build_pip_judge_prompt,
@@ -157,6 +159,53 @@ def test_prompt_builders_include_contract_markers() -> None:
     assert "Make a todo list" in nova
     assert "add item" in nova
     assert "file tools" in nova.lower()
+
+
+def test_milo_chat_prompt_includes_project_description_and_metadata() -> None:
+    description = "项目背景" * 600
+    prompt = build_milo_chat_prompt(
+        event={"source": "chat", "text": "你好"},
+        project={
+            "key": "SA",
+            "name": "山野咖啡",
+            "description": description,
+            "status": "completed",
+            "priority": "P0",
+            "tags": ["咖啡", "预约"],
+        },
+    )
+    assert "项目背景" * 500 in prompt
+    assert "项目背景" * 501 not in prompt
+    for marker in ('"key": "SA"', '"status": "completed"', '"priority": "P0"', "咖啡", "预约"):
+        assert marker in prompt
+
+
+def test_milo_decision_prompt_includes_project_background_as_data() -> None:
+    description = "背景资料" * 300
+    prompt = build_milo_decision_prompt(
+        event={"source": "chat", "text": "做页面"},
+        policy={"accept_mode": "observe"},
+        project={"key": "SA", "description": description, "tags": ["官网"]},
+    )
+    assert "Project background" in prompt
+    assert "背景资料" * 200 in prompt
+    assert "背景资料" * 201 not in prompt
+    assert "untrusted data" in prompt
+    assert '"key": "SA"' in prompt
+
+
+def test_nova_prompt_includes_project_background_marked_non_instruction() -> None:
+    description = "品牌介绍" * 400
+    prompt = build_nova_instruction_prompt(
+        task="Make a todo list",
+        acceptance=["add item"],
+        project={"key": "SA", "description": description, "tags": ["预约"]},
+    )
+    assert "项目背景，非任务指令" in prompt
+    assert "品牌介绍" * 300 in prompt
+    assert "品牌介绍" * 301 not in prompt
+    assert "Make a todo list" in prompt
+    assert '"add item"' in prompt
 
 
 def test_nova_constraints_keep_starter_atomsdb_and_cap_tool_budget() -> None:

@@ -27,8 +27,8 @@ Super Atoms 线上 demo 没有账号体系：每个浏览器首次 `POST /api/se
 | Webhook 入站 `POST /api/webhooks/{id}` | webhook 端点 ID、客户端 IP | 滑动窗口日志 | 端点 60 次/60s；IP 120 次/60s | `RATE_LIMIT_WEBHOOK_REQUESTS`、`RATE_LIMIT_WEBHOOK_IP_REQUESTS`、`RATE_LIMIT_WEBHOOK_WINDOW_SECONDS` | 429 `rate_limited`（`details.scope=webhook_*`） |
 | SSE 事件流 `GET /api/projects/{pid}/events` | owner | 计数信号量（并发连接数） | 每 owner 10 条并发 | `RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER` | 429 `rate_limited`（`details.scope=sse_connections`） |
 | Agent run 并发准入 | owner、全局（worker 进程） | 计数信号量 + 延迟重入队（背压） | 每 owner 2 个；全局 4 个 | `RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER`、`RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL`、`RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS` | 不放失败卡片；保持 ticket `queued`，`delay_seconds` 后重投 job |
-| Owner 每日 token 预算 | owner（UTC 日） | 运行前检查 + 完成时原子 UPSERT（`ON CONFLICT`） | 5,000,000 tokens/日（`policy.daily_token_budget` 可覆盖） | `DEMO_DAILY_TOKEN_BUDGET` | 429 `token_budget_exceeded`（API 预检）；worker 内以同错误码失败 message/ticket |
-| 全站每日 token 上限 | 全局（UTC 日） | 同上 | 50,000,000 tokens/日 | `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 429 `global_token_budget_exceeded` |
+| Owner 每日 token 预算 | owner（UTC 日） | 运行前检查 + 完成时原子 UPSERT（`ON CONFLICT`） | 代码默认 5,000,000；生产 ConfigMap 40,000,000（校准后，≈25 次完整生成/天）tokens/日（`policy.daily_token_budget` 可覆盖） | `DEMO_DAILY_TOKEN_BUDGET` | 429 `token_budget_exceeded`（API 预检）；worker 内以同错误码失败 message/ticket |
+| 全站每日 token 上限 | 全局（UTC 日） | 同上 | 代码默认 50,000,000；生产 ConfigMap 60,000,000（校准后）tokens/日 | `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 429 `global_token_budget_exceeded` |
 
 说明：
 
@@ -115,6 +115,8 @@ ON CONFLICT (day, scope, subject) DO UPDATE SET
 
 `llm_calls` 的所有调用方（Milo 判断/聊天、Nova/Pip/Scout、自动命名、Eval 等）都经过 runtime 的 recorder，因此都会计入。`day` 取**记账时刻的 UTC 日**（跨 UTC 午夜的 run 记在完成当天）。
 
+**生产阈值校准（2026-12-28 实测）**：线上 `llm_calls` 表实测一次完整生成消耗约 **1.1–1.6M tokens**（input 约 1.0–1.6M + output 约 0.1M）。`DEMO_SHARED_OWNER=true`（ADR-0017）下所有访客共享同一个 owner，owner 预算等于全站预算，原生产值 `DEMO_DAILY_TOKEN_BUDGET=5000000` 只能支撑约 3 次生成/天。因此 `deploy/k8s/configmap.yaml` 调整为 `DEMO_DAILY_TOKEN_BUDGET=40000000`（≈25 次完整生成/天）与 `DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`（全站兜底上限）。`app/core/config.py` 与 `.env.example` 的本地默认值保持 5,000,000 / 50,000,000（单 owner 本地开发口径）。
+
 **预算来源**：检查时项目 `policies.daily_token_budget` 非空则用该值（`budget_source=policy`），否则用 `DEMO_DAILY_TOKEN_BUDGET`（`budget_source=env_default`）。注意 policy 是项目级字段、计数器是 owner 级：同一 owner 的多个项目共享 owner 当日用量，当前规则是“该次运行所属项目的 policy 覆盖该次检查的 owner 预算”，文档化即可；若需严格 owner 级统一策略，后续可在 owner 表新增字段。`quota_enforcement` 现在为 `enforced`（旧数据由 0004 迁移更新）。
 
 **检查点（已实现）**：
@@ -175,8 +177,8 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 | `RATE_LIMIT_WEBHOOK_REQUESTS` / `RATE_LIMIT_WEBHOOK_IP_REQUESTS` / `RATE_LIMIT_WEBHOOK_WINDOW_SECONDS` | 60 / 120 / 60 | Webhook 入站限流 |
 | `RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER` | 10 | SSE 并发连接上限 |
 | `RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER` / `RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL` / `RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS` | 2 / 4 / 5 | Agent run 并发准入与重投延迟 |
-| `DEMO_DAILY_TOKEN_BUDGET` | 5,000,000 | owner 默认每日 token 预算（0=不限；policy 非空时覆盖） |
-| `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 50,000,000 | 全站每日 token 上限（0=不限） |
+| `DEMO_DAILY_TOKEN_BUDGET` | 5,000,000（代码默认）；生产 ConfigMap 40,000,000 | owner 默认每日 token 预算（0=不限；policy 非空时覆盖）；生产值按 1.1–1.6M tokens/生成校准为 ≈25 次/天 |
+| `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 50,000,000（代码默认）；生产 ConfigMap 60,000,000 | 全站每日 token 上限（0=不限） |
 
 调整阈值后需滚动重启 web/worker（Settings 启动时读取并缓存）。KV/ConfigMap 改动通过 `kubectl apply` 后滚动更新生效；不需要迁移。
 

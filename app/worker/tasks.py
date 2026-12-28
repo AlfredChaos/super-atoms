@@ -8,6 +8,7 @@
 - ``build_version(version_id, build_id=None, ticket_id=None, assignment_id=None)``
   — builder-sandbox build/verify + builds/artifacts persistence (S1-05)
 - ``run_eval(run_id)`` — Eval 2.0 suite run (mock or resolved Provider, W2-06)
+- ``auto_name(project_id, conversation_id)`` — async project/conversation naming (W5-D)
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import threading
 from typing import Any
 
 from procrastinate import JobContext
+from procrastinate.exceptions import AlreadyEnqueued
 
 from app.worker.app import get_defer_app, get_worker_app
 
@@ -219,13 +221,54 @@ def asset_job(context: JobContext, job_id: str) -> str:
     return f"asset_job:{job_id}:{outcome}"
 
 
-def _defer(task: Any, task_name: str, **kwargs: Any) -> int | None:
+@app.task(name="auto_name", pass_context=True, retry=0)
+def auto_name(
+    context: JobContext,
+    project_id: str,
+    conversation_id: str | None = None,
+) -> str:
+    from app.worker.naming import auto_name_project
+
+    outcome = auto_name_project(project_id, conversation_id)
+    logger.info(
+        "auto_name completed",
+        extra={
+            "action": "auto_name_completed",
+            "task": "auto_name",
+            "job_id": _job_id(context),
+            "project_id": project_id,
+            "conversation_id": conversation_id,
+            "outcome": outcome,
+        },
+    )
+    return f"auto_name:{project_id}:{outcome}"
+
+
+def _defer(
+    task: Any,
+    task_name: str,
+    *,
+    queueing_lock: str | None = None,
+    **kwargs: Any,
+) -> int | None:
     """Best-effort defer through the dedicated sync app (never the worker async app)."""
     try:
-        job = task.configure().make_new_job(**kwargs)
+        configured = (
+            task.configure(queueing_lock=queueing_lock)
+            if queueing_lock
+            else task.configure()
+        )
+        job = configured.make_new_job(**kwargs)
         with _defer_lock, defer_app.open():
             deferred = defer_app.job_manager.defer_job(job)
         return int(deferred.id) if deferred.id is not None else None
+    except AlreadyEnqueued:
+        logger.info(
+            "defer %s skipped: already enqueued (%s)",
+            task_name,
+            queueing_lock,
+        )
+        return None
     except Exception as exc:
         logger.warning(
             "failed to defer %s task: %r",
@@ -300,3 +343,11 @@ def enqueue_retry_card_action(
 
 def enqueue_run_eval(run_id: str) -> int | None:
     return _defer(run_eval, "run_eval", run_id=run_id)
+
+
+def enqueue_auto_name(project_id: str, conversation_id: str | None = None) -> int | None:
+    lock = f"auto_name:{project_id}:{conversation_id or 'project'}"
+    kwargs: dict[str, Any] = {"project_id": project_id}
+    if conversation_id is not None:
+        kwargs["conversation_id"] = conversation_id
+    return _defer(auto_name, "auto_name", queueing_lock=lock, **kwargs)

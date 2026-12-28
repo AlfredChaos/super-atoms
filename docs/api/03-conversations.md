@@ -26,6 +26,7 @@
 ```
 
 - `status ∈ {active, archived}`（P0 无归档接口，保留字段）；`thread_key` 默认等于会话 id（聊天线程）；`current_version_id` 必须为空或同项目 `verified` 版本；`current_branch` 默认项目 `default_branch`（`main`）。
+- **自动命名**：会话首次创建草稿版本后，Worker 异步生成 `title`（≤20 字符）；仅当 `title` 仍为占位（空、`新会话`、`新会话 N`）时替换，手动设置的标题不会被覆盖；保存后广播 `conversation.updated`（`conversation` 为完整对象）。
 - `team` 为当前会话可调度 Agent（`conversation_agents`）；Milo 始终包含且 `schedulable=true`；`GET /conversations` 列表返回 team 摘要。
 
 ### Message

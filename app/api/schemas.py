@@ -24,7 +24,7 @@ class Limits(BaseModel):
     message_chars: int = 32000
     conversation_queue: int = 20
     message_attachments: int = 4
-    quota_enforcement: str = "placeholder"
+    quota_enforcement: str = "enforced"
 
 
 class DefaultProjectBrief(BaseModel):

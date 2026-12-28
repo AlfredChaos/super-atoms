@@ -66,7 +66,7 @@
     "message_chars": 32000,
     "conversation_queue": 20,
     "message_attachments": 4,
-    "quota_enforcement": "placeholder"
+    "quota_enforcement": "enforced"
   }
 }
 ```
@@ -89,7 +89,7 @@
   "project_count": 1,
   "system_provider_ok": true,
   "features": {"demo_tools": false, "aigc": "mock", "custom_agents": false},
-  "limits": {"message_chars": 32000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "placeholder"}
+  "limits": {"message_chars": 32000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "enforced"}
 }
 ```
 

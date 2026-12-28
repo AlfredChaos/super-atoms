@@ -107,9 +107,11 @@ export function ConsoleHealth() {
           <span>会话系统 Provider：{session.system_provider_ok ? "可用" : "不可用"}</span>
           <span>
             配额/预算：
-            {session.limits.quota_enforcement === "placeholder"
-              ? "未执行（placeholder 占位）"
-              : session.limits.quota_enforcement}
+            {session.limits.quota_enforcement === "enforced"
+              ? "已执行（enforced）"
+              : session.limits.quota_enforcement === "placeholder"
+                ? "未执行（placeholder 占位）"
+                : session.limits.quota_enforcement}
           </span>
           <span>AIGC：{session.features.aigc}</span>
           <span>

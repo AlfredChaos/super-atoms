@@ -2,8 +2,9 @@
 """Project policy GET/PATCH and validation (docs/api/02 §3).
 
 Policy changes never retroactively re-evaluate existing decisions/events; they
-only affect Inbox events processed after the update. ``quota_enforcement`` is a
-placeholder: budgets are stored but never enforced.
+only affect Inbox events processed after the update. ``quota_enforcement`` is
+``enforced``: ``daily_token_budget`` (when set) caps the owner's UTC-day token
+usage as checked before each run (docs/engineering/limits.md).
 """
 
 from __future__ import annotations
@@ -46,8 +47,7 @@ def policy_dict(policy: Policy) -> dict[str, Any]:
         "paused": bool(policy.paused),
         "rules": rules,
         "daily_token_budget": policy.daily_token_budget,
-        # Budget/quota enforcement is intentionally not implemented in P0.
-        "quota_enforcement": "placeholder",
+        "quota_enforcement": "enforced",
     }
 
 
@@ -85,6 +85,19 @@ def _validate_allowed_sources(value: Any) -> list[str]:
         if item not in result:
             result.append(item)
     return result
+
+
+def _validate_daily_token_budget(value: Any) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise AppError(
+            "validation_error",
+            "daily_token_budget must be a non-negative integer or null",
+            status_code=422,
+            details={"field": "daily_token_budget"},
+        )
+    return value
 
 
 def _validate_rules(value: Any) -> list[dict[str, Any]]:
@@ -159,6 +172,8 @@ def update_policy(
     paused: Any = None,
     rules_set: bool = False,
     rules: Any = None,
+    daily_token_budget_set: bool = False,
+    daily_token_budget: Any = None,
 ) -> Policy:
     policy = ensure_policy(session, project)
     if accept_mode_set:
@@ -176,6 +191,8 @@ def update_policy(
         policy.paused = paused
     if rules_set:
         policy.rules = _validate_rules(rules)
+    if daily_token_budget_set:
+        policy.daily_token_budget = _validate_daily_token_budget(daily_token_budget)
     policy.updated_at = datetime.now(UTC)
     session.flush()
     return policy

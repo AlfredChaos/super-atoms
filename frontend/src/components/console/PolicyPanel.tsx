@@ -245,8 +245,8 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
               放弃修改
             </Button>
             <span className="text-[11px] text-muted-foreground">
-              每日 token 预算 / 限流拦截未执行（quota_enforcement:{" "}
-              {query.data.quota_enforcement ?? "placeholder"} 占位）。
+              每日 token 预算与限流已执行（quota_enforcement:{" "}
+              {query.data.quota_enforcement ?? "enforced"}）。
             </span>
           </div>
         </div>

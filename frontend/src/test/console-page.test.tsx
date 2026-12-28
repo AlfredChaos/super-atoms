@@ -30,7 +30,7 @@ const SESSION = {
     message_chars: 16000,
     conversation_queue: 20,
     message_attachments: 4,
-    quota_enforcement: "placeholder",
+    quota_enforcement: "enforced",
   },
 };
 
@@ -181,7 +181,7 @@ function consoleServer(
       paused: false,
       rules: [] as Array<Record<string, unknown>>,
       daily_token_budget: null,
-      quota_enforcement: "placeholder",
+      quota_enforcement: "enforced",
     },
     policyPatchFails: false,
     patches: [] as Array<Record<string, unknown>>,
@@ -380,7 +380,7 @@ describe("ConsolePage", () => {
     expect(await screen.findByTestId("console-page")).toBeInTheDocument();
     expect(await screen.findByTestId("health-status")).toHaveTextContent("就绪（ready）");
     expect(screen.getByTestId("health-system-default")).toHaveTextContent("deepseek-chat");
-    expect(screen.getByText(/配额\/预算：/)).toHaveTextContent("未执行（placeholder 占位）");
+    expect(screen.getByText(/配额\/预算：/)).toHaveTextContent("已执行（enforced）");
 
     expect(await screen.findAllByTestId("needs-you-item")).toHaveLength(2);
     expect(screen.getAllByTestId("needs-you-open-card")[0]).toHaveAttribute(

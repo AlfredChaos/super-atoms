@@ -29,6 +29,12 @@ from app.agent_runtime.prompts import build_nova_instruction_prompt
 from app.agent_runtime.starter import SANDBOX_ALLOWED_DEPENDENCIES
 from app.agent_runtime.types import RunResult
 from app.core.db import get_session_factory, session_scope
+from app.core.ratelimit import (
+    RUN_GLOBAL_KEY,
+    ConcurrencyLimiter,
+    load_rate_limit_config,
+    run_owner_key,
+)
 from app.domain.events import append_event
 from app.domain.inbox import mark_follow_up_status, pending_follow_ups
 from app.domain.locks import lock_conversation, lock_project
@@ -54,6 +60,11 @@ from app.domain.tickets import (
     start_attempt,
     stop_ticket,
 )
+from app.domain.token_usage import (
+    TokenBudgetExceeded,
+    check_token_budget,
+    token_budget_error_for_project,
+)
 from app.domain.versions import (
     mark_version_failed_for_error,
     pipeline_of,
@@ -78,6 +89,9 @@ from app.worker.version_pipeline import (
 logger = logging.getLogger("super_atoms.worker.attempt")
 
 BOT_REPLY_LIMIT = 32000
+# In-process admission slots for active agent runs (single worker replica today;
+# multi-replica path documented in docs/engineering/limits.md).
+_WORKER_RUN_LIMITER = ConcurrencyLimiter()
 
 
 def _parse_uuid(value: Any) -> uuid.UUID | None:
@@ -269,6 +283,20 @@ def _invoke_nova(
         constraints=_nova_constraints(feedback),
         project=project_context,
     )
+    budget_error = token_budget_error_for_project(
+        str(ticket.project_id),
+        project.owner_token_hash if project is not None else None,
+    )
+    if budget_error is not None:
+        logger.warning(
+            "Nova run blocked by token budget",
+            extra={
+                "action": "nova_token_budget_blocked",
+                "ticket_id": str(ticket.id),
+                "code": budget_error[0],
+            },
+        )
+        return None, budget_error
     owner_hash = project.owner_token_hash if project is not None else None
     try:
         result = runtime.start_run(
@@ -573,6 +601,21 @@ def _run_generation_pipeline(
             if action == "failed" or action == "not_found":
                 return action
             return "stopped" if action in ("stopped", "not_cancelled") else "idempotent"
+
+        if outcome.error_code in (
+            "token_budget_exceeded",
+            "global_token_budget_exceeded",
+        ):
+            action = finalize_failed(
+                ticket_id=ticket_id,
+                assignment_id=assignment_id,
+                message_id=message_id,
+                version_id=version_id,
+                assessment=outcome.assessment,
+                error_code=outcome.error_code,
+                error_message=outcome.error_message or "今日 token 预算已用尽",
+            )
+            return "stopped" if action == "stopped" else "failed"
 
         if outcome.verdict == "pass":
             action = finalize_verified(
@@ -883,7 +926,100 @@ def _drain_followups_and_finalize(
     return "max_followups"
 
 
+def _ticket_admission_context(
+    ticket_id: uuid.UUID, assignment_id: uuid.UUID | None
+) -> dict[str, Any] | None:
+    """Return owner hash + whether this job would start a queued attempt."""
+    with session_scope() as session:
+        row = session.execute(
+            select(Project.owner_token_hash, Ticket.stage, Ticket.cancel_requested_at)
+            .join(Project, Project.id == Ticket.project_id)
+            .where(Ticket.id == ticket_id)
+        ).first()
+        if row is None:
+            return None
+        owner_hash, stage, cancel_requested_at = row
+        if stage != "queued" or cancel_requested_at is not None:
+            return {"owner_token_hash": owner_hash, "runnable": False}
+        if assignment_id is not None:
+            assignment = session.get(Assignment, assignment_id)
+            runnable = (
+                assignment is not None
+                and assignment.ticket_id == ticket_id
+                and assignment.status in ("queued", "running")
+            )
+        else:
+            runnable = (
+                session.scalar(
+                    select(Assignment.id)
+                    .where(
+                        Assignment.ticket_id == ticket_id,
+                        Assignment.status.in_(("queued", "running")),
+                    )
+                    .limit(1)
+                )
+                is not None
+            )
+        return {"owner_token_hash": owner_hash, "runnable": runnable}
+
+
 def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None) -> str:
+    """Admission wrapper enforcing per-owner/global active-run concurrency.
+
+    When over the cap the ticket stays queued and the job is re-deferred after
+    ``RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS`` (queue backpressure, not a
+    failure). Default limits are high enough for existing sequential tests.
+    """
+    ticket_uuid = _parse_uuid(ticket_id_str)
+    if ticket_uuid is None:
+        return "invalid_ticket_id"
+    config = load_rate_limit_config()
+    assignment_uuid = _parse_uuid(assignment_id_str)
+    context = _ticket_admission_context(ticket_uuid, assignment_uuid)
+    if context is None or not context["runnable"]:
+        return _run_ticket_attempt(ticket_id_str, assignment_id_str)
+    owner_hash = context.get("owner_token_hash")
+    failed_key, release = _WORKER_RUN_LIMITER.acquire_many(
+        [
+            (run_owner_key(owner_hash), config.max_active_runs_per_owner),
+            (RUN_GLOBAL_KEY, config.max_active_runs_global),
+        ]
+    )
+    if failed_key is not None:
+        scope = "runs_owner" if failed_key.startswith("run:owner:") else "runs_global"
+        delay = max(1, config.active_run_retry_delay_seconds)
+        logger.warning(
+            "agent run deferred by concurrency limit",
+            extra={
+                "action": "run_admission_deferred",
+                "ticket_id": str(ticket_uuid),
+                "assignment_id": assignment_id_str,
+                "scope": scope,
+                "delay_seconds": delay,
+            },
+        )
+        try:
+            from app.worker import tasks
+
+            tasks.enqueue_run_ticket_attempt(
+                ticket_id=str(ticket_uuid),
+                assignment_id=assignment_id_str,
+                delay_seconds=delay,
+            )
+        except Exception as exc:  # queue optional in tests/CLI
+            logger.warning(
+                "failed to defer run_ticket_attempt retry: %s",
+                redact_text(str(exc)),
+            )
+        return f"deferred:{scope}"
+    try:
+        return _run_ticket_attempt(ticket_id_str, assignment_id_str)
+    finally:
+        if release is not None:
+            release()
+
+
+def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None) -> str:
     ticket_uuid = _parse_uuid(ticket_id_str)
     if ticket_uuid is None:
         return "invalid_ticket_id"
@@ -947,6 +1083,31 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
                 run_meta = None
             else:
                 project = session.get(Project, ticket.project_id)
+                owner_hash = project.owner_token_hash if project is not None else None
+                try:
+                    check_token_budget(
+                        session,
+                        owner_token_hash=owner_hash,
+                        project_id=ticket.project_id,
+                    )
+                except TokenBudgetExceeded as exc:
+                    logger.warning(
+                        "ticket attempt blocked by token budget",
+                        extra={
+                            "action": "run_token_budget_blocked",
+                            "ticket_id": str(ticket.id),
+                            "code": exc.code,
+                        },
+                    )
+                    fail_attempt(
+                        session,
+                        ticket=ticket,
+                        assignment=assignment,
+                        message=primary_message,
+                        error_code=exc.code,
+                        error_message=exc.message,
+                    )
+                    return "failed"
                 runtime_meta = _runtime_meta(ticket)
                 mandate = mandate_of(ticket)
                 conversation = (
@@ -964,7 +1125,6 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
                 run_id = str(uuid.uuid4())
                 session_id = runtime_meta.get("session_id") or f"sess_{uuid.uuid4().hex[:16]}"
                 root = draft.root
-                owner_hash = project.owner_token_hash if project is not None else None
                 save_run_refs(
                     session,
                     ticket=ticket,
@@ -1074,6 +1234,7 @@ def resume_requirement(request_id_str: str) -> str:
     resumed: Any = None
     context: dict[str, Any] = {}
     persister: EventPersister | None = None
+    resume_budget_error: tuple[str, str] | None = None
     try:
         pre_request = session.get(Request, request_uuid)
         if pre_request is None:
@@ -1164,15 +1325,27 @@ def resume_requirement(request_id_str: str) -> str:
             run_id=context.get("run_id"),
             round_index=1,
         )
-        resumed = resume_from_request(
-            session,
-            runtime,
-            request_uuid,
-            context["action"],
-            context["value"],
-            root=context["root"],
-            event_callback=persister,
-        )
+        try:
+            check_token_budget(
+                session,
+                owner_token_hash=(
+                    project.owner_token_hash if project is not None else None
+                ),
+                project_id=ticket.project_id,
+            )
+        except TokenBudgetExceeded as exc:
+            resume_budget_error = (exc.code, exc.message)
+            session.rollback()
+        else:
+            resumed = resume_from_request(
+                session,
+                runtime,
+                request_uuid,
+                context["action"],
+                context["value"],
+                root=context["root"],
+                event_callback=persister,
+            )
     except RequestResolutionError as exc:
         session.rollback()
         return f"skipped:{exc.code}"
@@ -1183,6 +1356,27 @@ def resume_requirement(request_id_str: str) -> str:
     finally:
         session.close()
 
+    if resume_budget_error is not None:
+        code, message_text = resume_budget_error
+        persister.ensure_terminal_events("error", detail=message_text)
+        failure_result = RunResult(
+            run_id=str(context.get("run_id") or ""),
+            session_id=str(context.get("session_id") or ""),
+            user_id=None,
+            agent_key="nova",
+            agent_definition_id=None,
+            status="error",
+            error={"code": code, "message": message_text},
+        )
+        return _handle_nova_outcome(
+            runtime,
+            ticket_id=context["ticket_id"],
+            assignment_id=context["assignment_id"],
+            message_id=context["message_id"],
+            result=failure_result,
+            call_error=None,
+            persister=persister,
+        )
     if resumed is None:
         return "error"
     if resumed.idempotent or (

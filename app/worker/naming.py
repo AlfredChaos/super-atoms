@@ -231,6 +231,12 @@ def auto_name_project(
 
     # Phase 2: LLM call outside any DB transaction. Milo's model_config defaults
     # to the configured system provider (same path as the Milo/Pip judge runs).
+    from app.domain.token_usage import token_budget_error_for_project
+
+    budget_error = token_budget_error_for_project(project_uuid, owner_token_hash)
+    if budget_error is not None:
+        _log_failure(project_uuid, f"token budget blocked ({budget_error[0]})", budget_error[1])
+        return "failed"
     try:
         runtime = get_runtime()
         result = runtime.start_run(

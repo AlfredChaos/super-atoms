@@ -88,7 +88,9 @@
 | 422 | `connector_account_not_connected` / `unsupported_toolkit` | 连接器账号未连接/未知 toolkit |
 | 422 | `invalid_schedule` | cron/timezone 非法 |
 | 422 | `validation_error` | webhook / eval / 通用字段校验（同上，按端点 `details` 指明字段） |
-| 429 | `rate_limited` | 工程性限流（产品配额未实现；若触发） |
+| 429 | `rate_limited` | 工程性限流：`/api/*` 通用 API、发消息、Webhook 入站、SSE 并发连接数超限；`details.scope ∈ {api_owner, api_ip, messages_owner, messages_conversation, webhook_endpoint, webhook_ip, sse_connections}`，`details` 含 `limit`、`window_seconds`、`retry_after_seconds`；响应头 `Retry-After`、`X-RateLimit-Limit/Remaining/Reset`（见 `docs/engineering/limits.md`） |
+| 429 | `token_budget_exceeded` | owner 当日（UTC）token 预算耗尽（项目 `policy.daily_token_budget` 或默认 `DEMO_DAILY_TOKEN_BUDGET`）；`details.scope=owner_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`budget_source`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
+| 429 | `global_token_budget_exceeded` | 全站当日（UTC）token 上限耗尽（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`details.scope=global_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
 | 503 | `provider_not_configured` / `connector_unavailable` / `media_provider_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器/媒体 Provider 不可用、依赖不可用（含 `/health/ready` 503） |

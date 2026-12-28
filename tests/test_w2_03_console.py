@@ -141,7 +141,7 @@ def test_policy_get_patch_validation_and_placeholder(provider_configured: str) -
             "paused": False,
             "rules": [],
             "daily_token_budget": None,
-            "quota_enforcement": "placeholder",
+            "quota_enforcement": "enforced",
         }
 
         patched = client.patch(
@@ -166,7 +166,7 @@ def test_policy_get_patch_validation_and_placeholder(provider_configured: str) -
         assert patched.json()["allowed_sources"] == ["chat", "schedule", "webhook"]
         assert patched.json()["paused"] is True
         assert patched.json()["rules"][0]["type"] == "always_allow"
-        assert patched.json()["quota_enforcement"] == "placeholder"
+        assert patched.json()["quota_enforcement"] == "enforced"
 
         persisted = client.get(url, headers=headers).json()
         assert persisted["accept_mode"] == "auto"

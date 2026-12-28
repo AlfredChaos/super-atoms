@@ -124,7 +124,7 @@ class PolicyOut(BaseModel):
     paused: bool
     rules: list[Any]
     daily_token_budget: int | None = None
-    quota_enforcement: str = "placeholder"
+    quota_enforcement: str = "enforced"
 
 
 class PolicyPatchRequest(BaseModel):
@@ -132,6 +132,7 @@ class PolicyPatchRequest(BaseModel):
     allowed_sources: list[str] | None = None
     paused: StrictBool | None = None
     rules: list[Any] | None = None
+    daily_token_budget: int | None = None
 
 
 class InboxEventOut(BaseModel):

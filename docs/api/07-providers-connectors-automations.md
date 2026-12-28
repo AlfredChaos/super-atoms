@@ -437,7 +437,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 ## 6. 相关限制与未在本版
 - 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
-- 预算/限额/并发/每日 token 拦截**未实现**；`quota_enforcement:"placeholder"`；只保留 `llm_calls`/`asset_jobs` 记账。
+- 预算/限额/并发/每日 token 拦截已实现（W7-PLATFORM）：`quota_enforcement:"enforced"`；HTTP/消息/Webhook/SSE/run 并发限流与 owner/全站每日 token 预算，详见 `docs/engineering/limits.md`；记账保留在 `llm_calls`/`token_usage_daily`/`asset_jobs`。
 - 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。
 
 ## 6. W2-05 Provider 实现补充

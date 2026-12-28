@@ -16,6 +16,13 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from app.core.config import get_settings
 from app.core.context import get_request_id, reset_request_id, set_request_id
 from app.core.errors import error_envelope
+from app.core.ratelimit import (
+    RateLimitDecision,
+    RateLimiter,
+    client_ip_from_scope,
+    load_rate_limit_config,
+    owner_key_from_headers,
+)
 
 logger = logging.getLogger("super_atoms.http")
 
@@ -39,6 +46,7 @@ ORIGIN_EXEMPT_PREFIXES = ("/api/apps/",)
 # Only the inbound receiver (POST /api/webhooks/{id}) is public; management
 # writes under /api/webhooks/ still require Cookie + Origin (docs/api/01, W2-S2).
 _INBOUND_WEBHOOK_PATH_RE = re.compile(r"^/api/webhooks/[^/]+$")
+_MESSAGE_ENQUEUE_PATH_RE = re.compile(r"^/api/conversations/([^/]+)/messages$")
 
 
 def _origin_of(url: str) -> str | None:
@@ -198,3 +206,129 @@ class RequestIdMiddleware:
                 },
             )
             reset_request_id(token)
+
+
+def _rate_limit_headers(decision: RateLimitDecision) -> dict[str, str]:
+    return {
+        "Retry-After": str(decision.retry_after_int),
+        "X-RateLimit-Limit": str(decision.limit),
+        "X-RateLimit-Remaining": "0",
+        "X-RateLimit-Reset": str(decision.reset_after_int),
+    }
+
+
+def _allowed_rate_limit_headers(decision: RateLimitDecision) -> dict[str, str]:
+    return {
+        "X-RateLimit-Limit": str(decision.limit),
+        "X-RateLimit-Remaining": str(decision.remaining),
+        "X-RateLimit-Reset": str(decision.reset_after_int),
+    }
+
+
+class RateLimitMiddleware:
+    """Apply per-owner / per-IP rate limits to ``/api`` routes.
+
+    Returns the standard error envelope with ``429 rate_limited`` plus
+    ``Retry-After`` and ``X-RateLimit-*`` headers (docs/api/12,
+    docs/engineering/limits.md). Runs inside ``RequestIdMiddleware`` so every
+    rejection has a matching ``X-Request-Id``.
+    """
+
+    def __init__(self, app: ASGIApp, limiter: RateLimiter | None = None) -> None:
+        self.app = app
+        self.limiter = limiter or RateLimiter(load_rate_limit_config())
+
+    def _decisions_for(
+        self, method: str, path: str, headers: Headers, scope: Scope
+    ) -> list[RateLimitDecision]:
+        if not self.limiter.enabled:
+            return []
+        ip = client_ip_from_scope(
+            scope, trust_proxy_headers=self.limiter.config.trust_proxy_headers
+        )
+        if method == "POST" and _INBOUND_WEBHOOK_PATH_RE.fullmatch(path):
+            webhook_id = path.rsplit("/", 1)[-1]
+            return self.limiter.check_webhook(webhook_id=webhook_id, ip=ip)
+        owner_key = owner_key_from_headers(headers)
+        match = _MESSAGE_ENQUEUE_PATH_RE.fullmatch(path) if method == "POST" else None
+        if match is not None:
+            conversation_id = match.group(1)
+            decisions = self.limiter.check_general_api(owner_key=owner_key, ip=ip)
+            decisions.extend(
+                self.limiter.check_message(
+                    owner_key=owner_key,
+                    conversation_id=conversation_id,
+                    ip=ip,
+                )
+            )
+            return decisions
+        return self.limiter.check_general_api(owner_key=owner_key, ip=ip)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "") or ""
+        if not path.startswith("/api/"):
+            await self.app(scope, receive, send)
+            return
+
+        method = str(scope.get("method", "")).upper()
+        headers = Headers(scope=scope)
+        decisions = self._decisions_for(method, path, headers, scope)
+        if not decisions:
+            await self.app(scope, receive, send)
+            return
+
+        denied = next((item for item in decisions if not item.allowed), None)
+        if denied is not None:
+            request_id = get_request_id() or scope.get("state", {}).get("request_id")
+            logger.warning(
+                "request rate limited",
+                extra={
+                    "action": "rate_limit_rejected",
+                    "method": method,
+                    "path": path,
+                    "scope": denied.scope,
+                    "limit": denied.limit,
+                    "window_seconds": denied.window_seconds,
+                    "retry_after_seconds": denied.retry_after_int,
+                },
+            )
+            response_headers = _rate_limit_headers(denied)
+            if request_id:
+                response_headers[REQUEST_ID_HEADER] = request_id
+            response = JSONResponse(
+                status_code=429,
+                content=error_envelope(
+                    "rate_limited",
+                    denied.message,
+                    details={
+                        "scope": denied.scope,
+                        "limit": denied.limit,
+                        "remaining": 0,
+                        "window_seconds": denied.window_seconds,
+                        "retry_after_seconds": denied.retry_after_int,
+                    },
+                    request_id=request_id,
+                ),
+                headers=response_headers,
+            )
+            await response(scope, receive, send)
+            return
+
+        # Attach remaining quota headers to allowed API responses (min ratio wins).
+        tightest = min(
+            decisions,
+            key=lambda item: (item.remaining / item.limit) if item.limit else 1.0,
+        )
+        extra_headers = _allowed_rate_limit_headers(tightest)
+
+        async def send_with_limits(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                mutable = MutableHeaders(scope=message)
+                for header_name, header_value in extra_headers.items():
+                    mutable.setdefault(header_name, header_value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_limits)

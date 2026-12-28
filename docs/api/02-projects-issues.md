@@ -159,16 +159,16 @@
   "paused": false,
   "rules": [],
   "daily_token_budget": null,
-  "quota_enforcement": "placeholder"
+  "quota_enforcement": "enforced"
 }
 ```
 
 - `accept_mode ∈ {observe, auto}`；推断事件（schedule/webhook/connector）只在 `auto` 执行，`observe` 记录 `would_accept`；显式请求（owner 聊天/首页/Issue/手动）始终有效。
-- `daily_token_budget` 等为占位字段；不执行限流/预算拦截（负责人决定；`quota_enforcement:"placeholder"`）。
+- `daily_token_budget`：项目级 owner 每日（UTC）token 预算；`null` 时使用默认 `DEMO_DAILY_TOKEN_BUDGET`。非空时在每次 run 启动前与子调用前检查 owner 当日累计 `tokens_in+tokens_out`，耗尽返回 429 `token_budget_exceeded`（worker 内失败 message/ticket）；计数器为 owner 级（跨项目共享）。`quota_enforcement` 现为 `enforced`。详见 `docs/engineering/limits.md`。
 
 ### `PATCH /api/projects/{project_id}/policy`
 
-可改 `accept_mode`、`allowed_sources`、`paused`、`rules`（合法规则见卡片/审批文档；如 always_allow 追加到 `rules`）。修改不追溯已发生事件；返回更新后的 policy。无效来源/规则返回 422。
+可改 `accept_mode`、`allowed_sources`、`paused`、`rules`（合法规则见卡片/审批文档；如 always_allow 追加到 `rules`）、`daily_token_budget`（非负整数或 `null`；`0` 表示不限预算；非法值 422 `validation_error`）。修改不追溯已发生事件；返回更新后的 policy。无效来源/规则返回 422。
 
 ### `GET /api/projects/{project_id}/memory`
 

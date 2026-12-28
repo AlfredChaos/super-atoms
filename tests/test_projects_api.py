@@ -116,7 +116,7 @@ def test_create_project_clones_four_agents_and_default_policies(
         ]
         assert policy[2] is False
         assert policy[3] == []
-        assert policy[4] == "placeholder"
+        assert policy[4] == "enforced"
 
         unnamed = client.post("/api/projects", headers=headers)
         assert unnamed.status_code == 201, unnamed.text

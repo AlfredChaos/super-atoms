@@ -15,6 +15,7 @@ from fastapi.responses import StreamingResponse
 from app.api.deps import authenticate_owner, get_project_or_404
 from app.core.db import session_scope
 from app.core.errors import AppError
+from app.core.ratelimit import RateLimitDecision, RateLimiter
 from app.domain.events import (
     EVENT_PAGE_LIMIT,
     SSEConfig,
@@ -135,6 +136,32 @@ async def event_stream(
         raise
 
 
+async def _stream_with_release(generator: AsyncIterator[str], release: Any) -> AsyncIterator[str]:
+    try:
+        async for chunk in generator:
+            yield chunk
+    finally:
+        if release is not None:
+            release()
+
+
+def _sse_rate_limited(decision: RateLimitDecision) -> AppError:
+    headers = {"Retry-After": str(decision.retry_after_int)}
+    return AppError(
+        "rate_limited",
+        decision.message,
+        status_code=429,
+        details={
+            "scope": decision.scope,
+            "limit": decision.limit,
+            "remaining": 0,
+            "window_seconds": decision.window_seconds,
+            "retry_after_seconds": decision.retry_after_int,
+        },
+        headers=headers,
+    )
+
+
 @router.get(
     "/api/projects/{project_id}/events",
     summary="Stream project events via Server-Sent Events",
@@ -146,11 +173,17 @@ def stream_project_events(
     last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
 ) -> StreamingResponse:
     config = get_sse_config()
+    cursor = _resolve_cursor(last_event_id, after_seq)
+    limiter: RateLimiter | None = getattr(request.app.state, "rate_limiter", None)
+    release: Any = None
     with session_scope() as session:
         owner_token_hash = authenticate_owner(request, session)
         project = get_project_or_404(session, owner_token_hash, project_id)
         project_uuid = project.id
-    cursor = _resolve_cursor(last_event_id, after_seq)
+    if limiter is not None:
+        decision, release = limiter.acquire_sse(owner_token_hash)
+        if not decision.allowed:
+            raise _sse_rate_limited(decision)
     generator = event_stream(
         project_uuid,
         cursor,
@@ -158,7 +191,7 @@ def stream_project_events(
         is_disconnected=request.is_disconnected,
     )
     return StreamingResponse(
-        generator,
+        _stream_with_release(generator, release),
         media_type="text/event-stream; charset=utf-8",
         headers=dict(SSE_HEADERS),
     )

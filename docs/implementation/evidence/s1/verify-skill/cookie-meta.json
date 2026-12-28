@@ -1,0 +1,10 @@
+{
+  "name": "sa_owner",
+  "domain": "localhost",
+  "path": "/",
+  "httpOnly": true,
+  "secure": true,
+  "sameSite": "Lax",
+  "valueLength": 43,
+  "note": "value intentionally not written to evidence"
+}

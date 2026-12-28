@@ -1,0 +1,25 @@
+date_utc=2026-12-28T00:35:21Z
+git_head=af52e79041fb96485ea75aa574b260c76f5631b7
+git_branch=s1-08-verify-skill
+uname=Darwin 27.2.0 arm64
+node=v26.8.1
+npm=11.19.0
+pnpm=10.11.0
+uv=uv 0.12.13 (0ebbd9274 2026-09-10 aarch64-apple-darwin)
+psql=psql (PostgreSQL) 16.16 (Homebrew)
+playwright_cli=Version 1.63.0
+playwright_module=1.63.0
+browser=159.0.8154.6 (executable=/Users/alfredchaos/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell)
+ports: web=8123 sandbox=8180 postgres=55433 db=super_atoms_verify pg_mode=local_pg
+--- /health/ready ---
+{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"779b2350-4dfc-5716-8dfa-8a1483657c68","adapter":"deepseek","default_model":"deepseek-chat"}}
+--- sandbox /healthz ---
+{"status":"ok","runtime":"node","chromium":"ok"}
+--- /health/live ---
+{"status":"alive","service":"super-atoms"}
+--- frontend dist ---
+-rw-r--r-- 1 alfredchaos staff 601 Dec 28 08:23 frontend/dist/index.html
+--- sandbox npm cache ---
+absent (warm with: cd builder_sandbox && npm run warm-cache)
+--- note ---
+Captured while run s1-08-real was active (ports/PIDs cleaned up afterwards; see cleanup-and-post-check.txt).

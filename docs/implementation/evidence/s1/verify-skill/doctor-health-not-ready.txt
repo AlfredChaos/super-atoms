@@ -1,0 +1,32 @@
+### Negative demo 2: PostgreSQL stopped (health not ready)
+$ PGPORT=55433 PGDATABASE=super_atoms_verify ./scripts/local_pg.sh stop
+--- /health/ready ---
+{"status":"not_ready","checks":{"database":"error","migrations":"unknown","system_provider":"unknown","asset_store":"ok"},"error":{"code":"service_unavailable","message":"database unavailable"}}
+HTTP 503
+--- doctor --run-id s1-08-real ---
+== verify-super-atoms doctor ==
+INFO  build: af52e79041fb96485ea75aa574b260c76f5631b7 (af52e79) branch=s1-08-verify-skill
+PASS  run_state: run_id=s1-08-real dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real
+INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
+FAIL  postgres: PostgreSQL not reachable at 127.0.0.1:55433/super_atoms_verify
+      fix: start it again: PG_MODE=local_pg; see /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/logs/postgres.log (or restart the run)
+FAIL  migrations: cannot verify migrations while PostgreSQL is down
+      fix: fix postgres first
+PASS  web_process: uvicorn running (pid=36187)
+PASS  web_port: port 8123 is listening and owned by pid 36187
+PASS  web_live: GET /health/live -> 200 alive
+      /health/ready response (HTTP 503): {"status":"not_ready","checks":{"database":"error","migrations":"unknown","system_provider":"unknown","asset_store":"ok"},"error":{"code":"service_unavailable","message":"database unavailable"}}
+FAIL  web_ready: GET /health/ready -> HTTP 503 (not ready)
+      fix: inspect checks above; common fixes: restart PostgreSQL, run app.db setup, seed SYSTEM_LLM_API_KEY
+PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
+PASS  spa: GET / -> 200 dashboard index.html
+PASS  sandbox_process: builder-sandbox node server running (pid=36184)
+PASS  sandbox_port: port 8180 is listening and owned by pid 36184
+PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
+PASS  worker: procrastinate worker running (pid=36186)
+FAIL  system_provider: system Provider not seeded/usable (db rows=0, ready system_provider="system_provider":"unknown")
+      fix: ensure SYSTEM_LLM_API_KEY is non-empty in /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/env.sh (local placeholder is fine), then: (source /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/env.sh && /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.venv/bin/python -m app.db seed) and restart web
+FAIL  owner_session: GET /api/session -> HTTP 500 (bootstrap cookie not accepted; DB reset or provider missing?)
+      fix: re-run: curl -sS -c /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/owner.cookies -X POST http://localhost:8123/api/session/bootstrap (500/503 => check /health/ready)
+doctor: 5 check(s) failed
+doctor_exit=1

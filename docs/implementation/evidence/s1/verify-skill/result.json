@@ -1,0 +1,50 @@
+{
+  "feature": "eval-or-canvas",
+  "status": "passed",
+  "passed": true,
+  "started_at": "2026-12-28T00:40:45.696Z",
+  "finished_at": "2026-12-28T00:40:49.366Z",
+  "web_url": "http://localhost:8123",
+  "app_domain": "alfred-develop.online",
+  "browser": {
+    "version": "159.0.8154.6",
+    "headless": true,
+    "executable_path": "/Users/alfredchaos/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "playwright_module": "/Users/alfredchaos/.local/lib/node_modules/playwright",
+    "viewport": "1280x900"
+  },
+  "transport_stand_in": "Playwright context.route maps https://*.alfred-develop.online to the local uvicorn server with the original Host header (local stand-in for Ingress/DNS/TLS).",
+  "steps": [
+    {
+      "id": "bootstrap-home",
+      "status": "passed",
+      "detail": "first visit bootstrapped anonymous owner and rendered home",
+      "at": "2026-12-28T00:40:47.277Z",
+      "cookieHttpOnly": true
+    },
+    {
+      "id": "eval-placeholder",
+      "status": "passed",
+      "detail": "/eval renders documented placeholder 暂无评测运行",
+      "at": "2026-12-28T00:40:48.148Z"
+    },
+    {
+      "id": "canvas-placeholder",
+      "status": "passed",
+      "detail": "workspace 画布 tab renders documented W2-F1 placeholder with 2 ReactFlow nodes",
+      "at": "2026-12-28T00:40:49.274Z",
+      "projectId": "3a58e7d9-840f-4ff7-afa2-d17e636e6487",
+      "reactFlowNodes": 2
+    },
+    {
+      "id": "db-side-effect",
+      "status": "passed",
+      "detail": "DB shows 2 owner(s), default project SA and 4 seeded agent templates",
+      "at": "2026-12-28T00:40:49.341Z"
+    }
+  ],
+  "detail": {
+    "projectId": "3a58e7d9-840f-4ff7-afa2-d17e636e6487",
+    "reactFlowNodes": 2
+  }
+}

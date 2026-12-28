@@ -1,0 +1,67 @@
+### Post-cleanup verification (no run should remain)
+$ for p in 8123 8180 55433; do lsof -nP -iTCP:$p -sTCP:LISTEN -t; done
+port 8123 listeners: none
+port 8180 listeners: none
+port 55433 listeners: none
+$ ps aux | grep -E 'uvicorn app.main:app|app.worker|builder_sandbox.*server.js' | grep -v grep
+no leftover verify processes
+$ ls -d .tmp/verify .tmp/pgdata
+no .tmp/verify run dirs
+no .tmp/pgdata
+$ doctor.sh (no run; expects failure listing ports not up)
+== verify-super-atoms doctor ==
+INFO  build: af52e79041fb96485ea75aa574b260c76f5631b7 (af52e79) branch=s1-08-verify-skill
+FAIL  run_state: no launched run directory/env found (none)
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh (then doctor.sh --run-id <id>)
+FAIL  postgres: no run env; cannot verify PostgreSQL on default port 55433
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  web_port: no run env; web port 8123 is not owned by a verification run
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  worker: no worker pid recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  sandbox: no sandbox pid recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  system_provider: cannot verify provider seed without a running run
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+FAIL  owner_session: no owner session/bootstrap recorded
+      fix: run: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/launch.sh
+doctor: 7 check(s) failed
+doctor_exit=1
+--- evidence still present ---
+total 368
+drwxr-xr-x 28 alfredchaos staff   896 Dec 28 08:36 .
+drwxr-xr-x  4 alfredchaos staff   128 Dec 28 08:26 ..
+-rw-r--r--  1 alfredchaos staff 74858 Dec 28 08:34 00-home-bootstrap.png
+-rw-r--r--  1 alfredchaos staff 44865 Dec 28 08:34 01-eval-placeholder.png
+-rw-r--r--  1 alfredchaos staff 89912 Dec 28 08:34 02-canvas-placeholder.png
+-rw-r--r--  1 alfredchaos staff  2996 Dec 28 08:35 blocked-publish-atomsdb-api-check.txt
+-rw-r--r--  1 alfredchaos staff  1074 Dec 28 08:32 blocked-publish-atomsdb-drive.txt
+-rw-r--r--  1 alfredchaos staff   862 Dec 28 08:32 blocked-publish-atomsdb-precondition-seed.txt
+-rw-r--r--  1 alfredchaos staff 68148 Dec 28 08:32 blocked-publish-atomsdb-preview-tab.png
+-rw-r--r--  1 alfredchaos staff   461 Dec 28 08:32 blocked-publish-atomsdb-preview-tab.txt
+-rw-r--r--  1 alfredchaos staff  1874 Dec 28 08:32 blocked-publish-atomsdb-result.json
+-rw-r--r--  1 alfredchaos staff   184 Dec 28 08:34 canvas-tab.txt
+-rw-r--r--  1 alfredchaos staff  2037 Dec 28 08:36 cleanup-and-post-check.txt
+-rw-r--r--  1 alfredchaos staff   497 Dec 28 08:35 cleanup-s1-08-real.txt
+-rw-r--r--  1 alfredchaos staff   202 Dec 28 08:32 cookie-meta.json
+-rw-r--r--  1 alfredchaos staff   367 Dec 28 08:34 db-evidence.txt
+-rw-r--r--  1 alfredchaos staff  2994 Dec 28 08:30 doctor-health-not-ready.txt
+-rw-r--r--  1 alfredchaos staff  1410 Dec 28 08:30 doctor-ok.txt
+-rw-r--r--  1 alfredchaos staff  3266 Dec 28 08:31 doctor-port-not-up.txt
+-rw-r--r--  1 alfredchaos staff  2832 Dec 28 08:30 doctor-provider-missing.txt
+-rw-r--r--  1 alfredchaos staff   724 Dec 28 08:34 drive.txt
+drwxr-xr-x 12 alfredchaos staff   384 Dec 28 08:36 e2e
+-rw-r--r--  1 alfredchaos staff  1053 Dec 28 08:35 environment.txt
+-rw-r--r--  1 alfredchaos staff   133 Dec 28 08:34 eval-page.txt
+-rw-r--r--  1 alfredchaos staff   355 Dec 28 08:32 home-page.txt
+-rw-r--r--  1 alfredchaos staff  4332 Dec 28 08:35 product-bug-missing-versions-api.md
+-rw-r--r--  1 alfredchaos staff  1769 Dec 28 08:34 result.json
+-rw-r--r--  1 alfredchaos staff  6797 Dec 28 08:34 server-logs-tail.txt
+
+### Post-cleanup check after canonical e2e run (s1-08-canonical)
+port 8123 listeners: none
+port 8180 listeners: none
+port 55433 listeners: none
+no leftover verify processes
+no .tmp/verify run dirs
+no .tmp/pgdata

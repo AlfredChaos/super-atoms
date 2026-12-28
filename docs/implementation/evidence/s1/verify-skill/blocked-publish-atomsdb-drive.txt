@@ -1,0 +1,11 @@
+[verify] driving feature=publish-atomsdb run=s1-08-real evidence=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/docs/implementation/evidence/s1/verify-skill
+[drive] PASS bootstrap-home: first visit bootstrapped anonymous owner and rendered home
+[drive] PASS open-workspace: navigated to /projects/a8d1c13d-80de-4339-b2f9-fdcf1c288a52 via nav project list
+[drive] PASS precondition-seed: seeded verified V1 ecd36cb6-ee21-4913-8ff3-0f55d06ac65c + dist artifact (stand-in)
+[drive] FAILED: locator.waitFor: Timeout 15000ms exceeded.
+Call log:
+  - waiting for locator('[data-testid="version-selector"]') to be visible
+
+    at runPublishAtomsdb (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:350:25)
+    at async main (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:664:14)
+    at async file:///Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:714:3

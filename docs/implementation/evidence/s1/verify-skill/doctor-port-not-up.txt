@@ -1,0 +1,31 @@
+### Negative demo 3: web process stopped (port not up)
+$ kill -TERM 36187
+--- doctor --run-id s1-08-real ---
+== verify-super-atoms doctor ==
+INFO  build: af52e79041fb96485ea75aa574b260c76f5631b7 (af52e79) branch=s1-08-verify-skill
+PASS  run_state: run_id=s1-08-real dir=/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real
+INFO  urls: web=http://localhost:8123 sandbox=http://127.0.0.1:8180 postgres=127.0.0.1:55433/super_atoms_verify
+PASS  postgres: reachable at 127.0.0.1:55433 db=super_atoms_verify
+PASS  migrations: alembic at head (0002_idempotency_keys)
+FAIL  web_process: web pid '36187' is not a live uvicorn app.main:app process
+      fix: restart: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/start-service.sh web --run-id s1-08-real (log: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/logs/web.log)
+FAIL  web_port: port 8123 is not listening by our web pid 36187 (listeners: none)
+      fix: restart: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/start-service.sh web --run-id s1-08-real
+FAIL  web_live: GET /health/live -> HTTP 000000 (port 8123 not up or wrong process)
+      fix: restart: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/start-service.sh web --run-id s1-08-real (log: /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/logs/web.log)
+      /health/ready response (HTTP 000000): <empty>
+FAIL  web_ready: GET /health/ready -> HTTP 000000 (not ready)
+      fix: inspect checks above; common fixes: restart PostgreSQL, run app.db setup, seed SYSTEM_LLM_API_KEY
+PASS  frontend_dist: SPA build exists at /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/frontend/dist/index.html
+FAIL  spa: GET / -> HTTP 000000 without dashboard index.html
+      fix: check FRONTEND_DIST_DIR and web logs (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/logs/web.log)
+PASS  sandbox_process: builder-sandbox node server running (pid=36184)
+PASS  sandbox_port: port 8180 is listening and owned by pid 36184
+PASS  sandbox_healthz: GET /healthz -> 200 ok (chromium ok)
+PASS  worker: procrastinate worker running (pid=36822)
+FAIL  system_provider: system Provider not seeded/usable (db rows=1, ready system_provider=unknown)
+      fix: ensure SYSTEM_LLM_API_KEY is non-empty in /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/env.sh (local placeholder is fine), then: (source /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/env.sh && /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.venv/bin/python -m app.db seed) and restart web
+FAIL  owner_session: GET /api/session -> HTTP 000000 (bootstrap cookie not accepted; DB reset or provider missing?)
+      fix: re-run: curl -sS -c /Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real/owner.cookies -X POST http://localhost:8123/api/session/bootstrap (500/503 => check /health/ready)
+doctor: 7 check(s) failed
+doctor_exit=1

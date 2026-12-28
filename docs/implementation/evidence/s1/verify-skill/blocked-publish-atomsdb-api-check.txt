@@ -1,0 +1,44 @@
+### Backend API surface check (auxiliary evidence for product bug triage; NOT a UI journey)
+project_id=e0b7c43d-64c5-407a-a4f5-4bca1d8eb496 version_id=b2cb75fd-9df2-4da3-b25b-246004245b34
+
+--- 1) GET /api/projects/{pid}/versions (expected 200 list; actual 404) ---
+{"error":{"code":"not_found","message":"Not Found"},"request_id":"req_2257da589695488bbd2add870acd3443"}
+HTTP 404
+--- 2) GET /api/versions/{vid} (expected 200 VersionDetail; actual 404) ---
+{"error":{"code":"not_found","message":"Not Found"},"request_id":"req_e11c637f08964b2bb824c193bc1ec263"}
+HTTP 404
+--- 3) OpenAPI version/publish routes actually registered ---
+get,post /api/projects/{project_id}/publish
+post /api/projects/{project_id}/unpublish
+delete,post /api/projects/{project_id}/versions/{version_id}/preview-link
+restore route present: False
+
+--- 4) Backend preview-link works on the seeded verified version ---
+{"version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","preview_slug":"4b9e1b4b11c05bf4","preview_url":"https://pv-4b9e1b4b11c05bf4.alfred-develop.online","preview_enabled":true}
+HTTP 200
+--- 5) Backend publish works (slug shanye-verify) ---
+{"project_id":"e0b7c43d-64c5-407a-a4f5-4bca1d8eb496","slug":"shanye-verify","published_version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","published_url":"https://shanye-verify.alfred-develop.online","published_entry_route":"/","published_at":"2026-12-28T00:35:00.306947Z","head_version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","latest_verified_version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","update_available":false}
+HTTP 200
+--- 6) Published app Host serves embedded dist and /sdk.js ---
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>山野咖啡 · 本地验证应用</title>
+  <script src="/sdk.js"></script>
+  <script src="/assets/app.js" defer></script>
+/sdk.js HTTP 200 content-type=application/javascript; charset=utf-8
+--- 7) atomsdb PUT + GET via app Host (same boundary the app UI/SDK uses) ---
+{"key":"booking:1","value":{"name":"林小满","time":"19:30"},"updated_at":"2026-12-28T00:35:00.353077Z"}
+HTTP 200
+{"namespace":"shanye-verify","client_id":"apicheck-client","items":[{"key":"booking:1","value":{"name":"林小满","time":"19:30"},"updated_at":"2026-12-28T00:35:00.353077Z"}],"total":1}
+HTTP 200
+--- 8) Unpublish -> app Host 404, DB app_state retained ---
+{"project_id":"e0b7c43d-64c5-407a-a4f5-4bca1d8eb496","slug":"shanye-verify","published_version_id":null,"published_url":null,"published_entry_route":"/","published_at":"2026-12-28T00:35:00.306947Z","head_version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","latest_verified_version_id":"b2cb75fd-9df2-4da3-b25b-246004245b34","update_available":true}
+HTTP 200
+{"error": {"code": "app_not_found", "message": "App not found"}, "request_id": "req_7568ca6df3194ca5bbeb76292ea7f6d5"}
+HTTP 404
+namespace|key|value
+shanye-verify|booking:1|{"name": "林小满", "time": "19:30"}
+(1 row)

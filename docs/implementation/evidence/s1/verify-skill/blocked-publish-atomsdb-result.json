@@ -1,0 +1,38 @@
+{
+  "feature": "publish-atomsdb",
+  "status": "failed",
+  "passed": false,
+  "started_at": "2026-12-28T00:32:12.753Z",
+  "finished_at": "2026-12-28T00:32:32.388Z",
+  "feature_args": {
+    "feature": "publish-atomsdb",
+    "evidence-dir": "/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/docs/implementation/evidence/s1/verify-skill",
+    "run-dir": "/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.tmp/verify/s1-08-real",
+    "web-url": "http://localhost:8123",
+    "app-domain": "alfred-develop.online"
+  },
+  "steps": [
+    {
+      "id": "bootstrap-home",
+      "status": "passed",
+      "detail": "first visit bootstrapped anonymous owner and rendered home",
+      "at": "2026-12-28T00:32:14.778Z",
+      "cookieHttpOnly": true
+    },
+    {
+      "id": "open-workspace",
+      "status": "passed",
+      "detail": "navigated to /projects/a8d1c13d-80de-4339-b2f9-fdcf1c288a52 via nav project list",
+      "at": "2026-12-28T00:32:15.050Z"
+    },
+    {
+      "id": "precondition-seed",
+      "status": "passed",
+      "detail": "seeded verified V1 ecd36cb6-ee21-4913-8ff3-0f55d06ac65c + dist artifact (stand-in)",
+      "at": "2026-12-28T00:32:15.631Z",
+      "standIn": true,
+      "versionId": "ecd36cb6-ee21-4913-8ff3-0f55d06ac65c"
+    }
+  ],
+  "error": "locator.waitFor: Timeout 15000ms exceeded.\nCall log:\n  - waiting for locator('[data-testid=\"version-selector\"]') to be visible\n\n    at runPublishAtomsdb (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:350:25)\n    at async main (/Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:664:14)\n    at async file:///Users/alfredchaos/orca/workspaces/super-atoms/s1-08-verify-skill/.agents/skills/verify-super-atoms/scripts/drive.mjs:714:3"
+}

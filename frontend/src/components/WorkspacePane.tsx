@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Maximize2Icon, Minimize2Icon, PanelRightCloseIcon } from "lucide-react";
+import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { cn } from "cn";
 
 import { RouteLoading } from "@/components/states";
@@ -11,7 +11,6 @@ const OverviewTab = lazy(() => import("@/components/workspace/OverviewTab"));
 const PreviewTab = lazy(() => import("@/components/workspace/PreviewTab"));
 const CanvasTab = lazy(() => import("@/components/workspace/CanvasTab"));
 const FilesTab = lazy(() => import("@/components/workspace/FilesTab"));
-const EventsBadge = lazy(() => import("@/components/workspace/EventsBadge"));
 
 export type WorkspaceTabId = "overview" | "preview" | "canvas" | "files";
 
@@ -29,13 +28,30 @@ export interface WorkspacePaneProps {
   onTabChange?: (tab: WorkspaceTabId) => void;
   selectedVersionId?: string | null;
   onSelectVersion?: (versionId: string) => void;
-  onOpenPreview?: (versionId: string) => void;
+  onOpenPreview?: (versionId?: string | null) => void;
   onOpenCard?: (cardId: string, card?: Card) => void;
   onOpenBot?: (bot: CanvasBotInfo) => void;
   width?: number;
   maximized?: boolean;
   onCollapse?: () => void;
   onToggleMaximize?: () => void;
+}
+
+export function PanelRightGlyph({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="3" />
+      <path d="M14 4h4a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-4z" fill="currentColor" stroke="none" />
+    </svg>
+  );
 }
 
 /**
@@ -75,14 +91,14 @@ export function WorkspacePane({
           ? "w-full min-w-0"
           : isMaximized
             ? "w-full min-w-0 flex-1 border-l-0"
-            : "min-w-[320px] max-w-[calc(100%-320px)] shrink-0 border-l border-border",
+            : "min-w-[320px] max-w-[calc(100%-320px)] shrink-0 border-l border-[#EDE4DA]",
       )}
     >
-      <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
+      <header className="flex h-[46px] flex-[0_0_46px] shrink-0 items-center gap-1 border-b border-[#EDE4DA] bg-background pl-3.5 pr-2">
         <div
           role="tablist"
           aria-label="项目工作区"
-          className="scrollbar-thin flex min-w-0 items-center gap-1 overflow-x-auto"
+          className="scrollbar-thin flex h-full min-w-0 items-center gap-0.5 overflow-x-auto"
           data-testid="workspace-tabs"
         >
           {WORKSPACE_TABS.map((tab) => {
@@ -97,10 +113,10 @@ export function WorkspacePane({
                 data-tab={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative shrink-0 rounded-md px-2.5 py-2 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  "relative inline-flex h-full shrink-0 items-center px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   active
-                    ? "font-medium text-foreground after:absolute after:inset-x-2 after:-bottom-[9px] after:h-0.5 after:rounded-full after:bg-primary"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "font-bold text-foreground after:absolute after:inset-x-3 after:-bottom-px after:h-0.5 after:rounded-full after:bg-primary"
+                    : "font-medium text-muted-foreground hover:text-foreground",
                 )}
               >
                 {tab.label}
@@ -108,10 +124,7 @@ export function WorkspacePane({
             );
           })}
         </div>
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <Suspense fallback={null}>
-            <EventsBadge />
-          </Suspense>
+        <div className="ml-auto flex shrink-0 items-center gap-0.5">
           {!narrow && onToggleMaximize && (
             <button
               type="button"
@@ -122,9 +135,9 @@ export function WorkspacePane({
               className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {maximized ? (
-                <Minimize2Icon className="size-3.5" aria-hidden="true" />
+                <Minimize2Icon className="size-[15px]" aria-hidden="true" />
               ) : (
-                <Maximize2Icon className="size-3.5" aria-hidden="true" />
+                <Maximize2Icon className="size-[15px]" aria-hidden="true" />
               )}
             </button>
           )}
@@ -137,7 +150,7 @@ export function WorkspacePane({
               onClick={onCollapse}
               className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <PanelRightCloseIcon className="size-4" aria-hidden="true" />
+              <PanelRightGlyph className="size-4" />
             </button>
           )}
         </div>
@@ -146,11 +159,18 @@ export function WorkspacePane({
       <div
         id={`workspace-panel-${activeTab}`}
         role="tabpanel"
-        className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto p-4"
+        className="scrollbar-thin min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-[14px] pb-[18px] pt-3"
       >
         <Suspense fallback={<RouteLoading label="加载分区…" />}>
           {activeTab === "overview" && (
-            <OverviewTab projectId={projectId} conversationId={conversationId} />
+            <OverviewTab
+              projectId={projectId}
+              conversationId={conversationId}
+              onOpenPreview={() => {
+                if (onOpenPreview) onOpenPreview(null);
+                else setActiveTab("preview");
+              }}
+            />
           )}
           {activeTab === "preview" && (
             <PreviewTab
@@ -164,7 +184,7 @@ export function WorkspacePane({
             <CanvasTab
               projectId={projectId}
               conversationId={conversationId}
-              onOpenPreview={onOpenPreview}
+              onOpenPreview={(versionId) => onOpenPreview?.(versionId)}
               onOpenCard={onOpenCard}
               onOpenBot={onOpenBot}
             />

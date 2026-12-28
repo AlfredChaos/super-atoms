@@ -5,12 +5,15 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from "react";
-import { PanelRightOpenIcon } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { cn } from "cn";
 
 import { ChatPane } from "@/components/ChatPane";
-import { WorkspacePane, type WorkspaceTabId } from "@/components/WorkspacePane";
+import {
+  PanelRightGlyph,
+  WorkspacePane,
+  type WorkspaceTabId,
+} from "@/components/WorkspacePane";
 import type { CanvasBotInfo } from "@/components/workspace/canvas/canvas-types";
 import { pickDefaultConversation } from "@/lib/conversation";
 import {
@@ -290,7 +293,7 @@ export default function WorkspacePage() {
           onClick={() => setRightPaneState("open")}
           className="absolute right-2 top-2 z-20 flex size-8 items-center justify-center rounded-lg border border-border bg-card/90 text-muted-foreground shadow-sm outline-none backdrop-blur transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
-          <PanelRightOpenIcon className="size-4" aria-hidden="true" />
+          <PanelRightGlyph className="size-4" />
         </button>
       )}
     </div>

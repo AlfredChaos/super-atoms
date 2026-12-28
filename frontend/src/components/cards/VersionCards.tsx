@@ -193,6 +193,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
     <CardShell
       kind="preview"
       title={`版本 ${versionNumber !== undefined ? `V${versionNumber}` : (versionId ?? "预览")}`}
+      kicker={`版本 · ${versionStatus ? (VERSION_STATUS_LABELS[versionStatus] ?? versionStatus) : "VERSION"}`}
       icon={<EyeIcon className="size-3.5" aria-hidden="true" />}
       state={state}
       stateLabel={versionStatus ? (VERSION_STATUS_LABELS[versionStatus] ?? versionStatus) : undefined}
@@ -216,7 +217,11 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
           <span className="text-[11px] text-muted-foreground">可设为该会话当前基线</span>
         )}
       </div>
-      {summary && <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-body">{summary}</p>}
+      {summary && (
+        <p className="max-w-[60ch] whitespace-pre-wrap break-words text-[12.5px] leading-[1.65] text-body">
+          {summary}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-1.5">
         <Button
           size="xs"

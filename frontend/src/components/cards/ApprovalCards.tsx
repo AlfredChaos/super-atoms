@@ -74,6 +74,7 @@ export function ApprovalCard({ card, payload, state, actions }: CardRenderProps)
     <CardShell
       kind="approval"
       title={title}
+      kicker="需要你 · APPROVAL"
       icon={<ShieldAlertIcon className="size-3.5" aria-hidden="true" />}
       state={state}
       createdAt={card.created_at}
@@ -81,7 +82,7 @@ export function ApprovalCard({ card, payload, state, actions }: CardRenderProps)
       {blastText && (
         <p
           data-testid="approval-blast-radius"
-          className="rounded-lg bg-warning-soft px-2.5 py-2 text-xs leading-relaxed text-warning"
+          className="rounded-[10px] bg-[#FAF4EE] px-2.5 py-2 text-[12.5px] leading-[1.65] text-body"
         >
           <span className="font-medium">影响范围</span>
           {blastText.startsWith("影响范围") ? blastText.slice("影响范围".length) : `：${blastText}`}
@@ -127,6 +128,7 @@ export function ApprovalCard({ card, payload, state, actions }: CardRenderProps)
                 }
                 disabled={pendingAction !== null}
                 onClick={() => void submit(action.id, action.label ?? action.id)}
+                className="rounded-full"
               >
                 {pendingAction === action.id ? "提交中…" : (action.label ?? action.id)}
               </Button>
@@ -219,6 +221,7 @@ export function QuestionCard({ card, payload, state, actions }: CardRenderProps)
     <CardShell
       kind="question"
       title={title}
+      kicker="需要你 · QUESTION"
       icon={<CircleHelpIcon className="size-3.5" aria-hidden="true" />}
       state={state}
       createdAt={card.created_at}
@@ -395,6 +398,7 @@ export function ConnectorAuthCard({ card, payload, state, actions, request }: Ca
     <CardShell
       kind="connector_auth"
       title={displayName}
+      kicker="需要你 · CONNECTOR"
       icon={<PlugIcon className="size-3.5" aria-hidden="true" />}
       state={state}
       createdAt={card.created_at}

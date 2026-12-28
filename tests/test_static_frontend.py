@@ -212,6 +212,9 @@ def test_root_and_static_assets_have_correct_content_and_mime(
         assert index.status_code == 200
         assert index.headers["content-type"].startswith("text/html")
         assert index.headers.get("X-Request-Id")
+        assert index.headers["content-security-policy"] == (
+            "script-src 'self' https://static.cloudflareinsights.com"
+        )
         assert SPA_SENTINEL in index.text
 
         explicit_index = client.get("/index.html")

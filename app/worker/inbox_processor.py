@@ -60,6 +60,7 @@ from app.domain.models import (
     InboxEvent,
     Message,
     Project,
+    Version,
 )
 from app.domain.token_usage import token_budget_error_for_project
 from app.worker.common import (
@@ -528,8 +529,13 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
             ticket_id = str(finalized.ticket.id)
         if finalized.assignment is not None:
             assignment_id = str(finalized.assignment.id)
+        auto_name_conversation_id = str(conv.id) if conv is not None else None
     if ticket_id is not None:
         _enqueue_run_attempt(ticket_id, assignment_id)
+    elif auto_name_conversation_id is not None:
+        _maybe_enqueue_auto_name_after_milo_reply(
+            str(snapshot["project_id"]), auto_name_conversation_id
+        )
     return f"processed:{outcome}"
 
 
@@ -859,6 +865,65 @@ def _event_delta_text(event: DomainEvent) -> str | None:
     return None
 
 
+def _maybe_enqueue_auto_name_after_milo_reply(
+    project_id: str, conversation_id: str
+) -> None:
+    """Name pure-tool conversations (no draft version) after Milo's first turn."""
+    from app.worker.naming import is_default_conversation_title
+
+    project_uuid = _parse_uuid(project_id)
+    conversation_uuid = _parse_uuid(conversation_id)
+    if project_uuid is None or conversation_uuid is None:
+        return
+    with session_scope() as session:
+        project = session.get(Project, project_uuid)
+        conversation = session.get(Conversation, conversation_uuid)
+        if project is None or conversation is None:
+            return
+        if not is_default_conversation_title(conversation.title):
+            return
+        # Draft-producing flows enqueue naming from attempt.py; only fill the
+        # gap for conversations that never get a draft version.
+        has_version = session.scalar(
+            select(Version.id)
+            .where(Version.conversation_id == conversation.id)
+            .limit(1)
+        )
+        if has_version is not None:
+            return
+        has_user_message = session.scalar(
+            select(Message.id)
+            .where(
+                Message.conversation_id == conversation.id,
+                Message.role == "user",
+                Message.status != "cancelled",
+            )
+            .limit(1)
+        )
+        if has_user_message is None:
+            return
+        has_milo_reply = session.scalar(
+            select(Message.id)
+            .where(
+                Message.conversation_id == conversation.id,
+                Message.role == "bot",
+                Message.agent_key == "milo",
+                Message.status == "completed",
+            )
+            .limit(1)
+        )
+        if has_milo_reply is None:
+            return
+    try:
+        from app.worker import tasks
+
+        tasks.enqueue_auto_name(
+            project_id=str(project_uuid), conversation_id=str(conversation_uuid)
+        )
+    except Exception as exc:  # queue optional in tests/CLI
+        logger.warning("failed to enqueue auto_name: %s", redact_text(str(exc)))
+
+
 def _stream_milo_reply(
     snapshot: dict[str, Any],
     *,
@@ -968,10 +1033,6 @@ def _stream_milo_reply(
             push_delta(delta)
             return
         if domain_event.internal:
-            return
-        if domain_event.type == "run.step":
-            # Milo chat runs have no ticket/assignment; tool audits live in
-            # tool_calls instead of ticket-scoped run.step events.
             return
         if domain_event.type == "bot.status":
             status = str((domain_event.data or {}).get("status") or "")

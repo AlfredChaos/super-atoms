@@ -33,7 +33,9 @@ function mockNarrowViewport(matches: boolean) {
   }));
 }
 
-function installCanvasApi(options: { snapshot?: CanvasSnapshot } = {}) {
+function installCanvasApi(
+  options: { snapshot?: CanvasSnapshot; versions?: typeof VERSION[] } = {},
+) {
   const assets = new Map<string, Asset>([
     [ASSET_HERO.id, ASSET_HERO],
     [ASSET_FAILED.id, ASSET_FAILED],
@@ -46,7 +48,7 @@ function installCanvasApi(options: { snapshot?: CanvasSnapshot } = {}) {
     }
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/versions`) {
       return jsonResponse({
-        items: [
+        items: options.versions ?? [
           VERSION,
           { ...VERSION, id: "v_2", number: 2, summary: "新增预约表单" },
         ],
@@ -103,7 +105,7 @@ function installCanvasApi(options: { snapshot?: CanvasSnapshot } = {}) {
 
 function renderCanvasTab(
   props: Partial<Parameters<typeof CanvasTab>[0]> = {},
-  options: { snapshot?: CanvasSnapshot } = {},
+  options: { snapshot?: CanvasSnapshot; versions?: typeof VERSION[] } = {},
 ) {
   const queryClient = createQueryClient();
   const onOpenPreview = vi.fn();
@@ -141,6 +143,22 @@ afterEach(() => {
 });
 
 describe("CanvasTab narrow list fallback (<1024px)", () => {
+  it("shows the two newest versions in the title label when three or more exist", async () => {
+    renderCanvasTab(
+      {},
+      {
+        versions: [
+          { ...VERSION, id: "v_3", number: 3, summary: "第三版" },
+          { ...VERSION, id: "v_2", number: 2, summary: "第二版" },
+          { ...VERSION, id: "v_1", number: 1, summary: "第一版" },
+        ],
+      },
+    );
+    await screen.findByTestId("canvas-list-fallback");
+    expect(await screen.findByText(/山野咖啡.*V3 \/ V2/)).toBeInTheDocument();
+    expect(screen.queryByText(/V2 \/ V1/)).not.toBeInTheDocument();
+  });
+
   it("renders nodes/groups as a list and routes version/card/bot clicks to their surfaces", async () => {
     const { onOpenPreview, onOpenCard, onOpenBot } = renderCanvasTab();
     const list = await screen.findByTestId("canvas-list-fallback");

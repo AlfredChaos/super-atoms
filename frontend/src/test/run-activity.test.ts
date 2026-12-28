@@ -68,6 +68,21 @@ describe("humanizeRunStep", () => {
     });
   });
 
+  it("maps Milo system tool step titles to Chinese labels", () => {
+    expect(humanizeRunStep("完成工具 create_project", null)).toMatchObject({
+      title: "创建项目",
+    });
+    expect(humanizeRunStep("调用工具 create_issue", null)).toMatchObject({
+      title: "创建 Issue",
+    });
+    expect(humanizeRunStep("完成工具 add_issue_dependency", null)).toMatchObject({
+      title: "添加依赖",
+    });
+    expect(humanizeRunStep("完成工具 create_schedule", null)).toMatchObject({
+      title: "创建定时任务",
+    });
+  });
+
   it("parses tool JSON titles and omits raw JSON/file contents from detail", () => {
     const titleJson = JSON.stringify({ tool: "file_write", args: { path: "src/App.tsx" } });
     expect(humanizeRunStep(titleJson, JSON.stringify({ content: "SECRET".repeat(100) }))).toEqual({
@@ -140,6 +155,35 @@ describe("groupRunSteps", () => {
     expect(groups[1].status).toBe("working");
     expect(groups[1].finishedAt).toBeNull();
     expect(groups[2].status).toBe("failed");
+  });
+
+  it("keeps separate ticketless Milo runs as distinct activity groups", () => {
+    const groups = groupRunSteps([
+      step({
+        key: "m1",
+        ticket_id: null,
+        assignment_id: null,
+        agent_key: "milo",
+        run_id: "r1",
+        step_index: 0,
+        status: "done",
+        started_at: base,
+        finished_at: base + 100,
+      }),
+      step({
+        key: "m2",
+        ticket_id: null,
+        assignment_id: null,
+        agent_key: "milo",
+        run_id: "r2",
+        step_index: 0,
+        status: "done",
+        started_at: base + 1000,
+        finished_at: base + 1100,
+      }),
+    ]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((group) => group.steps[0]?.key)).toEqual(["m1", "m2"]);
   });
 
   it("classifies step phases", () => {

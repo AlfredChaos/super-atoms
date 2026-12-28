@@ -75,10 +75,14 @@ def w5_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch):
     from app.worker import tasks
 
     queued: list[dict[str, Any]] = []
+    auto_names: list[dict[str, Any]] = []
     monkeypatch.setattr(
         tasks, "enqueue_run_ticket_attempt", lambda **kwargs: queued.append(kwargs) or 1
     )
     monkeypatch.setattr(tasks, "enqueue_process_inbox", lambda **kwargs: 1)
+    monkeypatch.setattr(
+        tasks, "enqueue_auto_name", lambda **kwargs: auto_names.append(kwargs) or 1
+    )
     try:
         yield {
             "server": server,
@@ -86,6 +90,7 @@ def w5_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch):
             "project_id": project_id,
             "owner_hash": owner_hash,
             "queued": queued,
+            "auto_names": auto_names,
         }
     finally:
         server.stop()
@@ -387,6 +392,130 @@ def test_milo_triage_failure_records_failed_reply_without_leaking(w5_env) -> Non
         and payload.get("status") == "blocked"
         for _seq, typ, payload in events
     )
+
+
+def test_pure_tool_conversation_enqueues_auto_name_after_milo_reply(w5_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.conversations import create_conversation
+    from app.domain.models import Project
+    from app.worker import tasks
+
+    state = w5_env["state"]
+    project_id = w5_env["project_id"]
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        conversation = create_conversation(session, project)
+        session.commit()
+        conversation_id = conversation.id
+    finally:
+        session.close()
+    assert (
+        _scalar("SELECT title FROM conversations WHERE id = %s", (conversation_id,))
+        == "新会话"
+    )
+    state.reply_text = _decision_json("ignore", "project management", 0.95)
+    state.tool_calls = [{"name": "list_projects", "arguments": {}}]
+    state.chat_reply_text = "你现在有 1 个项目。"
+    event_id, _msg = _send_message(project_id, conversation_id, "看看现在有哪些项目")
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:ignore"
+    assert w5_env["auto_names"] == [
+        {"project_id": str(project_id), "conversation_id": str(conversation_id)}
+    ]
+    assert (
+        _scalar(
+            "SELECT count(*) FROM versions WHERE conversation_id = %s",
+            (conversation_id,),
+        )
+        == 0
+    )
+
+
+def test_manually_titled_conversation_is_not_enqueued_for_auto_name(w5_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.conversations import create_conversation
+    from app.domain.models import Project
+    from app.worker import tasks
+
+    state = w5_env["state"]
+    project_id = w5_env["project_id"]
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        conversation = create_conversation(session, project, title="我手动改的标题")
+        session.commit()
+        conversation_id = conversation.id
+    finally:
+        session.close()
+    state.reply_text = _decision_json("ignore", "project management", 0.95)
+    state.tool_calls = [{"name": "list_projects", "arguments": {}}]
+    state.chat_reply_text = "你现在有 1 个项目。"
+    event_id, _msg = _send_message(project_id, conversation_id, "看看现在有哪些项目")
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:ignore"
+    assert w5_env["auto_names"] == []
+    assert (
+        _scalar("SELECT title FROM conversations WHERE id = %s", (conversation_id,))
+        == "我手动改的标题"
+    )
+
+
+def test_milo_tool_calls_persist_as_run_steps_for_chat_refresh(w5_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.conversations import create_conversation
+    from app.domain.models import Project
+    from app.domain.overview import run_steps_snapshot
+    from app.worker import tasks
+
+    state = w5_env["state"]
+    project_id = w5_env["project_id"]
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        conversation = create_conversation(session, project, title="主聊天")
+        session.commit()
+        conversation_id = conversation.id
+    finally:
+        session.close()
+    state.reply_text = _decision_json("ignore", "project management", 0.95)
+    state.tool_calls = [
+        {"name": "create_project", "arguments": {"name": "咖啡预约", "description": "预约页"}}
+    ]
+    state.chat_reply_text = "已经为你创建项目「咖啡预约」。"
+    event_id, _msg = _send_message(project_id, conversation_id, "帮我创建项目咖啡预约")
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:ignore"
+    step_events = _rows(
+        "SELECT payload FROM project_events WHERE project_id = %s AND type = 'run.step' "
+        "AND conversation_id = %s ORDER BY seq",
+        (project_id, conversation_id),
+    )
+    payloads = [row[0] for row in step_events]
+    assert ("调用工具 create_project", "working") in [
+        (item.get("title"), item.get("status")) for item in payloads
+    ]
+    assert ("完成工具 create_project", "done") in [
+        (item.get("title"), item.get("status")) for item in payloads
+    ]
+    assert all(item.get("agent_key") == "milo" for item in payloads)
+    assert all(item.get("ticket_id") is None for item in payloads)
+
+    session = get_session_factory()()
+    try:
+        steps = run_steps_snapshot(
+            session, project_id=project_id, conversation_id=conversation_id
+        )
+    finally:
+        session.close()
+    matched = [step for step in steps if step["title"] == "完成工具 create_project"]
+    assert matched, steps
+    assert matched[0]["status"] == "done"
+    assert matched[0]["agent_key"] == "milo"
+    assert matched[0]["ticket_id"] is None
 
 
 def test_milo_system_tools_create_project_issues_and_dependency_dag(w5_env) -> None:

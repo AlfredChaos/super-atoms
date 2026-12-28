@@ -86,6 +86,31 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   build: { title: "构建版本", verb: "构建" },
   verify: { title: "验收检查", verb: "验收" },
   acceptance_check: { title: "验收检查", verb: "验收" },
+  // Milo system tools (W7-P2-3): chat tool steps get their own Chinese labels.
+  create_project: { title: "创建项目", verb: "创建" },
+  create_issue: { title: "创建 Issue", verb: "创建" },
+  add_issue_dependency: { title: "添加依赖", verb: "添加" },
+  remove_issue_dependency: { title: "移除依赖", verb: "移除" },
+  update_project: { title: "更新项目", verb: "更新" },
+  update_issue: { title: "更新 Issue", verb: "更新" },
+  create_schedule: { title: "创建定时任务", verb: "创建" },
+  update_schedule: { title: "更新定时任务", verb: "更新" },
+  toggle_schedule: { title: "切换定时任务", verb: "切换" },
+  set_default_project: { title: "设置默认项目", verb: "设置" },
+  remember: { title: "记录项目记忆", verb: "记录" },
+  list_projects: { title: "查看项目", verb: "查看" },
+  list_issues: { title: "查看 Issue", verb: "查看" },
+  get_project: { title: "查看项目详情", verb: "查看" },
+  get_issue: { title: "查看 Issue 详情", verb: "查看" },
+  get_issue_dag: { title: "查看依赖图", verb: "查看" },
+  list_versions: { title: "查看版本", verb: "查看" },
+  get_version: { title: "查看版本详情", verb: "查看" },
+  get_project_overview: { title: "查看项目概览", verb: "查看" },
+  list_schedules: { title: "查看定时任务", verb: "查看" },
+  list_conversations: { title: "查看会话", verb: "查看" },
+  list_agents: { title: "查看智能体", verb: "查看" },
+  list_skills: { title: "查看技能", verb: "查看" },
+  list_connectors: { title: "查看连接器", verb: "查看" },
 };
 
 const MAX_TITLE_CHARS = 80;
@@ -325,8 +350,15 @@ export function activityGroupKey(step: {
   ticket_id: string | null;
   assignment_id: string | null;
   agent_key: string;
+  run_id?: string | null;
 }): string {
-  return `${step.ticket_id ?? "ticket"}:${step.assignment_id ?? "assignment"}:${step.agent_key}`;
+  const base = `${step.ticket_id ?? "ticket"}:${step.assignment_id ?? "assignment"}:${step.agent_key}`;
+  // Milo's tool runs have no ticket/assignment; keep each conversational turn
+  // as its own activity group instead of merging all turns in the chat.
+  if (!step.ticket_id && !step.assignment_id && step.run_id) {
+    return `${base}:${step.run_id}`;
+  }
+  return base;
 }
 
 function finalRoundSteps(sorted: RunStepLike[]): RunStepLike[] {

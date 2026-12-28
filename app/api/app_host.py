@@ -61,6 +61,14 @@ def clear_app_asset_cache() -> None:
         _ASSET_CACHE.clear()
 
 
+DASHBOARD_CSP = "script-src 'self' https://static.cloudflareinsights.com"
+
+
+def dashboard_security_headers() -> dict[str, str]:
+    """Dashboard CSP: allows the Cloudflare Insights beacon script only."""
+    return {"content-security-policy": DASHBOARD_CSP}
+
+
 def app_security_headers(settings: Settings) -> dict[str, str]:
     domain = (settings.public_app_domain or "").strip().lower().rstrip(".")
     ancestors = ["'self'"]
@@ -354,6 +362,12 @@ class HostRoutingMiddleware:
         is_apps_api = path == "/api/apps" or path.startswith("/api/apps/")
 
         if route.kind == "dashboard":
+            wrapped = _wrapped_send(
+                send,
+                security_headers=dashboard_security_headers(),
+                no_store=False,
+                strip_cookies=False,
+            )
             if path == "/sdk.js":
                 await _send_error(
                     scope,
@@ -372,7 +386,7 @@ class HostRoutingMiddleware:
                     message="Host does not match namespace",
                 )
                 return
-            await self.app(scope, receive, send)
+            await self.app(scope, receive, wrapped)
             return
 
         # App host.

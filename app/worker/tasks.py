@@ -177,6 +177,24 @@ def retry_card_action(
     return f"retry_card_action:{card_id}:{retry_target}:{outcome}"
 
 
+@app.task(name="asset_job", pass_context=True)
+def asset_job(context: JobContext, job_id: str) -> str:
+    from app.worker.asset_jobs import process_asset_job
+
+    outcome = process_asset_job(job_id)
+    logger.info(
+        "asset_job completed",
+        extra={
+            "action": "asset_job_completed",
+            "task": "asset_job",
+            "job_id": _job_id(context),
+            "asset_job_id": job_id,
+            "outcome": outcome,
+        },
+    )
+    return f"asset_job:{job_id}:{outcome}"
+
+
 def _defer(task: Any, task_name: str, **kwargs: Any) -> int | None:
     """Best-effort defer; logs and returns None if the queue schema is absent."""
     try:
@@ -232,6 +250,10 @@ def enqueue_build_version(
     if assignment_id is not None:
         kwargs["assignment_id"] = assignment_id
     return _defer(build_version, "build_version", **kwargs)
+
+
+def enqueue_asset_job(job_id: str) -> int | None:
+    return _defer(asset_job, "asset_job", job_id=job_id)
 
 
 def enqueue_retry_card_action(

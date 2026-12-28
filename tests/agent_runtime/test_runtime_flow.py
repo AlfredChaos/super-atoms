@@ -116,6 +116,7 @@ def test_all_four_cloned_agents_build_with_template_whitelists(
             "file.read",
             "file.write",
             "file.delete",
+            "asset.use",
         }
         pip_tools = agent_by_key(session, project_env["project_id"], "pip").tools_whitelist
         assert "file.write" not in pip_tools

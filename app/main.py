@@ -20,6 +20,8 @@ from pydantic import ValidationError as PydanticValidationError
 
 from app.api.app_host import HostRoutingMiddleware
 from app.api.apps import router as apps_router
+from app.api.assets import router as assets_router
+from app.api.canvas import router as canvas_router
 from app.api.cards import router as cards_router
 from app.api.connectors import router as connectors_router
 from app.api.console import router as console_router
@@ -109,6 +111,8 @@ def create_app() -> FastAPI:
     application.include_router(schedules_router)
     application.include_router(webhooks_router)
     application.include_router(console_router)
+    application.include_router(assets_router)
+    application.include_router(canvas_router)
     application.include_router(connectors_router)
     application.include_router(tool_grants_router)
     return application

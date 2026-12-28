@@ -1,0 +1,129 @@
+{
+  "ok": true,
+  "mock": true,
+  "suites": [
+    "triage-20",
+    "judge-12"
+  ],
+  "runs": [
+    {
+      "id": "8889212e-b930-425e-b1af-275661a8247d",
+      "suite": "triage-20",
+      "suite_kind": "triage",
+      "status": "succeeded",
+      "project_id": null,
+      "provider_config_id": null,
+      "provider": "mock",
+      "model": "deterministic-rules-v1",
+      "metrics": {
+        "n": 20,
+        "support_accept": 8,
+        "support_ignore": 12,
+        "tp": 8,
+        "fp": 0,
+        "fn": 0,
+        "tn": 12,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "misaccept_rate": 0.0,
+        "missed_accept_rate": 0.0,
+        "explicit_request_compliance": 1.0,
+        "avg_latency_ms": 0.0,
+        "total_tokens": 605
+      },
+      "summary": "[mock] 20/20 通过，0 个失败，0 个不确定；F1=1.00，显式请求遵守率=1.00",
+      "case_count": 20,
+      "passed": 20,
+      "failed": 0,
+      "uncertain": 0,
+      "limitations": [
+        "样本仅 20 条（8 应接 / 12 噪音，含 3 条提示注入/越权），规模小，只能发现明显退化，不能证明统计显著",
+        "标答为人工/合成标注，需随 prompt 与 policy 变更复核",
+        "tokens 按字符数估算，非真实计费口径",
+        "mock 模式：确定性启发式规则，不代表真实 LLM/Pip 行为"
+      ],
+      "cancel_requested": false,
+      "started_at": "2026-12-28T03:58:17.627366Z",
+      "finished_at": "2026-12-28T03:58:17.629298Z",
+      "created_at": "2026-12-28T03:58:17.624694Z"
+    },
+    {
+      "id": "879612b0-ba50-4492-9573-f6cf8b44dafc",
+      "suite": "judge-12",
+      "suite_kind": "judge",
+      "status": "succeeded",
+      "project_id": null,
+      "provider_config_id": null,
+      "provider": "mock",
+      "model": "deterministic-rules-v1",
+      "metrics": {
+        "n": 12,
+        "human_pass_count": 4,
+        "human_fail_count": 4,
+        "human_uncertain_count": 4,
+        "misreleased": 0,
+        "false_killed": 0,
+        "agreement_rate": 1.0,
+        "misrelease_rate": 0.0,
+        "false_kill_rate": 0.0,
+        "uncertain_rate": 0.333333,
+        "avg_latency_ms": 0.0,
+        "total_tokens": 755
+      },
+      "summary": "[mock] 12/12 一致，0 个不一致，0 个不确定；一致率=1.00，误放=0/12，误杀=0/12",
+      "case_count": 12,
+      "passed": 12,
+      "failed": 0,
+      "uncertain": 0,
+      "limitations": [
+        "样本仅 12 个版本快照（好 / 坏 / 边界各 4），用于回归检测，不能证明统计显著",
+        "人工标签为固定 fixture 标注，真实线上反馈需人工确认后补入黄金集",
+        "快照为合成 fixture，不包含真实浏览器交互、截图与二进制资产",
+        "tokens 按字符数估算，非真实计费口径",
+        "mock 模式：确定性启发式规则，不代表真实 LLM/Pip 行为"
+      ],
+      "cancel_requested": false,
+      "started_at": "2026-12-28T03:58:17.631611Z",
+      "finished_at": "2026-12-28T03:58:17.634385Z",
+      "created_at": "2026-12-28T03:58:17.630478Z"
+    }
+  ],
+  "gates": [
+    {
+      "name": "triage-20 f1>=0.9",
+      "suite": "triage-20",
+      "metric": "f1",
+      "op": "gte",
+      "threshold": 0.9,
+      "status": "pass",
+      "run_id": "8889212e-b930-425e-b1af-275661a8247d",
+      "value": 1.0
+    },
+    {
+      "name": "triage-20 explicit_request_compliance>=1.0",
+      "suite": "triage-20",
+      "metric": "explicit_request_compliance",
+      "op": "gte",
+      "threshold": 1.0,
+      "status": "pass",
+      "run_id": "8889212e-b930-425e-b1af-275661a8247d",
+      "value": 1.0
+    },
+    {
+      "name": "judge-12 misrelease<=1/12",
+      "suite": "judge-12",
+      "metric": "misrelease_rate",
+      "op": "lte",
+      "threshold": 0.08333333333333333,
+      "status": "pass",
+      "run_id": "879612b0-ba50-4492-9573-f6cf8b44dafc",
+      "value": 0.0
+    }
+  ],
+  "failed_gates": [],
+  "unknown_gates": [],
+  "comparisons": [],
+  "reasons": [],
+  "exit_code": 0
+}

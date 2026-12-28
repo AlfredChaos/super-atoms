@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import signal
 
 import pytest
@@ -119,4 +120,98 @@ def test_s1_02_placeholder_tasks_are_registered(db_url: str) -> None:
         "retry_card_action",
         "build_version",
     } <= set(tasks.app.tasks)
+
+
+def test_nested_defer_after_async_open_keeps_worker_connector_open(db_url: str) -> None:
+    _setup(db_url)
+    script = """
+import asyncio
+
+from procrastinate import SyncPsycopgConnector
+
+from app.worker import tasks
+
+
+async def main() -> None:
+    assert tasks.defer_app is not tasks.app
+    assert isinstance(tasks.defer_app.connector, SyncPsycopgConnector)
+    async with tasks.app.open_async():
+        connector = tasks.app.connector
+        pool = connector._async_pool
+        assert pool is not None
+        inbox_job = tasks.enqueue_process_inbox("inbox-nested-e2e")
+        attempt_job = tasks.enqueue_run_ticket_attempt(
+            "ticket-nested-e2e", "assignment-nested-e2e"
+        )
+        assert inbox_job is not None
+        assert attempt_job is not None
+        assert tasks.app.connector is connector
+        assert tasks.app.connector._async_pool is pool
+        assert not pool.closed
+        print(f"JOB_IDS={inbox_job},{attempt_job}")
+
+
+asyncio.run(main())
+"""
+    result = run_cmd([PYTHON, "-c", script], env={"DATABASE_URL": db_url}, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    line = next(line for line in result.stdout.splitlines() if line.startswith("JOB_IDS="))
+    inbox_job, attempt_job = (
+        int(value) for value in line.removeprefix("JOB_IDS=").split(",")
+    )
+    assert query(
+        db_url,
+        "SELECT task_name, args FROM procrastinate_jobs WHERE id = %s",
+        (inbox_job,),
+    ) == [("process_inbox", {"inbox_event_id": "inbox-nested-e2e"})]
+    assert query(
+        db_url,
+        "SELECT task_name, args FROM procrastinate_jobs WHERE id = %s",
+        (attempt_job,),
+    ) == [
+        (
+            "run_ticket_attempt",
+            {
+                "ticket_id": "ticket-nested-e2e",
+                "assignment_id": "assignment-nested-e2e",
+            },
+        )
+    ]
+
+
+def test_defer_failure_logs_repr_and_traceback(
+    db_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from app.worker import tasks
+
+    class BrokenJobManager:
+        def defer_job(self, job):
+            raise NotImplementedError()
+
+    class BrokenApp:
+        job_manager = BrokenJobManager()
+
+        def open(self):
+            return self
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+    monkeypatch.setattr(tasks, "defer_app", BrokenApp())
+    with caplog.at_level(logging.WARNING, logger="super_atoms.worker.tasks"):
+        job_id = tasks.enqueue_process_inbox("inbox-failure")
+    assert job_id is None
+    records = [record for record in caplog.records if record.name == "super_atoms.worker.tasks"]
+    assert records
+    record = records[-1]
+    assert "failed to defer process_inbox task" in record.getMessage()
+    assert "NotImplementedError()" in record.getMessage()
+    assert record.exc_info is not None or record.exc_text
+    assert "Traceback" in caplog.text
+    assert "NotImplementedError" in caplog.text
 

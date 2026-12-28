@@ -14,15 +14,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from typing import Any
 
 from procrastinate import JobContext
 
-from app.worker.app import get_worker_app
+from app.worker.app import get_defer_app, get_worker_app
 
 logger = logging.getLogger("super_atoms.worker.tasks")
 
 app = get_worker_app()
+# Enqueue-only app backed by SyncPsycopgConnector; never the worker async app.
+defer_app = get_defer_app()
+# Serializes the per-call open/close of defer_app's sync pool across threads.
+_defer_lock = threading.Lock()
 
 
 def _job_id(context: JobContext | None) -> int | None:
@@ -215,13 +220,19 @@ def asset_job(context: JobContext, job_id: str) -> str:
 
 
 def _defer(task: Any, task_name: str, **kwargs: Any) -> int | None:
-    """Best-effort defer; logs and returns None if the queue schema is absent."""
+    """Best-effort defer through the dedicated sync app (never the worker async app)."""
     try:
-        with app.open():
-            job_id = task.defer(**kwargs)
-        return int(job_id) if job_id is not None else None
+        job = task.configure().make_new_job(**kwargs)
+        with _defer_lock, defer_app.open():
+            deferred = defer_app.job_manager.defer_job(job)
+        return int(deferred.id) if deferred.id is not None else None
     except Exception as exc:
-        logger.warning("failed to defer %s task: %s", task_name, exc)
+        logger.warning(
+            "failed to defer %s task: %r",
+            task_name,
+            exc,
+            exc_info=True,
+        )
         return None
 
 

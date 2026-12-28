@@ -130,3 +130,12 @@ Super Atoms 是 24 小时墙钟（48 小时提交窗口内）由 AI coding 并�
 5. SQLAlchemy/Alembic 与 Agno PostgresDb 共用连接参数（同一数据库、不同表空间/schema）；版本锁定。
 
 **参考**：ADR-0001（Python 单服务）、ADR-0002（Agno 边界）、ADR-0003（Builder 管线，沙箱边界由本 ADR 修订）、ADR-0004（发布 URL）。上游文档入口：shadcn/ui <https://ui.shadcn.com/>、AI Elements <https://ui.shadcn.com/docs/ai-elements>、@xyflow/react <https://reactflow.dev/>、open-bot-avatar <https://github.com/DominikScholz/open-bot-avatar>、Agno <https://docs.agno.com/>、Procrastinate <https://procrastinate.readthedocs.io/>、Playwright <https://playwright.dev/python/>、MCP Python SDK <https://github.com/modelcontextprotocol/python-sdk>。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- **前端实际依赖**（`frontend/package.json`）：React 19 + React Router + Vite + Tailwind 4 + shadcn/Radix + `@xyflow/react` + `open-bot-avatar` + CodeMirror 6（`@uiw/react-codemirror`、`@codemirror/merge`）+ `@dnd-kit/core` + `@dagrejs/dagre` + TanStack Query + Zustand + Zod + react-hook-form + `react-markdown` + `remark-gfm` + `shiki` + `eventsource-parser` + `lucide-react` + Recharts；未引 Monaco/tldraw/assistant-ui。
+- **builder-sandbox 实际栈**：Node 内置 `http` 服务（`lib/server.js`）+ `playwright-core`（非 Hono/Fastify，未引额外 Web 框架）；离线 npm 缓存由 `scripts/warm-cache.mjs` 预热；测试脚本 `npm test` 覆盖 API 契约、白名单、路径校验、真实 Vite 构建与 Chromium 验证。
+- 沙箱实际端点 `POST /internal/build-and-verify`、`GET /healthz`（早期概念的 `/build-and-verify` 未使用）；响应含 build/dist/verify，worker 写 `builds`/`artifacts`，`eval_detail` 记在 `versions` 上（无独立 `verifications` 表）。
+- **Eval 2.0 运行器为自建实现**（`app/eval/`：mock 确定性规则 / 真实模式用 Agno `Agent`，指标与 CLI 自建），不是 Agno Evaluation 套件；报告写入 `eval_runs`。
+- 仓库根已创建 `LICENSE`（MIT）与 `THIRD_PARTY_NOTICES`；CI 位于 `.github/workflows/ci.yml`。
+

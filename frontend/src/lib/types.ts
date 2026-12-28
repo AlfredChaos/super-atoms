@@ -32,6 +32,8 @@ export interface SessionFeatures {
   demo_tools: boolean;
   aigc: string;
   custom_agents: boolean;
+  /** Shared demo identity (all visitors see the same public demo content). */
+  demo_shared_owner?: boolean;
 }
 
 export interface SessionLimits {

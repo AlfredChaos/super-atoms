@@ -98,7 +98,6 @@ export function NeedsYouPanel({
   return (
     <PanelSection
       title="待你处理"
-      description="pending 审批 / 提问 / OAuth 请求，以及卡住的 system_problem 卡片；处理后会写回请求与卡片状态。"
       testId="needs-you-panel"
       actions={
         <Button size="xs" variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>
@@ -120,7 +119,6 @@ export function NeedsYouPanel({
         <EmptyState
           icon={<InboxIcon className="size-4" />}
           title="暂无待你处理事项"
-          description="新的审批、提问或 OAuth 请求会出现在这里。"
         />
       ) : (
         <ul className="space-y-2" data-testid="needs-you-list">
@@ -150,8 +148,8 @@ export function NeedsYouPanel({
                       </div>
                       <p className="mt-1 text-[11px] text-muted-foreground">
                         {formatDateTime(item.created_at)}
-                        {item.ticket_id ? ` · 工单 ${item.ticket_id}` : ""}
-                        {item.issue_id ? ` · Issue ${item.issue_id}` : ""}
+                        {item.ticket_id ? " · 有关联工单" : ""}
+                        {item.issue_id ? " · 有关联 Issue" : ""}
                       </p>
                     </div>
                   </div>
@@ -248,15 +246,15 @@ export function NeedsYouPanel({
                     </div>
                     <p className="text-[11px] text-muted-foreground">
                       {item.auth_url
-                        ? "授权完成后账号状态会在服务端更新；授权成功也不会自动授予任何 Agent 工具权限。"
-                        : "OAuth 授权需要在会话卡片的「连接器授权」卡片或连接器页面中完成或取消。"}
+                        ? "授权成功不会自动授予任何智能体工具权限。"
+                        : "请在会话卡片或连接器页面完成授权。"}
                     </p>
                   </div>
                 )}
 
                 {item.kind === "system_problem" && !item.request_id && (
                   <p className="mt-2 text-[11px] text-muted-foreground">
-                    该卡片无请求绑定；打开会话卡片查看详情或重试。
+                    打开会话卡片查看详情或重试。
                   </p>
                 )}
 

@@ -378,9 +378,14 @@ describe("ConsolePage", () => {
     renderConsole();
 
     expect(await screen.findByTestId("console-page")).toBeInTheDocument();
-    expect(await screen.findByTestId("health-status")).toHaveTextContent("就绪（ready）");
-    expect(screen.getByTestId("health-system-default")).toHaveTextContent("deepseek-chat");
-    expect(screen.getByText(/配额\/预算：/)).toHaveTextContent("未执行（placeholder 占位）");
+    expect(await screen.findByTestId("health-status")).toHaveTextContent("系统正常");
+    expect(screen.getByTestId("health-system-default")).toHaveTextContent("模型：deepseek-chat");
+    fireEvent.click(screen.getByTestId("health-toggle"));
+    const advancedStatus = screen.getByTestId("system-status-advanced");
+    expect(advancedStatus).toHaveTextContent("配额与预算：暂未启用");
+    expect(advancedStatus).toHaveTextContent("AIGC：模拟");
+    expect(advancedStatus).toHaveTextContent("消息上限：16,000 字符");
+    expect(advancedStatus).toHaveTextContent("对话队列：20");
 
     expect(await screen.findAllByTestId("needs-you-item")).toHaveLength(2);
     expect(screen.getAllByTestId("needs-you-open-card")[0]).toHaveAttribute(
@@ -434,7 +439,7 @@ describe("ConsolePage", () => {
     expect(screen.getByTestId("needs-you-oauth-connectors")).toHaveAttribute("href", "/settings/connectors");
   });
 
-  it("shows not_ready health state with checks and error code", async () => {
+  it("shows not_ready health state with probes hidden until expanded", async () => {
     const { handler } = consoleServer({
       status: "not_ready",
       checks: { database: "error", migrations: "pending", system_provider: "missing", asset_store: "ok" },
@@ -443,11 +448,26 @@ describe("ConsolePage", () => {
     installFetch(handler);
     renderConsole();
 
-    expect(await screen.findByTestId("health-status")).toHaveTextContent("未就绪（not_ready）");
-    expect(screen.getByTestId("health-check-database")).toHaveTextContent("error");
-    expect(screen.getByTestId("health-check-migrations")).toHaveTextContent("pending");
-    expect(screen.getByTestId("health-check-system_provider")).toHaveTextContent("missing");
-    expect(screen.getByText(/provider_not_configured/)).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("health-status")).toHaveTextContent("系统未就绪"),
+    );
+    expect(screen.queryByTestId("health-check-database")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("health-toggle"));
+    expect(await screen.findByTestId("health-check-database")).toHaveTextContent("异常");
+    expect(screen.getByTestId("health-check-migrations")).toHaveTextContent("待处理");
+    expect(screen.getByTestId("health-check-system_provider")).toHaveTextContent("未配置");
+    expect(screen.getByTestId("health-check-asset_store")).toHaveTextContent("正常");
+    expect(screen.getByText(/system default provider missing/)).toBeInTheDocument();
+  });
+
+  it("opens a ticket from NeedsYou into the inbox tickets segment", async () => {
+    const { handler } = consoleServer();
+    installFetch(handler);
+    renderConsole();
+
+    fireEvent.click((await screen.findAllByRole("button", { name: "查看工单" }))[0]);
+    expect(await screen.findByTestId("inbox-segment-tickets")).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findAllByTestId("ticket-row")).toHaveLength(3);
   });
 
   it("inbox filters by source/status and links a decision into the highlighted decisions tab", async () => {
@@ -482,7 +502,8 @@ describe("ConsolePage", () => {
     fireEvent.click(await screen.findByTestId("inbox-decision-link"));
     const decisionItem = await screen.findByTestId("decision-item");
     expect(decisionItem).toHaveAttribute("data-highlighted", "true");
-    expect(within(decisionItem).getByText("would_accept（观察）")).toBeInTheDocument();
+    expect(within(decisionItem).getByText("暂缓接受")).toBeInTheDocument();
+    expect(within(decisionItem).getByText("观察")).toBeInTheDocument();
     expect(within(decisionItem).getByText("inferred_event_observe")).toBeInTheDocument();
     expect(within(decisionItem).getByText("0.82")).toBeInTheDocument();
   });
@@ -492,7 +513,8 @@ describe("ConsolePage", () => {
     const fetchMock = installFetch(handler);
     renderConsole();
 
-    fireEvent.click(await screen.findByTestId("console-tab-tickets"));
+    fireEvent.click(await screen.findByTestId("console-tab-inbox"));
+    fireEvent.click(await screen.findByTestId("inbox-segment-tickets"));
     expect(await screen.findAllByTestId("ticket-row")).toHaveLength(3);
     const detail = screen.getByTestId("ticket-detail");
 
@@ -519,7 +541,7 @@ describe("ConsolePage", () => {
 
     fireEvent.click(row("t_done"));
     expect(
-      await within(detail).findByText(/当前状态（已完成）没有可执行的 stop \/ retry 操作/),
+      await within(detail).findByText(/当前状态（已完成）没有可执行的操作/),
     ).toBeInTheDocument();
     expect(screen.queryByTestId("ticket-stop-button")).not.toBeInTheDocument();
     expect(screen.queryByTestId("ticket-retry-button")).not.toBeInTheDocument();
@@ -557,7 +579,7 @@ describe("ConsolePage", () => {
       note: "这是显式请求，不应 ignore",
     });
     expect(await screen.findByTestId("decision-notice")).toHaveTextContent(
-      "已记录反馈 fb_1（不改变历史 decision）",
+      "已记录反馈，历史决策不会被改写",
     );
   });
 
@@ -576,7 +598,7 @@ describe("ConsolePage", () => {
     expect(state.patches).toHaveLength(0);
 
     fireEvent.change(rules, { target: { value: '[{"type":"always_allow","source":"chat"}]' } });
-    fireEvent.click(screen.getByRole("radio", { name: /auto/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /自动模式/ }));
     fireEvent.click(screen.getByTestId("policy-save"));
     expect(screen.getByTestId("policy-confirm")).toHaveTextContent("确认保存策略？");
     fireEvent.click(screen.getByTestId("policy-confirm-save"));
@@ -606,13 +628,14 @@ describe("ConsolePage", () => {
 
     fireEvent.click(await screen.findByTestId("console-tab-settings"));
     expect(await screen.findByTestId("memory-panel")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("memory-toggle"));
     fireEvent.click(await screen.findByTestId("memory-file-notes"));
-    const editor = screen.getByLabelText("笔记（notes） 内容");
+    const editor = screen.getByLabelText("笔记 内容");
     fireEvent.change(editor, { target: { value: "hello memory" } });
     expect(screen.getByTestId("memory-bytes")).toHaveTextContent("12 / 65536 字节");
 
     fireEvent.click(screen.getByTestId("memory-save"));
-    expect(screen.getByTestId("memory-confirm")).toHaveTextContent("保存会追加项目审计事件");
+    expect(screen.getByTestId("memory-confirm")).toHaveTextContent("确认保存 笔记（12 字节）");
     fireEvent.click(screen.getByTestId("memory-confirm-save"));
 
     await waitFor(() => expect(state.memoryPuts).toHaveLength(1));

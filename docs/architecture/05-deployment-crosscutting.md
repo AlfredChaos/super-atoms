@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|
 | Ingress | K8s Ingress + 通配 TLS | Internet HTTPS | Web Service | 无 | Host 分流；TLS 覆盖一级子域 |
 | `web` Deployment | 主镜像（FastAPI） | 仅 Ingress → Service | PostgreSQL | `DATABASE_URL` 等最小集合 | `replicas ≥ 1`；无状态可横扩；不跑长 Agent |
-| `worker` Deployment | 同镜像，`python -m app.worker` | 无公网；从 DB 拉任务 | PostgreSQL、builder-sandbox、本地资产存储（P0）/对象存储（P1）、LLM、AIGC Provider、Composio | DB + provider/AIGC/Composio keys | 副本数按 T0 压测；控制并发避免压垮 DB/LLM；资产任务与 Agent 任务分队列/分隔 |
+| `worker` Deployment | 同镜像，`python -m app.worker` | 无公网；从 DB 拉任务 | PostgreSQL、builder-sandbox、本地资产存储（P0）/对象存储（P1）、LLM、AIGC Provider、Composio | DB + provider/AIGC/Composio keys | 当前 manifest `replicas: 1`、`WORKER_CONCURRENCY=2`；默认单队列（`WORKER_QUEUES` 为空=全部队列，可按队列拆副本）；`terminationGracePeriodSeconds` > `WORKER_SHUTDOWN_GRACE_SECONDS` |
 | `builder-sandbox` Deployment | 独立镜像（Node + Vite 离线依赖 + Chromium/Playwright） | 仅 Worker → `:HTTP`（NetworkPolicy） | **不允许外网** | **不挂载** | 无状态；请求级临时目录；超时/配额限制；可多副本 |
 | PostgreSQL | 托管实例或集群内（**T0 确认**） | 仅 Web / Worker 内网 | 无 | DB 凭据仅在 Web/Worker | 单库；领域表 + `agno_*` + Procrastinate；备份/PITR 由 SRE；不存媒体二进制 |
 | 资产存储（P0） | 本地目录 / 共享 PVC（`LocalDirAssetStore`） | 仅 Web / Worker 挂载/访问 | 无 | 无（文件系统权限） | **P0 默认；跨 Pod 必须共享卷，否则单副本**；备份覆盖 DATA_DIR；对象存储见 P1（ADR-0010） |
@@ -43,8 +43,8 @@
 **slug 与证书规则**
 
 - 通配证书 `*.example.com` **只匹配一级子域**；禁止 `<ver>.preview.example.com` / `<slug>.pub.example.com` 这类两级域名。
-- slug：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符，小写字母/数字/连字符，首尾不能连字符）；全局唯一；保留词：`www, app, api, admin, super-atoms, auth, docs, help, status, assets, static, cdn, mail, preview, pv`；`pv-` 前缀保留给预览；修改 slug 后旧链接 404。
-- T0 验证：`hello.example.com`、`pv-test.example.com` 的 DNS/TLS/Ingress 与 Host 路由；不通过按 §7.3 回退。
+- slug：`^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$`（3–24 字符，小写字母/数字/连字符，首尾不能连字符）；全局唯一；保留词：`www, app, api, admin, super-atoms, auth, docs, help, status, assets, static, cdn, mail, preview, pv`；`pv-` 前缀保留给预览；修改 slug 后旧链接 404（**首次发布后 P0 锁定 slug**，需先 unpublish 才能换）。
+- 已验证：`<slug>.example.com` 与 `pv-test.example.com` 的 DNS/TLS/Ingress 与 Host 路由（部署冒烟记录见 `docs/implementation/deploy.md`）；异常时按 §7.3 回退。
 
 ## 7.4 CI/CD 与发布流程
 
@@ -61,14 +61,14 @@ flowchart LR
   GATE -->|是| DONE["观察：日志 · traces · llm_calls / tool_calls"]
 ```
 
-> 该流水线为目标设计（截至 2026-12-27 尚未实现 CI/CD 与生产部署）；T0 先搭建最小可用版本并验证。前端类型由 FastAPI OpenAPI 生成；schema 迁移只前进、向后兼容；失败时优先回滚镜像，不做破坏性迁移。
+> **实现状态（2026-12-28）**：CI 已落地（`.github/workflows/ci.yml`）：`backend`（ruff + `python -m app.db setup` 迁移/队列 schema smoke + pytest，Postgres 16 service）、`frontend`（pnpm install + build + vitest）、`sandbox`（npm ci + warm-cache + npm test + 镜像构建）、`images`（`workflow_dispatch` 触发时构建并推送 web/worker 与 sandbox 镜像到 GHCR）。部署为手动：`deploy/k8s` Kustomize 清单 + `migrate` Job（`python -m app.db setup`）→ `kubectl apply -k`；发布/回滚/冒烟记录见 `docs/implementation/deploy.md`。**尚未进入流水线的部分**：CI 不跑部署/HITL 冒烟；schema 迁移只前进、向后兼容；失败时优先回滚镜像，不做破坏性迁移。
 
 ## 7.5 环境、配置与密钥
 
 | 环境 | 用途 | 备注 |
 |---|---|---|
-| 本地开发 | Web + Worker + PostgreSQL + builder-sandbox + 本地资产存储（可用 mock MCP / 默认 DeepSeek / mock AIGC） | T0 固定启动脚本；不依赖真实 Composio / 模型供应商 / AIGC |
-| 线上（Bangkok K8s） | 完整部署 + 子域路由 | 域名 `super-atoms.example.com`；T0 实测 DNS/TLS/Ingress |
+| 本地开发 | Web + Worker + PostgreSQL + builder-sandbox + 本地资产存储（可用 mock MCP / 默认 DeepSeek / mock AIGC） | `Makefile`/`verify-super-atoms` 启动脚本；不依赖真实 Composio / 模型供应商 / AIGC |
+| 线上（Bangkok K8s） | 完整部署 + 子域路由 | 域名 `super-atoms.example.com`；DNS/TLS/Ingress 已部署验证（`deploy/k8s`：web/worker/sandbox 各 1 副本、`data` PVC 共享给 web/worker） |
 | CI（无密钥） | 静态检查、单测、组件/mock MCP 测试 | 无真实模型 key 时跑离线/mock 套件；真实模型 suite 在本地/部署环境跑 |
 
 | 配置类别 | 示例 / 决策 | 规则 |
@@ -81,15 +81,16 @@ flowchart LR
 | 资产存储 | `ASSET_STORE=local`（P0，默认）或 `s3`（P1）与 `DATA_DIR`/bucket/prefix/凭据 | P0 本地目录/共享 PVC；P1 对象存储；媒体文件不进 Postgres；生产私有桶；T0 确认共享卷或 bucket（ADR-0010） |
 | 连接器 | `COMPOSIO_API_KEY`；owner `connector_accounts` + 项目 Agent `agent_tool_grants` | 验收阶段接真实 key；开发期 mock MCP；不写日志/prompt；OAuth/工具授权分离 |
 | Agno | `AGNO_TELEMETRY=false`；版本 pin `agno>=3.3.6,<3.4` | 升级先过 T0 / 回归评测 |
+| 运行开关与超时 | `WORKER_CONCURRENCY`（默认 2）、`WORKER_QUEUES`（空=全部）、`WORKER_SHUTDOWN_GRACE_SECONDS`；`WATCHDOG_RUN_TIMEOUT_SECONDS`（默认 1800s）/ `WATCHDOG_QUEUE_TIMEOUT_SECONDS`（默认 900s）；`SSE_RETENTION_EVENTS`（默认 1000）/ `SSE_RETENTION_DAYS`（默认 7）/ `SSE_HEARTBEAT_INTERVAL`（15s）；`ASSET_MAX_BYTES`（默认 25MB）；`WEBHOOK_SECRET_KEY`（缺省由 `DATABASE_URL` 派生）；`CONNECTOR_PROVIDER=mock|composio` | 工程性限制/超时/保留窗口集中配置；不当作产品配额 |
 | 开关与回退 | mock MCP / real MCP；observe / auto；builder 构建 / 静态多文件兜底；子域 / 主域 path；A2A 默认关闭 | 变更记录在 deployment 配置；默认值写入文档；A2A 如启用需显式白名单 + 鉴权 |
 
 ## 7.6 备份、回滚与发布演练
 
 | 项 | 目标设计 | 当前状态 |
 |---|---|---|
-| PostgreSQL 备份 | 自动备份 + PITR（SRE 按平台能力选择） | T0 确认；单点故障接受 |
-| 数据库迁移 | Alembic 前向兼容；Agno 自有迁移分账；发布前备份 | 实现时补；禁止手改 `agno_*` |
-| 镜像回滚 | 保留上一版镜像 tag，可快速回滚 Web/Worker/Sandbox | 计划在 CI/CD 实现 |
+| PostgreSQL 备份 | 自动备份 + PITR（SRE 按平台能力选择） | 部署记录含迁移前备份流程（见 `docs/implementation/deploy.md`）；单点故障接受 |
+| 数据库迁移 | Alembic 前向兼容；Agno 自有迁移分账；发布前备份 | 已实现：`python -m app.db setup`（Alembic + Procrastinate schema，`migrate` Job 执行）；禁止手改 `agno_*` |
+| 镜像回滚 | 保留上一版镜像 tag，可快速回滚 Web/Worker/Sandbox | 镜像 tag 为 commit SHA；回滚步骤见 `docs/implementation/deploy.md`（手动执行） |
 | 版本/发布回滚（产品功能） | 新 Version 指向旧内容，不改历史文件树 | 属于产品运行时，见 §6.6 |
 | 事故演练 | Web/Worker 重启、沙箱超时、子域 TLS 失败、worker 崩溃后 HITL 恢复 | T0/T+21 执行并记录结果 |
 
@@ -104,7 +105,7 @@ flowchart LR
 | 首访默认 Provider | `provider_configs(scope=system,is_default=true)` 由环境变量/Secret seed；解析 Agent→owner→system；`/health/ready` 校验 | 新 owner 无需配置 key；缺失 system default 时 readiness 503 + `system_problem` 卡；不静默换模型（ADR-0016） |
 | Agent 定义 ACL | `agent_definitions.owner_token_hash`；系统模板只读共享；用户自定义仅 owner 触发器可派发 | 自定义 Agent（P1）不能跨 owner 使用 |
 | 运行上下文 | 每次 run 按 `(user_id/project_id/agent_id/session_id)` 构建；共享运行池不存用户态在实例上 | 单实例缓存键包含定义版本/模型；不串会话 |
-| 记忆命名空间 | 四文件记忆按项目/Bot 隔离；**禁用 `namespace="global"`** 等共享命名空间 | A 项目读不到 B 记忆（越权测试） |
+| 记忆命名空间 | 四文件记忆当前为项目级（`memory_files.bot=''`，Bot 级为字段预留/P1）；按 `project_id` + owner 校验隔离；**禁用 `namespace="global"`** 等共享命名空间 | A 项目读不到 B 记忆（越权测试） |
 | 连接器 | `connector_accounts` 为 owner 级；`agent_tool_grants` 按项目 Agent 绑定账号/工具/写策略；无 grant 不构造 MCPTools | 不可拿 B 的 session/grant 调 A 的工具；不同项目 Agent 工具集隔离 |
 | 沙箱 | per-request 临时目录清空；无 DB/密钥/外网；输出限制 | 不同请求不共享文件（并发下亦如此） |
 | 资产 | `assets` 按 `project_id` 归属；P0 本地/PVC 按项目目录隔离，P1 对象存储按项目前缀隔离；访问需 `sa_owner` Cookie/短期签名 URL；版本通过 `version_assets` 钉住 | A 读不到 B 的资产/文件；发布页不访问 dashboard 资产接口；删除节点不删资产 |
@@ -147,7 +148,7 @@ flowchart LR
 
 | 威胁 | 控制措施 | 验证 / 备注 |
 |---|---|---|
-| 提示注入（邮件 / Webhook / 网页文本 / Issue 描述 / 附件文本） | 不可信输入按数据处理；Milo 默认无工具；连接器必须 owner grant 且写工具审批；不执行模型生成命令；附件按 MIME/内容类型处理，不直接执行 | `triage-20` 含注入样本；`connector-6`；上传/附件安全测试；代码评审 |
+| 提示注入（邮件 / Webhook / 网页文本 / Issue 描述 / 附件文本） | 不可信输入按数据处理；Milo 对话轮只暴露低风险白名单工具（无发布/删除/对外发送/文件执行），高风险动作需页面操作或卡片审批；连接器必须 owner grant 且写工具审批；不执行模型生成命令；附件按 MIME/内容类型处理，不直接执行 | `triage-20` 含注入样本；`connector-6`；上传/附件安全测试；代码评审 |
 | 预览/分享链接扩散 | 预览 slug 随机不可枚举；只对 verified 版本；分享只给预览链接、不改变线上；可轮换/关闭；无 owner Cookie | `pv-*` 无 `sa_owner`；关闭后 404；公开页只应指向发布 slug；文档提示不要分享含敏感数据的预览 |
 | 生成代码读取 owner 凭证 | 工作台与应用子域独立 origin；应用域无 owner cookie；CSP；iframe 不放 dashboard 同源 | 子域隔离测试；host-only cookie 检查 |
 | 路径遍历 / 依赖投毒 | 文件树路径规范化校验；依赖白名单；`npm install --offline --ignore-scripts`；无外网 | 沙箱单测 + T0；白名单外拒绝 |
@@ -156,7 +157,7 @@ flowchart LR
 | 未批准写入 | 写工具 `requires_confirmation`；拒绝不执行；`tool_calls` 审计 `approved_by`；连接器硬指标 0 违规 | `connector-6`；线上审计 |
 | 匿名滥用 / 额度消耗 | 仅保留字段占位（不执行限流/预算）；输入/上传大小/队列长度限制；无连接器给访客（mock 连接器仅 `DEMO_TOOLS_ENABLED`）；可随时暂停 | **已知残余风险**（§11）；系统默认 Provider key 被共享消耗；不声称已防护 |
 | 恶意资产上传 | MIME 白名单；拒绝 SVG/HTML/脚本；图片重编码/去 EXIF；大小/数量上限；不通过 innerHTML 渲染；P0 本地目录隔离 / P1 对象存储私有桶 | 上传安全测试；T0 恶意文件样本 |
-| Webhook 伪造 | 来源白名单 + `dedupe_key`；签名/共享密钥方案 T0 细化 | Fast Path 记录来源；不可信内容隔离 |
+| Webhook 伪造 | 端点随机 ID + HMAC-SHA256 签名（`X-Super-Atoms-Signature: sha256=<hex>`，签 `timestamp + "." + raw_body`）+ 时间戳 ±300s 校验 + `X-Idempotency-Key`/`dedupe_key`；body ≤64KB 且必须 `application/json`；秘密由服务端主密钥派生（`WEBHOOK_SECRET_KEY`，不回显/不落明文） | Fast Path 记录来源；不可信内容隔离；错误 401 `webhook_signature_invalid`/`webhook_timestamp_invalid` |
 | 密钥泄露 | 仅 Web/Worker 挂载 Secret；不入镜像/日志/prompt；沙箱无 Secret | deployment 检查；日志抽样 |
 | 供应链 / 许可证 | 锁版本；只用 MIT/Apache/BSD/ISC；复制式 MIT 组件保留许可；`THIRD_PARTY_NOTICES` | ADR-0005；发布前核对 |
 
@@ -174,14 +175,14 @@ flowchart LR
 | `asset_jobs` | 领域表 | 上传/AIGC 任务状态、失败率、耗时 | 记录 provider/model 与成本估算占位；不存大文件 |
 | `decisions` | 领域表：mode/outcome/confidence/matched_rule | Milo 可回放、Eval 黄金集 | 与 inbox event 关联 |
 | `eval_runs` / `feedback` | 领域表 | 回归对比、裁判分歧、评测候选 | 报告写明样本量/模型/日期/限制 |
-| SSE 事件 | 领域状态投影（event_id / seq） | 前端实时状态、断线重放 | 按项目隔离；不跨项目广播 |
+| SSE 事件 | 领域状态投影（`project_events.seq` 单调递增，作 SSE `id`） | 前端实时状态、断线重放 | 按项目隔离；不跨项目广播 |
 
 ## 8.4 数据一致性、事务与迁移
 
 | 保证 / 问题 | 机制 | 边界 |
 |---|---|---|
 | 领域写入原子性 | Web/Worker 在单 PostgreSQL 事务内写领域行、任务行与 `project_events`（如消息入队、回答幂等、状态更新） | 不跨服务/不跨 Agno 事务 |
-| 任务至少一次 → 幂等 | Procrastinate 重试；`inbox_events.dedupe_key`、`requests.id`、`messages.dedupe_key=chat:{id}`、`builds`/`versions` 约束；幂等键贯穿 | 副作用型外部调用仍需审批 + 审计；T0 验证重复投递 |
+| 任务至少一次 → 幂等 | Procrastinate 重试；`inbox_events.dedupe_key`（消息为 `chat:{message_id}`）、`requests.id`、`builds`/`versions` 约束、`idempotency_keys`（24h）；幂等键贯穿 | 副作用型外部调用仍需审批 + 审计；重复投递不产生第二条回复/Ticket/卡片 |
 | 消息队列一致性 | 每会话 `queue_order` 唯一递增 + Worker advisory lock；消息状态迁移 `queued→processing→completed/failed/cancelled`；STOP 幂等保留 draft | 不并发双写同一版本；重复/乱序投递不丢不重；T0 并发与停止测试（ADR-0014） |
 | 版本/发布指针一致性 | 只有 domain service 事务切换 `head_version_id` / `current_version_id` / `published_version_id`；恢复新建版本不覆盖历史；发布/下线不改旧版本文件 | 发布前校验 verified + entry_route；预览与发布命名空间隔离；T0 恢复/发布测试（ADR-0015） |
 | Agno 运行与领域状态关联 | `assignments.run_id/session_id`、`requests.requirement_id`、`tool_calls/llm_calls.run_id` | `agno_*` 表由 Agno 迁移管理；我方不手写 |
@@ -219,7 +220,7 @@ flowchart LR
 | 构建/验证限制 | 源文件 ≤ 200 / ≤ 2 MB；dist ≤ 10 MB / ≤ 500 文件；120s 超时 | T0 校准；超限结构化拒绝；沙箱资源可配置 |
 | SSE 连接 | 按项目单事件流；断线重放 | 连接数目标未测；T+21 验收 |
 | 数据库/产物 | 单 PostgreSQL；`artifacts` 存 `jsonb`（有上限）；媒体资产 P0 本地/PVC、P1 对象存储；技能文本快照存 `skill_files` | 大文件不塞 Postgres；达到上限/增长后拆分更多存储后端（ADR-0010/0012） |
-| 资产限制 | T0 校准：单文件大小、每项目总量、图片/视频分辨率/时长、画布节点数；消息附件最多 4 个/条 | 超限结构化拒绝（413/422）；上传/生成异步队列；媒体节点懒加载与 poster |
+| 资产限制 | 单文件默认 25MB（`ASSET_MAX_BYTES` 可调）；消息附件最多 4 个/条；版本引用资产 ≤30；画布节点宽度/高度 40–2000、分组 80–4000、缩放 0.25–4.0、坐标 -100000–100000；每项目总量/画布节点数上限仍为工程性保护 | 超限结构化拒绝（413/422/409）；上传/生成异步队列；媒体节点懒加载与 poster |
 | 配额执行 | **不实施**（仅占位） | 匿名公网存在消耗风险；`llm_calls` 记账仍保留，可人工暂停 |
 | 性能测试 | 未做 | T0/T+21 至少验证主链路与沙箱并发；不编造 p50/p95 数字 |
 
@@ -229,8 +230,8 @@ flowchart LR
 |---|---|---|
 | Agent 运行时 | Agno 3.3.6（Apache-2.0） | 锁版本；调用收口 `agent_runtime`；不 fork |
 | 队列 / 数据库 / API | Procrastinate、PostgreSQL、SQLAlchemy、Alembic、FastAPI、sse-starlette | MIT/BSD/Apache；lockfile 锁定 |
-| 前端 UI | shadcn/ui、AI Elements、Radix、Tailwind、@xyflow/react、open-bot-avatar、shiki、CodeMirror、Recharts | 复制式 MIT 组件保留出处与许可；依赖 MIT/ISC |
+| 前端 UI | shadcn/ui、AI Elements、Radix、Tailwind、@xyflow/react、open-bot-avatar、shiki（消息/代码块高亮）、CodeMirror 6 + `@codemirror/merge`（文件只读/diff）、Recharts、@dnd-kit、@dagrejs/dagre | 复制式 MIT 组件保留出处与许可；依赖 MIT/ISC |
 | 验证 / 测试 | Playwright（Apache-2.0）、pytest、Vitest | 页面验证是产品功能；不做 E2E 测试套件 |
 | 不引入 | LiteLLM、Pi、tldraw、Temporal、CompanyOS、专用 Connector Bot 等 | 原因见 ADR-0005/0006/0008；禁止引入商业许可受限包；Scout 保留为调研 Bot |
 | 资产存储/媒体 | P0 本地目录/PVC；P1 S3-compatible（MinIO 或平台 bucket）；Pillow/ffprobe 等（T0 核对）；`provider_configs` 统一 `kind=llm|media` | 遵守 ADR-0007/0010；P0 共享卷；P1 私有桶；许可证登记；media labels 不落日志 |
-| 许可登记 | 仓库 MIT；`THIRD_PARTY_NOTICES` | 实现时补齐；发布前检查 |
+| 许可登记 | 仓库 MIT；`THIRD_PARTY_NOTICES`（已创建） | 新增依赖时补登记；发布前检查 |

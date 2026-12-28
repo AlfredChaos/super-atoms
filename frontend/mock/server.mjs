@@ -37,7 +37,12 @@ const LIMITS = {
   message_attachments: 4,
   quota_enforcement: "placeholder",
 };
-const FEATURES = { demo_tools: false, aigc: "mock", custom_agents: false };
+const FEATURES = {
+  demo_tools: false,
+  aigc: "mock",
+  custom_agents: false,
+  demo_shared_owner: process.env.MOCK_DEMO_SHARED_OWNER === "1",
+};
 const SUGGESTIONS = [
   { id: "booking-site", title: "做一个咖啡店预约页", prompt: "帮我做一个山野咖啡品牌官网，包含菜单和到店预约表单" },
   { id: "todo-app", title: "做一个可添加和勾选待办的网页", prompt: "帮我做一个待办清单网页，数据刷新后还在" },

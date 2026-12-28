@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.errors import AppError
+from app.domain.canvas import ensure_version_nodes
 from app.domain.events import append_event
 from app.domain.host import preview_url_for_version
 from app.domain.ids import parse_uuid

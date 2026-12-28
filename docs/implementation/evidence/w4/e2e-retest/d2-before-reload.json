@@ -1,0 +1,240 @@
+{
+  "atUtc": "2026-12-28T09:19:04.353Z",
+  "elapsedSeconds": 82.3,
+  "ui": {
+    "activities": [
+      {
+        "agentKey": "nova",
+        "assignmentId": "347b703d-8389-46b5-a63d-ab8481ffe581",
+        "ticketId": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+        "status": "done",
+        "header": "Nova 已完成 · 已处理 12 步 已完成",
+        "statusLabel": "已完成",
+        "stepCountInHeader": 12,
+        "visibleSteps": []
+      },
+      {
+        "agentKey": "pip",
+        "assignmentId": "347b703d-8389-46b5-a63d-ab8481ffe581",
+        "ticketId": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+        "status": "working",
+        "header": "Pip 正在工作 · 已处理 1 步 执行中",
+        "statusLabel": "执行中",
+        "stepCountInHeader": 1,
+        "visibleSteps": [
+          {
+            "status": "working",
+            "index": "1",
+            "text": "1 构建版本（第 1 轮） 17:19"
+          }
+        ]
+      }
+    ],
+    "cards": [],
+    "messages": [
+      {
+        "role": "user",
+        "status": "processing",
+        "text": "做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。 17:17"
+      },
+      {
+        "role": "bot",
+        "status": "completed",
+        "text": "Milo 17:17 收到！我来安排做一个极简的中文待办清单网页：可以添加条目、勾选标记完成、删除单条，数据保存在浏览器本地，刷新后不丢失，界面保持简洁干净。接下来我会把它拆成具体的交付任务，确认后就可以开始实现，完成后给你说明预览和验收方式。"
+      }
+    ],
+    "placeholder": false,
+    "running": true,
+    "stop": true
+  },
+  "overviewRunSteps": [
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 1,
+      "title": "创建草稿版本 V1",
+      "status": "done",
+      "detail": null,
+      "created_at": "2026-12-28T09:17:53.866969Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 2,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"index.html\", \"content\": \"<!doctype html>\\n<html lang=\\\"zh-CN\\\">\\n  <head>\\n    <meta charset=\\\"UTF-8\\\" />\\n    <meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\" />\\n    <title>Super Atoms App</title>\\n  </head>\\n  <body>\\n    <div id=\\\"root\\\"></div>\\n   ",
+      "created_at": "2026-12-28T09:17:59.937717Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 3,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"package.json\", \"content\": \"{\\n  \\\"name\\\": \\\"super-atoms-starter\\\",\\n  \\\"private\\\": true,\\n  \\\"version\\\": \\\"0.0.0\\\",\\n  \\\"type\\\": \\\"module\\\",\\n  \\\"scripts\\\": {\\n    \\\"dev\\\": \\\"vite\\\",\\n    \\\"build\\\": \\\"tsc -b && vite build\\\",\\n    \\\"preview\\\": \\\"vite preview\\\"\\n  },\\n  \\\"depende",
+      "created_at": "2026-12-28T09:17:59.947648Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 4,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/styles.css\", \"content\": \":root {\\n  color-scheme: light;\\n  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;\\n  background: #f7f3ec;\\n  color: #2b2620;\\n}\\n\\n* {\\n  box-sizing: border-box;\\n}\\n\\nbody {\\n  margin: 0;\\n  min-height: 100vh;\\n}\\n\\n.app {\\n  max-wi",
+      "created_at": "2026-12-28T09:17:59.956742Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 5,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/main.tsx\", \"content\": \"import { StrictMode } from 'react'\\nimport { createRoot } from 'react-dom/client'\\nimport App from './App.tsx'\\nimport './styles.css'\\n\\ncreateRoot(document.getElementById('root')!).render(\\n  <StrictMode>\\n    <App />\\n  </StrictMode>,\\n)\\n\", \"bytes\"",
+      "created_at": "2026-12-28T09:17:59.966264Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 6,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/App.tsx\", \"content\": \"function App() {\\n  return (\\n    <main className=\\\"app\\\">\\n      <h1>Super Atoms App</h1>\\n      <p>在聊天里描述你想要的页面，Nova 会在草稿版本中实现它。</p>\\n    </main>\\n  )\\n}\\n\\nexport default App\\n\", \"bytes\": 215}",
+      "created_at": "2026-12-28T09:18:07.701643Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 7,
+      "title": "完成工具 file_read",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/vite-env.d.ts\", \"content\": \"/// <reference types=\\\"vite/client\\\" />\\n\", \"bytes\": 38}",
+      "created_at": "2026-12-28T09:18:07.711294Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 8,
+      "title": "完成工具 file_write",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/App.tsx\", \"bytes\": 6806, \"created\": false}",
+      "created_at": "2026-12-28T09:18:39.477181Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 9,
+      "title": "完成工具 file_write",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/styles.css\", \"bytes\": 3225, \"created\": false}",
+      "created_at": "2026-12-28T09:18:39.492865Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 10,
+      "title": "完成工具 file_write",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"index.html\", \"bytes\": 338, \"created\": false}",
+      "created_at": "2026-12-28T09:18:55.830991Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 11,
+      "title": "完成工具 file_write",
+      "status": "done",
+      "detail": "{\"ok\": true, \"path\": \"src/App.tsx\", \"bytes\": 7156, \"created\": false}",
+      "created_at": "2026-12-28T09:18:55.840700Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "nova",
+      "run_id": "5bdab0c8-f0d7-4bf1-928e-a6e4b5e41f2c",
+      "round_index": 0,
+      "step_index": 12,
+      "title": "运行完成",
+      "status": "done",
+      "detail": null,
+      "created_at": "2026-12-28T09:19:02.666123Z"
+    },
+    {
+      "ticket_id": "56f61fd9-8587-4d22-9064-4924e6cb2a20",
+      "assignment_id": "347b703d-8389-46b5-a63d-ab8481ffe581",
+      "agent_key": "pip",
+      "run_id": "f22d732c-d096-4649-93ae-cc78536e8a06",
+      "round_index": 0,
+      "step_index": 1,
+      "title": "构建版本（第 1 轮）",
+      "status": "working",
+      "detail": null,
+      "created_at": "2026-12-28T09:19:02.707002Z"
+    }
+  ],
+  "overviewSummary": {
+    "total": 13,
+    "byAgent": {
+      "nova": {
+        "count": 12,
+        "rounds": {
+          "0": 12
+        }
+      },
+      "pip": {
+        "count": 1,
+        "rounds": {
+          "0": 1
+        }
+      }
+    },
+    "statuses": {
+      "done": 12,
+      "working": 1
+    }
+  },
+  "versions": [
+    {
+      "id": "84c69485-bcc1-4c9e-bd26-e404b759659c",
+      "number": 1,
+      "status": "draft",
+      "branch": "main",
+      "eval_score": null,
+      "summary": "做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。",
+      "verified_at": null
+    }
+  ]
+}

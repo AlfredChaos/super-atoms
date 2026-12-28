@@ -1,0 +1,506 @@
+{
+  "meta": {
+    "site": "https://super-atoms.alfred-develop.online",
+    "startedAtUtc": "2026-12-28T09:17:24.255Z",
+    "viewport": "1440x900",
+    "browser": "Playwright 1.63.0 + Chromium headless",
+    "provider": "live configured system provider (openai_like, deepseek-v4.1-flash); no secrets read",
+    "repoBase": "w4-e2e-retest @ e691c57 (origin/main, merge of deploy record 4580a4c)",
+    "browserVersion": "159.0.8154.6",
+    "projectId": "57741be0-16ad-45c6-a6ca-1ab224e8b4f9",
+    "projectIdC": "57741be0-16ad-45c6-a6ca-1ab224e8b4f9",
+    "conversationIdC": "5ce10c39-4ff2-45db-b332-be97e6d88759",
+    "submittedAtUtc": "2026-12-28T09:17:41.738Z",
+    "publishSlug": "w4-retest-oky4",
+    "finishedAtUtc": "2026-12-28T09:22:45.415Z",
+    "deployedSha": "4580a4c",
+    "issue": 52,
+    "creditsUsed": "one real generation run only (plus one real chitchat LLM call for 你好); no secrets read/modified"
+  },
+  "sectionA": {
+    "status": "pass",
+    "checks": {
+      "homeLoads": {
+        "pass": true,
+        "detail": "GET /api/session 200 authenticated=true project_count=1 default_project=57741be0-16ad-45c6-a6ca-1ab224e8b4f9; h1='不与 Bug 鏖战，只与创意同行'"
+      },
+      "sidebarEntries": {
+        "pass": true,
+        "detail": "aside links=[\"Super Atoms\",\"首页\",\"项目\",\"定时\",\"智能体\",\"技能\",\"新建项目\",\"未命名项目默认 0 个对话\",\"设置\"]; missing=[]; settingsHref=/settings"
+      },
+      "settingsEntry": {
+        "pass": true,
+        "detail": "clicked settings gear -> https://super-atoms.alfred-develop.online/settings; settings tabs=[\"控制台\",\"评测\",\"连接器\"]"
+      },
+      "threePanesCollapsibleResizable": {
+        "pass": true,
+        "detail": "layout: nav=232px, rightPane=true, separators=2 [{\"label\":\"调整侧边栏宽度\",\"now\":\"232\",\"min\":\"200\",\"max\":\"340\"},{\"label\":\"调整工作区侧栏宽度\",\"now\":\"540\",\"min\":\"360\",\"max\":\"760\"}], resize=[{\"i\":0,\"before\":\"232\",\"after\":\"248\"},{\"i\":1,\"before\":\"540\",\"after\":\"524\"}], rightCollapse=true, leftCollapsed=64px expandBtn=true restored=232px"
+      },
+      "projectTreeConversationsNewButton": {
+        "pass": true,
+        "detail": "project-toggle initially expanded=true; new-conversation button visible=true; clicked -> conversation=bc380524-b5a7-486a-9cf7-b825faf64c3b; count label='1 个对话'; conversation row present in nav"
+      },
+      "noRealtimeBadge": {
+        "pass": true,
+        "detail": "exact leaf text '实时' present=false; running-indicator present=false; workspace tabs 概要/预览/画布/文件 present; overview tab shown"
+      },
+      "prototypeAvatars": {
+        "pass": true,
+        "detail": "overview avatars=[{\"agent\":\"milo\",\"fills\":[\"#f8a01c\",\"#151515\",\"#151515\"],\"width\":\"30\",\"borderRadius\":\"0px\",\"background\":\"rgba(0, 0, 0, 0)\",\"borderWidth\":\"0px\"},{\"agent\":\"nova\",\"fills\":[\"#1f7cf2\",\"#151515\",\"#151515\"],\"width\":\"30\",\"borderRadius\":\"0px\",\"background\":\"rgba(0, 0, 0, 0)\",\"borderWidth\":\"0px\"},{\"agent\":\"pip\",\"fills\":[\"#1fbf68\",\"#151515\",\"#151515\"],\"width\":\"30\",\"borderRadius\":\"0px\",\"background\":\"rgba(0, 0, 0, 0)\",\"borderWidth\":\"0px\"},{\"agent\":\"scout\",\"fills\":[\"#8b5cf6\",\"#151515\",\"#151515\"],\"width\":\"30\",\"borderRadius\":\"0px\",\"background\":\"rgba(0, 0, 0, 0)\",\"borderWidth\":\"0px\"}]; agents avatars=[{\"agent\":\"milo\",\"fills\":[\"#f8a01c\",\"#151515\",\"#151515\"],\"width\":\"44\"},{\"agent\":\"nova\",\"fills\":[\"#1f7cf2\",\"#151515\",\"#151515\"],\"width\":\"44\"},{\"agent\":\"pip\",\"fills\":[\"#1fbf68\",\"#151515\",\"#151515\"],\"width\":\"44\"},{\"agent\":\"scout\",\"fills\":[\"#8b5cf6\",\"#151515\",\"#151515\"],\"width\":\"44\"}]; expected={\"milo\":\"#f8a01c\",\"nova\":\"#1f7cf2\",\"pip\":\"#1fbf68\",\"scout\":\"#8b5cf6\"}"
+      },
+      "cleanComposer": {
+        "pass": true,
+        "detail": "composer={\"placeholder\":\"继续和 Milo 说…\",\"maxLength\":\"32000\",\"footerBorderTopWidth\":\"0px\",\"footerText\":\"继续和 Milo 说\",\"hasQueueText\":false,\"hasCharCounter\":false,\"queueOrderElements\":0,\"messageStatusElements\":0,\"composerDisabled\":false}"
+      }
+    },
+    "screenshots": [
+      "01-home.png",
+      "06-settings-console.png",
+      "02-workspace-expanded.png",
+      "04-right-collapsed.png",
+      "05-left-collapsed.png",
+      "03-project-expanded.png",
+      "09-overview-avatars.png",
+      "10-agents-overview.png",
+      "08-composer.png"
+    ]
+  },
+  "sectionB": {
+    "status": "pass",
+    "checks": {
+      "helloMiloReply": {
+        "pass": true,
+        "detail": "reply after 6106ms: 'Milo 17:17 你好！我是 Milo，Super Atoms 的项目管家。有想推进的事情、想新增或调整的任务，直接跟我说就行。'; messages=[\"user:completed\",\"bot:completed\"]"
+      },
+      "noDecisionCardOrPolicyText": {
+        "pass": true,
+        "detail": "forbidden text found=[]; decision cards=0; chatTextHasForbidden=false? true; decisions API status=200"
+      }
+    },
+    "screenshots": [
+      "07-hello-milo-reply.png"
+    ]
+  },
+  "sectionC": {
+    "status": "pass",
+    "checks": {
+      "submittedFromHome": {
+        "pass": true,
+        "detail": "prompt posted from Home -> project=57741be0-16ad-45c6-a6ca-1ab224e8b4f9 conversation=5ce10c39-4ff2-45db-b332-be97e6d88759"
+      },
+      "liveProcessVisible": {
+        "pass": true,
+        "detail": "first activity/placeholder visible after 16.53s (<=30s target); polled UI activity cards=2; timeline entries=21"
+      },
+      "activityCardLiveSteps": {
+        "pass": true,
+        "detail": "timeline states=20; sawWorkingActivity=true; sawSteps=true; transitions sample=[{\"t\":15.9,\"act\":[\"nova:done:1\"]},{\"t\":19.6,\"act\":[\"nova:done:5\"]},{\"t\":27.6,\"act\":[\"nova:done:7\"]},{\"t\":58.7,\"act\":[\"nova:done:9\"]},{\"t\":77.8,\"act\":[\"nova:done:11\"]},{\"t\":81.6,\"act\":[\"nova:done:12\",\"pip:working:1\"]},{\"t\":90,\"act\":[\"nova:done:12\",\"pip:working:3\"]},{\"t\":97.6,\"act\":[\"nova:done:12\",\"pip:working:5\"]}]"
+      },
+      "terminalReached": {
+        "pass": true,
+        "detail": "terminal reached after 276.6s; versions=[\"V1:verified:10/10\"]; cards=[\"preview:completed\",\"eval_report:completed\"]"
+      },
+      "evalReportAndVersionCards": {
+        "pass": true,
+        "detail": "eval_report card=true state=completed; version card=true state=completed; versions=[{\"id\":\"84c69485-bcc1-4c9e-bd26-e404b759659c\",\"number\":1,\"status\":\"verified\",\"branch\":\"main\",\"eval_score\":\"10/10\",\"summary\":\"做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。\",\"verified_at\":\"2026-12-28T09:22:10.667591Z\"}]; verdict=pass; judge=ok; eval_score=10/10; verdictText=\"验收报告 · V1 17:22 已完成 结论：通过 打开预览 硬规则 dist_ok: true page_ok: true paths_ok: true limits_ok: true all_passed: true atomsdb_ok: true artifact_ok: true manifest_ok: true page_errors: 0 build_passed: true sdk_script_ok: true console_errors: 0 failed_requests: 0 source_limits_ok: true manifest：package.json/index.html 完整、依赖白名单且无危险脚本 通过 证据与理由 files：路径安全、文件数与源码大小在限额内 通过 证据与理由 build：沙箱构建通过且产物存在 通过 证据与理由 dist：产物含 index.html 且文件数/大小在限额内 通过 证据与理由 page：页面验证无 console/page/request 错误且 DOM 非空 通过 证据与理由 atomsdb：inde\""
+      },
+      "clearStatus": {
+        "pass": true,
+        "detail": "verified V1 eval_score=10/10; judge=ok; degradedNote=LLM 清单 judge 基于版本文件摘要与构建/验证证据判断，未执行真实浏览器交互; limitations=[\"页面验证为 P0 加载/console/DOM 检查，未做交互冒烟与截图对比\",\"LLM 清单 judge 基于版本文件摘要与构建/验证证据判断，未执行真实浏览器交互\",\"assets=[]，P0 生成应用不包含二进制资产烘焙\"]; versionCardText=\"版本 V1 17:22 已验证 自检 10/10 已验证 可设为该会话当前基线 做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。 预览 设为当前 发布 查看 eval_report\""
+      }
+    },
+    "screenshots": [
+      "10-activity-running.png",
+      "11a-before-reload.png",
+      "11b-activity-after-reload.png",
+      "12-terminal-chat.png",
+      "13-terminal-after-reload.png",
+      "14-preview-tab.png",
+      "15-publish-panel.png",
+      "16-published-app.png",
+      "17-published-after-reload.png",
+      "18-published-after-delete.png"
+    ],
+    "checksForRun": {},
+    "terminalAtUtc": "2026-12-28T09:22:18.298Z",
+    "totalSeconds": 276.6,
+    "rounds": {
+      "nova": {
+        "0": {
+          "count": 12,
+          "minStep": 1,
+          "maxStep": 12,
+          "statuses": {
+            "done": 12
+          }
+        },
+        "1": {
+          "count": 9,
+          "minStep": 1,
+          "maxStep": 9,
+          "statuses": {
+            "done": 9
+          }
+        }
+      },
+      "pip": {
+        "0": {
+          "count": 10,
+          "minStep": 1,
+          "maxStep": 10,
+          "statuses": {
+            "failed": 3,
+            "done": 7
+          }
+        },
+        "1": {
+          "count": 10,
+          "minStep": 1,
+          "maxStep": 10,
+          "statuses": {
+            "done": 10
+          }
+        }
+      }
+    },
+    "runStepsFinalTotal": 41,
+    "byAgentFinal": {
+      "nova": {
+        "count": 21,
+        "rounds": {
+          "0": 12,
+          "1": 9
+        }
+      },
+      "pip": {
+        "count": 20,
+        "rounds": {
+          "0": 10,
+          "1": 10
+        }
+      }
+    }
+  },
+  "d2": {
+    "status": "pass",
+    "reloadAtElapsedSeconds": 82.3,
+    "before": {
+      "atUtc": "2026-12-28T09:19:04.353Z",
+      "runStepsTotal": 13,
+      "byAgent": {
+        "nova": 12,
+        "pip": 1
+      },
+      "summary": {
+        "total": 13,
+        "byAgent": {
+          "nova": {
+            "count": 12,
+            "rounds": {
+              "0": 12
+            }
+          },
+          "pip": {
+            "count": 1,
+            "rounds": {
+              "0": 1
+            }
+          }
+        },
+        "statuses": {
+          "done": 12,
+          "working": 1
+        }
+      },
+      "uiGroups": [
+        "nova:done:12:Nova 已完成 · 已处理 12 步 已完成",
+        "pip:working:1:Pip 正在工作 · 已处理 1 步 执行中"
+      ]
+    },
+    "after": {
+      "atUtc": "2026-12-28T09:19:08.360Z",
+      "runStepsTotal": 13,
+      "byAgent": {
+        "nova": 12,
+        "pip": 1
+      },
+      "summary": {
+        "total": 13,
+        "byAgent": {
+          "nova": {
+            "count": 12,
+            "rounds": {
+              "0": 12
+            }
+          },
+          "pip": {
+            "count": 1,
+            "rounds": {
+              "0": 1
+            }
+          }
+        },
+        "statuses": {
+          "done": 12,
+          "working": 1
+        }
+      },
+      "uiGroups": [
+        "nova:done:12:Nova 已完成 · 已处理 12 步 已完成",
+        "pip:working:1:Pip 正在工作 · 已处理 1 步 执行中"
+      ]
+    },
+    "missingStepKeys": [],
+    "uiIssues": [],
+    "apiNoCollapse": true,
+    "allRoundsVisibleFinal": {
+      "nova": {
+        "0": {
+          "count": 12,
+          "minStep": 1,
+          "maxStep": 12,
+          "statuses": {
+            "done": 12
+          }
+        },
+        "1": {
+          "count": 9,
+          "minStep": 1,
+          "maxStep": 9,
+          "statuses": {
+            "done": 9
+          }
+        }
+      },
+      "pip": {
+        "0": {
+          "count": 10,
+          "minStep": 1,
+          "maxStep": 10,
+          "statuses": {
+            "failed": 3,
+            "done": 7
+          }
+        },
+        "1": {
+          "count": 10,
+          "minStep": 1,
+          "maxStep": 10,
+          "statuses": {
+            "done": 10
+          }
+        }
+      }
+    }
+  },
+  "d3": {
+    "status": "pass",
+    "beforeReload": {
+      "runningIndicator": false,
+      "stopButton": false,
+      "anyWorkingActivity": false,
+      "anyWorkingStepVisible": false,
+      "activities": [
+        "nova:done:Nova 已完成 · 已处理 21 步 已完成",
+        "pip:failed:Pip 执行失败 · 已处理 20 步 失败"
+      ]
+    },
+    "runStepsActiveCount": 0,
+    "afterReload": {
+      "runningIndicator": false,
+      "stopButton": false,
+      "anyWorkingActivity": false,
+      "anyWorkingStepVisible": false,
+      "activities": [
+        "nova:done:Nova 已完成 · 已处理 21 步 已完成",
+        "pip:failed:Pip 执行失败 · 已处理 20 步 失败"
+      ]
+    },
+    "afterReloadRunStepsActive": 0
+  },
+  "previewPublishAtomsdb": {
+    "checks": {
+      "preview": {
+        "pass": true,
+        "detail": "badge='已验证'; iframeVisible=true; frameLoaded=true; inputs=1; url=https://pv-e52bc181d641fa84.alfred-develop.online; body='待办清单 记下要做的事，一件一件来。 添加 加载中… 共 0 条 · 未完成 0 条' | NOTE: screenshot 14 captured during initial data load (加载中…); screenshot 15 shows the same preview loaded with empty state 还没有待办，先添加一条吧。"
+      },
+      "publish": {
+        "pass": true,
+        "detail": "preState='未发布'; postState='已发布'; publishedUrl='https://w4-retest-oky4.alfred-develop.online'; notice='发布成功：https://w4-retest-oky4.alfred-develop.online'; error=''; panelText='发布到线上 已发布 https://w4-retest-oky4.alfred-develop.online slug：w4-retest-oky4 线上版本：V1 入口：/ 发布于 2026-12-28 17:22 复制链接 发布版本（仅已验证） V1 · 做一个极简的待办清单网页：可以添加、勾选完成和删除，刷新后保留，界面中文简洁。 入口路由 / slug（首次发布可选，留空自动生成；首次发布后锁定） 3–24 位小写字母/数字/连字符；保留词与 pv- 前缀不可用。 更新线上（V1） 下线 发布成功：https://w4-retest-oky4.alfred-develop.online 正在预览会话上下文；点击聊天中的版本卡「预览」会同步选中该版本。'"
+      },
+      "publishedLoad": {
+        "pass": true,
+        "detail": "status=200; url=https://w4-retest-oky4.alfred-develop.online; sdkScript=1; window.atomsdb=true; inputs=1; body='待办清单 记下要做的事，一件一件来。 添加 还没有待办，先添加一条吧。 共 0 条 · 未完成 0 条'"
+      },
+      "publishedTodoAdd": {
+        "pass": true,
+        "detail": "added item via UI; itemVisibleAfterReload=true; persistedBody='待办清单 记下要做的事，一件一件来。 添加 买牛奶 × 共 1 条 · 未完成 1 条'"
+      },
+      "atomsdbPersistAcrossReload": {
+        "pass": true,
+        "detail": "added '买牛奶' via UI; after reload present=true; atomsdb=true; requests=[\"https://w4-retest-oky4.alfred-develop.online/sdk.js\",\"https://w4-retest-oky4.alfred-develop.online/api/apps/w4-retest-oky4/state/todos?client_id=abeba330-330f-4878-8e7f-d1c493806d9c\",\"https://w4-retest-oky4.alfred-develop.online/api/apps/w4-retest-oky4/state/todos\"]"
+      },
+      "publishedTodoToggle": {
+        "pass": true,
+        "detail": "before={\"found\":true,\"deco\":\"none\",\"parentDeco\":\"none\",\"className\":\"check\",\"checkboxChecked\":false,\"checkboxCount\":1,\"ariaChecked\":null,\"opacity\":\"1\"}; afterClick={\"found\":true,\"deco\":\"line-through\",\"parentDeco\":\"none\",\"className\":\"check\",\"checkboxChecked\":true,\"checkboxCount\":1,\"ariaChecked\":null,\"opacity\":\"1\"}; afterReload={\"found\":true,\"deco\":\"line-through\",\"parentDeco\":\"none\",\"className\":\"check\",\"checkboxChecked\":true,\"checkboxCount\":1,\"ariaChecked\":null,\"opacity\":\"1\"}; changed=true; persisted=true"
+      },
+      "publishedTodoDelete": {
+        "pass": true,
+        "detail": "goneNow=true; goneAfterReload=true"
+      }
+    },
+    "screenshots": [],
+    "status": "pass"
+  },
+  "errors": {
+    "consoleErrors": [
+      {
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759",
+        "text": "Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092' violates the following Content Security Policy directive: \"script-src 'self'\". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked."
+      },
+      {
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759",
+        "text": "Failed to load resource: the server responded with a status of 404 ()"
+      }
+    ],
+    "pageErrors": [],
+    "httpErrors": [
+      {
+        "status": 404,
+        "url": "https://pv-e52bc181d641fa84.alfred-develop.online/api/apps/pv-e52bc181d641fa84/state/todos?client_id=9131a628-32f6-42cc-887d-680a23138494",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759"
+      }
+    ],
+    "requestFailed": [
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9"
+      },
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/agents"
+      },
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/"
+      },
+      {
+        "url": "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
+        "error": "csp",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759"
+      }
+    ],
+    "publishedContext": {
+      "consoleErrors": [
+        {
+          "text": "Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092' violates the following Content Security Policy directive: \"script-src 'self'\". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
+          "at": "https://w4-retest-oky4.alfred-develop.online/"
+        },
+        {
+          "text": "Failed to load resource: the server responded with a status of 404 ()",
+          "at": "https://w4-retest-oky4.alfred-develop.online/"
+        },
+        {
+          "text": "Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092' violates the following Content Security Policy directive: \"script-src 'self'\". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
+          "at": "https://w4-retest-oky4.alfred-develop.online/"
+        },
+        {
+          "text": "Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092' violates the following Content Security Policy directive: \"script-src 'self'\". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
+          "at": "https://w4-retest-oky4.alfred-develop.online/"
+        },
+        {
+          "text": "Loading the script 'https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092' violates the following Content Security Policy directive: \"script-src 'self'\". Note that 'script-src-elem' was not explicitly set, so 'script-src' is used as a fallback. The action has been blocked.",
+          "at": "https://w4-retest-oky4.alfred-develop.online/"
+        }
+      ],
+      "pageErrors": [],
+      "httpErrors": [
+        {
+          "status": 404,
+          "url": "https://w4-retest-oky4.alfred-develop.online/api/apps/w4-retest-oky4/state/todos?client_id=abeba330-330f-4878-8e7f-d1c493806d9c"
+        }
+      ]
+    },
+    "requestFailedClassified": [
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9",
+        "sseAbort": true
+      },
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/agents",
+        "sseAbort": true
+      },
+      {
+        "url": "https://super-atoms.alfred-develop.online/api/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9/events",
+        "error": "net::ERR_ABORTED",
+        "at": "https://super-atoms.alfred-develop.online/",
+        "sseAbort": true
+      },
+      {
+        "url": "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
+        "error": "csp",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759",
+        "sseAbort": false
+      }
+    ],
+    "realRequestFailures": [
+      {
+        "url": "https://static.cloudflareinsights.com/beacon.min.js/vce701823e78c4301a35b7e07294d87301792088814092",
+        "error": "csp",
+        "at": "https://super-atoms.alfred-develop.online/projects/57741be0-16ad-45c6-a6ca-1ab224e8b4f9?conversation=5ce10c39-4ff2-45db-b332-be97e6d88759",
+        "sseAbort": false
+      }
+    ]
+  },
+  "screenshots": [
+    "01-home.png",
+    "06-settings-console.png",
+    "02-workspace-expanded.png",
+    "04-right-collapsed.png",
+    "05-left-collapsed.png",
+    "03-project-expanded.png",
+    "09-overview-avatars.png",
+    "10-agents-overview.png",
+    "08-composer.png",
+    "07-hello-milo-reply.png",
+    "10-activity-running.png",
+    "11a-before-reload.png",
+    "11b-activity-after-reload.png",
+    "12-terminal-chat.png",
+    "13-terminal-after-reload.png",
+    "14-preview-tab.png",
+    "15-publish-panel.png",
+    "16-published-app.png",
+    "17-published-after-reload.png",
+    "18-published-after-delete.png"
+  ],
+  "observations": [
+    {
+      "severity": "minor",
+      "area": "activity card status label (D3-adjacent, non-blocking)",
+      "detail": "After the run finished verified (V1 10/10, judge ok), the Pip activity card header shows「Pip 执行失败 · 已处理 20 步」and status 失败, because groupRunSteps marks a group failed if any step (including failed steps from round 0, which failed and triggered Nova round 1) is failed. No step is stuck working, and 运行中/STOP are gone; requirement D3 passes strictly. Consider basing group status on terminal ticket outcome/latest round while keeping all rounds visible."
+    },
+    {
+      "severity": "minor",
+      "area": "activity card status while running",
+      "detail": "While the ticket was still running (running-indicator + STOP visible, user message processing), Nova group header alternated as「Nova 已完成 · 已处理 N 步」as steps accumulated (1→5→7→9→11→12→...→21), because Nova steps are persisted as done without an active working step in between. Step list still updates live; only the group status label is premature."
+    },
+    {
+      "severity": "info",
+      "area": "preview iframe initial load",
+      "detail": "Preview iframe rendered the todo app shell quickly but stayed on「加载中…」for a few seconds (initial atomsdb GET /api/apps/<pv-ns>/state/todos returned 404 state_not_found and logged one console 404). By screenshot 15 it had loaded to the empty state. Published host loaded the empty state immediately."
+    },
+    {
+      "severity": "info",
+      "area": "environment noise",
+      "detail": "CSP blocked Cloudflare Web Analytics beacon script injected by the edge (script-src 'self'); appears as console error + requestfailed csp on dashboard and app hosts. Not app code. SSE /api/projects/<id>/events net::ERR_ABORTED on navigation/reload is expected EventSource close."
+    }
+  ]
+}

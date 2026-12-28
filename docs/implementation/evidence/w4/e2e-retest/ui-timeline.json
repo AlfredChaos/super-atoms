@@ -1,0 +1,1081 @@
+[
+  {
+    "t": 0.7,
+    "uiActivities": [],
+    "cards": [],
+    "running": false,
+    "stop": false,
+    "placeholder": false,
+    "messages": [],
+    "runSteps": {
+      "total": 0,
+      "byAgent": {},
+      "statuses": {}
+    },
+    "versions": []
+  },
+  {
+    "t": 4.5,
+    "uiActivities": [],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:queued"
+    ],
+    "runSteps": {
+      "total": 0,
+      "byAgent": {},
+      "statuses": {}
+    },
+    "versions": []
+  },
+  {
+    "t": 15.9,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 1,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 1 步 已完成"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 1,
+      "byAgent": {
+        "nova": {
+          "count": 1,
+          "rounds": {
+            "0": 1
+          }
+        }
+      },
+      "statuses": {
+        "done": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 19.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 5,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 5 步 已完成"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 5,
+      "byAgent": {
+        "nova": {
+          "count": 5,
+          "rounds": {
+            "0": 5
+          }
+        }
+      },
+      "statuses": {
+        "done": 5
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 27.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 7,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 7 步 已完成"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 7,
+      "byAgent": {
+        "nova": {
+          "count": 7,
+          "rounds": {
+            "0": 7
+          }
+        }
+      },
+      "statuses": {
+        "done": 7
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 58.7,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 9,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 9 步 已完成"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 9,
+      "byAgent": {
+        "nova": {
+          "count": 9,
+          "rounds": {
+            "0": 9
+          }
+        }
+      },
+      "statuses": {
+        "done": 9
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 77.8,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 11,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 11 步 已完成"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 11,
+      "byAgent": {
+        "nova": {
+          "count": 11,
+          "rounds": {
+            "0": 11
+          }
+        }
+      },
+      "statuses": {
+        "done": 11
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 81.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 12,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 12 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 1,
+        "visible": [
+          "1:working"
+        ],
+        "header": "Pip 正在工作 · 已处理 1 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 13,
+      "byAgent": {
+        "nova": {
+          "count": 12,
+          "rounds": {
+            "0": 12
+          }
+        },
+        "pip": {
+          "count": 1,
+          "rounds": {
+            "0": 1
+          }
+        }
+      },
+      "statuses": {
+        "done": 12,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 90,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 12,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 12 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 3,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:working"
+        ],
+        "header": "Pip 正在工作 · 已处理 3 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 15,
+      "byAgent": {
+        "nova": {
+          "count": 12,
+          "rounds": {
+            "0": 12
+          }
+        },
+        "pip": {
+          "count": 3,
+          "rounds": {
+            "0": 3
+          }
+        }
+      },
+      "statuses": {
+        "done": 12,
+        "failed": 2,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 97.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 12,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 12 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 5,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:working",
+          "4:done",
+          "5:done"
+        ],
+        "header": "Pip 正在工作 · 已处理 5 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 17,
+      "byAgent": {
+        "nova": {
+          "count": 12,
+          "rounds": {
+            "0": 12
+          }
+        },
+        "pip": {
+          "count": 5,
+          "rounds": {
+            "0": 5
+          }
+        }
+      },
+      "statuses": {
+        "done": 14,
+        "failed": 2,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 101.4,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 12,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 12 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 8,
+        "visible": [
+          "3:working",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done"
+        ],
+        "header": "Pip 正在工作 · 已处理 8 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 20,
+      "byAgent": {
+        "nova": {
+          "count": 12,
+          "rounds": {
+            "0": 12
+          }
+        },
+        "pip": {
+          "count": 8,
+          "rounds": {
+            "0": 8
+          }
+        }
+      },
+      "statuses": {
+        "done": 17,
+        "failed": 2,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 116.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 12,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 12 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 10,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed"
+        ],
+        "header": "Pip 执行失败 · 已处理 10 步 失败"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 22,
+      "byAgent": {
+        "nova": {
+          "count": 12,
+          "rounds": {
+            "0": 12
+          }
+        },
+        "pip": {
+          "count": 10,
+          "rounds": {
+            "0": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 19,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 120.9,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 14,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 14 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 10,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed"
+        ],
+        "header": "Pip 执行失败 · 已处理 10 步 失败"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 24,
+      "byAgent": {
+        "nova": {
+          "count": 14,
+          "rounds": {
+            "0": 12,
+            "1": 2
+          }
+        },
+        "pip": {
+          "count": 10,
+          "rounds": {
+            "0": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 21,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 128.5,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 16,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 16 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 10,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed"
+        ],
+        "header": "Pip 执行失败 · 已处理 10 步 失败"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 26,
+      "byAgent": {
+        "nova": {
+          "count": 16,
+          "rounds": {
+            "0": 12,
+            "1": 4
+          }
+        },
+        "pip": {
+          "count": 10,
+          "rounds": {
+            "0": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 23,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 163.9,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 18,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 18 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 10,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed"
+        ],
+        "header": "Pip 执行失败 · 已处理 10 步 失败"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 28,
+      "byAgent": {
+        "nova": {
+          "count": 18,
+          "rounds": {
+            "0": 12,
+            "1": 6
+          }
+        },
+        "pip": {
+          "count": 10,
+          "rounds": {
+            "0": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 25,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 210.6,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 20,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 20 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 10,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed"
+        ],
+        "header": "Pip 执行失败 · 已处理 10 步 失败"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": true,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 30,
+      "byAgent": {
+        "nova": {
+          "count": 20,
+          "rounds": {
+            "0": 12,
+            "1": 8
+          }
+        },
+        "pip": {
+          "count": 10,
+          "rounds": {
+            "0": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 27,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 218.5,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 21,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 21 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 11,
+        "visible": [
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed",
+          "11:working"
+        ],
+        "header": "Pip 正在工作 · 已处理 11 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 32,
+      "byAgent": {
+        "nova": {
+          "count": 21,
+          "rounds": {
+            "0": 12,
+            "1": 9
+          }
+        },
+        "pip": {
+          "count": 11,
+          "rounds": {
+            "0": 10,
+            "1": 1
+          }
+        }
+      },
+      "statuses": {
+        "done": 28,
+        "failed": 3,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 226.1,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 21,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 21 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 13,
+        "visible": [
+          "8:done",
+          "9:done",
+          "10:failed",
+          "11:done",
+          "12:done",
+          "13:working"
+        ],
+        "header": "Pip 正在工作 · 已处理 13 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 34,
+      "byAgent": {
+        "nova": {
+          "count": 21,
+          "rounds": {
+            "0": 12,
+            "1": 9
+          }
+        },
+        "pip": {
+          "count": 13,
+          "rounds": {
+            "0": 10,
+            "1": 3
+          }
+        }
+      },
+      "statuses": {
+        "done": 30,
+        "failed": 3,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 245.3,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 21,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 21 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 15,
+        "visible": [
+          "10:failed",
+          "11:done",
+          "12:done",
+          "13:working",
+          "14:done",
+          "15:done"
+        ],
+        "header": "Pip 正在工作 · 已处理 15 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 36,
+      "byAgent": {
+        "nova": {
+          "count": 21,
+          "rounds": {
+            "0": 12,
+            "1": 9
+          }
+        },
+        "pip": {
+          "count": 15,
+          "rounds": {
+            "0": 10,
+            "1": 5
+          }
+        }
+      },
+      "statuses": {
+        "done": 32,
+        "failed": 3,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 252.9,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 21,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 21 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "working",
+        "steps": 18,
+        "visible": [
+          "13:working",
+          "14:done",
+          "15:done",
+          "16:done",
+          "17:done",
+          "18:done"
+        ],
+        "header": "Pip 正在工作 · 已处理 18 步 执行中"
+      }
+    ],
+    "cards": [],
+    "running": true,
+    "stop": true,
+    "placeholder": false,
+    "messages": [
+      "user:processing",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 39,
+      "byAgent": {
+        "nova": {
+          "count": 21,
+          "rounds": {
+            "0": 12,
+            "1": 9
+          }
+        },
+        "pip": {
+          "count": 18,
+          "rounds": {
+            "0": 10,
+            "1": 8
+          }
+        }
+      },
+      "statuses": {
+        "done": 35,
+        "failed": 3,
+        "working": 1
+      }
+    },
+    "versions": [
+      "V1:draft:null"
+    ]
+  },
+  {
+    "t": 272.1,
+    "uiActivities": [
+      {
+        "agent": "nova",
+        "status": "done",
+        "steps": 21,
+        "visible": [],
+        "header": "Nova 已完成 · 已处理 21 步 已完成"
+      },
+      {
+        "agent": "pip",
+        "status": "failed",
+        "steps": 20,
+        "visible": [
+          "1:failed",
+          "2:failed",
+          "3:done",
+          "4:done",
+          "5:done",
+          "6:done",
+          "7:done",
+          "8:done",
+          "9:done",
+          "10:failed",
+          "11:done",
+          "12:done",
+          "13:done",
+          "14:done",
+          "15:done",
+          "16:done",
+          "17:done",
+          "18:done",
+          "19:done",
+          "20:done"
+        ],
+        "header": "Pip 执行失败 · 已处理 20 步 失败"
+      }
+    ],
+    "cards": [
+      "preview:completed",
+      "eval_report:completed"
+    ],
+    "running": false,
+    "stop": false,
+    "placeholder": false,
+    "messages": [
+      "user:completed",
+      "bot:completed",
+      "bot:completed"
+    ],
+    "runSteps": {
+      "total": 41,
+      "byAgent": {
+        "nova": {
+          "count": 21,
+          "rounds": {
+            "0": 12,
+            "1": 9
+          }
+        },
+        "pip": {
+          "count": 20,
+          "rounds": {
+            "0": 10,
+            "1": 10
+          }
+        }
+      },
+      "statuses": {
+        "done": 38,
+        "failed": 3
+      }
+    },
+    "versions": [
+      "V1:verified:10/10"
+    ]
+  }
+]

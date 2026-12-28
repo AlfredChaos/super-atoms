@@ -51,6 +51,23 @@ EXPECTED_OPERATIONS = {
     "/api/apps/{namespace}/state": {"get"},
     "/api/apps/{namespace}/state/batch": {"post"},
     "/api/apps/{namespace}/state/{key}": {"get", "put", "delete"},
+    "/api/projects/{project_id}/assets": {"get", "post"},
+    "/api/projects/{project_id}/assets/generate": {"post"},
+    "/api/assets/{asset_id}": {"get", "delete"},
+    "/api/assets/{asset_id}/content": {"get"},
+    "/api/assets/{asset_id}/thumbnail": {"get"},
+    "/api/assets/{asset_id}/retry": {"post"},
+    "/api/assets/{asset_id}/cancel": {"post"},
+    "/api/projects/{project_id}/asset-jobs": {"get"},
+    "/api/asset-jobs/{job_id}": {"get"},
+    "/api/asset-jobs/{job_id}/retry": {"post"},
+    "/api/asset-jobs/{job_id}/cancel": {"post"},
+    "/api/projects/{project_id}/canvas": {"get"},
+    "/api/projects/{project_id}/canvas/viewport": {"patch"},
+    "/api/projects/{project_id}/canvas/nodes": {"post"},
+    "/api/projects/{project_id}/canvas/nodes/{node_id}": {"patch", "delete"},
+    "/api/projects/{project_id}/canvas/groups": {"post"},
+    "/api/projects/{project_id}/canvas/groups/{group_id}": {"patch", "delete"},
     "/api/connectors/toolkits": {"get"},
     "/api/connectors/accounts": {"get"},
     "/api/connectors/accounts/connect": {"post"},
@@ -181,8 +198,8 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
             # AgentOS routes are mounted at the root (e.g. "/mcp"); documented
             # product routes like "/api/mcp..." / "/api/agents/..." are ours.
             assert not path.startswith(f"{fragment}/"), path
-    # AgentOS 3.3.6 get_app() registers 119 paths; S1 stays well below that.
-    assert len(paths) < 50
+    # AgentOS 3.3.6 get_app() registers 119 paths; S1+W2 stays well below that.
+    assert len(paths) < 80
     assert schema["info"]["title"] == "Super Atoms API"
 
 

@@ -1298,13 +1298,14 @@ def test_restore_success_copies_data_updates_pointers_and_events(
         assert project_row == (new_id, source_id, "s1-09-app")
 
         events = events_of(provider_configured, project_id)
-        assert [event["type"] for event in events[-4:]] == [
+        assert [event["type"] for event in events[-5:]] == [
             "version.created",
             "version.restored",
             "conversation.updated",
             "project.updated",
+            "canvas.updated",
         ]
-        created, restored, conv_event, proj_event = events[-4:]
+        created, restored, conv_event, proj_event = events[-5:-1]
         assert created["payload"]["version"]["id"] == new_id
         assert restored["payload"]["version"]["id"] == new_id
         assert restored["payload"]["restored_from_version_id"] == source_id
@@ -1363,10 +1364,11 @@ def test_restore_non_default_branch_keeps_head_and_skips_project_event(
         assert project_row == (source_id,)
         event_types = [event["type"] for event in events_of(provider_configured, project_id)]
         assert "project.updated" not in event_types
-        assert event_types[-3:] == [
+        assert event_types[-4:] == [
             "version.created",
             "version.restored",
             "conversation.updated",
+            "canvas.updated",
         ]
 
 
@@ -1416,11 +1418,12 @@ def test_restore_empty_branch_and_null_parent_falls_back_to_default_branch(
         )[0]
         assert project_row == (body["id"],)
         event_types = [event["type"] for event in events_of(provider_configured, project_id)]
-        assert event_types[-4:] == [
+        assert event_types[-5:] == [
             "version.created",
             "version.restored",
             "conversation.updated",
             "project.updated",
+            "canvas.updated",
         ]
 
 

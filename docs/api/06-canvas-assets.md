@@ -222,6 +222,7 @@ owner 直接触发 AIGC 生成（不需要 Agent；工具调用路径走 Agent g
 - `kind ∈ {image, video}`；`prompt` 1–4000 字符；`params` 对象 ≤4KB；`provider_config_id` 可空（使用系统/owner 默认启用的 media provider，默认 mock adapter；没有可用 media provider 时 409 `media_provider_unavailable`）；`place_on_canvas` 默认 true。
 - **202** `{"asset": Asset, "job_id": "aj_..."}`（`source=aigc`，`status=pending`）；worker 完成后 `ready` + SSE + 自动画布节点；失败可 retry。成本/限额仅占位记账，不执行拦截。
 - 所有 AIGC 生成必须通过 `asset_jobs` 异步执行；不在 HTTP 请求内同步等待视频/图片。
+- **P0 mock 语义**：系统默认 media provider 为 `adapter="mock"`；产物为确定性占位媒体，`asset.meta.is_mock=true`/`provider`/`model`/`prompt`/`params` 显式标明，不代表真实厂商生成。`params.mock_fail=true`（或 `params.mock_mode="fail"`）用于验证失败路径，job 以 `mock_generation_failed` 失败。显式指定不可用/已禁用/非本 owner 的 `provider_config_id` 或禁用系统 media provider 时返回 409 `media_provider_unavailable`；非 mock adapter 在 P0 明确失败为 `media_provider_unavailable`，不伪造成功。
 
 ## 4. Asset Job
 
@@ -269,3 +270,5 @@ owner 直接触发 AIGC 生成（不需要 Agent；工具调用路径走 Agent g
 - 画布写冲突：并发两标签页改变节点/视口 → 后到者 409 `canvas_revision_conflict`，重取 `GET /canvas` 后重试（质量场景 Q14）。
 - 安全：上传 MIME 白名单、拒绝 SVG/HTML/JS、图片重编码/去 EXIF（T0 实现细节）；不通过 `innerHTML` 渲染；资产二进制不入 PostgreSQL；媒体存储 P0 本地/PVC、P1 对象存储（ADR-0010）。
 - 验收：上传图片 → ready → 画布节点出现；删除画布节点 → 资产仍在；恢复该节点可重新放置；删除被版本引用资产 → 只能 archived；已发布版本访问图片仍成功。
+- **部署限制（ADR-0010）**：P0 `LocalDirAssetStore` 写入 `DATA_DIR/assets/<project_id>/<asset_id>/...`。Web 与 Worker 必须挂载同一个共享 `DATA_DIR`（PVC）或按单副本运行；`DATA_DIR` 不共享时上传文件对 Worker/其他副本不可见（单副本限制）。已发布版本从自身 artifact dist 提供资源，不依赖运行中的资产存储或画布节点。
+- **`use_asset` 烘焙**：Nova 工具 `asset.use`（`use_asset(asset_id, target_path)`）把同项目 `ready|archived` 资产钉到当前草稿版本：`target_path` 必须位于 `public/assets/...` 且扩展名匹配资产 MIME；写入 `version_assets(version_id, asset_id, path, sha256)`。构建时 Worker 从 `AssetStore` 读取并按 `assets[]` 发送给 builder-sandbox 烘焙进 dist；发布产物从 artifact 读取，删除画布节点或被引用资产归档后仍可访问。

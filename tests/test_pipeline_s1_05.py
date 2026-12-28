@@ -137,6 +137,7 @@ def write_app_without_atomsdb(root: str | None) -> None:
 class ScriptedRuntime:
     def __init__(self) -> None:
         self.milo_calls: list[dict[str, Any]] = []
+        self.milo_chat_calls: list[dict[str, Any]] = []
         self.nova_calls: list[dict[str, Any]] = []
         self.pip_calls: list[dict[str, Any]] = []
         self.continue_calls: list[dict[str, Any]] = []
@@ -210,8 +211,26 @@ class ScriptedRuntime:
     def start_run(self, agent_ref: Any, input: Any, **kwargs: Any) -> RunResult:
         key = agent_ref.get("key") if isinstance(agent_ref, dict) else str(agent_ref)
         if key == "milo":
-            self.milo_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
-            return self._result("milo", kwargs, structured_output=self.milo_decision)
+            if kwargs.get("output_schema") is not None or kwargs.get("use_json_mode"):
+                self.milo_calls.append(
+                    {"agent_ref": agent_ref, "prompt": input, **kwargs}
+                )
+                return self._result("milo", kwargs, structured_output=self.milo_decision)
+            from app.domain.inbox import DEFAULT_ACCEPT_REPLY, DEFAULT_SMALL_TALK_REPLY
+
+            self.milo_chat_calls.append(
+                {"agent_ref": agent_ref, "prompt": input, **kwargs}
+            )
+            decision = self.milo_decision
+            reply = getattr(decision, "reply", None)
+            content = reply if isinstance(reply, str) and reply.strip() else None
+            if content is None:
+                content = (
+                    DEFAULT_ACCEPT_REPLY
+                    if getattr(decision, "outcome", None) in ("accept", "would_accept")
+                    else DEFAULT_SMALL_TALK_REPLY
+                )
+            return self._result("milo", kwargs, content=content)
         if key == "nova":
             self.nova_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
             scripted = self._consume_script(self.nova_script, kwargs, "nova")

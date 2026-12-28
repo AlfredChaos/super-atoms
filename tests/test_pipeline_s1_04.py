@@ -70,6 +70,9 @@ class FakeRuntime:
 
     def __init__(self) -> None:
         self.milo_calls: list[dict[str, Any]] = []
+        self.milo_chat_calls: list[dict[str, Any]] = []
+        self.milo_chat_reply: str | None = None
+        self.milo_chat_error: dict[str, Any] | None = None
         self.nova_calls: list[dict[str, Any]] = []
         self.pip_calls: list[dict[str, Any]] = []
         self.continue_calls: list[dict[str, Any]] = []
@@ -112,23 +115,54 @@ class FakeRuntime:
             root=kwargs.get("root") or f"/tmp/fake/{run_id}",
         )
 
+    def _chat_reply_for_decision(self) -> str:
+        from app.domain.inbox import DEFAULT_ACCEPT_REPLY, DEFAULT_SMALL_TALK_REPLY
+
+        if self.milo_chat_reply is not None:
+            return self.milo_chat_reply
+        decision = self.milo_decision
+        reply = getattr(decision, "reply", None)
+        if isinstance(reply, str) and reply.strip():
+            return reply
+        if getattr(decision, "outcome", None) in ("accept", "would_accept"):
+            return DEFAULT_ACCEPT_REPLY
+        return DEFAULT_SMALL_TALK_REPLY
+
     def start_run(self, agent_ref: Any, input: Any, **kwargs: Any) -> RunResult:
         key = agent_ref.get("key") if isinstance(agent_ref, dict) else str(agent_ref)
         if key == "milo":
-            self.milo_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
-            if self.milo_error is not None:
+            if kwargs.get("output_schema") is not None or kwargs.get("use_json_mode"):
+                self.milo_calls.append(
+                    {"agent_ref": agent_ref, "prompt": input, **kwargs}
+                )
+                if self.milo_error is not None:
+                    return self._run_result(
+                        agent_key="milo",
+                        kwargs=kwargs,
+                        prefix="milo",
+                        status="error",
+                        error=self.milo_error,
+                    )
                 return self._run_result(
                     agent_key="milo",
                     kwargs=kwargs,
                     prefix="milo",
+                    structured_output=self.milo_decision,
+                )
+            self.milo_chat_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})
+            if self.milo_chat_error is not None:
+                return self._run_result(
+                    agent_key="milo",
+                    kwargs=kwargs,
+                    prefix="milo_chat",
                     status="error",
-                    error=self.milo_error,
+                    error=self.milo_chat_error,
                 )
             return self._run_result(
                 agent_key="milo",
                 kwargs=kwargs,
-                prefix="milo",
-                structured_output=self.milo_decision,
+                prefix="milo_chat",
+                content=self._chat_reply_for_decision(),
             )
         if key == "nova":
             self.nova_calls.append({"agent_ref": agent_ref, "prompt": input, **kwargs})

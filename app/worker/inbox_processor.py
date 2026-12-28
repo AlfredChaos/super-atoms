@@ -14,15 +14,28 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Text, and_, cast, select
 from sqlalchemy.orm import Session
 
+from app.agent_runtime.events import DomainEvent
+from app.agent_runtime.milo_tools import (
+    MILO_TOOL_NAMES,
+    MiloToolContext,
+    reset_milo_context,
+    set_milo_context,
+)
 from app.agent_runtime.prompts import (
     MiloDecision,
+    build_milo_chat_instructions,
+    build_milo_chat_prompt,
     build_milo_decision_prompt,
 )
 from app.core.db import session_scope
+from app.domain.events import append_event
 from app.domain.inbox import (
     EXPLICIT_SOURCES,
+    MAX_DECISION_TEXT,
+    MILO_UNAVAILABLE_REPLY,
     PENDING_EVENT_STATUSES,
     TERMINAL_EVENT_STATUSES,
+    append_milo_reply_delta,
     conversation_for_event,
     ensure_inbox_created_event,
     ensure_policy,
@@ -30,21 +43,30 @@ from app.domain.inbox import (
     existing_ticket_for_event,
     fail_inbox_event,
     finalize_decision,
+    finalize_milo_reply,
     find_active_ticket,
     mark_ignored,
     message_for_event,
     record_follow_up,
+    start_milo_reply,
     truncate_text,
 )
 from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import (
+    AgentDefinition,
     Assignment,
     Conversation,
     InboxEvent,
     Message,
     Project,
 )
-from app.worker.common import error_from_result, error_pair, get_runtime, redact_text
+from app.worker.common import (
+    EventPersister,
+    error_from_result,
+    error_pair,
+    get_runtime,
+    redact_text,
+)
 
 logger = logging.getLogger("super_atoms.worker.inbox")
 
@@ -185,6 +207,20 @@ def _process_issue_event(event_id: str) -> str:
 
 
 def _process_conversation_queue(
+    *,
+    project_id: uuid.UUID,
+    conversation_id: uuid.UUID,
+    given_event_id: uuid.UUID,
+) -> str:
+    with _event_lock(f"conversation:{conversation_id}"):
+        return _process_conversation_queue_locked(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            given_event_id=given_event_id,
+        )
+
+
+def _process_conversation_queue_locked(
     *,
     project_id: uuid.UUID,
     conversation_id: uuid.UUID,
@@ -395,6 +431,7 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
                 )
             else:
                 snapshot = _build_milo_snapshot(
+                    session=session,
                     event=event,
                     project=project,
                     policy=policy,
@@ -407,6 +444,7 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
                 event.status = "processing"
         else:
             snapshot = _build_milo_snapshot(
+                session=session,
                 event=event,
                 project=project,
                 policy=policy,
@@ -430,38 +468,24 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
     decision, failure = _call_milo(snapshot)
     if failure is not None:
         code, message_text = failure
-        with session_scope() as session:
-            lock = _lock_for_event(session, event_uuid, snapshot)
-            event = _reload_event_for_finalize(session, event_uuid, lock)
-            if event is None:
-                return "not_found"
-            if event.status in TERMINAL_EVENT_STATUSES:
-                return "idempotent"
-            msg = _reload_message(session, event)
-            conv = conversation_for_event(session, event, msg)
-            if msg is not None and msg.status == "cancelled":
-                mark_ignored(
-                    session,
-                    event,
-                    reason="message_cancelled",
-                    message=msg,
-                    cancel_message=False,
-                )
-                return "ignored"
-            fail_inbox_event(
-                session,
-                event=event,
-                message=msg,
-                conversation=conv,
-                error_code=code,
-                error_message=message_text,
-            )
-        return "failed"
+        if snapshot.get("stream_reply"):
+            _fail_milo_reply_before_stream(snapshot, code, message_text)
+        return _fail_event_locked(event_uuid, snapshot, code, message_text)
 
     assert decision is not None
     mode = snapshot["mode"]
     explicit = snapshot["explicit"]
     outcome = _effective_outcome(decision.outcome, mode=mode, explicit=explicit)
+    if snapshot.get("stream_reply"):
+        stream_ok, stream_failure = _stream_milo_reply(
+            snapshot, decision=decision, outcome=outcome
+        )
+        if not stream_ok:
+            code, message_text = stream_failure or (
+                "milo_failed",
+                "Milo 回复生成失败",
+            )
+            return _fail_event_locked(event_uuid, snapshot, code, message_text)
     ticket_id: str | None = None
     assignment_id: str | None = None
     with session_scope() as session:
@@ -552,6 +576,7 @@ def _reload_message(session: Session, event: InboxEvent) -> Message | None:
 
 def _build_milo_snapshot(
     *,
+    session: Session,
     event: InboxEvent,
     project: Project,
     policy: Any,
@@ -587,16 +612,73 @@ def _build_milo_snapshot(
             if key not in ("_runtime",)
         },
     }
+    milo = session.scalar(
+        select(AgentDefinition).where(
+            AgentDefinition.project_id == event.project_id,
+            AgentDefinition.key == "milo",
+            AgentDefinition.is_template.is_(False),
+        )
+    )
+    milo_doc: dict[str, Any] | None = None
+    if milo is not None:
+        milo_doc = {
+            "id": str(milo.id),
+            "name": milo.name,
+            "role": milo.role,
+            "description": milo.description,
+            "instructions": milo.instructions,
+            "model_config": (
+                dict(milo.model_config) if isinstance(milo.model_config, dict) else {}
+            ),
+            "revision": int(milo.revision),
+        }
+    history: list[dict[str, Any]] = []
+    if conversation is not None:
+        history_query = select(Message).where(
+            Message.conversation_id == conversation.id,
+            Message.role.in_(("user", "bot")),
+        )
+        if message is not None:
+            history_query = history_query.where(
+                Message.id != message.id,
+                Message.created_at <= message.created_at,
+            )
+        history_rows = session.scalars(
+            history_query.order_by(Message.created_at.desc(), Message.id.desc()).limit(12)
+        ).all()
+        history = [
+            {
+                "role": item.role,
+                "agent_key": item.agent_key,
+                "content": (item.content or "")[:2000],
+            }
+            for item in reversed(history_rows)
+            if (item.content or "").strip()
+        ]
+    project_doc = {
+        "id": str(project.id),
+        "key": project.key,
+        "name": project.name,
+        "description": project.description or "",
+        "status": project.status,
+        "priority": project.priority,
+        "default_branch": project.default_branch,
+        "is_default": bool(project.is_default),
+    }
     return {
         "project_id": str(event.project_id),
         "owner_token_hash": project.owner_token_hash,
         "event_id": str(event.id),
         "mode": policy.accept_mode,
         "explicit": explicit,
+        "stream_reply": bool(explicit and message is not None and conversation is not None),
         "conversation_id": str(conversation.id) if conversation is not None else None,
         "message_id": str(message.id) if message is not None else None,
         "event_doc": event_doc,
         "policy_doc": policy_doc,
+        "project_doc": project_doc,
+        "milo_definition": milo_doc,
+        "history": history,
     }
 
 
@@ -658,6 +740,316 @@ def _call_milo(
     snapshot["latency_ms"] = latency_ms
     return parsed, None
 
+
+
+def _fail_event_locked(
+    event_uuid: uuid.UUID,
+    snapshot: dict[str, Any],
+    code: str,
+    message_text: str,
+) -> str:
+    with session_scope() as session:
+        lock = _lock_for_event(session, event_uuid, snapshot)
+        event = _reload_event_for_finalize(session, event_uuid, lock)
+        if event is None:
+            return "not_found"
+        if event.status in TERMINAL_EVENT_STATUSES:
+            return "idempotent"
+        msg = _reload_message(session, event)
+        conv = conversation_for_event(session, event, msg)
+        if msg is not None and msg.status == "cancelled":
+            mark_ignored(
+                session,
+                event,
+                reason="message_cancelled",
+                message=msg,
+                cancel_message=False,
+            )
+            return "ignored"
+        fail_inbox_event(
+            session,
+            event=event,
+            message=msg,
+            conversation=conv,
+            error_code=code,
+            error_message=message_text,
+        )
+    return "failed"
+
+
+def _fail_milo_reply_before_stream(
+    snapshot: dict[str, Any],
+    code: str,
+    message_text: str,
+) -> None:
+    """Create (processing) then fail the bot reply so the failure is visible."""
+    event_uuid = _parse_uuid(snapshot.get("event_id"))
+    message_id = _parse_uuid(snapshot.get("message_id"))
+    conversation_id = _parse_uuid(snapshot.get("conversation_id"))
+    if event_uuid is None or message_id is None or conversation_id is None:
+        return
+    safe_code = (code or "milo_failed").strip()[:64] or "milo_failed"
+    safe_message = redact_text(message_text, 500) or "Milo 回复生成失败"
+    with session_scope() as session:
+        event = session.get(InboxEvent, event_uuid)
+        if event is None or event.status in TERMINAL_EVENT_STATUSES:
+            return
+        message = session.scalar(
+            select(Message)
+            .where(Message.id == message_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        conversation = session.get(Conversation, conversation_id)
+        if (
+            message is None
+            or conversation is None
+            or message.status == "cancelled"
+        ):
+            return
+        reply, action = start_milo_reply(
+            session,
+            event=event,
+            message=message,
+            conversation=conversation,
+        )
+        if action == "skip":
+            return
+        finalize_milo_reply(
+            session,
+            reply_id=reply.id,
+            content=MILO_UNAVAILABLE_REPLY,
+            status="failed",
+            error={"code": safe_code, "message": safe_message},
+        )
+        append_event(
+            session,
+            event.project_id,
+            "bot.status",
+            conversation_id=conversation.id,
+            data={"agent_key": "milo", "status": "blocked", "ticket_id": None},
+        )
+
+
+def _event_delta_text(event: DomainEvent) -> str | None:
+    if event.type not in {"run.content", "run.content.delta", "content.delta", "message.delta"}:
+        return None
+    data = event.data if isinstance(event.data, dict) else {}
+    for key in ("delta", "text", "content"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _stream_milo_reply(
+    snapshot: dict[str, Any],
+    *,
+    decision: MiloDecision,
+    outcome: str,
+) -> tuple[bool, tuple[str, str] | None]:
+    """Run Milo's conversational turn with tools and stream the reply."""
+    event_uuid = _parse_uuid(snapshot.get("event_id"))
+    message_id = _parse_uuid(snapshot.get("message_id"))
+    conversation_id = _parse_uuid(snapshot.get("conversation_id"))
+    if event_uuid is None or message_id is None or conversation_id is None:
+        return True, None
+    with session_scope() as session:
+        event = session.get(InboxEvent, event_uuid)
+        if event is None or event.status in TERMINAL_EVENT_STATUSES:
+            return True, None
+        message = session.scalar(
+            select(Message)
+            .where(Message.id == message_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        conversation = session.get(Conversation, conversation_id)
+        if (
+            message is None
+            or conversation is None
+            or message.status == "cancelled"
+        ):
+            return True, None
+        reply, action = start_milo_reply(
+            session,
+            event=event,
+            message=message,
+            conversation=conversation,
+        )
+        if action == "skip":
+            return True, None
+        reply_id = reply.id
+        project_id = str(event.project_id)
+        conversation_id_text = str(conversation.id)
+
+    run_id = str(uuid.uuid4())
+    persister = EventPersister(
+        project_id=project_id,
+        conversation_id=conversation_id_text,
+        ticket_id=None,
+        assignment_id=None,
+        agent_key="milo",
+        message_id=str(reply_id),
+        run_id=run_id,
+    )
+    persister(
+        DomainEvent(
+            type="bot.status",
+            data={"agent_key": "milo", "status": "thinking", "ticket_id": None},
+        )
+    )
+    persister(
+        DomainEvent(
+            type="bot.status",
+            data={"agent_key": "milo", "status": "working", "ticket_id": None},
+        )
+    )
+
+    accumulated = ""
+    seen_events: set[int] = set()
+
+    def push_delta(raw: str) -> None:
+        nonlocal accumulated
+        if not isinstance(raw, str) or not raw:
+            return
+        remaining = MAX_DECISION_TEXT - len(accumulated)
+        if remaining <= 0:
+            return
+        delta = raw[:remaining]
+        with session_scope() as session:
+            updated = append_milo_reply_delta(
+                session,
+                reply_id=reply_id,
+                delta=delta,
+            )
+        if updated is not None:
+            accumulated += delta
+
+    def handle_event(domain_event: DomainEvent) -> None:
+        if not isinstance(domain_event, DomainEvent):
+            return
+        identity = id(domain_event)
+        if identity in seen_events:
+            return
+        seen_events.add(identity)
+        delta = _event_delta_text(domain_event)
+        if delta is not None:
+            push_delta(delta)
+            return
+        if domain_event.internal:
+            return
+        if domain_event.type == "run.step":
+            # Milo chat runs have no ticket/assignment; tool audits live in
+            # tool_calls instead of ticket-scoped run.step events.
+            return
+        if domain_event.type == "bot.status":
+            status = str((domain_event.data or {}).get("status") or "")
+            if status in {"done", "blocked"}:
+                # Emit terminal bot.status after message.updated so clients see
+                # the final message before the avatar settles.
+                return
+        persister(domain_event)
+
+    milo_doc = snapshot.get("milo_definition") or {}
+    if milo_doc.get("id"):
+        agent_ref: dict[str, Any] = {
+            "id": milo_doc.get("id"),
+            "key": "milo",
+            "name": milo_doc.get("name") or "Milo",
+            "role": milo_doc.get("role") or "",
+            "description": milo_doc.get("description") or "",
+            "instructions": build_milo_chat_instructions(
+                milo_doc.get("instructions")
+            ),
+            "model_config": dict(milo_doc.get("model_config") or {}),
+            "tools_whitelist": list(MILO_TOOL_NAMES),
+            "revision": int(milo_doc.get("revision") or 0),
+            "project_id": snapshot["project_id"],
+            "owner_token_hash": snapshot.get("owner_token_hash"),
+        }
+    else:
+        agent_ref = {"project_id": snapshot["project_id"], "key": "milo"}
+
+    prompt = build_milo_chat_prompt(
+        event=snapshot["event_doc"],
+        project=snapshot.get("project_doc"),
+        history=snapshot.get("history"),
+        outcome=outcome,
+    )
+    tool_token = set_milo_context(
+        MiloToolContext(
+            owner_token_hash=snapshot.get("owner_token_hash"),
+            project_id=snapshot["project_id"],
+            conversation_id=conversation_id_text,
+            message_id=snapshot.get("message_id"),
+            run_id=run_id,
+            agent_definition_id=milo_doc.get("id"),
+        )
+    )
+    failure: tuple[str, str] | None = None
+    try:
+        try:
+            runtime = get_runtime()
+            result = runtime.start_run(
+                agent_ref,
+                prompt,
+                project_id=snapshot["project_id"],
+                run_id=run_id,
+                event_callback=handle_event,
+            )
+        except Exception as exc:
+            failure = error_pair("milo_failed", redact_text(str(exc)))
+        else:
+            for event in getattr(result, "events", None) or []:
+                if isinstance(event, DomainEvent):
+                    handle_event(event)
+            if failure is None:
+                if getattr(result, "status", None) != "completed":
+                    failure = error_from_result(result)
+                elif not accumulated:
+                    content = getattr(result, "content", None)
+                    if isinstance(content, str) and content.strip():
+                        push_delta(content)
+                    else:
+                        failure = ("milo_empty_reply", "Milo 未返回有效回复")
+    finally:
+        reset_milo_context(tool_token)
+
+    if failure is not None:
+        code, message_text = failure
+        safe_code = (code or "milo_failed").strip()[:64] or "milo_failed"
+        safe_message = redact_text(message_text, 500) or "Milo 回复生成失败"
+        with session_scope() as session:
+            finalize_milo_reply(
+                session,
+                reply_id=reply_id,
+                content=MILO_UNAVAILABLE_REPLY,
+                status="failed",
+                error={"code": safe_code, "message": safe_message},
+            )
+        persister(
+            DomainEvent(
+                type="bot.status",
+                data={"agent_key": "milo", "status": "blocked", "ticket_id": None},
+            )
+        )
+        return False, (safe_code, safe_message)
+
+    with session_scope() as session:
+        finalize_milo_reply(
+            session,
+            reply_id=reply_id,
+            content=accumulated,
+            status="completed",
+        )
+    persister(
+        DomainEvent(
+            type="bot.status",
+            data={"agent_key": "milo", "status": "done", "ticket_id": None},
+        )
+    )
+    return True, None
 
 def _effective_outcome(raw_outcome: str, *, mode: str, explicit: bool) -> str:
     if explicit and raw_outcome == "would_accept":

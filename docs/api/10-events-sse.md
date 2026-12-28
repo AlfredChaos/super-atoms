@@ -85,8 +85,22 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 | `conversation.created` | `conversation`（Conversation 摘要） | 创建会话 / 首页首次创建「主聊天」 |
 | `conversation.updated` | `conversation`（含 `title`/`current_branch`/`current_version_id`/`status`） | PATCH 会话/版本指针切换 / 自动命名 |
 | `conversation.team.updated` | `conversation_id`, `agent_ids[]` | PUT team |
-| `message.created` | `message`（Message 摘要含 `status/queue_order`） | 用户消息入队 / Bot 回复创建 |
-| `message.updated` | `message`（状态变化、内容编辑、取消） | 队列推进、编辑、STOP、完成/失败 |
+| `message.created` | `message`（完整 Message：id/conversation_id/role/agent_key/status/queue_order/content/error/时间戳） | 用户消息入队 / Bot 回复创建 |
+| `message.delta` | `message_id`, `conversation_id`, `delta` | Milo 流式回复增量（`delta` 为本次新增文本，按 `seq` 顺序拼接；仅在该 bot 消息 `status=processing` 期间发出） |
+| `message.updated` | `message`（完整 Message：状态变化、内容编辑/最终内容、取消、失败 `error`） | 队列推进、编辑、STOP、流式回复完成/失败 |
+
+#### 3.2.1 Milo 流式回复契约
+
+显式 `chat`/`home` 消息由 Milo 的真实 LLM 对话轮生成；服务端按以下顺序落库并发 SSE（每条事件 `seq` 单调递增，最终内容以 DB/`message.updated` 为准）：
+
+1. `message.created`：创建 `role=bot, agent_key=milo, status=processing, content=""` 的回复消息（`reply_to_message_id` 指向用户消息）。
+2. `bot.status`：`agent_key=milo, status=thinking`，随后 `status=working`（工具调用期间保持 `working`）。
+3. `message.delta`（0..N 次）：`data: {"message_id","conversation_id","delta"}`；`delta` 为该次增量，完整内容等于同一 `message_id` 所有 delta 的拼接。增量同时追加到 DB 的 `messages.content`（重试/重复事件不会向已 `completed`/`failed` 的消息追写 delta）。
+4. 完成：`message.updated`（完整 `message_dict`，`status=completed`，`content` 为最终全文，`error=null`），随后 `bot.status` `status=done`。
+5. 失败（LLM/工具真实失败）：`message.updated`（`status=failed`，`content` 为诚实的失败提示，`error={code,message}` 已脱敏），随后 `bot.status` `status=blocked`。inbox 事件与用户消息置 `failed` 并创建可重试的 `system_problem` 卡片（`retry_target=inbox:<event_id>`）；重试复用同一 bot 消息行（不重复创建）。
+6. 幂等：重复投递同一 inbox 事件不创建第二条 Milo 回复、不重复推送 delta；`message.created` 的 bot 回复以 `(conversation_id, role=bot, agent_key=milo, reply_to_message_id)` 唯一约束应用层幂等。
+
+Milo 在对话轮中可调用系统工具 `create_project`、`create_issue`、`add_issue_dependency`、`list_projects`、`list_issues`（thread 仅暴露给 Milo 对话轮，不改变项目 Agent 默认 `tools_whitelist=[]`，也不出现在结构化 triage 调用中）。工具副作用立即提交并发出既有领域事件：创建项目发出 `project.updated`（在**新项目**的事件流），创建 Issue 走既有 `create_issue` 发出 `issue.created`，添加依赖走既有 `add_issue_dependency` 校验并发出 `issue.updated` / `issue.dependencies.updated`；非法/跨 owner/循环依赖返回工具错误，不写库。工具调用审计写入 `tool_calls` 表（`run_id`、`project_id`、`tool_name`、`ok`、`arguments_summary`、`result_summary`/`error_summary`，脱敏截断），Milo 对话轮不写 ticket 作用域的 `run.step`（`run.step` 仍属于 Nova/Pip 工单流水线）。
 
 ### 3.3 工单、运行与 Bot
 
@@ -97,7 +111,7 @@ data: {"seq":1234,"type":"message.updated","project_id":"9d1e...","conversation_
 | `assignment.created` | `assignment`（`id,ticket_id,worker,attempt,status`） | 创建 attempt |
 | `assignment.updated` | `assignment`（状态/`run_id`/`finished_at`） | Worker 开始/结束 attempt |
 | `run.step` | `ticket_id`, `assignment_id`, `agent_key`, `run_id?`, `round_index?`, `step_index`, `title`, `status(working/done/failed)`, `detail?` | Nova/Pip 步骤列表（工具执行/构建/验收）增量；步骤身份含 `agent_key` 与 `run_id`/`round_index`，同一步骤 `working→done/failed` 使用相同 `step_index`；持久快照见 `overview.run_steps` |
-| `bot.status` | `agent_key`, `status(idle/thinking/working/waiting/blocked/done)`, `ticket_id?` | 头像/状态行更新（映射到 open-bot-avatar） |
+| `bot.status` | `agent_key`, `status(idle/thinking/working/waiting/blocked/done)`, `ticket_id?` | 头像/状态行更新（映射到 open-bot-avatar）；Milo 对话轮：`thinking → working → done/blocked`（无 ticket_id） |
 
 ### 3.4 卡片与请求
 

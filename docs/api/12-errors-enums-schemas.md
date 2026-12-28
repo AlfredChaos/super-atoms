@@ -116,7 +116,7 @@
 |---|---|
 | `Conversation.status` | `active` / `archived` |
 | `Message.role` | `user` / `bot` / `system` |
-| `Message.status` | `queued` / `processing` / `completed` / `failed` / `cancelled` |
+| `Message.status` | `queued` / `processing` / `completed` / `failed` / `cancelled`（Bot 流式回复：`processing` → `completed` 或 `failed`；其余 Bot/系统消息创建即 `completed`） |
 | `Card.kind` | `approval` / `question` / `preview` / `eval_report` / `connector_auth` / `tool_result` / `schedule_created` / `system_problem` / `suggestion_chips` / `decision` |
 | `Card.state` | `pending` / `answered` / `completed` / `dismissed` / `expired` / `cancelled` |
 | `Request.kind` | `approval` / `question` / `oauth` |
@@ -169,7 +169,7 @@
 
 ### SSE 事件类型
 
-`hello`、`resync`、`project.updated`、`issue.created`、`issue.updated`、`issue.dispatched`、`issue.dependencies.updated`、`conversation.created`、`conversation.updated`、`conversation.team.updated`、`message.created`、`message.updated`、`ticket.created`、`ticket.updated`、`assignment.created`、`assignment.updated`、`run.step`、`bot.status`、`card.created`、`card.updated`、`request.created`、`request.updated`、`version.created`、`version.updated`、`version.restored`、`preview.updated`、`build.updated`、`publish.updated`、`asset.created`、`asset.updated`、`asset_job.created`、`asset_job.updated`、`canvas.updated`、`agent.updated`、`schedule.created`、`schedule.updated`、`schedule.deleted`、`inbox.created`、`decision.created`、`eval.updated`、`feedback.created`、`system.notice`。payload 见 [10-events-sse.md](10-events-sse.md)。
+`hello`、`resync`、`project.updated`、`issue.created`、`issue.updated`、`issue.dispatched`、`issue.dependencies.updated`、`conversation.created`、`conversation.updated`、`conversation.team.updated`、`message.created`、`message.delta`、`message.updated`、`ticket.created`、`ticket.updated`、`assignment.created`、`assignment.updated`、`run.step`、`bot.status`、`card.created`、`card.updated`、`request.created`、`request.updated`、`version.created`、`version.updated`、`version.restored`、`preview.updated`、`build.updated`、`publish.updated`、`asset.created`、`asset.updated`、`asset_job.created`、`asset_job.updated`、`canvas.updated`、`agent.updated`、`schedule.created`、`schedule.updated`、`schedule.deleted`、`inbox.created`、`decision.created`、`eval.updated`、`feedback.created`、`system.notice`。payload 见 [10-events-sse.md](10-events-sse.md)。
 
 ## 4. 校验与权限速查
 

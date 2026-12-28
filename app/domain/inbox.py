@@ -17,6 +17,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.domain.events import append_event
+from app.domain.locks import lock_conversation
 from app.domain.models import (
     SOURCES,
     AgentDefinition,
@@ -52,6 +53,8 @@ DEFAULT_ACCEPT_REPLY = "收到，我来安排处理。"
 DEFAULT_SMALL_TALK_REPLY = (
     "你好，我是 Milo。告诉我你想做什么产品或要改什么，我来安排团队处理。"
 )
+# Only used when the configured LLM genuinely fails; never a normal reply template.
+MILO_UNAVAILABLE_REPLY = "抱歉，我这次没能生成回复，模型服务暂时不可用。请稍后重试。"
 
 
 @dataclass
@@ -327,6 +330,188 @@ def _resolve_chat_reply(*, explicit: bool, outcome: str, reply: str | None) -> s
     if outcome in ("ignore", "would_accept"):
         return DEFAULT_SMALL_TALK_REPLY
     return None
+
+
+def milo_reply_for_message(
+    session: Session,
+    *,
+    conversation_id: uuid.UUID,
+    user_message_id: uuid.UUID,
+) -> Message | None:
+    return session.scalar(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role == "bot",
+            Message.agent_key == "milo",
+            Message.reply_to_message_id == user_message_id,
+        )
+        .order_by(Message.created_at.asc(), Message.id.asc())
+        .limit(1)
+    )
+
+
+def start_milo_reply(
+    session: Session,
+    *,
+    event: InboxEvent,
+    message: Message,
+    conversation: Conversation,
+) -> tuple[Message, str]:
+    """Idempotently create/reset the streaming Milo reply row.
+
+    Returns ``(reply, action)`` where action is ``created``, ``reset`` (retry of
+    a failed/cancelled reply) or ``skip`` (already completed or in progress, so
+    the caller must not stream deltas into it).
+    """
+    if conversation.project_id != event.project_id:
+        raise ValueError("conversation does not belong to event project")
+    lock_conversation(session, conversation.id)
+    existing = milo_reply_for_message(
+        session,
+        conversation_id=conversation.id,
+        user_message_id=message.id,
+    )
+    now = datetime.now(UTC)
+    if existing is not None:
+        locked = session.scalar(
+            select(Message)
+            .where(Message.id == existing.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        current = locked if locked is not None else existing
+        if current.status in ("completed", "processing"):
+            return current, "skip"
+        current.status = "processing"
+        current.content = ""
+        current.error = None
+        current.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            event.project_id,
+            "message.updated",
+            conversation_id=conversation.id,
+            data={
+                "message": message_dict(session, current),
+                "summary": "Milo 回复重新生成",
+            },
+        )
+        conversation.last_message_at = now
+        conversation.updated_at = now
+        project = session.get(Project, event.project_id)
+        if project is not None:
+            project.last_activity_at = now
+        session.flush()
+        return current, "reset"
+
+    reply = Message(
+        project_id=event.project_id,
+        conversation_id=conversation.id,
+        role="bot",
+        agent_key="milo",
+        status="processing",
+        queue_order=0,
+        reply_to_message_id=message.id,
+        content="",
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(reply)
+    session.flush()
+    append_event(
+        session,
+        event.project_id,
+        "message.created",
+        conversation_id=conversation.id,
+        data={"message": message_dict(session, reply), "summary": "Milo 回复"},
+    )
+    conversation.last_message_at = now
+    conversation.updated_at = now
+    project = session.get(Project, event.project_id)
+    if project is not None:
+        project.last_activity_at = now
+    session.flush()
+    return reply, "created"
+
+
+def append_milo_reply_delta(
+    session: Session,
+    *,
+    reply_id: uuid.UUID,
+    delta: str,
+) -> Message | None:
+    """Append one streamed delta to an in-progress Milo reply and emit SSE."""
+    if not delta:
+        return None
+    reply = session.scalar(
+        select(Message)
+        .where(Message.id == reply_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if reply is None or reply.status != "processing":
+        return None
+    now = datetime.now(UTC)
+    reply.content = (reply.content or "") + delta
+    reply.updated_at = now
+    session.flush()
+    append_event(
+        session,
+        reply.project_id,
+        "message.delta",
+        conversation_id=reply.conversation_id,
+        data={
+            "message_id": str(reply.id),
+            "conversation_id": str(reply.conversation_id),
+            "delta": delta,
+        },
+    )
+    return reply
+
+
+def finalize_milo_reply(
+    session: Session,
+    *,
+    reply_id: uuid.UUID,
+    content: str,
+    status: str,
+    error: dict[str, Any] | None = None,
+) -> Message | None:
+    """Finalize a streaming Milo reply (completed/failed) and emit message.updated."""
+    reply = session.scalar(
+        select(Message)
+        .where(Message.id == reply_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if reply is None:
+        return None
+    if reply.status == "completed" and status == "completed":
+        # Retries/replays must never rewrite or double-emit a completed reply.
+        return reply
+    now = datetime.now(UTC)
+    reply.content = content[:MAX_DECISION_TEXT]
+    reply.status = status
+    reply.error = error
+    reply.updated_at = now
+    session.flush()
+    append_event(
+        session,
+        reply.project_id,
+        "message.updated",
+        conversation_id=reply.conversation_id,
+        data={
+            "message": message_dict(session, reply),
+            "summary": "Milo 回复完成" if status == "completed" else "Milo 回复生成失败",
+        },
+    )
+    project = session.get(Project, reply.project_id)
+    if project is not None:
+        project.last_activity_at = now
+    session.flush()
+    return reply
 
 
 def _create_milo_reply(

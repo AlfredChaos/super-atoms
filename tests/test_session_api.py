@@ -26,6 +26,7 @@ def test_bootstrap_cookie_attributes_and_hash_only(provider_configured: str) -> 
         assert body["default_project"]["name"] == "未命名项目"
         assert body["features"] == {
             "demo_tools": False,
+            "demo_shared_owner": False,
             "aigc": "mock",
             "custom_agents": False,
         }

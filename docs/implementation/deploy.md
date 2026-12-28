@@ -63,6 +63,7 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
 | `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
 | `DEMO_TOOLS_ENABLED` | `false` | 生产关闭 mock 连接器/工具 |
+| `DEMO_SHARED_OWNER` | `true` | W7-IDENTITY 演示共享身份模式（ADR-0017）：所有访客共享一个演示 owner，内容公开可读写；改回 `false` 并滚动重启即恢复每设备匿名隔离（见 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md) §3） |
 | `SYSTEM_LLM_ADAPTER` | `openai_like` | 系统默认 LLM adapter（当前渠道 opencode-go-gmail，OpenAI-compatible） |
 | `SYSTEM_LLM_MODEL` | `deepseek-v4.1-flash` | 系统默认模型 |
 | `SYSTEM_LLM_BASE_URL` | `https://opencode.ai/inference/go/v1` | 可选；OpenAI-compatible 网关地址 |

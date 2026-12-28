@@ -1,0 +1,170 @@
+{
+  "home": {
+    "greet": {
+      "tag": "P",
+      "text": "SUPER ATOMS · 新访免登录",
+      "size": "11px",
+      "weight": "500",
+      "ls": "1.98px",
+      "color": "rgb(112, 102, 93)",
+      "font": "\"Figtree Variable\"",
+      "h": 17,
+      "w": 720,
+      "x": 476,
+      "y": 266
+    },
+    "mode": {
+      "tag": "DIV",
+      "text": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n山野咖啡品牌官网\n1 个对话\n匿\n匿名 ",
+      "size": "13px",
+      "weight": "400",
+      "ls": "normal",
+      "color": "rgb(42, 35, 32)",
+      "font": "\"Figtree Variable\"",
+      "h": 900,
+      "w": 1440,
+      "x": 0,
+      "y": 0
+    },
+    "modeText": "跳到主要内容\nSuper Atoms\n首页\n项目\n定时\n智能体\n技能\n项目\n1\n山野咖啡品牌官网\n1 个对话\n匿\n匿名 Owner · OWNER · 1 个项目\n\nSUPER ATOMS · 新访免登录\n\n不与 Bug 鏖战，只与创意同行\n\n从需求到可运行代码，Milo 帮你持续迭代，让你的想法真正落地\n\n描述你想做的产品\n由 Milo 接待 · 默认项目：山野咖啡品牌官网\n做一个可添加和勾选待办的网页\n做一个咖啡店预约页\n做一个活动报名落地页\n新建项目",
+    "card": {
+      "tag": "DIV",
+      "text": "描述你想做的产品\n由 Milo 接待 · 默认项目：山野咖啡品牌官网",
+      "size": "13px",
+      "weight": "400",
+      "ls": "normal",
+      "color": "rgb(42, 35, 32)",
+      "font": "\"Figtree Variable\"",
+      "h": 148,
+      "w": 720,
+      "x": 476,
+      "y": 393
+    },
+    "cardCls": "rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors focus-within:border-ring"
+  },
+  "projects": {
+    "head": {
+      "tag": "DIV",
+      "text": "项目\n状态\n优先级\n负责人\n时间\nISSUES",
+      "size": "9.5px",
+      "color": "rgb(112, 102, 93)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "radius": "0px",
+      "border": "0px rgb(237, 229, 220)",
+      "shadow": "none",
+      "pad": "0px 16px 8px",
+      "display": "grid",
+      "cols": "234px 110px 110px 130px 130px 150px",
+      "h": 22,
+      "w": 976,
+      "x": 348,
+      "y": 113
+    },
+    "headCols": [
+      {
+        "t": "项目",
+        "x": 364,
+        "w": 234
+      },
+      {
+        "t": "状态",
+        "x": 614,
+        "w": 110
+      },
+      {
+        "t": "优先级",
+        "x": 740,
+        "w": 110
+      },
+      {
+        "t": "负责人",
+        "x": 866,
+        "w": 130
+      },
+      {
+        "t": "时间",
+        "x": 1012,
+        "w": 130
+      },
+      {
+        "t": "ISSUES",
+        "x": 1158,
+        "w": 150
+      }
+    ],
+    "row": null,
+    "rowCols": null
+  },
+  "detail": {
+    "status": {
+      "tag": "SPAN",
+      "text": "进行中",
+      "size": "10.5px",
+      "weight": "600",
+      "color": "rgb(176, 70, 25)",
+      "bg": "oklab(0.530798 0.113071 0.0971797 / 0.1)",
+      "radius": "3.35544e+07px",
+      "border": "0px rgb(237, 229, 220)",
+      "shadow": "none",
+      "pad": "0px 10px",
+      "h": 22,
+      "w": 64,
+      "x": 535,
+      "y": 69
+    },
+    "prio": {
+      "tag": "SPAN",
+      "text": "P1 · 高",
+      "size": "10px",
+      "weight": "400",
+      "color": "rgb(93, 83, 77)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "radius": "0px",
+      "border": "0px rgb(237, 229, 220)",
+      "shadow": "none",
+      "pad": "0px",
+      "h": 15,
+      "w": 54,
+      "x": 607,
+      "y": 73
+    },
+    "metaCell": {
+      "tag": "DIV",
+      "text": "当前分支\nmain",
+      "size": "13px",
+      "weight": "400",
+      "color": "rgb(42, 35, 32)",
+      "bg": "rgb(248, 243, 237)",
+      "radius": "0px",
+      "border": "0px rgb(237, 229, 220)",
+      "shadow": "none",
+      "pad": "10px 12px",
+      "h": 76,
+      "w": 247,
+      "x": 341,
+      "y": 140
+    },
+    "metaCls": "bg-[#F8F3ED] px-3 py-2.5"
+  },
+  "issues": {
+    "colHead": null,
+    "col": null,
+    "card": {
+      "tag": "DIV",
+      "text": "SA-1\n中\n做一个「山野咖啡」品牌官网：首屏大图与本周菜单",
+      "size": "13px",
+      "weight": "400",
+      "color": "rgb(42, 35, 32)",
+      "bg": "rgba(0, 0, 0, 0)",
+      "radius": "0px",
+      "border": "0px rgb(237, 229, 220)",
+      "shadow": "none",
+      "pad": "0px",
+      "h": 155,
+      "w": 263,
+      "x": 558,
+      "y": 189
+    },
+    "cardCls": "flex flex-col gap-2"
+  }
+}

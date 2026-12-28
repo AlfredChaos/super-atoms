@@ -11,11 +11,13 @@ import {
   upsertRequestInCache,
   upsertVersionInCache,
 } from "@/lib/cache-updates";
+import { invalidateIssueQueries, patchIssueInCaches } from "@/lib/issue-cache";
 import { qk } from "@/lib/query-keys";
 import type { ProjectEventEnvelope } from "@/lib/sse";
 import type {
   Card,
   Conversation,
+  Issue,
   Message,
   PreviewLinkResponse,
   Project,
@@ -168,6 +170,48 @@ export function applyProjectEventToCache(
       void queryClient.invalidateQueries({ queryKey: qk.projects });
       return;
     }
+    case "issue.created":
+    case "issue.updated": {
+      const issue = data.issue as (Partial<Issue> & { id?: string }) | undefined;
+      if (issue?.id) patchIssueInCaches(queryClient, projectId, issue.id, issue);
+      invalidateIssueQueries(queryClient, projectId, issue?.id);
+      return;
+    }
+    case "issue.dependencies.updated": {
+      const issueId =
+        typeof data.issue_id === "string" ? data.issue_id : event.issue_id ?? undefined;
+      if (issueId) {
+        const patch: Partial<Issue> = {};
+        if (Array.isArray(data.depends_on)) patch.depends_on = data.depends_on as string[];
+        if (Array.isArray(data.dependents)) patch.dependents = data.dependents as string[];
+        if (Array.isArray(data.blocked_by)) patch.blocked_by = data.blocked_by as string[];
+        if (typeof data.blocked === "boolean") patch.blocked = data.blocked;
+        patchIssueInCaches(queryClient, projectId, issueId, patch);
+      }
+      invalidateIssueQueries(queryClient, projectId);
+      return;
+    }
+    case "issue.dispatched": {
+      const issueId =
+        typeof data.issue_id === "string" ? data.issue_id : event.issue_id ?? undefined;
+      invalidateIssueQueries(queryClient, projectId, issueId);
+      return;
+    }
+    case "ticket.created":
+    case "ticket.updated": {
+      const ticket = data.ticket as Record<string, unknown> | undefined;
+      const ticketId = typeof ticket?.id === "string" ? ticket.id : event.ticket_id;
+      if (ticketId) {
+        void queryClient.invalidateQueries({ queryKey: qk.ticket(ticketId) });
+      }
+      const issueId =
+        (typeof event.issue_id === "string" && event.issue_id) ||
+        (typeof ticket?.issue_id === "string" ? ticket.issue_id : undefined);
+      if (issueId) invalidateIssueQueries(queryClient, projectId, issueId);
+      void queryClient.invalidateQueries({ queryKey: qk.ticketsPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      return;
+    }
     case "project.updated": {
       const patch: Partial<Project> = {};
       if (typeof data.name === "string") patch.name = data.name;
@@ -187,17 +231,6 @@ export function applyProjectEventToCache(
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
       void queryClient.invalidateQueries({ queryKey: qk.projects });
       void queryClient.invalidateQueries({ queryKey: qk.home });
-      return;
-    }
-    case "ticket.created":
-    case "ticket.updated": {
-      const ticket = data.ticket as (Partial<{ id: string }> & { id?: string }) | undefined;
-      const ticketId = typeof ticket?.id === "string" ? ticket.id : event.ticket_id;
-      if (ticketId) {
-        void queryClient.invalidateQueries({ queryKey: qk.ticket(ticketId) });
-      }
-      void queryClient.invalidateQueries({ queryKey: qk.ticketsPrefix(projectId) });
-      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
       return;
     }
     case "inbox.created":

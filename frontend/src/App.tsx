@@ -13,6 +13,7 @@ import ProviderErrorPage from "@/pages/ProviderErrorPage";
 // further lazy-loads its tabs (canvas, files/CodeMirror, SSE badge).
 const HomePage = lazy(() => import("@/pages/HomePage"));
 const ProjectsPage = lazy(() => import("@/pages/ProjectsPage"));
+const ProjectIssuesPage = lazy(() => import("@/pages/ProjectIssuesPage"));
 const WorkspacePage = lazy(() => import("@/pages/WorkspacePage"));
 const SchedulesPage = lazy(() => import("@/pages/SchedulesPage"));
 const AgentsPage = lazy(() => import("@/pages/AgentsPage"));
@@ -35,6 +36,7 @@ export default function App() {
                 <Route element={<AppShell />}>
                   <Route index element={<HomePage />} />
                   <Route path="projects" element={<ProjectsPage />} />
+                  <Route path="projects/:id/issues" element={<ProjectIssuesPage />} />
                   <Route path="projects/:id" element={<WorkspacePage />} />
                   <Route path="schedules" element={<SchedulesPage />} />
                   <Route path="agents" element={<AgentsPage />} />

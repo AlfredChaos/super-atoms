@@ -1,0 +1,58 @@
+--- post-cleanup port checks ---
+8123 free
+8180 free
+55433 free
+--- residual processes (this worktree) ---
+none
+--- run dir / current ---
+run dir removed
+.tmp/pgdata removed
+--- evidence retained ---
+docs/implementation/evidence/s1/gate-s1/api-smoke.txt
+docs/implementation/evidence/s1/gate-s1/blocked-journeys.txt
+docs/implementation/evidence/s1/gate-s1/cleanup-post-check.txt
+docs/implementation/evidence/s1/gate-s1/cleanup.txt
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/00-home-bootstrap.png
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/01-eval-placeholder.png
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/02-canvas-placeholder.png
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/canvas-tab.txt
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/db-evidence.txt
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/eval-page.txt
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/result.json
+docs/implementation/evidence/s1/gate-s1/eval-or-canvas/server-logs-tail.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/01-home-bootstrap.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/02-preview-iframe.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/03-published-panel.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/04-published-app-empty.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/05-published-app-written.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/06-published-app-after-reload.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/07-unpublished-panel.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/08-published-app-404.png
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/app-after-reload.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/app-after-write.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/app-before-write.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/cookie-meta.json
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/db-after-publish.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/db-after-unpublish.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/home-page.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/http-after-unpublish.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/http-app-host.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/precondition-seed.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/preview-tab.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/publish-panel.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/result.json
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/server-logs-tail.txt
+docs/implementation/evidence/s1/gate-s1/publish-atomsdb/unpublish-panel.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/alembic-check.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/db-setup-repeat.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/db-setup.log
+docs/implementation/evidence/s1/gate-s1/stack-evidence/db-summary.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/doctor.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/launch.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/sandbox.log
+docs/implementation/evidence/s1/gate-s1/stack-evidence/web-log-excerpt.txt
+docs/implementation/evidence/s1/gate-s1/stack-evidence/worker.log
+docs/implementation/evidence/s1/gate-s1/static-checks/backend.log
+docs/implementation/evidence/s1/gate-s1/static-checks/frontend-lint.txt
+docs/implementation/evidence/s1/gate-s1/static-checks/frontend.log
+docs/implementation/evidence/s1/gate-s1/static-checks/sandbox.log

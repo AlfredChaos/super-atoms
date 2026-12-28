@@ -1,0 +1,103 @@
+# web.log excerpt (full log was 4330126 bytes / 51072 lines because uvicorn access logger raises a Logging error on every response)
+--- first 60 lines ---
+INFO:     Started server process [62227]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8123 (Press CTRL+C to quit)
+--- Logging error ---
+Traceback (most recent call last):
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 1151, in emit
+    msg = self.format(record)
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 999, in format
+    return fmt.format(record)
+           ~~~~~~~~~~^^^^^^^^
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/logging/__init__.py", line 715, in format
+    s = self.formatMessage(record)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/logging.py", line 99, in formatMessage
+    (
+    ^
+    ...<5 lines>...
+    ) = recordcopy.args  # type: ignore[misc]
+    ^
+TypeError: cannot unpack non-iterable NoneType object
+Call stack:
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/__main__.py", line 4, in <module>
+    uvicorn.main()
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/click/core.py", line 1653, in __call__
+    return self.main(*args, **kwargs)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/click/core.py", line 1560, in main
+    rv = self.invoke(ctx)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/click/core.py", line 1414, in invoke
+    return ctx.invoke(self.callback, **ctx.params)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/click/core.py", line 911, in invoke
+    return callback(*args, **kwargs)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/main.py", line 476, in main
+    run(
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/main.py", line 666, in run
+    server.run()
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/server.py", line 87, in run
+    return asyncio_run(self.serve(sockets=sockets), loop_factory=self.config.get_loop_factory())
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 712, in run_until_complete
+    self.run_forever()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 683, in run_forever
+    self._run_once()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 2050, in _run_once
+    handle._run()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/events.py", line 89, in _run
+    self._context.run(self._callback, *self._args)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py", line 425, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1226, in __call__
+    await super().__call__(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 164, in __call__
+--- last 40 lines ---
+    await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/middleware/exceptions.py", line 63, in __call__
+    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/middleware/asyncexitstack.py", line 18, in __call__
+    await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/routing.py", line 697, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 3151, in app
+    await route.handle(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2035, in handle
+    await self.original_router.handle(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 3240, in handle
+    await included_router._handle_selected(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 2066, in _handle_selected
+    await original_route.handle(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 1387, in handle
+    await effective_context.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 180, in app
+    await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 42, in wrapped_app
+    await app(scope, receive, sender)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/routing.py", line 167, in app
+    await response(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/responses.py", line 171, in __call__
+    await send({"type": "http.response.start", "status": self.status_code, "headers": self.raw_headers})
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/_exception_handler.py", line 39, in sender
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/middleware.py", line 165, in send_wrapper
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 161, in _send
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py", line 494, in send
+    self.access_logger.info(
+Message: '127.0.0.1:59145 - "GET /health/ready HTTP/1.1" 200'
+Arguments: None
+{"ts":"2026-12-28T01:16:46.896Z","level":"INFO","logger":"super_atoms.http","message":"request completed","request_id":"req_baf20e46cbe34226a73f50cd718a8e56","method":"GET","path":"/health/ready","status_code":200,"duration_ms":5.164}

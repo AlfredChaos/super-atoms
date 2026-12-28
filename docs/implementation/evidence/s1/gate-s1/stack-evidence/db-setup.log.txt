@@ -1,0 +1,8 @@
+{"ts":"2026-12-28T01:12:51.561Z","level":"INFO","logger":"alembic.runtime.migration","message":"Context impl PostgresqlImpl."}
+{"ts":"2026-12-28T01:12:51.561Z","level":"INFO","logger":"alembic.runtime.migration","message":"Will assume transactional DDL."}
+{"ts":"2026-12-28T01:12:51.567Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade  -> 0000_baseline, baseline: empty S0-01 migration (business schema is owned by S1-01)"}
+{"ts":"2026-12-28T01:12:51.568Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade 0000_baseline -> 0001_p0_schema, p0 domain schema"}
+{"ts":"2026-12-28T01:12:51.678Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade 0001_p0_schema -> 0002_idempotency_keys, add idempotency_keys table for side-effect POST replay (docs/api/12)"}
+{"ts":"2026-12-28T01:12:51.684Z","level":"WARNING","logger":"procrastinate.blueprints","message":"App is instantiated in the main Python module (/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/db.py). See https://procrastinate.readthedocs.io/en/stable/discussions.html#top-level-app","action":"app_defined_in___main__"}
+{"ts":"2026-12-28T01:12:51.686Z","level":"INFO","logger":"procrastinate.blueprints","message":"Adding tasks from blueprint","action":"loading_blueprint","namespace":"builtin","tasks":["builtin:procrastinate.builtin_tasks.remove_old_jobs"]}
+alembic: head; procrastinate: installed

@@ -1,0 +1,4 @@
+画布占位 · World Canvas（版本 / 资产 / 派生边）将在 W2-F1 接入，这里只验证 @xyflow/react 的懒加载分区。
+V1 · 版本占位
+V2 · 版本占位
+React Flow

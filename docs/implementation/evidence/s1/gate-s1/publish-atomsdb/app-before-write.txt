@@ -1,0 +1,16 @@
+url=https://shanye-verify.alfred-develop.online
+window.atomsdb present=true
+atomsdb.clientId=5565f4f5-b905-46f8-a901-8f8b73278717
+keys before write=0
+--- app page text ---
+PRECONDITION SEED ARTIFACT · V1
+
+山野咖啡 · 本地验证应用
+
+这是一个用于验证发布与 atomsdb 持久化的静态应用；预约记录通过 window.atomsdb 写入当前应用命名空间。
+
+你的名字
+预约时段
+提交预约
+
+预约记录

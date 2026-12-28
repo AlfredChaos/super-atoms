@@ -16,6 +16,7 @@ TagText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, 
 
 class Features(BaseModel):
     demo_tools: bool
+    demo_shared_owner: bool = False
     aigc: str = "mock"
     custom_agents: bool = False
 

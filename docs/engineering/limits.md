@@ -185,7 +185,8 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 | 风险 / 场景 | 当前行为 | 缓解 / 后续 |
 |---|---|---|
 | web 重启或多副本 | 进程内窗口/信号量清零或按副本独立计数；`N` 个副本时实际阈值可到 `N×` | 当前 web/worker 各 1 副本；扩容前必须切共享存储（§7） |
-| 伪造/轮换 owner Cookie | `bootstrap` 每次新无痕窗口可拿到新 owner，绕过 owner 桶与 owner 预算 | IP 桶（真实客户端 IP）与全站 token 预算兜底；演示环境可进一步限制 bootstrap 频率（已有 IP 桶覆盖） |
+| 伪造/轮换 owner Cookie | 默认模式下 `bootstrap` 每次新无痕窗口可拿到新 owner，绕过 owner 桶与 owner 预算 | IP 桶（真实客户端 IP）与全站 token 预算兜底；演示环境可进一步限制 bootstrap 频率（已有 IP 桶覆盖） |
+| `DEMO_SHARED_OWNER=true`（ADR-0017 演示共享身份） | 所有访客拿到同一共享 Cookie / 同一 `owner_token_hash`：owner 桶、SSE 并发桶与 owner 每日 token 预算被全体访客共享（不是按人配额） | 保留 IP 桶区分来源、全站每日预算兜底；演示结束关闭开关或恢复备份；详见 [identity-and-isolation.md](identity-and-isolation.md) §3.4 |
 | 直接访问 web Pod 伪造 `X-Real-IP` | `RATE_LIMIT_TRUST_PROXY_HEADERS=true` 时会信任该请求头 | web 仅通过 ingress 暴露（Service ClusterIP + Ingress）；不要把 web 端口直接暴露公网；如必须直连设 `RATE_LIMIT_TRUST_PROXY_HEADERS=false` |
 | 在途 run 超预算 | 检查通过后并发/长时间运行可能继续消耗，直到完成后记账 | 下次调用/下次 run 被拒绝；已知超发窗口；后续可加单 run token 上限或预留 |
 | 数据库故障 | worker 预算检查 fail-open（记 warning）；API 请求本身依赖 DB，通常直接 500 | 监控 `token_budget_check_failed` 日志与数据库可用性告警 |

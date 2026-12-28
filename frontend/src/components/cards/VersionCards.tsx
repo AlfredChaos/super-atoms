@@ -128,6 +128,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
   const versionStatus = asString(preview.status) ?? version?.status;
   const blocked = Boolean(versionStatus && versionStatus !== "verified");
   const [busy, setBusy] = useState<"current" | "publish" | null>(null);
+  const [previewing, setPreviewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [publishedUrl, setPublishedUrl] = useState<string | null>(null);
@@ -198,6 +199,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
       state={state}
       stateLabel={versionStatus ? (VERSION_STATUS_LABELS[versionStatus] ?? versionStatus) : undefined}
       createdAt={card.created_at}
+      className={previewing ? "ring-2 ring-primary/40" : undefined}
     >
       <div className="flex flex-wrap items-center gap-2">
         {evalScore && (
@@ -228,7 +230,11 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
           variant="outline"
           disabled={!versionId || blocked}
           title={blocked ? "仅已验证版本可预览" : undefined}
-          onClick={() => actions.openPreview(versionId)}
+          className="ux-press"
+          onClick={() => {
+            setPreviewing(true);
+            actions.openPreview(versionId);
+          }}
         >
           <EyeIcon className="size-3" aria-hidden="true" />
           预览
@@ -250,7 +256,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
         </Button>
         <Button size="xs" variant="ghost" onClick={() => void toggleEval()}>
           <ListChecksIcon className="size-3" aria-hidden="true" />
-          {evalOpen ? "收起 eval_report" : "查看 eval_report"}
+          {evalOpen ? "收起自检" : "查看自检"}
         </Button>
       </div>
       {blocked && (

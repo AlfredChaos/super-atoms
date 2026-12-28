@@ -3,7 +3,7 @@ import { useState } from "react";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Notice, PanelSection, type PillTone } from "@/components/status-ui";
+import { Notice, PanelSection } from "@/components/status-ui";
 import {
   CONSOLE_SOURCE_OPTIONS,
   policyToDraft,
@@ -14,18 +14,16 @@ import {
 import { describeError } from "@/lib/error-text";
 import { usePatchPolicy, usePolicy } from "@/lib/console-queries";
 
-const ACCEPT_MODE_OPTIONS: Array<{ value: string; label: string; hint: string; tone: PillTone }> = [
+const ACCEPT_MODE_OPTIONS: Array<{ value: string; label: string; hint: string }> = [
   {
     value: "observe",
-    label: "observe（观察）",
-    hint: "推断事件（schedule / webhook / connector）只记录 would_accept，不执行；显式请求仍生效。",
-    tone: "warning",
+    label: "观察模式",
+    hint: "推断事件只记录、不自动执行；你明确提出的请求仍会执行。",
   },
   {
     value: "auto",
-    label: "auto（自动）",
-    hint: "推断事件按策略自动进入执行；显式请求始终有效。",
-    tone: "danger",
+    label: "自动模式",
+    hint: "推断事件自动进入执行；你明确提出的请求始终有效。",
   },
 ];
 
@@ -79,7 +77,7 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
     if (!confirmBody || mutation.isPending) return;
     try {
       await mutation.mutateAsync(confirmBody);
-      setNotice({ tone: "success", text: "策略已保存（修改不追溯已发生事件）。" });
+      setNotice({ tone: "success", text: "策略已保存" });
       setEdited(null);
       setConfirmBody(null);
     } catch (cause) {
@@ -96,11 +94,7 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
   }
 
   return (
-    <PanelSection
-      title="策略（Policy）"
-      description="accept_mode / allowed_sources / paused / rules；保存前需确认，修改不追溯已发生事件。"
-      testId="policy-panel"
-    >
+    <PanelSection title="策略" testId="policy-panel">
       {query.isLoading ? (
         <LoadingState label="正在加载策略…" className="min-h-24" />
       ) : query.error ? (
@@ -116,7 +110,7 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
           )}
 
           <fieldset>
-            <legend className="text-xs font-medium text-foreground">accept_mode</legend>
+            <legend className="text-xs font-medium text-foreground">接收方式</legend>
             <div className="mt-1.5 grid gap-2 sm:grid-cols-2">
               {ACCEPT_MODE_OPTIONS.map((option) => (
                 <label
@@ -147,7 +141,7 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
           </fieldset>
 
           <fieldset>
-            <legend className="text-xs font-medium text-foreground">allowed_sources</legend>
+            <legend className="text-xs font-medium text-foreground">允许来源</legend>
             <div className="mt-1.5 grid gap-1.5 sm:grid-cols-3">
               {CONSOLE_SOURCE_OPTIONS.map((option) => (
                 <label
@@ -160,9 +154,6 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
                     onChange={() => toggleSource(option.value)}
                   />
                   <span className="text-body">{option.label}</span>
-                  <span className="ml-auto font-mono text-[10px] text-muted-foreground">
-                    {option.value}
-                  </span>
                 </label>
               ))}
             </div>
@@ -175,26 +166,32 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
               onChange={(event) => updateDraft({ paused: event.target.checked })}
               aria-label="暂停自动处理"
             />
-            <span className="font-medium text-foreground">paused</span>
+            <span className="font-medium text-foreground">暂停自动处理</span>
             <span className="text-[11px] text-muted-foreground">
-              暂停后不派发新的自动处理（已在运行的任务不受影响）。
+              暂停后不派发新的自动处理，已在运行的任务不受影响。
             </span>
           </label>
 
-          <label className="block">
-            <span className="text-xs font-medium text-foreground">rules（JSON 数组）</span>
-            <span className="ml-2 text-[11px] text-muted-foreground">
-              仅支持 type=always_allow；≤100 条、JSON ≤32 KB
-            </span>
-            <Textarea
-              aria-label="rules JSON"
-              value={draft.rulesText}
-              onChange={(event) => updateDraft({ rulesText: event.target.value })}
-              spellCheck={false}
-              className="mt-1 min-h-28 font-mono text-xs"
-              placeholder='[{"type":"always_allow","source":"chat","action":"approve"}]'
-            />
-          </label>
+          <details
+            data-testid="policy-advanced"
+            className="rounded-lg border border-border bg-background/60 px-3 py-2"
+          >
+            <summary className="cursor-pointer select-none text-xs font-medium text-foreground">
+              高级 JSON
+            </summary>
+            <label className="mt-2 block">
+              <span className="text-[11px] text-muted-foreground">
+                规则（最多 100 条、32 KB）
+              </span>
+              <Textarea
+                aria-label="rules JSON"
+                value={draft.rulesText}
+                onChange={(event) => updateDraft({ rulesText: event.target.value })}
+                spellCheck={false}
+                className="mt-1 min-h-28 font-mono text-xs"
+              />
+            </label>
+          </details>
 
           {error && (
             <Notice tone="error" data-testid="policy-error">
@@ -208,9 +205,10 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
               className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning"
             >
               <span>
-                确认保存策略？accept_mode={confirmBody.accept_mode} · paused=
-                {String(confirmBody.paused)} · {confirmBody.allowed_sources.length} 个来源 ·{" "}
-                {confirmBody.rules.length} 条规则（不追溯已发生事件）
+                确认保存策略？
+                {confirmBody.accept_mode === "auto" ? "自动模式" : "观察模式"} ·{" "}
+                {confirmBody.paused ? "已暂停自动处理" : "自动处理开启"} · 允许{" "}
+                {confirmBody.allowed_sources.length} 个来源 · {confirmBody.rules.length} 条规则（不改写已发生的事件）
               </span>
               <Button
                 size="xs"
@@ -244,10 +242,6 @@ export function PolicyPanel({ projectId }: { projectId: string }) {
             >
               放弃修改
             </Button>
-            <span className="text-[11px] text-muted-foreground">
-              每日 token 预算与限流已执行（quota_enforcement:{" "}
-              {query.data.quota_enforcement ?? "enforced"}）。
-            </span>
           </div>
         </div>
       )}

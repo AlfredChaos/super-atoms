@@ -113,9 +113,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
       const response = await connect.mutateAsync(toolkit.toolkit);
       if (response.mode === "mock") {
         setOauthPending(null);
-        setNotice(
-          `已创建 Mock 连接器账号：${response.account.display_name}（is_mock=true，非真实 OAuth）。请到「智能体 → 工具授权」显式授权。`,
-        );
+        setNotice(`已连接 ${toolkit.name}（Mock）。到智能体里开启授权。`);
       } else {
         setOauthPending({
           toolkit: toolkit.toolkit,
@@ -211,21 +209,14 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
             : "mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8"
         }
       >
-        <div className="mb-4">
-          {!embedded && <h1 className="text-xl font-semibold tracking-tight">连接器</h1>}
-          <p className={`text-sm text-body${embedded ? "" : " mt-1"}`}>
-            Owner 账号 + 每个 Agent 单独授权（默认拒绝；写/付费工具需审批）· Mock 与真实账号明确区分
-          </p>
-        </div>
+        {!embedded && <h1 className="mb-4 text-xl font-semibold tracking-tight">连接器</h1>}
 
         <InfoBanner className="mb-4" testId="connectors-owner-note">
-          <strong>账号属于 Owner，授权属于 Agent：</strong>连接成功不会自动授予任何智能体；请到{" "}
+          账号属于 Owner，授权需到{" "}
           <Link to="/agents" className="text-primary underline-offset-2 hover:underline">
-            智能体 → 工具授权
+            智能体
           </Link>{" "}
-          显式勾选账号与工具。未连接真实 Composio 配置时连接会返回 503{" "}
-          <code>connector_unavailable</code>，不会伪造 connected；Mock 账号始终标{" "}
-          <code>is_mock=true</code>。
+          逐个开启。
         </InfoBanner>
 
         {notice && <SuccessBanner className="mb-4" message={notice} testId="connectors-success" />}
@@ -241,12 +232,8 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                   <h2 className="text-sm font-semibold text-foreground">
                     OAuth 授权待完成：{oauthPending.name}
                   </h2>
-                  <Badge variant="outline">connector_auth 卡片</Badge>
-                  {oauthPending.isMock && <Badge variant="secondary">Mock 提供方</Badge>}
+                  {oauthPending.isMock && <Badge variant="secondary">Mock</Badge>}
                 </div>
-                <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
-                  toolkit: {oauthPending.toolkit}
-                </p>
               </div>
               <Button type="button" size="sm" variant="ghost" onClick={() => setOauthPending(null)}>
                 收起
@@ -255,8 +242,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
 
             {oauthPending.isMock && (
               <InfoBanner tone="warning" testId="oauth-mock-warning">
-                当前为 Mock 连接器提供方：授权链接指向本地 mock OAuth，不会连接真实账号；完成后新账号会标记{" "}
-                <code>is_mock=true</code>。
+                当前为 Mock 连接方式，不会连接真实账号。
               </InfoBanner>
             )}
 
@@ -285,19 +271,23 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                 有效期至 {formatDateTime(oauthPending.response.expires_at)}
               </span>
             </div>
-            <p className="break-all font-mono text-[10px] text-muted-foreground">{oauthPending.response.auth_url}</p>
             <p className="text-[11px] text-muted-foreground">
-              request_id: <span className="font-mono">{oauthPending.response.request_id}</span> · card_id:{" "}
-              <span className="font-mono">{oauthPending.response.card_id}</span>。授权完成后账号状态会在服务端更新；
-              授权成功也不会自动授予任何 Agent。
+              授权成功不会自动授予任何智能体工具权限。
             </p>
+            <details className="text-[11px] text-muted-foreground">
+              <summary className="cursor-pointer select-none">详情</summary>
+              <p className="mt-1 break-all font-mono text-[10px]">{oauthPending.response.auth_url}</p>
+              <p className="mt-1">
+                请求编号：<span className="font-mono">{oauthPending.response.request_id}</span> · 卡片编号：
+                <span className="font-mono">{oauthPending.response.card_id}</span>
+              </p>
+            </details>
           </section>
         )}
 
         {/* Toolkits */}
         <ConfigCard
           title="连接器工具包"
-          description="平台支持的连接器目录（工具名保持同协议）；Mock 标记表示由内置 mock MCP 提供，不代表真实账号。"
           className="mb-4"
           testId="connector-toolkits-section"
         >
@@ -325,44 +315,41 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <h3 className="text-sm font-semibold text-foreground">{toolkit.name}</h3>
-                        <p className="font-mono text-[10px] text-muted-foreground">
-                          {toolkit.toolkit} · {toolkit.auth_type}
-                        </p>
                       </div>
                       <div className="flex flex-wrap justify-end gap-1">
                         {toolkit.is_mock ? (
                           <Badge variant="outline" data-testid={`toolkit-mock-${toolkit.toolkit}`}>
-                            Mock 模式（非真实 OAuth）
+                            Mock
                           </Badge>
                         ) : (
                           <Badge variant="secondary" data-testid={`toolkit-real-${toolkit.toolkit}`}>
                             真实连接
                           </Badge>
                         )}
-                        <Badge variant={toolkit.available ? "secondary" : "destructive"}>
-                          {toolkit.available ? "可连接" : "未配置（不可用）"}
-                        </Badge>
+                        {!toolkit.available && <Badge variant="destructive">未配置（不可用）</Badge>}
                       </div>
                     </div>
                     <p className="text-xs leading-relaxed text-body">{toolkit.description}</p>
 
                     {!toolkit.available && (
-                      <InfoBanner tone="warning">
-                        当前部署未配置真实 Composio（缺少 key / MCP / OAuth URL）；发起连接会返回 503{" "}
-                        <code>connector_unavailable</code>，不会创建账号。
-                      </InfoBanner>
+                      <InfoBanner tone="warning">当前未配置真实连接，暂不可连接。</InfoBanner>
                     )}
 
                     <ul className="space-y-1">
                       {toolkit.tools.map((tool) => (
-                        <li key={tool.name} className="flex items-start gap-1.5 text-[11px]">
-                          <span className="font-mono text-foreground">{tool.name}</span>
-                          <Badge variant={tool.kind === "write" ? "outline" : "secondary"} className="h-4 text-[9px]">
+                        <li
+                          key={tool.name}
+                          title={tool.name}
+                          data-tool={tool.name}
+                          className="flex items-start gap-1.5 text-[11px]"
+                        >
+                          <Badge
+                            variant={tool.kind === "write" ? "outline" : "secondary"}
+                            className="h-4 text-[9px]"
+                          >
                             {tool.kind === "write" ? "写 · 需审批" : "只读"}
                           </Badge>
-                          {tool.description && (
-                            <span className="text-muted-foreground">{tool.description}</span>
-                          )}
+                          <span className="text-muted-foreground">{tool.description ?? tool.name}</span>
                         </li>
                       ))}
                     </ul>
@@ -396,7 +383,6 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
         {/* Accounts */}
         <ConfigCard
           title="已连接账号"
-          description="Owner 级连接器账号；Mock 账号与真实账号分开展示。删除账号会级联删除引用它的 Agent 工具授权。"
           actions={
             <Button
               type="button"
@@ -420,11 +406,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
               onRetry={() => void accountsQuery.refetch()}
             />
           ) : accounts.length === 0 ? (
-            <EmptyState
-              icon={<PlugIcon className="size-4" />}
-              title="还没有连接器账号"
-              description="在上方工具包卡片点击「连接」创建账号；Mock 账号会标记 is_mock=true，真实 OAuth 会给出授权链接。"
-            />
+            <EmptyState icon={<PlugIcon className="size-4" />} title="还没有连接账号" />
           ) : (
             <ul className="space-y-3">
               {accounts.map((account) => {
@@ -449,7 +431,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                             variant={account.is_mock ? "outline" : "default"}
                             data-testid={`account-kind-${account.id}`}
                           >
-                            {account.is_mock ? "Mock 账号（非真实）" : "真实账号"}
+                            {account.is_mock ? "Mock 账号" : "真实账号"}
                           </Badge>
                           <Badge
                             variant={account.status === "connected" ? "secondary" : "destructive"}
@@ -458,10 +440,6 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                             {STATUS_LABELS[account.status] ?? account.status}
                           </Badge>
                         </div>
-                        <p className="font-mono text-[10px] text-muted-foreground">
-                          id: {account.id} · toolkit: {account.toolkit}
-                          {account.external_account_id ? ` · external: ${account.external_account_id}` : ""}
-                        </p>
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
                           {account.scopes.map((scope) => (
                             <span key={scope} className="rounded bg-secondary px-1.5 py-0.5 font-mono">
@@ -470,6 +448,13 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                           ))}
                           <span>更新于 {formatDateTime(account.updated_at)}</span>
                         </div>
+                        <details className="text-[10px] text-muted-foreground">
+                          <summary className="cursor-pointer select-none">详情</summary>
+                          <p className="mt-1 font-mono">
+                            编号：{account.id} · 工具包：{account.toolkit}
+                            {account.external_account_id ? ` · 外部编号：${account.external_account_id}` : ""}
+                          </p>
+                        </details>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -512,7 +497,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                               <span className="text-foreground">{agent.name}</span>（
                               <span className="font-mono">{grant.tools.join(", ")}</span>
                               {grant.enabled ? "" : " · 已停用"}
-                              ，write_policy: {grant.write_policy}）
+                              ，写策略：{grant.write_policy === "deny" ? "禁止" : "需审批"}）
                             </span>
                           ))}
                         </span>
@@ -564,8 +549,8 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                               {affected.map(({ agent, grant }, index) => (
                                 <li key={`${agent.id}-${grant.id ?? index}`} className="text-body">
                                   <span className="font-medium text-foreground">{agent.name}</span>：工具{" "}
-                                  <span className="font-mono">{grant.tools.join(", ")}</span> · write_policy{" "}
-                                  <span className="font-mono">{grant.write_policy}</span>
+                                  <span className="font-mono">{grant.tools.join(", ")}</span> · 写策略：
+                                  <span>{grant.write_policy === "deny" ? "禁止" : "需审批"}</span>
                                   {grant.enabled ? "" : " · 已停用"}
                                 </li>
                               ))}
@@ -573,8 +558,7 @@ export default function ConnectorsPage({ embedded = false }: { embedded?: boolea
                           )}
                         </div>
                         <p className="text-muted-foreground">
-                          删除只移除本系统内的账号与授权，不会撤销外部平台（Google / Slack 等）上的授权。删除后相关 Agent 的
-                          tool grants 会被移除。
+                          删除只移除本系统内的账号与授权，不会撤销外部平台上的授权；相关智能体的工具授权会一并移除。
                         </p>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button

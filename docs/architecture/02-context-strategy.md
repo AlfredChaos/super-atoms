@@ -25,7 +25,7 @@
 |---|---|---|---|---|
 | Owner ↔ Web 工作台 | 双向 | HTTPS REST + SSE；`/api/session/bootstrap` 下发 Cookie | `sa_owner` Cookie（HttpOnly/Secure/SameSite=Lax/host-only）+ Origin 校验；CORS/CSP 限制 | 会话、消息/队列/停止、卡片、版本/恢复、发布、画布/资产、配置；文档见 [`docs/api/`](../api/README.md) |
 | 应用访客 → 已发布应用 / 预览 | 单向为主 | HTTPS `<slug>` / `pv-*`；`window.atomsdb` | 无 owner 权限；匿名 `client_id`；CSP；预览可轮换/关闭 | 静态 dist；同源 `/api/apps/{namespace}/state`（`namespace` 为 slug 或 `pv-<slug>`） |
-| Webhook / 事件源 → Web | 入站 | HTTPS POST（T0 细化签名方案） | 来源白名单 + `dedupe_key`；不可信输入按数据隔离 | 事件文本与 payload |
+| Webhook / 事件源 → Web | 入站 | HTTPS POST（`application/json`，body ≤64KB） | 端点 HMAC-SHA256 签名（`X-Super-Atoms-Timestamp` + `X-Super-Atoms-Signature`，时间差 >300s 拒绝 401）+ `X-Idempotency-Key`/`dedupe_key`；不可信输入按数据隔离 | 事件文本与 payload |
 | Worker → LLM 供应商 | 出站 | HTTPS（Agno 模型适配器；Provider Registry） | API key 放 Secret；服务端调用；按 Agent 选 provider_config + model | prompt、messages、structured output、token 用量 |
 | Worker → AIGC Provider | 出站 | HTTPS（media adapter；开发期 mock） | API key 放 Secret；异步 job；审批策略 | prompt、生成参数、图片/视频 |
 | Web/Worker → 本地资产存储（P0）/ 对象存储（P1） | 内部 | `AssetStore` 适配（本地目录/PVC，P1 S3-compatible） | 服务内网；bucket 私有；按项目前缀/目录隔离 | 媒体文件、缩略图/首帧 |
@@ -66,7 +66,7 @@
 | 构建 / 验证 | stateless `builder-sandbox`：Node + 官方 Vite starter + Playwright/Chromium | 沙箱执行不可信生成代码；无 DB/密钥/外网；页面验证可审计 | Build / Trust |
 | 画布与资产 | World Canvas（@xyflow/react）；`assets` / `asset_jobs` / `canvas_items` / `version_assets`；`AssetStore` 抽象 | 一张画布承载关系与素材；资产可进入版本/发布；AIGC 只是工具能力 | Build / Team |
 | 模型与连接器 | Provider Registry + owner `connector_accounts` + `agent_tool_grants` + Composio Session MCP / mock | 供应商可扩展；连接器不属于某个 Bot；默认拒绝、写前审批 | Team / Connect |
-| 观测与评测 | Agno sessions/runs/traces + `llm_calls` / `tool_calls` / `eval_runs`；Agno Evaluation | P0 不引 Langfuse / promptfoo；证据字段与度量自建 | Trust |
+| 观测与评测 | Agno sessions/runs/traces + `llm_calls` / `tool_calls` / `eval_runs`；Eval 2.0 自建 runner（mock 与真实 Provider 两种模式）+ 指标/报告 | P0 不引 Langfuse / promptfoo；证据字段与度量自建 | Trust |
 
 ## 4.2 核心设计策略
 
@@ -100,7 +100,7 @@ flowchart TB
   end
 
   subgraph EX["执行面 · Worker 进程（Procrastinate）"]
-    TASK["任务：process_inbox<br/>build_version / asset_job / run_eval / outbox"]
+    TASK["任务：process_inbox / run_ticket_attempt / resume_requirement / cancel_ticket<br/>build_version / asset_job / auto_name / run_eval / retry_card_action<br/>schedule_scan / watchdog_tick / dispatch_outbox / look_around"]
     AGENTS["Agno Agent runs<br/>Milo / Nova / Pip / Scout"]
     HITL["HITL 暂停 / 恢复<br/>continue_run"]
     GRANTS["per-agent connector grants<br/>MCPTools 白名单"]

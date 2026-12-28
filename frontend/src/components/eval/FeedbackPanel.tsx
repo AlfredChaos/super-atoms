@@ -29,6 +29,27 @@ export interface FeedbackContext {
 
 const LIST_ID = "feedback-version-options";
 
+const TARGET_LABELS: Record<string, string> = {
+  version: "版本",
+  decision: "决策",
+  message: "消息",
+  card: "卡片",
+};
+
+const VERDICT_LABELS: Record<string, string> = {
+  up: "赞同",
+  down: "不赞同",
+  override: "纠偏",
+  resolved: "已解决",
+};
+
+const CORRECTION_LABELS: Record<string, string> = {
+  accept: "接受",
+  ignore: "忽略",
+  stop: "停止",
+  would_accept: "暂缓接受",
+};
+
 function VersionDatalist({ projectId }: { projectId: string }) {
   const versions = useVersions(projectId);
   return (
@@ -82,14 +103,27 @@ export function FeedbackPanel({
       setFormError("请先选择项目，再提交反馈。");
       return;
     }
-    const result = validateFeedbackDraft({ targetType, targetId, verdict, correctionOutcome, note });
+    const trimmedTargetId = targetId.trim();
+    if (!trimmedTargetId) {
+      setFormError("请填写对象 ID。");
+      return;
+    }
+    if (trimmedTargetId.length > 120) {
+      setFormError("对象 ID 最多 120 个字符。");
+      return;
+    }
+    if (targetType === "decision" && verdict === "override" && !correctionOutcome) {
+      setFormError("纠偏时必须选择纠偏结果。");
+      return;
+    }
+    const result = validateFeedbackDraft({ targetType, targetId: trimmedTargetId, verdict, correctionOutcome, note });
     if (!result.ok) {
       setFormError(result.message);
       return;
     }
     try {
-      const created = await createFeedback.mutateAsync({ projectId, body: result.body });
-      setNotice(`已记录反馈 ${created.id}（不改变工单/版本/decision 状态，用于评测候选与人工复核）。`);
+      await createFeedback.mutateAsync({ projectId, body: result.body });
+      setNotice("已记录反馈。");
       setTargetId("");
       setNote("");
     } catch (cause) {
@@ -98,11 +132,7 @@ export function FeedbackPanel({
   }
 
   return (
-    <PanelSection
-      title="人工反馈"
-      description="版本 / Decision / 消息 / 卡片反馈；不改变业务状态，进入评测候选与人工复核（docs/api/08 §4）。"
-      testId="feedback-panel"
-    >
+    <PanelSection title="人工反馈" testId="feedback-panel">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -150,7 +180,7 @@ export function FeedbackPanel({
           <h3 className="text-xs font-medium text-foreground">提交反馈</h3>
           <div className="mt-2 grid gap-2 sm:grid-cols-3">
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
-              target_type
+              反馈对象
               <Select
                 aria-label="反馈目标类型"
                 data-testid="feedback-target-type"
@@ -160,17 +190,17 @@ export function FeedbackPanel({
               >
                 {FEEDBACK_TARGET_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {TARGET_LABELS[option.value] ?? option.label}
                   </option>
                 ))}
               </Select>
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
-              target_id
+              对象 ID
               <Input
                 aria-label="反馈目标 ID"
                 data-testid="feedback-target-id"
-                placeholder={targetType === "version" ? "v_..." : targetType === "decision" ? "d_..." : "目标 ID"}
+                placeholder={targetType === "version" ? "从列表选择版本" : "对象 ID"}
                 list={targetType === "version" && projectId ? LIST_ID : undefined}
                 value={targetId}
                 onChange={(event) => setTargetId(event.target.value)}
@@ -179,7 +209,7 @@ export function FeedbackPanel({
               {targetType === "version" && projectId && <VersionDatalist projectId={projectId} />}
             </label>
             <label className="flex flex-col gap-1 text-[11px] text-muted-foreground">
-              verdict
+              结论
               <Select
                 aria-label="反馈结论"
                 data-testid="feedback-verdict"
@@ -189,7 +219,7 @@ export function FeedbackPanel({
               >
                 {verdicts.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {VERDICT_LABELS[option.value] ?? option.label}
                   </option>
                 ))}
               </Select>
@@ -198,7 +228,7 @@ export function FeedbackPanel({
 
           {targetType === "decision" && verdict === "override" && (
             <label className="mt-2 flex max-w-xs flex-col gap-1 text-[11px] text-muted-foreground">
-              correction.outcome（纠偏必填）
+              纠偏结果（必填）
               <Select
                 aria-label="纠偏结果"
                 data-testid="feedback-correction-outcome"
@@ -206,10 +236,10 @@ export function FeedbackPanel({
                 value={correctionOutcome}
                 onChange={setCorrectionOutcome}
               >
-                <option value="">选择纠正结果</option>
+                <option value="">选择纠偏结果</option>
                 {FEEDBACK_CORRECTION_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {CORRECTION_LABELS[option.value] ?? option.label}
                   </option>
                 ))}
               </Select>
@@ -252,9 +282,6 @@ export function FeedbackPanel({
             >
               {createFeedback.isPending ? "提交中…" : "提交反馈"}
             </Button>
-            <span className="text-[11px] text-muted-foreground">
-              decision 纠偏必须选择 correction.outcome；反馈不会重放旧事件。
-            </span>
           </div>
         </div>
 
@@ -279,31 +306,39 @@ export function FeedbackPanel({
             />
           ) : (
             <ul className="space-y-2" data-testid="feedback-list">
-              {items.map((item) => (
-                <li
-                  key={item.id}
-                  data-testid="feedback-item"
-                  data-target-type={item.target_type}
-                  className="rounded-lg border border-border bg-background/60 p-3"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Pill tone="info">{item.target_type}</Pill>
-                    <span className="font-mono text-[10px] text-muted-foreground">{item.target_id}</span>
-                    <Pill tone={item.verdict === "down" ? "danger" : item.verdict === "up" ? "success" : "warning"}>
-                      {item.verdict}
-                    </Pill>
-                    <span className="ml-auto text-[11px] text-muted-foreground">
-                      {formatDateTime(item.created_at)}
-                    </span>
-                  </div>
-                  {item.correction && (
-                    <p className="mt-1 font-mono text-[10px] text-body">
-                      correction：{JSON.stringify(item.correction)}
-                    </p>
-                  )}
-                  {item.note && <p className="mt-1 text-xs leading-relaxed text-body">{item.note}</p>}
-                </li>
-              ))}
+              {items.map((item) => {
+                const outcome =
+                  item.correction && typeof item.correction === "object"
+                    ? (item.correction as Record<string, unknown>).outcome
+                    : undefined;
+                return (
+                  <li
+                    key={item.id}
+                    data-testid="feedback-item"
+                    data-target-type={item.target_type}
+                    className="rounded-lg border border-border bg-background/60 p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Pill tone="info">{TARGET_LABELS[item.target_type] ?? item.target_type}</Pill>
+                      <span className="font-mono text-[10px] text-muted-foreground">{item.target_id}</span>
+                      <Pill
+                        tone={item.verdict === "down" ? "danger" : item.verdict === "up" ? "success" : "warning"}
+                      >
+                        {VERDICT_LABELS[item.verdict] ?? item.verdict}
+                      </Pill>
+                      <span className="ml-auto text-[11px] text-muted-foreground">
+                        {formatDateTime(item.created_at)}
+                      </span>
+                    </div>
+                    {outcome !== undefined && (
+                      <p className="mt-1 text-[11px] text-body">
+                        纠偏结果：{CORRECTION_LABELS[String(outcome)] ?? String(outcome)}
+                      </p>
+                    )}
+                    {item.note && <p className="mt-1 text-xs leading-relaxed text-body">{item.note}</p>}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

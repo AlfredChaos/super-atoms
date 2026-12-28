@@ -83,7 +83,7 @@ export function GlobalNav({
       aria-label="全局导航"
       style={style}
       className={cn(
-        "flex h-full shrink-0 flex-col border-r border-[var(--sidebar-line)] bg-[var(--sidebar-bg)]",
+        "ux-pane flex h-full shrink-0 flex-col border-r border-[var(--sidebar-line)] bg-[var(--sidebar-bg)]",
         collapsed ? "px-2 pb-3 pt-3.5" : "px-3 pb-3 pt-3.5",
         !style && !className && "w-[232px]",
         className,
@@ -243,20 +243,19 @@ export function GlobalNav({
       <div
         className={cn(
           "mt-3 flex items-center border-t border-[var(--sidebar-line)] pt-2.5",
-          collapsed ? "flex-col gap-2" : "gap-[9px]",
+          collapsed ? "flex-col gap-2" : "gap-1.5",
         )}
       >
-        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-transparent font-display text-xs font-bold text-primary">
+        <div className="flex size-6 shrink-0 items-center justify-center rounded-full bg-transparent font-display text-[11px] font-bold text-primary">
           匿
         </div>
         {!collapsed && (
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[12.5px] font-semibold leading-tight text-foreground">
-              匿名 Owner
-            </div>
-            <div className="meta truncate tracking-[0.06em]">
-              OWNER · {projectCount} 个项目
-            </div>
+          <div
+            className="min-w-0 flex-1 truncate text-[10.5px] leading-tight text-foreground"
+            title={`匿名 Owner · OWNER · ${projectCount} 个项目`}
+          >
+            <span className="font-semibold">匿名 Owner</span>
+            <span className="text-muted-foreground"> · OWNER · {projectCount} 个项目</span>
           </div>
         )}
         <Link

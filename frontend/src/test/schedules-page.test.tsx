@@ -8,6 +8,7 @@ import { qk } from "@/lib/query-keys";
 import type { Schedule } from "@/lib/types";
 import { PROJECT, PROJECT_ID, SESSION } from "./fixtures";
 import { SCHEDULES } from "./config-fixtures";
+import { chooseSelectOption } from "./select-helpers";
 import { apiError, fetchCalls, installFetch, jsonResponse, type MockRequest } from "./mock-api";
 
 interface SchedulesMockState {
@@ -123,7 +124,7 @@ describe("SchedulesPage", () => {
     const { fetchMock } = renderSchedulesPage();
 
     expect(await screen.findByTestId("schedules-page")).toBeInTheDocument();
-    expect(await screen.findByTestId("milo-default-note")).toHaveTextContent("默认由 Milo 执行");
+    expect(await screen.findByTestId("milo-default-note")).toHaveTextContent("由 Milo 接手执行");
     expect(await screen.findByTestId("schedule-row-s_daily")).toHaveTextContent("每天 08:30 上线巡检");
     expect(screen.getByTestId("schedule-row-s_daily")).toHaveTextContent("30 8 * * *");
     expect(screen.getByTestId("schedule-row-s_daily")).toHaveTextContent("Asia/Shanghai");
@@ -134,9 +135,10 @@ describe("SchedulesPage", () => {
     fireEvent.click(screen.getByTestId("new-schedule"));
     const form = await screen.findByTestId("schedule-form");
     fireEvent.change(within(form).getByLabelText("定时任务名称"), { target: { value: "每日巡检" } });
-    fireEvent.change(within(form).getByLabelText("cron 表达式"), {
-      target: { value: "30 8 * * *" },
-    });
+    expect(within(form).getByLabelText("执行频率")).toHaveTextContent("每天");
+    fireEvent.change(within(form).getByLabelText("执行时间"), { target: { value: "08:30" } });
+    fireEvent.click(within(form).getByText("高级（cron / 时区）"));
+    expect(within(form).getByLabelText("cron 表达式")).toHaveValue("30 8 * * *");
     fireEvent.change(within(form).getByLabelText("定时任务时区"), { target: { value: "Asia/Shanghai" } });
     fireEvent.change(within(form).getByLabelText("定时任务提示词"), {
       target: { value: "检查站点并汇总" },
@@ -168,10 +170,22 @@ describe("SchedulesPage", () => {
     expect(await screen.findByTestId("schedule-row-s_new")).toHaveTextContent("每日巡检");
     expect(screen.queryByTestId("schedule-form")).not.toBeInTheDocument();
 
-    // Local cron validation (5 fields) and backend 422 invalid_schedule are readable.
+    // Weekly frequency maps to a valid cron expression.
+    fireEvent.click(screen.getByTestId("new-schedule"));
+    const weeklyForm = await screen.findByTestId("schedule-form");
+    chooseSelectOption(within(weeklyForm).getByLabelText("执行频率"), "每周");
+    chooseSelectOption(within(weeklyForm).getByLabelText("每周几"), "周五");
+    fireEvent.change(within(weeklyForm).getByLabelText("执行时间"), { target: { value: "17:00" } });
+    fireEvent.click(within(weeklyForm).getByText("高级（cron / 时区）"));
+    expect(within(weeklyForm).getByLabelText("cron 表达式")).toHaveValue("0 17 * * 5");
+    fireEvent.click(within(weeklyForm).getByRole("button", { name: "取消" }));
+
+    // Local cron validation (5 fields) is readable before any request.
     fireEvent.click(screen.getByTestId("new-schedule"));
     const form2 = await screen.findByTestId("schedule-form");
     fireEvent.change(within(form2).getByLabelText("定时任务名称"), { target: { value: "坏任务" } });
+    chooseSelectOption(within(form2).getByLabelText("执行频率"), "自定义");
+    fireEvent.click(within(form2).getByText("高级（cron / 时区）"));
     fireEvent.change(within(form2).getByLabelText("cron 表达式"), { target: { value: "bad cron" } });
     fireEvent.change(within(form2).getByLabelText("定时任务提示词"), { target: { value: "x" } });
     fireEvent.click(within(form2).getByTestId("preview-schedule"));
@@ -240,9 +254,9 @@ describe("SchedulesPage", () => {
     expect(await screen.findByTestId("schedules-success")).toHaveTextContent("已启用定时任务「周五发布检查」");
     await waitFor(() => expect(screen.getByTestId("schedule-next-s_weekly")).toHaveTextContent("2026-12-30"));
 
-    // run-now on an enabled schedule queues an inbox event and mentions Milo.
+    // run-now on an enabled schedule mentions Milo.
     fireEvent.click(screen.getByTestId("run-now-s_weekly"));
-    expect(await screen.findByTestId("schedules-success")).toHaveTextContent("ev_manual_1");
+    expect(await screen.findByTestId("schedules-success")).toHaveTextContent("已触发「周五发布检查」");
     expect(screen.getByTestId("schedules-success")).toHaveTextContent("Milo");
   });
 
@@ -252,7 +266,7 @@ describe("SchedulesPage", () => {
 
     fireEvent.click(screen.getByTestId("delete-schedule-s_daily"));
     expect(await screen.findByTestId("confirm-delete-s_daily")).toBeInTheDocument();
-    expect(screen.getByText(/历史收件箱\/工单保留/)).toBeInTheDocument();
+    expect(screen.getByText(/历史记录保留/)).toBeInTheDocument();
 
     state.deleteError = () => apiError(404, "schedule_not_found");
     fireEvent.click(screen.getByTestId("confirm-delete-s_daily"));

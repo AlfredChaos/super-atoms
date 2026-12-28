@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
 
+import { BotAvatar } from "@/components/BotAvatar";
 import { ConfigCard, ErrorBanner, ErrorNote, InfoBanner, SuccessBanner } from "@/components/config/ui";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +23,7 @@ import {
   useUpdateAgent,
 } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
-import { formatDateTime, shortHash } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import type {
   Agent,
   AgentPatchBody,
@@ -261,10 +262,6 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
 
   const llmProviders = llmProvidersQuery.data ?? [];
   const selectedProvider = llmProviders.find((provider) => provider.id === providerId) ?? null;
-  const defaultProvider =
-    llmProviders.find((provider) => provider.is_default && provider.scope === "owner") ??
-    llmProviders.find((provider) => provider.is_default && provider.scope === "system") ??
-    null;
 
   async function handleSaveConfig() {
     setConfigError(null);
@@ -302,11 +299,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       setProviderId(next.providerId);
       setModel(next.model);
       setParamsText(prettyParams(next.params));
-      setConfigSuccess(
-        updated.effective_model
-          ? `配置已保存（revision ${updated.revision}），生效模型：${updated.effective_model.adapter} / ${updated.effective_model.model}`
-          : `配置已保存（revision ${updated.revision}），但当前没有可用模型。`,
-      );
+      setConfigSuccess("已保存");
     } catch (cause) {
       setConfigError(cause);
     }
@@ -368,7 +361,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       const ids = result.items.map((item) => item.owner_skill_id);
       setSavedSkillIds([...ids].sort());
       setSelectedSkillIds([...ids].sort());
-      setSkillsSuccess(`技能绑定已保存（revision ${result.revision}，共 ${result.items.length} 个技能）。`);
+      setSkillsSuccess("已保存");
     } catch (cause) {
       setSkillsError(cause);
     }
@@ -486,122 +479,120 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       const next = result.items.map(toEditableGrant);
       setSavedGrants(next);
       setGrants(next);
-      setGrantsSuccess(`工具授权已保存（revision ${result.revision}，共 ${result.items.length} 条）。`);
+      setGrantsSuccess("已保存");
     } catch (cause) {
       setGrantsError(cause);
     }
   }
 
   const sourceLabels: Record<string, string> = {
-    agent_config: "Agent 配置",
-    owner_default: "Owner 默认",
-    system_default: "系统默认",
+    agent_config: "智能体配置",
+    owner_default: "跟随 Owner 默认",
+    system_default: "跟随系统默认",
   };
 
   return (
     <div className="space-y-4" data-testid="agent-detail">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight">{agent.name}</h2>
-            <Badge variant="secondary">{agent.role}</Badge>
-            <Badge variant="outline">revision {agent.revision}</Badge>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <BotAvatar agent={agent.key} size={40} label={`${agent.name} avatar`} />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base font-semibold tracking-tight">{agent.name}</h2>
+              <Badge variant="secondary">{agent.role}</Badge>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">{agent.description}</p>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">{agent.description}</p>
         </div>
-        <p className="text-[11px] text-muted-foreground">最近更新：{formatDateTime(agent.updated_at)}</p>
       </div>
 
-      {/* Read-only fields */}
-      <ConfigCard
-        title="基础信息（只读）"
-        description="key / name / role / description / tools_whitelist / revision 由系统模板与项目克隆决定，不可在此修改。"
-        testId="agent-readonly-section"
+      {/* System fields (advanced, folded) */}
+      <details
+        data-testid="agent-advanced-system"
+        className="rounded-xl border border-border bg-card px-4 py-3"
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="space-y-1 text-xs text-muted-foreground">
-            <span>key</span>
-            <Input aria-label="只读字段 key" value={agent.key} disabled readOnly />
-          </label>
-          <label className="space-y-1 text-xs text-muted-foreground">
-            <span>name</span>
-            <Input aria-label="只读字段 name" value={agent.name} disabled readOnly />
-          </label>
-          <label className="space-y-1 text-xs text-muted-foreground">
-            <span>role</span>
-            <Input aria-label="只读字段 role" value={agent.role} disabled readOnly />
-          </label>
-          <label className="space-y-1 text-xs text-muted-foreground">
-            <span>avatar</span>
-            <Input aria-label="只读字段 avatar" value={agent.avatar} disabled readOnly />
-          </label>
-          <label className="space-y-1 text-xs text-muted-foreground sm:col-span-2">
-            <span>description</span>
-            <Textarea aria-label="只读字段 description" value={agent.description} disabled readOnly rows={2} />
-          </label>
-        </div>
-        <div className="mt-3 space-y-1.5">
-          <p className="text-xs text-muted-foreground">tools_whitelist（内置工具白名单）</p>
-          <div className="flex flex-wrap gap-1.5">
-            {agent.tools_whitelist.length === 0 ? (
-              <span className="text-xs text-muted-foreground">无内置工具</span>
-            ) : (
-              agent.tools_whitelist.map((tool) => (
-                <Badge key={tool} variant="outline" className="font-mono text-[10px]">
-                  {tool}
-                </Badge>
-              ))
-            )}
-          </div>
-        </div>
-      </ConfigCard>
-
-      {/* Effective model */}
-      <ConfigCard
-        title="当前生效模型"
-        description="effective_model 由服务端按「Agent 配置 → Owner 默认 → 系统默认」解析，只读。"
-        testId="agent-effective-model-section"
-      >
-        {agent.effective_model ? (
-          <dl
-            data-testid="effective-model"
-            className="grid gap-2 rounded-lg border border-border bg-background/60 p-3 text-xs sm:grid-cols-2"
-          >
+        <summary className="cursor-pointer select-none text-sm font-semibold tracking-tight">
+          高级 · 系统字段
+        </summary>
+        <div className="mt-3 space-y-3">
+          <dl className="grid gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground sm:grid-cols-2">
             <div>
-              <dt className="text-muted-foreground">Provider</dt>
-              <dd className="mt-0.5 font-mono">{shortHash(agent.effective_model.provider_id, 16)}</dd>
+              <dt className="inline">标识：</dt>
+              <dd className="inline font-mono text-body" data-testid="agent-key">{agent.key}</dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">adapter</dt>
-              <dd className="mt-0.5 font-mono">{agent.effective_model.adapter}</dd>
-            </div>
-            <div>
-              <dt className="text-muted-foreground">model</dt>
-              <dd className="mt-0.5 font-mono" data-testid="effective-model-name">
-                {agent.effective_model.model}
+              <dt className="inline">版本：</dt>
+              <dd className="inline tabular-nums text-body" data-testid="agent-revision">
+                {agent.revision}
               </dd>
             </div>
             <div>
-              <dt className="text-muted-foreground">source</dt>
-              <dd className="mt-0.5" data-testid="effective-model-source">
-                {sourceLabels[agent.effective_model.source] ?? agent.effective_model.source}
-                <span className="ml-1 font-mono text-[10px] text-muted-foreground">
-                  ({agent.effective_model.source})
-                </span>
-              </dd>
+              <dt className="inline">最近更新：</dt>
+              <dd className="inline text-body">{formatDateTime(agent.updated_at)}</dd>
+            </div>
+            <div>
+              <dt className="inline">头像标识：</dt>
+              <dd className="inline font-mono text-body">{agent.avatar}</dd>
             </div>
           </dl>
+          <div className="space-y-1.5">
+            <p className="text-[11px] text-muted-foreground">内置工具</p>
+            <div className="flex flex-wrap gap-1.5">
+              {agent.tools_whitelist.length === 0 ? (
+                <span className="text-xs text-muted-foreground">无内置工具</span>
+              ) : (
+                agent.tools_whitelist.map((tool) => (
+                  <Badge key={tool} variant="outline" className="font-mono text-[10px]">
+                    {tool}
+                  </Badge>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      </details>
+
+      {/* Effective model */}
+      <ConfigCard title="当前生效模型" testId="agent-effective-model-section">
+        {agent.effective_model ? (
+          <div data-testid="effective-model" className="space-y-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              <span className="font-mono font-medium text-foreground" data-testid="effective-model-name">
+                {agent.effective_model.model}
+              </span>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-xs text-body" data-testid="effective-model-source">
+                {sourceLabels[agent.effective_model.source] ?? agent.effective_model.source}
+              </span>
+            </div>
+            <details className="text-[11px] text-muted-foreground">
+              <summary className="cursor-pointer select-none">技术详情</summary>
+              <dl className="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-3">
+                <div>
+                  <dt className="inline">Provider 编号：</dt>
+                  <dd className="inline font-mono">{agent.effective_model.provider_id}</dd>
+                </div>
+                <div>
+                  <dt className="inline">适配器：</dt>
+                  <dd className="inline font-mono">{agent.effective_model.adapter}</dd>
+                </div>
+                <div>
+                  <dt className="inline">来源：</dt>
+                  <dd className="inline font-mono">{agent.effective_model.source}</dd>
+                </div>
+              </dl>
+            </details>
+          </div>
         ) : (
           <InfoBanner tone="warning" testId="effective-model-missing">
-            当前没有可用模型：请选择可用的 LLM Provider，或让 Owner/系统默认 Provider 处于启用状态；否则运行会失败。
+            当前没有可用模型：请选择可用的模型服务，或让默认服务处于启用状态；否则运行会失败。
           </InfoBanner>
         )}
       </ConfigCard>
 
       {/* Instructions + model config */}
       <ConfigCard
-        title="系统提示词与模型配置"
-        description="保存通过 PATCH /api/agents/{id}，revision 递增并写 agent.updated 事件；只影响后续运行。"
+        title="系统提示词与模型"
         actions={
           <Button
             size="sm"
@@ -619,7 +610,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <label htmlFor="agent-instructions" className="text-xs font-medium text-foreground">
-                系统提示词（instructions）
+                系统提示词
               </label>
               <span
                 data-testid="instructions-counter"
@@ -642,7 +633,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <label htmlFor="agent-provider" className="block text-xs font-medium text-foreground">
-                模型 Provider
+                模型来源
               </label>
               <Select
                 id="agent-provider"
@@ -650,19 +641,15 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 value={providerId}
                 onChange={setProviderId}
               >
-                <option value="">跟随默认（Owner 默认 → 系统默认）</option>
+                <option value="">跟随默认</option>
                 {llmProviders.map((provider) => (
                   <option key={provider.id} value={provider.id} disabled={!provider.enabled}>
                     {provider.label} · {provider.adapter}
-                    {provider.scope === "system" ? "（系统 · 只读配置）" : provider.is_default ? "（Owner 默认）" : ""}
+                    {provider.scope === "system" ? "（系统 · 只读）" : provider.is_default ? "（Owner 默认）" : ""}
                     {!provider.enabled ? "（已禁用）" : ""}
                   </option>
                 ))}
               </Select>
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                系统 Provider 只读（不能在此修改），但可作为模型来源；留空时按 Owner 默认 → 系统默认解析
-                {defaultProvider ? `（当前默认：${defaultProvider.label}）` : ""}。
-              </p>
               {llmProvidersQuery.error && (
                 <ErrorNote message={`无法加载 Provider 列表：${describeError(llmProvidersQuery.error)}`} />
               )}
@@ -680,8 +667,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                     默认模型：<span className="font-mono">{selectedProvider.default_model}</span>
                   </p>
                   <p>
-                    Secret 引用名：<span className="font-mono">{selectedProvider.api_key_ref ?? "—"}</span>
-                    （仅引用名，不显示也不接受明文密钥）
+                    密钥引用名：<span className="font-mono">{selectedProvider.api_key_ref ?? "—"}</span>
                   </p>
                   {selectedProvider.base_url && (
                     <p>
@@ -694,7 +680,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
 
             <div className="space-y-1.5">
               <label htmlFor="agent-model" className="block text-xs font-medium text-foreground">
-                模型名（可留空）
+                模型名（可选）
               </label>
               <Input
                 id="agent-model"
@@ -704,37 +690,38 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 placeholder={
                   selectedProvider?.default_model
                     ? `留空使用 ${selectedProvider.default_model}`
-                    : "留空使用 Provider 默认模型"
+                    : "留空跟随默认"
                 }
               />
-              <p className="text-[11px] leading-relaxed text-muted-foreground">
-                模型名留空时使用所选 Provider 的默认模型；Provider 也留空时使用默认解析结果。
-              </p>
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="agent-params" className="block text-xs font-medium text-foreground">
-              模型参数 params（JSON 对象）
-            </label>
-            <Textarea
-              id="agent-params"
-              aria-label="模型参数"
-              className="font-mono text-xs"
-              value={paramsText}
-              onChange={(event) => setParamsText(event.target.value)}
-              rows={4}
-              spellCheck={false}
-              aria-invalid={!parsedParams.ok}
-            />
-            {!parsedParams.ok ? (
-              <ErrorNote message={parsedParams.error} testId="params-error" />
-            ) : (
-              <p className="text-[11px] text-muted-foreground">
-                例如 {'{"temperature": 0.2}'}；上限 4KB；禁止写入 API key / secret 字段。
-              </p>
-            )}
-          </div>
+          <details
+            data-testid="agent-advanced-params"
+            className="rounded-lg border border-border bg-background/60 px-3 py-2"
+          >
+            <summary className="cursor-pointer select-none text-xs font-medium text-foreground">
+              高级参数
+            </summary>
+            <div className="mt-2 space-y-1.5">
+              <label htmlFor="agent-params" className="block text-[11px] text-muted-foreground">
+                模型参数（JSON）
+              </label>
+              <Textarea
+                id="agent-params"
+                aria-label="模型参数"
+                className="font-mono text-xs"
+                value={paramsText}
+                onChange={(event) => setParamsText(event.target.value)}
+                rows={4}
+                spellCheck={false}
+                aria-invalid={!parsedParams.ok}
+              />
+              {!parsedParams.ok && (
+                <ErrorNote message={parsedParams.error} testId="params-error" />
+              )}
+            </div>
+          </details>
 
           {configError != null && (
             <ErrorBanner error={configError} title="保存失败" testId="agent-config-error" />
@@ -746,7 +733,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       {/* Skills binding */}
       <ConfigCard
         title="技能绑定"
-        description="只可绑定当前 Owner 已安装的技能（最多 20 个）。技能为提示词/参考资料，不会越过工具授权。"
+        description="从我的技能库选择"
         actions={
           <Button
             size="sm"
@@ -765,9 +752,9 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
             <span>
               已选 {selectedSkillIds.length} / {MAX_SKILLS}
             </span>
-            <Link to="/skills" className="text-primary underline-offset-2 hover:underline">
-              去技能市场安装 / 管理技能库
-            </Link>
+              <Link to="/skills" className="text-primary underline-offset-2 hover:underline">
+                管理技能库
+              </Link>
           </div>
 
           {installedSkillsQuery.isLoading && <p className="text-xs text-muted-foreground">正在加载已安装技能…</p>}
@@ -777,7 +764,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
 
           {!installedSkillsQuery.isLoading && skillRows.length === 0 && (
             <p className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
-              技能库为空。先到「技能」页面安装技能，再回到这里绑定。
+              技能库为空，先到「技能」页面安装。
             </p>
           )}
 
@@ -828,7 +815,6 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       {/* Tool grants */}
       <ConfigCard
         title="工具授权（默认拒绝）"
-        description="Owner 连接器账号 / 媒体 Provider 按 Agent 单独授权；写/付费工具默认需审批，可改为 deny。"
         actions={
           <Button
             size="sm"
@@ -844,9 +830,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       >
         <div className="space-y-3">
           <InfoBanner testId="grants-default-deny-note">
-            <strong>默认拒绝：</strong>没有 grant 的工具不可见、不可调用；未勾选的工具不会授予。
-            写/付费工具在 <code>approval</code> 下每次调用都需审批，<code>deny</code> 完全禁止；
-            <code>enabled=false</code> 保留配置但不生效。
+            <strong>默认拒绝：</strong>未授权的工具不可调用；写/付费工具默认需审批。
           </InfoBanner>
 
           {grants.length === 0 && (
@@ -901,7 +885,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                         {account && account.status !== "connected" && (
                           <Badge variant="destructive">状态：{account.status}</Badge>
                         )}
-                        {grant.kind === "media" && <Badge variant="outline">toolkit: media</Badge>}
+                        {grant.kind === "media" && <Badge variant="outline">媒体服务</Badge>}
                       </div>
                       <p className="font-mono text-[10px] text-muted-foreground">{targetId}</p>
                     </div>
@@ -968,7 +952,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
 
                   <div className="flex flex-wrap items-end gap-3">
                     <label className="space-y-1 text-[11px] text-muted-foreground">
-                      <span className="block">写/付费策略（write_policy）</span>
+                      <span className="block">写/付费策略</span>
                       <Select
                         aria-label={`写策略 ${targetId}`}
                         className="w-52"
@@ -980,7 +964,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                           }))
                         }
                       >
-                        <option value="approval">approval · 每次写/付费需审批</option>
+                        <option value="approval">每次写/付费需审批</option>
                         <option value="deny">deny · 禁止写/付费调用</option>
                       </Select>
                     </label>
@@ -994,7 +978,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                           updateGrant(grant.key, (current) => ({ ...current, enabled: event.target.checked }))
                         }
                       />
-                      启用（enabled）
+                      启用
                     </label>
                   </div>
                 </li>
@@ -1020,7 +1004,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                       连接账号。
                     </>
                   ) : (
-                    "没有可新增的已连接账号（可能都已授权，或账号尚未 connected）。"
+                    "没有可新增的已连接账号。"
                   )}
                 </p>
               ) : (
@@ -1033,8 +1017,8 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                     <option value="">选择已连接账号…</option>
                     {availableConnectorAccounts.map((account) => (
                       <option key={account.id} value={account.id}>
-                        {account.toolkit} · {account.display_name}
-                        {account.is_mock ? "（mock）" : ""}
+                        {toolkitDefinition(account.toolkit)?.name ?? account.toolkit} · {account.display_name}
+                        {account.is_mock ? "（Mock）" : ""}
                       </option>
                     ))}
                   </Select>
@@ -1061,7 +1045,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 <ErrorNote message={`无法加载媒体 Provider：${describeError(mediaProvidersQuery.error)}`} />
               ) : availableMediaProviders.length === 0 ? (
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
-                  没有可新增的已启用媒体 Provider（kind=media）。可跳过媒体授权。
+                  没有可新增的媒体服务。
                 </p>
               ) : (
                 <>

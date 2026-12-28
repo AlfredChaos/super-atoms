@@ -146,7 +146,7 @@ function IssueColumn({
       data-testid={`board-column-${status}`}
       aria-label={`${label}（${issues.length}）`}
       className={cn(
-        "flex min-h-[140px] flex-col gap-2 rounded-xl border border-border bg-background/60 p-2 transition-colors",
+        "flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-background/60 p-2 transition-colors",
         isOver && "border-primary/60 bg-primary/5",
       )}
     >
@@ -156,11 +156,9 @@ function IssueColumn({
           {issues.length}
         </span>
       </header>
-      <div className="flex flex-1 flex-col gap-2">
+      <div className="flex flex-col gap-2">
         {issues.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border p-3 text-[11px] text-muted-foreground">
-            暂无 Issue
-          </div>
+          <p className="px-1 pb-1 text-[11px] text-muted-foreground">暂无</p>
         ) : (
           issues.map((issue) => (
             <DraggableIssueCard
@@ -218,7 +216,7 @@ export default function IssueBoard({
       onDragCancel={() => setActiveId(null)}
     >
       <div
-        className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4"
+        className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4 lg:items-start"
         data-testid="issues-board"
       >
         {ISSUE_COLUMNS.map((column) => (

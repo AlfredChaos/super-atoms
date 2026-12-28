@@ -46,7 +46,22 @@ cache-dir = ".tmp/ruff"
 extend-exclude = ["spikes", "prototype", "docs"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "RUF"]
+select = [
+    "E",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "SIM",
+    "ASYNC",
+    "RUF",
+    "DTZ",
+    "T10",
+    "TID",
+    "LOG",
+    "PLE",
+    "ICN",
+]
 ignore = ["B008"]
 
 [tool.alembic]

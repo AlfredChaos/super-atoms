@@ -164,6 +164,7 @@ describe("PreviewTab publish state machine", () => {
       fetchCalls(fetchMock).some(([url]) => url.endsWith("/preview-link")),
     ).toBe(false);
 
+    fireEvent.click(screen.getByTestId("publish-toggle"));
     const submit = screen.getByTestId("publish-submit") as HTMLButtonElement;
     expect(submit).toBeDisabled();
     expect(submit).toHaveAttribute("title", "没有已验证版本，无法发布");
@@ -187,6 +188,7 @@ describe("PreviewTab publish state machine", () => {
     await screen.findByTestId("preview-tab");
     await waitFor(() => expect(screen.getByTestId("published-state")).toHaveTextContent("未发布"));
 
+    fireEvent.click(screen.getByTestId("publish-toggle"));
     const submit = screen.getByTestId("publish-submit") as HTMLButtonElement;
     expect(submit).toHaveTextContent("发布 V1");
     expect(submit).toBeEnabled();

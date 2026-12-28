@@ -94,24 +94,19 @@ export function ProjectBackground({
               保存失败：{describeError(updateProject.error)}
             </p>
           )}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10.5px] text-muted-foreground">
-              支持多行文本，保存后新会话与 Agent 会读取最新背景。
-            </span>
-            <div className="flex items-center gap-1.5">
-              <Button
-                type="button"
-                size="xs"
-                variant="ghost"
-                onClick={cancelEditing}
-                disabled={updateProject.isPending}
-              >
-                取消
-              </Button>
-              <Button type="submit" size="xs" disabled={updateProject.isPending}>
-                {updateProject.isPending ? "保存中…" : "保存"}
-              </Button>
-            </div>
+          <div className="mt-2 flex items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              onClick={cancelEditing}
+              disabled={updateProject.isPending}
+            >
+              取消
+            </Button>
+            <Button type="submit" size="xs" disabled={updateProject.isPending}>
+              {updateProject.isPending ? "保存中…" : "保存"}
+            </Button>
           </div>
         </form>
       ) : description.trim() ? (
@@ -137,9 +132,19 @@ export function ProjectBackground({
           )}
         </>
       ) : (
-        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-          还没有项目背景描述。补充项目目标、范围与约束，让新会话和 Agent 快速了解项目。
-        </p>
+        <div className="mt-2.5">
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="project-background-add"
+            title="补充项目目标、范围与约束，让新会话和 Agent 快速了解项目"
+            onClick={startEditing}
+          >
+            <PencilIcon className="size-3" aria-hidden="true" />
+            添加项目背景
+          </Button>
+        </div>
       )}
     </section>
   );

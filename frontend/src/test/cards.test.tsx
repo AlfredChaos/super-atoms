@@ -221,7 +221,7 @@ describe("preview card", () => {
     const link = screen.getByRole("link", { name: /shanye-coffee\.alfred-develop\.online/ });
     expect(link).toHaveAttribute("href", PUBLISHED_STATE.published_url);
 
-    fireEvent.click(screen.getByRole("button", { name: /查看 eval_report/ }));
+    fireEvent.click(screen.getByRole("button", { name: /查看自检/ }));
     await waitFor(() => expect(actions.fetchVersion).toHaveBeenCalledWith("v_1"));
     expect(await screen.findByText("首页可访问")).toBeInTheDocument();
     expect(screen.getByTestId("preview-eval-panel")).toBeInTheDocument();

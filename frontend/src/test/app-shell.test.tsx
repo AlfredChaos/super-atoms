@@ -124,7 +124,7 @@ describe("AppShell routing (S1 workbench)", () => {
     );
   });
 
-  it("renders the project detail at /projects/:id and redirects the legacy issues route", async () => {
+  it("splits project detail (/projects/:id) and Issues board (/projects/:id/issues) into separate pages", async () => {
     installDefaultApi();
     const view = renderAt(`/projects/${PROJECT_ID}`);
     expect(await screen.findByTestId("project-detail-page")).toBeInTheDocument();
@@ -133,12 +133,55 @@ describe("AppShell routing (S1 workbench)", () => {
       "href",
       `/projects/${PROJECT_ID}/workspace`,
     );
+    expect(screen.getByTestId("project-issues-link")).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/issues`,
+    );
     expect(screen.getByTestId("project-background")).toBeInTheDocument();
+    expect(screen.queryByTestId("issues-board")).not.toBeInTheDocument();
     view.unmount();
 
     renderAt(`/projects/${PROJECT_ID}/issues`);
-    expect(await screen.findByTestId("project-detail-page")).toBeInTheDocument();
-    await waitFor(() => expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}`));
+    expect(await screen.findByTestId("project-issues-page")).toBeInTheDocument();
+    expect(await screen.findByTestId("project-detail-link")).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}`,
+    );
+    expect(window.location.pathname).toBe(`/projects/${PROJECT_ID}/issues`);
+  });
+
+  it("shows the shared-demo badge on settings only when session.features.demo_shared_owner is true", async () => {
+    installFetch((request) => {
+      if (request.method === "POST" && request.path === "/api/session/bootstrap") {
+        return jsonResponse({
+          ...BOOTSTRAP,
+          features: { ...SESSION.features, demo_shared_owner: true },
+        });
+      }
+      if (request.method === "GET" && request.path === "/api/session") {
+        return jsonResponse({
+          ...SESSION,
+          features: { ...SESSION.features, demo_shared_owner: true },
+        });
+      }
+      if (request.method === "GET" && request.path === "/api/home") return jsonResponse(HOME);
+      if (request.method === "GET" && request.path === "/api/projects") {
+        return jsonResponse({ items: [PROJECT], next_cursor: null });
+      }
+      return undefined;
+    });
+    const view = renderAt("/settings");
+    expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
+    const badge = await screen.findByTestId("demo-shared-owner-badge");
+    expect(badge).toHaveTextContent("演示模式 · 共享身份");
+    expect(badge).toHaveAttribute("title", "所有访客共享同一演示身份，内容公开可见");
+    view.unmount();
+    window.history.pushState({}, "", "/settings");
+    vi.unstubAllGlobals();
+    installDefaultApi();
+    renderAt("/settings");
+    expect(await screen.findByTestId("settings-page")).toBeInTheDocument();
+    expect(screen.queryByTestId("demo-shared-owner-badge")).not.toBeInTheDocument();
   });
 
   it("renders the compact narrow shell and keyboard-operable slide-over nav below 1024px", async () => {
@@ -167,6 +210,7 @@ describe("AppShell routing (S1 workbench)", () => {
     ["/", "home-page"],
     ["/projects", "projects-page"],
     [`/projects/${PROJECT_ID}`, "project-detail-page"],
+    [`/projects/${PROJECT_ID}/issues`, "project-issues-page"],
     [`/projects/${PROJECT_ID}/workspace`, "workspace-page"],
     ["/schedules", "schedules-page"],
     ["/agents", "agents-page"],

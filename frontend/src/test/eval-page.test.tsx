@@ -469,8 +469,10 @@ describe("EvalPage", () => {
     const unknownRow = findGateRow("judge-12 misrelease<=1/12");
     expect(unknownRow).toHaveAttribute("data-gate-status", "unknown");
     const unknownPill = within(unknownRow).getByTestId("gate-status");
-    expect(unknownPill).toHaveTextContent("未知");
+    expect(unknownPill).toHaveTextContent("未运行");
     expect(unknownPill.textContent).not.toContain("通过");
+    expect(screen.queryByTestId("suite-gate-status")).not.toBeInTheDocument();
+    expect(screen.getByText("未运行的门禁不能视为通过。")).toBeInTheDocument();
     expect(findGateRow("triage-20 f1>=0.9")).toHaveAttribute("data-gate-status", "pass");
     expect(within(findGateRow("triage-20 f1>=0.9")).getByTestId("gate-status")).toHaveTextContent("通过");
     expect(findGateRow("triage-20 explicit_request_compliance>=1.0")).toHaveAttribute(
@@ -563,7 +565,7 @@ describe("EvalPage", () => {
       verdict: "down",
       note: "移动端溢出",
     });
-    expect(await screen.findByTestId("feedback-notice")).toHaveTextContent("已记录反馈 fb_new");
+    expect(await screen.findByTestId("feedback-notice")).toHaveTextContent("已记录反馈。");
     const feedbackList = await screen.findByTestId("feedback-list");
     expect(within(feedbackList).getByText("移动端溢出")).toBeInTheDocument();
     expect(within(feedbackList).getByText("历史反馈")).toBeInTheDocument();
@@ -571,14 +573,15 @@ describe("EvalPage", () => {
     fireEvent.click(within(detail).getByTestId("case-feedback-case-7"));
     expect(await screen.findByTestId("feedback-context")).toHaveTextContent("用例 case-7");
 
-    chooseSelectOption(screen.getByTestId("feedback-target-type"), "决策（decision）");
-    chooseSelectOption(screen.getByTestId("feedback-verdict"), "纠偏（override）");
+    chooseSelectOption(screen.getByTestId("feedback-target-type"), "决策");
+    expect(screen.queryByTestId("feedback-correction-outcome")).not.toBeInTheDocument();
+    chooseSelectOption(screen.getByTestId("feedback-verdict"), "纠偏");
     fireEvent.change(screen.getByTestId("feedback-target-id"), { target: { value: "d_1" } });
     fireEvent.click(screen.getByTestId("feedback-submit"));
     expect(await screen.findByTestId("feedback-form-error")).toHaveTextContent(
-      "decision 纠偏必须选择 correction.outcome",
+      "纠偏时必须选择纠偏结果",
     );
-    chooseSelectOption(screen.getByTestId("feedback-correction-outcome"), "accept（接受）");
+    chooseSelectOption(screen.getByTestId("feedback-correction-outcome"), "接受");
     fireEvent.click(screen.getByTestId("feedback-submit"));
     await waitFor(() => expect(state.feedbackPosts).toHaveLength(2));
     expect(state.feedbackPosts[1].body).toEqual({
@@ -596,12 +599,13 @@ describe("EvalPage", () => {
     installFetch(handler);
     renderEval();
 
+    fireEvent.click(await screen.findByTestId("eval-tab-more"));
     const item = await screen.findByTestId("disagreement-item");
     expect(item).toHaveAttribute("data-status", "open");
     expect(item).toHaveTextContent("judge: uncertain · human: fail");
     expect(item).toHaveTextContent("Pip 判断不确定且人工标注为 fail");
 
-    chooseSelectOption(screen.getByLabelText("裁决结果 ed_1"), "fail（失败）");
+    chooseSelectOption(screen.getByLabelText("裁决结果 ed_1"), "失败");
     fireEvent.change(screen.getByLabelText("裁决备注 ed_1"), {
       target: { value: "人工确认 fail" },
     });

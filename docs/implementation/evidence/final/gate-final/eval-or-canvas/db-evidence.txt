@@ -1,0 +1,18 @@
+-- owners created by UI bootstrap --
+count
+4
+-- projects owned --
+id|key|name|is_default
+c3509964-e6c4-4e9e-8a44-4c765740b359|SA|未命名项目|t
+65e17405-7dd8-41cd-b8e9-1806946c0d2b|SA|未命名项目|t
+370193c0-3fea-4524-86e9-efb3b77d7eba|SA|未命名项目|t
+4f429184-b5a1-4552-b214-45918ea3b6f6|SA|未命名项目|t
+(4 rows)
+-- seeded agent templates --
+count
+4
+-- default project canvas items --
+item_type|count
+bot|4
+(1 row)
+bot_count=4

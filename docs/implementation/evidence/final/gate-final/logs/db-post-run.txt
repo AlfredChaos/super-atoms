@@ -1,0 +1,9 @@
+k|count
+owners|5
+projects|4
+versions|1
+app_state|1
+llm_calls|0
+tool_calls|0
+eval_runs|2
+(7 rows)

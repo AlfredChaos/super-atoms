@@ -4,7 +4,8 @@
 #
 # Features with drivers in this S1 seed:
 #   publish-atomsdb  preview -> publish <slug> -> app Host -> atomsdb write/reload -> unpublish 404
-#   eval-or-canvas   /eval placeholder + workspace canvas placeholder smoke
+#   eval-or-canvas   /eval Eval 2.0 page + workspace World Canvas smoke
+#   pages            real-stack UI page sweep (1280x900 + 390x844 narrow, a11y, Agents, Console NeedsYou OAuth)
 #
 # Other mapped features report a clear precondition/blocker failure (never a
 # silent pass): see features/*.md.

@@ -1,0 +1,8 @@
+project_id=4f429184-b5a1-4552-b214-45918ea3b6f6
+pending_oauth_requests=1
+canvas_bot_nodes=4
+-- pending oauth requests --
+kind|status|toolkit
+oauth|pending|gmail
+(1 row)
+

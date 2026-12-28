@@ -1,0 +1,33 @@
+project_id=370193c0-3fea-4524-86e9-efb3b77d7eba
+canvas_revision=修订 2
+react_flow_nodes=4
+--- canvas tab text ---
+World Canvas
+修订 2
+新建分组
+刷新
+上传素材
+PNG/JPEG/WebP/GIF、MP4/WebM、MP3/WAV、TXT/MD（≤25MB；拒绝 SVG/HTML/JS）
+图片
+视频
+生成（mock）
+
+开发期使用 mock provider；提示词含「fail」时 mock 返回失败状态，可用于验证失败重试。生成中的素材先显示占位节点，就绪后替换为正式素材节点。
+
+59%
+适应视图
+派生边 0
+25%–200%
+8
+86150f54-c3b3-422e-aadb-a2424834384d
+待命
+F
+f710826f-30f3-4251-a62e-ba09d997225f
+待命
+5
+532be1fd-317b-49aa-b4d2-4ee87bbac7ee
+待命
+4
+42db35eb-f045-47a7-a717-94ff39a53b85
+待命
+React Flow

@@ -1,0 +1,17 @@
+
+> super-atoms-frontend@0.1.0 test /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/frontend
+> vitest run
+
+
+ RUN  v5.1.2 /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/frontend
+
+
+ Test Files  32 passed (32)
+      Tests  207 passed (207)
+   Start at  12:43:43
+   Duration  11.64s (environment 35%, tests 34%, import 15%, transform 8%, setup 8%)
+
+Environment  jsdom was created 32 times · 20.85s total, 35% of tracked time
+             create it once per worker with pool: 'vmThreads' (keeps per-file isolation) or isolate: false (shares it across files)
+             learn more: https://vitest.dev/guide/improving-performance#test-environments
+

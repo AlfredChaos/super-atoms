@@ -1,0 +1,13 @@
+run_id=gate-final-verify
+date_utc=2026-12-28T04:47:57Z
+git_head=805a10af7291053f31e1c03596aae7bd91dd67fb
+git_branch=gate-final
+uname=Darwin 27.2.0 arm64
+node=v26.8.1 npm=11.19.0 pnpm=10.11.0 uv=uv 0.12.13 (0ebbd9274 2026-09-10 aarch64-apple-darwin) psql=psql (PostgreSQL) 16.16 (Homebrew)
+ports: web=8125 sandbox=8182 postgres=55435 db=super_atoms_gate_final
+--- /health/ready ---
+{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"779b2350-4dfc-5716-8dfa-8a1483657c68","adapter":"deepseek","default_model":"deepseek-chat"}}
+--- sandbox /healthz ---
+{"status":"ok","runtime":"node","chromium":"ok"}
+--- playwright ---
+1.63.0

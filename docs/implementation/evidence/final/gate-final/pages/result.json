@@ -1,0 +1,136 @@
+{
+  "feature": "pages",
+  "status": "passed",
+  "passed": true,
+  "started_at": "2026-12-28T04:47:24.847Z",
+  "finished_at": "2026-12-28T04:47:47.093Z",
+  "web_url": "http://localhost:8125",
+  "app_domain": "alfred-develop.online",
+  "browser": {
+    "version": "159.0.8154.6",
+    "headless": true,
+    "executable_path": "/Users/alfredchaos/Library/Caches/ms-playwright/chromium_headless_shell-1255/chrome-headless-shell-mac-arm64/chrome-headless-shell",
+    "playwright_module": "/Users/alfredchaos/.local/lib/node_modules/playwright",
+    "viewport": "1280x900"
+  },
+  "transport_stand_in": "Playwright context.route maps https://*.alfred-develop.online to the local uvicorn server with the original Host header (local stand-in for Ingress/DNS/TLS).",
+  "steps": [
+    {
+      "id": "agents-page",
+      "status": "passed",
+      "detail": "/agents lists 4 configured agents (milo, nova, pip, scout)",
+      "at": "2026-12-28T04:47:32.776Z"
+    },
+    {
+      "id": "connectors-oauth",
+      "status": "passed",
+      "detail": "connect-toolkit-gmail created a pending mock OAuth request with auth link via real API",
+      "at": "2026-12-28T04:47:37.394Z"
+    },
+    {
+      "id": "console-needs-you-oauth",
+      "status": "passed",
+      "detail": "Console 待你处理 renders OAuth item with 打开授权链接 + 去连接器页面 (W2-N2)",
+      "at": "2026-12-28T04:47:38.950Z"
+    },
+    {
+      "id": "narrow-workspace",
+      "status": "passed",
+      "detail": "390×844 workspace switches between 聊天 and 工作区 without horizontal overflow",
+      "at": "2026-12-28T04:47:42.497Z"
+    },
+    {
+      "id": "narrow-nav-drawer",
+      "status": "passed",
+      "detail": "390×844 slide-over nav opens with 11 links and closes with Escape",
+      "at": "2026-12-28T04:47:45.523Z"
+    },
+    {
+      "id": "db-side-effect",
+      "status": "passed",
+      "detail": "DB shows 1 pending OAuth request and 4 canvas bot nodes",
+      "at": "2026-12-28T04:47:47.071Z"
+    }
+  ],
+  "detail": {
+    "projectId": "4f429184-b5a1-4552-b214-45918ea3b6f6",
+    "routes": 15,
+    "pages": [
+      {
+        "name": "home",
+        "urlPath": "/",
+        "overflow": false
+      },
+      {
+        "name": "projects",
+        "urlPath": "/projects",
+        "overflow": false
+      },
+      {
+        "name": "workspace",
+        "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6",
+        "overflow": false
+      },
+      {
+        "name": "issues",
+        "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6/issues",
+        "overflow": false
+      },
+      {
+        "name": "agents",
+        "urlPath": "/agents",
+        "overflow": false
+      },
+      {
+        "name": "skills",
+        "urlPath": "/skills",
+        "overflow": false
+      },
+      {
+        "name": "schedules",
+        "urlPath": "/schedules",
+        "overflow": false
+      },
+      {
+        "name": "connectors",
+        "urlPath": "/connectors",
+        "overflow": false
+      },
+      {
+        "name": "console",
+        "urlPath": "/console",
+        "overflow": false
+      },
+      {
+        "name": "eval",
+        "urlPath": "/eval",
+        "overflow": false
+      },
+      {
+        "name": "narrow-home",
+        "urlPath": "/",
+        "overflow": false
+      },
+      {
+        "name": "narrow-workspace",
+        "urlPath": "/projects/4f429184-b5a1-4552-b214-45918ea3b6f6",
+        "overflow": false
+      },
+      {
+        "name": "narrow-agents",
+        "urlPath": "/agents",
+        "overflow": false
+      },
+      {
+        "name": "narrow-console",
+        "urlPath": "/console",
+        "overflow": false
+      },
+      {
+        "name": "narrow-eval",
+        "urlPath": "/eval",
+        "overflow": false
+      }
+    ]
+  }
+}

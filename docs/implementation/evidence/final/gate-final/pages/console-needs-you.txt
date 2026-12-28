@@ -1,0 +1,18 @@
+oauth_href=http://localhost:8125/api/connectors/oauth/mock-authorize?state=0e20461a-5be6-4a44-83cb-5a7611d66bb4.oNTzAFEa1aQeUuZmZWqAHW9XvmTAKyP6
+connectors_href=/connectors
+--- needs-you panel ---
+待你处理
+
+pending 审批 / 提问 / OAuth 请求，以及卡住的 system_problem 卡片；处理后会写回请求与卡片状态。
+
+刷新
+OAuth 授权
+完成 Gmail 授权
+
+2026-12-28 12:47
+
+无关联会话
+打开授权链接
+去连接器页面
+
+授权完成后账号状态会在服务端更新；授权成功也不会自动授予任何 Agent 工具权限。

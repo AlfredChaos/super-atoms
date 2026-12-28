@@ -628,17 +628,46 @@ async function runEvalOrCanvas(context) {
     cookieHttpOnly: ownerCookie.httpOnly,
   });
 
-  // /eval placeholder
+  // /eval — Eval 2.0 page (W2-06 / W2-F4; replaced the S1 placeholder).
   await page.goto(`${webUrl}/eval`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="eval-page"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="suite-list"] [data-testid="suite-card"]', { timeout: 15000 });
   const evalText = await page.locator('[data-testid="eval-page"]').innerText();
   assert(evalText.includes("评测"), `eval page heading missing: ${evalText}`);
-  assert(evalText.includes("暂无评测运行"), `eval placeholder text mismatch: ${evalText}`);
-  await screenshot(page, "01-eval-placeholder.png");
-  writeEvidence("eval-page.txt", `${evalText}\n`);
-  record("eval-placeholder", "/eval renders documented placeholder 暂无评测运行");
+  assert(evalText.includes("Eval 2.0"), `eval page subtitle missing Eval 2.0: ${evalText}`);
+  assert(!evalText.includes("裁判审计占位"), "stale S1 eval placeholder text still rendered");
+  assert((await page.locator('[data-testid="eval-mock-toggle"]').count()) === 1, "eval mock toggle missing");
+  const artifactTab = page.locator('[data-testid="eval-tab-artifact"]');
+  const agentTab = page.locator('[data-testid="eval-tab-agent"]');
+  assert((await artifactTab.innerText()).includes("产物评测"), "artifact eval tab missing");
+  assert((await agentTab.innerText()).includes("Agent 评测"), "agent eval tab missing");
+  const judgeCard = page.locator('[data-testid="suite-card"][data-suite-id="judge-12"]');
+  await judgeCard.waitFor({ timeout: 15000 });
+  assert((await judgeCard.getAttribute("data-suite-status")) === "ready", "judge-12 suite should be ready");
+  const buildCard = page.locator('[data-testid="suite-card"][data-suite-id="build-5"]');
+  await buildCard.waitFor({ timeout: 15000 });
+  assert((await buildCard.getAttribute("data-suite-status")) === "planned", "build-5 suite should be planned");
+  assert(await page.locator('[data-testid="suite-run-build-5"]').isDisabled(), "planned build-5 run button should be disabled");
+  await agentTab.click();
+  const triageCard = page.locator('[data-testid="suite-card"][data-suite-id="triage-20"]');
+  await triageCard.waitFor({ timeout: 15000 });
+  assert((await triageCard.getAttribute("data-suite-status")) === "ready", "triage-20 suite should be ready");
+  const gateStatuses = await page.locator('[data-testid="gate-status"]').allInnerTexts();
+  assert(gateStatuses.length >= 1, "gate summary rows missing");
+  assert(
+    gateStatuses.every((text) => text.trim() === "未知"),
+    `unrun gates must render 未知, got ${JSON.stringify(gateStatuses)}`,
+  );
+  const runsPanelText = await page.locator('[data-testid="runs-panel"]').innerText();
+  assert(runsPanelText.includes("暂无评测运行"), `fresh runs panel should show 暂无评测运行: ${runsPanelText}`);
+  await screenshot(page, "01-eval-page.png");
+  writeEvidence("eval-page.txt", `${await page.locator('[data-testid="eval-page"]').innerText()}\n`);
+  record(
+    "eval-page",
+    `Eval 2.0 rendered: ready suites triage-20/judge-12, planned build-5 disabled, ${gateStatuses.length} gates 未知, empty runs`,
+  );
 
-  // workspace canvas tab placeholder
+  // Workspace World Canvas tab (W2-02 / W2-F1; replaced the S1 placeholder).
   const projectLink = page.locator('[data-testid="nav-project-list"] a[data-project-id]').first();
   await projectLink.waitFor({ timeout: 15000 });
   const projectId = await projectLink.getAttribute("data-project-id");
@@ -649,40 +678,335 @@ async function runEvalOrCanvas(context) {
   await page.waitForSelector('[data-testid="overview-tab"]', { timeout: 15000 });
   await page.getByRole("tab", { name: "画布" }).click();
   await page.waitForSelector('[data-testid="canvas-tab"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="canvas-revision"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="canvas-tab"] .react-flow__node', { timeout: 15000 });
+  const fitButton = page.locator('[data-testid="canvas-fit-view"]');
+  if ((await fitButton.count()) > 0) {
+    await fitButton.click();
+    await page.waitForTimeout(400);
+  }
   const canvasText = await page.locator('[data-testid="canvas-tab"]').innerText();
-  assert(canvasText.includes("画布占位"), `canvas placeholder text mismatch: ${canvasText}`);
-  assert(canvasText.includes("W2-F1"), `canvas placeholder should mention W2-F1: ${canvasText}`);
+  assert(canvasText.includes("World Canvas"), `canvas heading missing World Canvas: ${canvasText}`);
+  assert(
+    !canvasText.includes("画布占位") && !canvasText.includes("W2-F1"),
+    `stale S1 canvas placeholder text still rendered: ${canvasText}`,
+  );
+  assert(
+    (await page.locator('[data-testid="canvas-asset-tools"]').innerText()).includes("生成（mock）"),
+    "canvas asset tools / mock AIGC control missing",
+  );
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="canvas-tab"] .react-flow__node').length >= 4,
+    null,
+    { timeout: 15000 },
+  );
   const reactFlowNodes = await page.locator('[data-testid="canvas-tab"] .react-flow__node').count();
-  assert(reactFlowNodes >= 2, `expected ReactFlow placeholder nodes, got ${reactFlowNodes}`);
-  await screenshot(page, "02-canvas-placeholder.png");
-  writeEvidence("canvas-tab.txt", `${canvasText}\n`);
-  record("canvas-placeholder", `workspace 画布 tab renders documented W2-F1 placeholder with ${reactFlowNodes} ReactFlow nodes`, {
+  const revisionText = (await page.locator('[data-testid="canvas-revision"]').innerText()).trim();
+  assert(/修订 \d+/.test(revisionText), `canvas revision badge unexpected: ${revisionText}`);
+  await screenshot(page, "02-canvas.png");
+  writeEvidence(
+    "canvas-tab.txt",
+    [
+      `project_id=${projectId}`,
+      `canvas_revision=${revisionText}`,
+      `react_flow_nodes=${reactFlowNodes}`,
+      "--- canvas tab text ---",
+      canvasText,
+    ].join("\n") + "\n",
+  );
+  record("world-canvas", `workspace 画布 tab renders World Canvas (${revisionText}) with ${reactFlowNodes} projected nodes`, {
     projectId,
     reactFlowNodes,
   });
 
-  // DB side-effect evidence for the real UI bootstrap.
+  // DB side-effect evidence for the real UI bootstrap + default-project canvas projection.
   const ownerCount = Number(psql("SELECT count(*) FROM owners", true).trim() || "0");
   const projectsOut = psql("SELECT id, key, name, is_default FROM projects ORDER BY created_at").trim();
   const templateCount = Number(psql("SELECT count(*) FROM agent_definitions WHERE is_template", true).trim() || "0");
-  const ownersOut = `count\n${ownerCount}`;
-  const templatesOut = `count\n${templateCount}`;
+  const botCount = Number(
+    psql(`SELECT count(*) FROM canvas_items WHERE project_id='${projectId}' AND item_type='bot'`, true).trim() || "0",
+  );
+  const canvasItemsOut = psql(
+    `SELECT item_type, count(*) FROM canvas_items WHERE project_id='${projectId}' GROUP BY item_type ORDER BY item_type`,
+  ).trim();
   const dbEvidence = [
     `-- owners created by UI bootstrap --`,
-    ownersOut,
+    `count\n${ownerCount}`,
     `-- projects owned --`,
     projectsOut,
     `-- seeded agent templates --`,
-    templatesOut,
+    `count\n${templateCount}`,
+    `-- default project canvas items --`,
+    canvasItemsOut,
+    `bot_count=${botCount}`,
   ].join("\n");
   writeEvidence("db-evidence.txt", `${dbEvidence}\n`);
   assert(ownerCount >= 1, `expected >=1 owner row after UI bootstrap, got ${ownerCount}`);
   assert(projectsOut.includes("|SA|"), `expected default project key SA, got: ${projectsOut}`);
   assert(templateCount === 4, `expected 4 seeded agent templates, got ${templateCount}`);
-  record("db-side-effect", `DB shows ${ownerCount} owner(s), default project SA and ${templateCount} seeded agent templates`);
+  assert(botCount >= 4, `expected >=4 projected bot nodes on default project canvas, got ${botCount}`);
+  record(
+    "db-side-effect",
+    `DB shows ${ownerCount} owner(s), default project SA, ${templateCount} seeded agent templates, ${botCount} canvas bot nodes`,
+  );
 
   collectLogExcerpts();
-  return { projectId, reactFlowNodes };
+  return { projectId, reactFlowNodes, botCount };
+}
+
+async function auditPage(pg) {
+  return pg.evaluate(() => {
+    const isVisible = (el) => {
+      const style = window.getComputedStyle(el);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    };
+    const accessibleName = (el) => {
+      const aria = el.getAttribute("aria-label");
+      if (aria && aria.trim()) return aria.trim();
+      const labelledBy = el.getAttribute("aria-labelledby");
+      if (labelledBy) {
+        const text = labelledBy
+          .split(/\s+/)
+          .map((id) => document.getElementById(id)?.textContent || "")
+          .join(" ")
+          .trim();
+        if (text) return text;
+      }
+      const title = el.getAttribute("title");
+      if (title && title.trim()) return title.trim();
+      if (el.tagName === "INPUT" && ["submit", "button", "reset"].includes(el.type)) {
+        return (el.value || "").trim();
+      }
+      const text = (el.innerText || el.textContent || "").trim();
+      if (text) return text;
+      const img = el.querySelector("img[alt]");
+      if (img && img.alt.trim()) return img.alt.trim();
+      return "";
+    };
+    const controls = [...document.querySelectorAll("button, a[href], [role='button'], [role='tab'], summary")].filter(
+      (el) => isVisible(el) && !el.hasAttribute("disabled") && el.getAttribute("aria-hidden") !== "true",
+    );
+    const unnamedControls = controls
+      .filter((el) => !accessibleName(el))
+      .map((el) => `${el.tagName.toLowerCase()}${el.getAttribute("data-testid") ? `#${el.getAttribute("data-testid")}` : ""}`);
+    const fields = [...document.querySelectorAll("input, select, textarea")].filter((el) => {
+      if (el.type === "hidden" || (el.tagName === "INPUT" && el.type === "hidden")) return false;
+      return isVisible(el) && !el.hasAttribute("disabled");
+    });
+    const unlabeledFields = fields
+      .filter((el) => {
+        if (el.getAttribute("aria-label")?.trim()) return false;
+        if (el.getAttribute("aria-labelledby")?.trim()) return false;
+        if (el.getAttribute("title")?.trim()) return false;
+        if (el.closest("label")) return false;
+        if (el.id && document.querySelector(`label[for="${el.id}"]`)) return false;
+        return true;
+      })
+      .map(
+        (el) =>
+          `${el.tagName.toLowerCase()}${el.type ? `[type=${el.type}]` : ""}${el.getAttribute("data-testid") ? `#${el.getAttribute("data-testid")}` : ""}`,
+      );
+    const imagesMissingAlt = [...document.querySelectorAll("img")]
+      .filter((img) => !img.hasAttribute("alt") || !img.alt.trim())
+      .map((img) => img.getAttribute("src") || "(no src)");
+    const doc = document.documentElement;
+    return {
+      unnamedControls,
+      unlabeledFields,
+      imagesMissingAlt,
+      overflow: {
+        scrollWidth: doc.scrollWidth,
+        innerWidth: window.innerWidth,
+        documentOverflow: doc.scrollWidth > window.innerWidth + 1,
+      },
+    };
+  });
+}
+
+async function runPages(context) {
+  // Real-stack W2/W3 UI page sweep: all top-level routes at 1280x900, then
+  // 390x844 narrow shell checks + real connector OAuth -> Console NeedsYou (N2).
+  page = await context.newPage();
+  const errors = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(`console: ${message.text()}`);
+  });
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("response", (response) => {
+    if (response.status() >= 400) errors.push(`http ${response.status()}: ${response.url()}`);
+  });
+  const routes = [];
+  const summaries = [];
+  let narrowMode = false;
+
+  async function visit(name, urlPath, testId, shotName) {
+    const before = errors.length;
+    const resp = await page.goto(`${webUrl}${urlPath}`, { waitUntil: "domcontentloaded" });
+    assert(resp && resp.status() < 400, `${urlPath} returned ${resp ? resp.status() : "no response"}`);
+    await page.waitForSelector(`[data-testid="${testId}"]`, { timeout: 20000 });
+    await page.waitForTimeout(600);
+    const audit = await auditPage(page);
+    const bodyText = await page.locator("body").innerText();
+    assert(
+      !bodyText.includes("需要更宽的窗口"),
+      `${name}: stale narrow "需要更宽的窗口" placeholder still rendered`,
+    );
+    assert(
+      !audit.overflow.documentOverflow,
+      `${name}: horizontal document overflow (${audit.overflow.scrollWidth} > ${audit.overflow.innerWidth})`,
+    );
+    assert(audit.unnamedControls.length === 0, `${name}: unnamed controls ${JSON.stringify(audit.unnamedControls)}`);
+    assert(audit.unlabeledFields.length === 0, `${name}: unlabeled fields ${JSON.stringify(audit.unlabeledFields)}`);
+    assert(audit.imagesMissingAlt.length === 0, `${name}: images missing alt ${JSON.stringify(audit.imagesMissingAlt)}`);
+    if (shotName) await screenshot(page, shotName);
+    const newErrors = errors.slice(before);
+    assert(newErrors.length === 0, `${name}: browser errors ${JSON.stringify(newErrors)}`);
+    const entry = { name, urlPath, testId, ...audit, errors: newErrors };
+    routes.push(entry);
+    return entry;
+  }
+
+  const home = await visit("home", "/", "home-page", "01-home.png");
+  await page.waitForSelector('[data-testid="home-suggestions"]', { timeout: 15000 });
+  const projectLink = page.locator('[data-testid="nav-project-list"] a[data-project-id]').first();
+  await projectLink.waitFor({ timeout: 15000 });
+  const projectId = await projectLink.getAttribute("data-project-id");
+  assert(projectId, "default project link missing data-project-id");
+
+  await visit("projects", "/projects", "projects-page", "02-projects.png");
+  await visit("workspace", `/projects/${projectId}`, "workspace-page", "03-workspace.png");
+  await page.waitForSelector('[data-testid="overview-tab"]', { timeout: 15000 });
+  await visit("issues", `/projects/${projectId}/issues`, "project-issues-page", "04-issues.png");
+
+  await visit("agents", "/agents", "agents-page", "05-agents.png");
+  await page.waitForSelector('[data-testid^="agent-list-item-"]', { timeout: 15000 });
+  const agentKeys = await page
+    .locator('[data-testid^="agent-list-item-"]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-testid").replace("agent-list-item-", "")));
+  assert(agentKeys.length === 4, `expected 4 agent cards on /agents, got ${JSON.stringify(agentKeys)}`);
+  for (const key of ["milo", "nova", "pip", "scout"]) {
+    assert(agentKeys.includes(key), `agents page missing ${key}: ${JSON.stringify(agentKeys)}`);
+  }
+  record("agents-page", `/agents lists ${agentKeys.length} configured agents (${agentKeys.join(", ")})`);
+
+  await visit("skills", "/skills", "skills-page", "06-skills.png");
+  await visit("schedules", "/schedules", "schedules-page", "07-schedules.png");
+
+  await visit("connectors", "/connectors", "connectors-page", "08-connectors.png");
+  const gmailCard = page.locator('[data-testid="toolkit-card-gmail"]');
+  await gmailCard.waitFor({ timeout: 15000 });
+  await page.locator('[data-testid="connect-toolkit-gmail"]').click();
+  await page.waitForSelector('[data-testid="connector-auth-card"]', { timeout: 15000 });
+  const authHref = (await page.locator('[data-testid="connector-auth-link"]').getAttribute("href")) || "";
+  assert(
+    authHref.includes("/api/connectors/oauth/mock-authorize?state="),
+    `connector OAuth link unexpected: ${authHref}`,
+  );
+  await screenshot(page, "09-connectors-oauth.png");
+  writeEvidence(
+    "connectors-oauth.txt",
+    [`toolkit=gmail`, `oauth_href=${authHref}`, "--- connector auth card ---", await page.locator('[data-testid="connector-auth-card"]').innerText()].join("\n") + "\n",
+  );
+  record("connectors-oauth", "connect-toolkit-gmail created a pending mock OAuth request with auth link via real API");
+
+  await visit("console", "/console", "console-page", "10-console.png");
+  await page.waitForSelector('[data-testid="needs-you-panel"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="needs-you-item"][data-kind="oauth"]', { timeout: 15000 });
+  const oauthLink = page.locator('[data-testid="needs-you-oauth-link"]');
+  await oauthLink.waitFor({ timeout: 10000 });
+  const needsYouHref = (await oauthLink.getAttribute("href")) || "";
+  assert(
+    needsYouHref.includes("/api/connectors/oauth/mock-authorize?state="),
+    `Console OAuth needs-you href unexpected: ${needsYouHref}`,
+  );
+  const connectorsLink = page.locator('[data-testid="needs-you-oauth-connectors"]');
+  await connectorsLink.waitFor({ timeout: 10000 });
+  assert((await connectorsLink.getAttribute("href")) === "/connectors", "Console OAuth connectors link missing");
+  await page.locator('[data-testid="needs-you-item"][data-kind="oauth"]').scrollIntoViewIfNeeded();
+  await screenshot(page, "11-console-oauth.png");
+  writeEvidence(
+    "console-needs-you.txt",
+    [
+      `oauth_href=${needsYouHref}`,
+      `connectors_href=${await connectorsLink.getAttribute("href")}`,
+      "--- needs-you panel ---",
+      await page.locator('[data-testid="needs-you-panel"]').innerText(),
+    ].join("\n") + "\n",
+  );
+  record("console-needs-you-oauth", "Console 待你处理 renders OAuth item with 打开授权链接 + 去连接器页面 (W2-N2)");
+
+  await visit("eval", "/eval", "eval-page", "12-eval.png");
+  await page.waitForSelector('[data-testid="suite-card"][data-suite-id="judge-12"]', { timeout: 15000 });
+  assert((await page.locator('[data-testid="eval-page"]').innerText()).includes("Eval 2.0"), "eval subtitle missing");
+
+  // Narrow 390x844: compact shell + slide-over nav; every route stays usable.
+  narrowMode = true;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await visit("narrow-home", "/", "narrow-shell", "13-narrow-home.png");
+
+  await page.goto(`${webUrl}/projects/${projectId}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="narrow-shell"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="workspace-narrow-switch"]', { timeout: 15000 });
+  await page.waitForSelector('[data-testid="narrow-tab-workspace"]', { timeout: 15000 });
+  await page.locator('[data-testid="narrow-tab-workspace"]').click();
+  await page.waitForSelector('[data-testid="narrow-workspace-panel"][data-state="active"]', { timeout: 15000 });
+  await page.waitForTimeout(400);
+  const narrowWorkspace = await auditPage(page);
+  assert(!narrowWorkspace.overflow.documentOverflow, "narrow workspace overflows horizontally");
+  await screenshot(page, "14-narrow-workspace.png");
+  record("narrow-workspace", "390×844 workspace switches between 聊天 and 工作区 without horizontal overflow");
+  routes.push({ name: "narrow-workspace", urlPath: `/projects/${projectId}`, testId: "workspace-narrow-switch", ...narrowWorkspace, errors: [] });
+
+  await visit("narrow-agents", "/agents", "agents-page", "15-narrow-agents.png");
+  await page.waitForSelector('[data-testid^="agent-list-item-"]', { timeout: 15000 });
+  await visit("narrow-console", "/console", "console-page", "16-narrow-console.png");
+  await page.waitForSelector('[data-testid="needs-you-panel"]', { timeout: 15000 });
+
+  const navToggle = page.locator('[data-testid="narrow-nav-toggle"]');
+  await navToggle.click();
+  await page.waitForSelector('[data-testid="narrow-nav-drawer"]', { timeout: 10000 });
+  const drawerLinks = await page.locator('[data-testid="narrow-nav-drawer"] a').count();
+  assert(drawerLinks >= 9, `narrow nav drawer expected >=9 links, got ${drawerLinks}`);
+  assert((await navToggle.getAttribute("aria-expanded")) === "true", "narrow nav toggle aria-expanded should be true");
+  await screenshot(page, "17-narrow-nav-drawer.png");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector('[data-testid="narrow-nav-drawer"]'), null, { timeout: 5000 });
+  assert((await navToggle.getAttribute("aria-expanded")) === "false", "narrow nav toggle aria-expanded should be false after Escape");
+  record("narrow-nav-drawer", `390×844 slide-over nav opens with ${drawerLinks} links and closes with Escape`);
+
+  await visit("narrow-eval", "/eval", "eval-page", "18-narrow-eval.png");
+  await page.waitForSelector('[data-testid="suite-card"][data-suite-id="judge-12"]', { timeout: 15000 });
+
+  // DB side effects: real connector OAuth request + default-project canvas bots.
+  const pendingOauth = Number(
+    psql(`SELECT count(*) FROM requests WHERE project_id='${projectId}' AND kind='oauth' AND status='pending'`, true).trim() ||
+      "0",
+  );
+  const botCount = Number(
+    psql(`SELECT count(*) FROM canvas_items WHERE project_id='${projectId}' AND item_type='bot'`, true).trim() || "0",
+  );
+  assert(pendingOauth >= 1, `expected >=1 pending oauth request in DB, got ${pendingOauth}`);
+  assert(botCount >= 4, `expected >=4 canvas bot nodes in DB, got ${botCount}`);
+  const dbEvidence = [
+    `project_id=${projectId}`,
+    `pending_oauth_requests=${pendingOauth}`,
+    `canvas_bot_nodes=${botCount}`,
+    `-- pending oauth requests --`,
+    psql(`SELECT kind, status, payload->>'toolkit' AS toolkit FROM requests WHERE project_id='${projectId}' ORDER BY created_at`),
+  ].join("\n");
+  writeEvidence("db-evidence.txt", `${dbEvidence}\n`);
+  record("db-side-effect", `DB shows ${pendingOauth} pending OAuth request and ${botCount} canvas bot nodes`);
+
+  writeJson("pages-audit.json", {
+    viewport: narrowMode ? "1280x900 + 390x844" : "1280x900",
+    routes,
+    errors,
+  });
+  collectLogExcerpts();
+  summaries.push(...routes.map((route) => ({ name: route.name, urlPath: route.urlPath, overflow: route.overflow.documentOverflow })));
+  return { projectId, routes: routes.length, pages: summaries };
 }
 
 async function main() {
@@ -703,6 +1027,8 @@ async function main() {
     detail = await runPublishAtomsdb(context, pw);
   } else if (feature === "eval-or-canvas") {
     detail = await runEvalOrCanvas(context);
+  } else if (feature === "pages") {
+    detail = await runPages(context);
   } else if (feature === "home-generate-preview") {
     throw new Error(
       "home-generate-preview requires a real or loopback-stand-in LLM Provider (System Provider configured via SYSTEM_LLM_BASE_URL). " +

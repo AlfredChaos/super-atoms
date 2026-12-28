@@ -1,0 +1,53 @@
+=== online read-only checks 2026-12-28T04:48:13Z ===
+--- GET /health/ready ---
+HTTP 200 application/json 230B
+{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"779b2350-4dfc-5716-8dfa-8a1483657c68","adapter":"deepseek","default_model":"deepseek-chat"}}
+--- GET /health/live ---
+HTTP 200 application/json 42B
+{"status":"alive","service":"super-atoms"}
+--- GET / ---
+HTTP 200 text/html; charset=utf-8 601B
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#FAF6F1" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>Super Atoms</title>
+    <script type="module" crossorigin src="/assets/index-nHXdp7Cn.js"></script>
+    <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js">
+    <link rel="stylesheet" crossorigin href="/assets/index-DWxKsxGc.css">
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>
+
+content-type: text/html; charset=utf-8
+strict-transport-security: max-age=31536000; includeSubDomains
+entry_asset=/assets/index-nHXdp7Cn.js
+GET /assets/index-nHXdp7Cn.js -> HTTP 200 text/javascript; charset=utf-8 390049B
+--- 404 / 401 baselines ---
+GET /skills/foo -> HTTP 404 application/json
+{"error":{"code":"not_found","message":"Not Found"},"request_id":"582bd20abed9a066cd5270be0aa54648"}
+GET /api/nope -> HTTP 404 application/json
+{"error":{"code":"not_found","message":"Not Found"},"request_id":"fecce5284614212eb7bda4237b5c0ab5"}
+GET /api/projects (no cookie) -> HTTP 401 application/json
+{"error":{"code":"unauthenticated","message":"Authentication required"},"request_id":"504daac6fa9f88f95b676d7252b1f1a5"}
+GET /api/apps/foo/state (dashboard host, no cookie) -> HTTP 404 application/json
+{"error": {"code": "namespace_host_mismatch", "message": "Host does not match namespace"}, "request_id": "7af10c932167370830a1c513ebdc2d85"}
+--- app subdomain routing (unknown hosts -> 404) ---
+GET https://pv-nonexistent-gatefinal.alfred-develop.online/ -> HTTP 404 application/json
+{"error": {"code": "app_not_found", "message": "App not found"}, "request_id": "437c3782f5e0181290eb82515f3839e8"}
+GET https://nonexistent-gatefinal.alfred-develop.online/ -> HTTP 404 application/json
+{"error": {"code": "app_not_found", "message": "App not found"}, "request_id": "5cd8126f7edb404ab8cbccecd01bb70c"}
+--- GHCR anonymous pull (no credentials) ---
+ghcr.io/alfredchaos/super-atoms-web:d5457c058c262441e1d2917d4a4bb718b91ef20b -> HTTP/2 200 ; digest=sha256:16d3edb581567f9fcc621c9049d9dd320c4c2d44b549c834ba43e75369f87bcc
+ghcr.io/alfredchaos/super-atoms-sandbox:d5457c058c262441e1d2917d4a4bb718b91ef20b -> HTTP/2 200 ; digest=sha256:26776f9a18d51d9d6bcea5cb80911c7aeec6933327d7e758f53e8756f7217cda
+--- deployed SHA vs repo ---
+deployed (deploy.md §14): d5457c058c262441e1d2917d4a4bb718b91ef20b
+local main/origin/main: 805a10af7291053f31e1c03596aae7bd91dd67fb / 805a10af7291053f31e1c03596aae7bd91dd67fb
+docs/implementation/deploy.md
+docs/implementation/evidence/final/w3-04-deploy-smoke.txt
+docs/implementation/evidence/final/w3-04-unmet.md

@@ -1,0 +1,12 @@
+GET https://shanye-verify.alfred-develop.online/ (local Host-header request) -> 200
+cache-control: no-store
+content-security-policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self' http://localhost:8125 https://super-atoms.alfred-develop.online
+set-cookie present: false
+body title present: true
+
+GET https://shanye-verify.alfred-develop.online/sdk.js -> 200
+content-type: application/javascript; charset=utf-8
+body contains window.atomsdb: true
+
+GET http://localhost/api/apps/shanye-verify/state (dashboard Host) -> 404
+{"error": {"code": "namespace_host_mismatch", "message": "Host does not match namespace"}, "request_id": "req_9b07becacd5d4698a922f32da97bd4f9"}

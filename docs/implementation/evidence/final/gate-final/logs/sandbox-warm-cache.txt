@@ -1,0 +1,32 @@
+
+> super-atoms-builder-sandbox@0.1.0 warm-cache
+> node scripts/warm-cache.mjs
+
+warming offline npm cache: npm install --ignore-scripts --no-audit --no-fund --no-progress --cache /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/builder_sandbox/.cache/npm-cache
+warming offline npm cache: npm install --ignore-scripts --no-audit --no-fund --no-progress --package-lock=false --cache /Users/alfredchaos/orca/workspaces/super-atoms/gate-final/builder_sandbox/.cache/npm-cache
+{
+  "ok": true,
+  "duration_ms": 37621,
+  "cache_dir": "/Users/alfredchaos/orca/workspaces/super-atoms/gate-final/builder_sandbox/.cache/npm-cache",
+  "cache_bytes": 275185543,
+  "node": "v26.8.1",
+  "npm": "11.19.0",
+  "dependencies": {
+    "clsx": "2.1.1",
+    "lucide-react": "1.96.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "autoprefixer": "10.7.1",
+    "postcss": "8.5.35",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.1.2",
+    "vite": "8.4.6"
+  }
+}

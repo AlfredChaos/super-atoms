@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     asset_store: Literal["local", "s3"] = "local"
     public_base_url: str = "http://localhost:8000"
     public_app_domain: str = "alfred-develop.online"
+    builder_sandbox_url: str = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
     demo_tools_enabled: bool = False
     # Forced false: the module sets AGNO_TELEMETRY=false at import time.
     agno_telemetry: bool = False

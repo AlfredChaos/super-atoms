@@ -23,8 +23,8 @@ from sqlalchemy.orm import Session
 from app.agent_runtime.errors import AgentRuntimeError, RequestResolutionError
 from app.agent_runtime.recording import summarize_payload
 from app.agent_runtime.types import ClaimResult, RequirementInfo, ResumeResult, RunResult
+from app.domain.serialize import INTERNAL_PAYLOAD_KEY
 
-INTERNAL_PAYLOAD_KEY = "_runtime"
 DEFAULT_TTL = timedelta(hours=24)
 
 _APPROVAL_ACTIONS = {"approve", "deny", "always_allow"}
@@ -39,13 +39,6 @@ class CreatedRequest:
     kind: str
     requirement_id: str
     run_id: str | None
-
-
-def public_request_payload(payload: Any) -> dict[str, Any]:
-    """Public projection: never expose internal resume metadata."""
-    if not isinstance(payload, dict):
-        return {}
-    return {key: value for key, value in payload.items() if key != INTERNAL_PAYLOAD_KEY}
 
 
 def _normalize_requirement(item: Any) -> RequirementInfo:

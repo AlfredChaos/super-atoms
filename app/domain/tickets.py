@@ -60,14 +60,6 @@ def mandate_of(ticket: Ticket) -> dict[str, Any]:
     return {}
 
 
-def public_request_dict(request: Request) -> dict[str, Any]:
-    data = request_dict(request)
-    payload = data.get("payload")
-    if isinstance(payload, dict):
-        data["payload"] = {key: value for key, value in payload.items() if key != "_runtime"}
-    return data
-
-
 def create_system_problem_card(
     session: Session,
     *,
@@ -79,17 +71,12 @@ def create_system_problem_card(
     retryable: bool = True,
     retry_target: str | None = None,
 ) -> tuple[Card, bool]:
-    """Create one pending system_problem card per ticket (idempotent on retry)."""
-    existing: Card | None = None
-    if ticket_id is not None:
-        existing = session.scalar(
-            select(Card)
-            .where(Card.ticket_id == ticket_id, Card.kind == "system_problem")
-            .order_by(Card.created_at.desc())
-            .limit(1)
-        )
-    if existing is not None:
-        return existing, False
+    """Keep one pending system_problem card per ticket; rebuild after retries.
+
+    An already pending card is updated in place (no duplicate pending cards);
+    completed/previous cards are kept untouched for audit and a fresh pending
+    card is created when the retry fails again.
+    """
     payload: dict[str, Any] = {
         "title": title[:200],
         "detail": detail[:2000],
@@ -97,6 +84,31 @@ def create_system_problem_card(
     }
     if retry_target:
         payload["retry_target"] = retry_target
+    if ticket_id is not None:
+        existing_pending = session.scalar(
+            select(Card)
+            .where(
+                Card.ticket_id == ticket_id,
+                Card.kind == "system_problem",
+                Card.state == "pending",
+            )
+            .order_by(Card.created_at.desc())
+            .limit(1)
+        )
+        if existing_pending is not None:
+            if existing_pending.payload != payload:
+                existing_pending.payload = payload
+                existing_pending.updated_at = datetime.now(UTC)
+                session.flush()
+                append_event(
+                    session,
+                    project_id,
+                    "card.updated",
+                    conversation_id=existing_pending.conversation_id,
+                    ticket_id=existing_pending.ticket_id,
+                    data={"card": card_dict(existing_pending), "summary": "系统问题卡片更新"},
+                )
+            return existing_pending, False
     card = Card(
         project_id=project_id,
         conversation_id=conversation_id,
@@ -239,7 +251,7 @@ def record_pause(
             conversation_id=ticket.conversation_id,
             ticket_id=ticket.id,
             data={
-                "request": public_request_dict(request),
+                "request": request_dict(request),
                 "summary": f"创建待处理请求（{request.kind}）",
             },
         )
@@ -366,6 +378,31 @@ def mark_attempt_done(
     mandate["runtime"] = runtime
     ticket.mandate = mandate
     session.flush()
+    pending_problem_cards = list(
+        session.scalars(
+            select(Card)
+            .where(
+                Card.ticket_id == ticket.id,
+                Card.kind == "system_problem",
+                Card.state == "pending",
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
+    )
+    for problem_card in pending_problem_cards:
+        problem_card.state = "completed"
+        problem_card.completed_at = now
+        problem_card.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            ticket.project_id,
+            "card.updated",
+            conversation_id=problem_card.conversation_id,
+            ticket_id=ticket.id,
+            data={"card": card_dict(problem_card), "summary": "重试成功，问题卡片关闭"},
+        )
     append_event(
         session,
         ticket.project_id,
@@ -460,7 +497,7 @@ def stop_ticket(
             "request.updated",
             conversation_id=ticket.conversation_id,
             ticket_id=ticket.id,
-            data={"request": public_request_dict(request), "summary": "请求已取消"},
+            data={"request": request_dict(request), "summary": "请求已取消"},
         )
 
     card_conditions = [Card.ticket_id == ticket.id]

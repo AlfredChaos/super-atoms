@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.domain.events import append_event
 from app.domain.models import Card, Policy, Project, Request
-from app.domain.serialize import card_dict, iso, request_dict
+from app.domain.serialize import card_dict, iso, public_request_payload, request_dict
 from app.domain.workspace import create_default_policy
 
 REQUEST_KINDS = ("approval", "question", "oauth")
@@ -129,7 +129,7 @@ def _append_always_allow_rule(
             "conversation_id": (
                 str(request.conversation_id) if request.conversation_id else None
             ),
-            "payload": request.payload if isinstance(request.payload, dict) else {},
+            "payload": public_request_payload(request.payload),
             "note": note,
             "created_at": iso(now),
         }

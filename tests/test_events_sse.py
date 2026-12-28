@@ -14,8 +14,8 @@ import pytest
 import uvicorn
 from api_helpers import bootstrap_cookie, owner_headers
 from fastapi.testclient import TestClient
-from s1_02_helpers import create_project
-from support import query
+from s1_02_helpers import create_project, insert_card, insert_request
+from support import execute, query
 
 from app.main import create_app
 
@@ -438,8 +438,92 @@ def test_sse_heartbeat_and_disconnect_leaves_pool_healthy(
             timeout=_timeout(),
         )
         assert detail.status_code == 200
-        active = query(
-            provider_configured,
-            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()",
+    active = query(
+        provider_configured,
+        "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()",
+    )[0][0]
+    assert active < 20
+
+
+def test_sse_request_updated_strips_internal_runtime_payload(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        _, cookie = bootstrap_cookie(client)
+        headers = owner_headers(cookie)
+        project, _agents = create_project(client, headers, provider_configured)
+        owner_hash = query(
+            provider_configured, "SELECT token_hash FROM owners LIMIT 1"
         )[0][0]
-        assert active < 20
+        internal_payload = {
+            "title": "批准写入",
+            "actions": [{"id": "approve", "label": "批准"}],
+            "_runtime": {
+                "session_id": "sess-sse-secret",
+                "agent_definition_id": "agent-def-sse",
+                "root": "/tmp/sse-private-root",
+                "user_id": owner_hash,
+            },
+        }
+        request_id = insert_request(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            payload=internal_payload,
+        )
+        card_id = insert_card(
+            provider_configured,
+            project["id"],
+            kind="approval",
+            state="pending",
+            payload={"title": "批准写入"},
+            request_id=request_id,
+        )
+        execute(
+            provider_configured,
+            "UPDATE requests SET card_id = %s WHERE id = %s",
+            (card_id, request_id),
+        )
+        responded = client.post(
+            f"/api/requests/{request_id}/respond",
+            headers=headers,
+            json={"action": "approve", "value": "ok"},
+        )
+        assert responded.status_code == 200, responded.text
+
+    project_id = project["id"]
+    with running_server() as base_url:
+        url = f"{base_url}/api/projects/{project_id}/events?after_seq=0"
+        with (
+            httpx.Client(timeout=_timeout()) as client,
+            client.stream("GET", url, headers={"Cookie": cookie}) as response,
+        ):
+            assert response.status_code == 200
+            frames = _iter_sse(response)
+            hello = next(frames)
+            assert hello.event == "hello"
+            request_frame = None
+            for frame in frames:
+                if frame.event == "request.updated":
+                    request_frame = frame
+                    break
+            assert request_frame is not None
+            envelope = request_frame.json()
+            raw = json.dumps(envelope, ensure_ascii=False)
+            for leak in (
+                "_runtime",
+                owner_hash,
+                "/tmp/sse-private-root",
+                "sess-sse-secret",
+                "agent-def-sse",
+            ):
+                assert leak not in raw, (leak, envelope)
+            request_payload = envelope["data"]["request"]
+            assert request_payload["id"] == request_id
+            assert request_payload["kind"] == "approval"
+            assert request_payload["status"] == "answered"
+            assert request_payload["payload"] == {
+                "title": "批准写入",
+                "actions": [{"id": "approve", "label": "批准"}],
+            }
+            assert "requirement_id" not in request_payload

@@ -94,14 +94,10 @@ def build_payload(
 
 
 def _env_base_url() -> str:
-    raw = os.environ.get("BUILDER_SANDBOX_URL", "").strip()
-    if raw:
-        return raw
     try:
         from app.core.config import get_settings
 
-        settings = get_settings()
-        value = getattr(settings, "builder_sandbox_url", None)
+        value = get_settings().builder_sandbox_url
         if isinstance(value, str) and value.strip():
             return value.strip()
     except Exception:

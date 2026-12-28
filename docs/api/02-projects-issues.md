@@ -129,7 +129,7 @@
     ],
     "edges": [{"from": "v_1", "to": "v_2", "edge_type": "parent"}]
   },
-  "needs_you": [{"request_id": "r_...", "card_id": "card_...", "kind": "approval", "title": "把预约表单接入项目数据", "created_at": "..."}],
+  "needs_you": [{"request_id": "r_...", "card_id": "card_...", "conversation_id": "c_...", "kind": "approval", "title": "把预约表单接入项目数据", "created_at": "..."}],
   "recent_activity": [
     {"seq": 42, "type": "version.created", "created_at": "2026-12-28T04:12:00Z", "summary": "版本 1 通过自检 5/5"}
   ]
@@ -137,6 +137,7 @@
 ```
 
 - `team` 的 `schedulable` / `status` 为当前会话（未传 `conversation_id` 时取项目级模板，`idle`）；`current` 未传会话时设为 `head_version`/默认分支或 null。
+- `needs_you[].conversation_id` 为请求归属会话（用于会话 tab 待处理徽标聚合）；无会话归属时为 `null`，有归属时为对应会话 id。
 - `recent_activity` 最近 20 条；`version_tree` 最多 100 个版本节点。详情分别用版本/会话端点。
 
 ## 3. 策略与记忆

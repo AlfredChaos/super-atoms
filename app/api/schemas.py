@@ -270,6 +270,7 @@ class VersionTree(BaseModel):
 class NeedsYouItem(BaseModel):
     request_id: str
     card_id: str | None
+    conversation_id: str | None = None
     kind: str
     title: str
     created_at: str | None

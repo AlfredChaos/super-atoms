@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from api_helpers import bootstrap_cookie, owner_headers
 from fastapi.testclient import TestClient
+from s1_02_helpers import create_conversation
 from support import execute, query
 
 from app.main import create_app
@@ -254,13 +255,13 @@ def test_project_overview_fields_and_aggregates(provider_configured: str) -> Non
             "UPDATE projects SET head_version_id = %s WHERE id = %s",
             (version_id, project_id),
         )
-        execute(
+        standalone_request_id = query(
             provider_configured,
             "INSERT INTO requests(id, project_id, kind, status, payload) "
             "VALUES (gen_random_uuid(), %s, 'approval', 'pending', "
-            '\'{"title": "把预约表单接入项目数据"}\'::jsonb)',
+            '\'{"title": "把预约表单接入项目数据"}\'::jsonb) RETURNING id::text',
             (project_id,),
-        )
+        )[0][0]
 
         response = client.get(f"/api/projects/{project_id}/overview", headers=headers)
         assert response.status_code == 200, response.text
@@ -307,6 +308,28 @@ def test_project_overview_fields_and_aggregates(provider_configured: str) -> Non
         ]
         assert body["version_tree"]["edges"] == []
         assert len(body["needs_you"]) == 1
+        assert body["needs_you"][0]["request_id"] == standalone_request_id
         assert body["needs_you"][0]["kind"] == "approval"
         assert body["needs_you"][0]["title"] == "把预约表单接入项目数据"
+        assert body["needs_you"][0]["conversation_id"] is None
         assert any(item["type"] == "project.updated" for item in body["recent_activity"])
+
+        conversation = create_conversation(client, headers, project_id)
+        conversation_request_id = query(
+            provider_configured,
+            "INSERT INTO requests(id, project_id, conversation_id, kind, status, payload) "
+            "VALUES (gen_random_uuid(), %s, %s, 'approval', 'pending', "
+            '\'{"title": "会话内审批"}\'::jsonb) RETURNING id::text',
+            (project_id, conversation["id"]),
+        )[0][0]
+        refreshed = client.get(
+            f"/api/projects/{project_id}/overview", headers=headers
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        by_request = {
+            item["request_id"]: item for item in refreshed.json()["needs_you"]
+        }
+        assert len(by_request) == 2
+        assert by_request[standalone_request_id]["conversation_id"] is None
+        assert by_request[conversation_request_id]["conversation_id"] == conversation["id"]
+        assert by_request[conversation_request_id]["title"] == "会话内审批"

@@ -698,6 +698,53 @@ def test_messages_queue_order_limits_and_attachments(
         assert agents["milo"]
 
 
+def test_editing_processing_message_is_rejected_without_touching_inbox_event(
+    provider_configured: str,
+    monkeypatch,
+) -> None:
+    recorder = QueueRecorder()
+    install_recorder(monkeypatch, recorder)
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, provider_configured)
+        conversation = create_conversation(client, headers, project["id"])
+        posted = client.post(
+            f"/api/conversations/{conversation['id']}/messages",
+            headers=headers,
+            json={"content": "原始文本"},
+        )
+        assert posted.status_code == 202, posted.text
+        message_id = posted.json()["id"]
+        assert query(
+            provider_configured,
+            "SELECT text FROM inbox_events WHERE source_id = %s",
+            (message_id,),
+        ) == [("原始文本",)]
+
+        execute(
+            provider_configured,
+            "UPDATE messages SET status = 'processing' WHERE id = %s",
+            (message_id,),
+        )
+        rejected = client.patch(
+            f"/api/messages/{message_id}",
+            headers=headers,
+            json={"content": "不该生效"},
+        )
+        assert rejected.status_code == 409
+        assert rejected.json()["error"]["code"] == "message_not_editable"
+        assert query(
+            provider_configured,
+            "SELECT content FROM messages WHERE id = %s",
+            (message_id,),
+        ) == [("原始文本",)]
+        assert query(
+            provider_configured,
+            "SELECT text FROM inbox_events WHERE source_id = %s",
+            (message_id,),
+        ) == [("原始文本",)]
+
+
 def test_message_patch_delete_and_list_pagination(
     provider_configured: str,
     monkeypatch,
@@ -728,6 +775,14 @@ def test_message_patch_delete_and_list_pagination(
         assert patched_body["content"] == "修改后"
         assert [item["asset_id"] for item in patched_body["attachments"]] == [asset]
         assert event_count(provider_configured, project["id"], "message.updated") == 1
+        inbox_rows = query(
+            provider_configured,
+            "SELECT text, payload FROM inbox_events WHERE source_id = %s",
+            (message_id,),
+        )
+        assert len(inbox_rows) == 1
+        assert inbox_rows[0][0] == "修改后"
+        assert inbox_rows[0][1]["attachment_ids"] == [asset]
 
         cleared = client.patch(
             f"/api/messages/{message_id}",
@@ -737,6 +792,13 @@ def test_message_patch_delete_and_list_pagination(
         assert cleared.status_code == 200
         assert cleared.json()["attachments"] == []
         assert cleared.json()["content"] == "修改后"
+        inbox_after_clear = query(
+            provider_configured,
+            "SELECT text, payload FROM inbox_events WHERE source_id = %s",
+            (message_id,),
+        )[0]
+        assert inbox_after_clear[0] == "修改后"
+        assert inbox_after_clear[1]["attachment_ids"] == []
 
         bad_edit = client.patch(
             f"/api/messages/{message_id}",

@@ -58,7 +58,7 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | 键 | 值 | 说明 |
 |---|---|---|
 | `PUBLIC_BASE_URL` | `https://super-atoms.alfred-develop.online` | 工作台/API 公网地址 |
-| `PUBLIC_WILDCARD_BASE` | `alfred-develop.online` | 发布/预览子域基域（字段名以 S0-01 为准） |
+| `PUBLIC_APP_DOMAIN` | `alfred-develop.online` | 发布/预览子域基域（`Settings.public_app_domain`） |
 | `DATA_DIR` | `/data` | 共享 PVC 挂载点 |
 | `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
 | `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
@@ -66,7 +66,7 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `SYSTEM_LLM_ADAPTER` | `deepseek` | 系统默认 LLM adapter |
 | `SYSTEM_LLM_MODEL` | `deepseek-chat` | 系统默认模型 |
 | `SYSTEM_LLM_BASE_URL` | `https://api.deepseek.com` | 可选；DeepSeek 官方地址 |
-| `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | **假设项**：S0-01/S0-03 落地时核对实际环境变量名 |
+| `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | 内部 builder-sandbox 地址（`Settings.builder_sandbox_url`） |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | `150` | 必须小于 worker `terminationGracePeriodSeconds: 180` |
 
 ### 3.2 Secret（只引用，不含值）

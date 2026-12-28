@@ -419,6 +419,9 @@ def get_project_overview(
         {
             "request_id": str(request.id),
             "card_id": str(request.card_id) if request.card_id else None,
+            "conversation_id": (
+                str(request.conversation_id) if request.conversation_id else None
+            ),
             "kind": request.kind,
             "title": str((request.payload or {}).get("title") or ""),
             "created_at": iso(request.created_at),

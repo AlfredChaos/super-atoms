@@ -1329,3 +1329,170 @@ def test_dedupe_same_event_replay_and_concurrent_ticket_guard(pipeline_env) -> N
 
     # Expired-like / unrelated response: resume skipped when request not answered.
     assert _out(tasks.resume_requirement(None, str(uuid.uuid4()))) == "not_found"
+
+
+def test_edit_queued_message_updates_inbox_text_for_milo(pipeline_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.messages import update_message
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    conversation_id = _create_conversation(project_id)
+    event_id, message_id = _send_message(project_id, conversation_id, "旧的错误目标")
+    assert (
+        _scalar("SELECT text FROM inbox_events WHERE id = %s", (event_id,))
+        == "旧的错误目标"
+    )
+
+    session = get_session_factory()()
+    try:
+        update_message(
+            session,
+            uuid.UUID(message_id),
+            content_set=True,
+            content_raw="  改成新的正确目标  ",
+            attachments_set=False,
+            attachment_ids=None,
+        )
+        session.commit()
+    finally:
+        session.close()
+
+    assert (
+        _scalar("SELECT content FROM messages WHERE id = %s", (message_id,))
+        == "改成新的正确目标"
+    )
+    assert (
+        _scalar("SELECT text FROM inbox_events WHERE id = %s", (event_id,))
+        == "改成新的正确目标"
+    )
+
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+    prompts = [str(call["prompt"]) for call in runtime.milo_calls]
+    assert prompts
+    assert "改成新的正确目标" in prompts[-1]
+    assert "旧的错误目标" not in prompts[-1]
+
+
+def test_retry_failure_rebuilds_pending_system_problem_card_and_success_clears_it(
+    pipeline_env,
+) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.cards import act_on_card
+    from app.domain.tickets import create_system_problem_card
+    from app.worker import tasks
+
+    project_id = pipeline_env["project_id"]
+    runtime: FakeRuntime = pipeline_env["runtime"]
+    runtime.nova_results = [RuntimeError("第一次失败")]
+    conversation_id = _create_conversation(project_id)
+    event_id, _message_id = _send_message(project_id, conversation_id, "生成页面")
+    assert _out(tasks.process_inbox(None, event_id)) == "processed:accept"
+    ticket_id = _scalar(
+        "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,)
+    )
+    assignment_id = _scalar(
+        "SELECT id::text FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    )
+    assert _out(tasks.run_ticket_attempt(None, ticket_id, assignment_id)) == "failed"
+
+    def system_cards() -> list[tuple[str, str, dict[str, Any]]]:
+        return _rows(
+            "SELECT id::text, state, payload FROM cards WHERE ticket_id = %s "
+            "AND kind = 'system_problem' ORDER BY created_at ASC, id ASC",
+            (ticket_id,),
+        )
+
+    cards = system_cards()
+    assert len(cards) == 1
+    first_card_id, first_state, first_payload = cards[0]
+    assert first_state == "pending"
+    assert first_payload["retryable"] is True
+    assert first_payload["retry_target"] == f"ticket:{ticket_id}"
+
+    # Re-failing while a pending card already exists updates it in place.
+    session = get_session_factory()()
+    try:
+        same_card, created = create_system_problem_card(
+            session,
+            project_id=project_id,
+            conversation_id=conversation_id,
+            ticket_id=uuid.UUID(ticket_id),
+            title="运行失败",
+            detail="更新后的失败详情",
+            retryable=True,
+            retry_target=f"ticket:{ticket_id}",
+        )
+        session.commit()
+        assert created is False
+        assert str(same_card.id) == first_card_id
+    finally:
+        session.close()
+    cards = system_cards()
+    assert len(cards) == 1
+    assert cards[0][2]["detail"] == "更新后的失败详情"
+    assert any(
+        event_type == "card.updated"
+        and payload.get("card", {}).get("id") == first_card_id
+        for event_type, payload, _ticket in _events(project_id)
+    )
+
+    def retry_card(card_id: str, retry_target: str) -> str:
+        session = get_session_factory()()
+        try:
+            outcome = act_on_card(
+                session, uuid.UUID(card_id), action="retry", payload={}
+            )
+            session.commit()
+            assert outcome.retry == (card_id, retry_target, str(project_id))
+        finally:
+            session.close()
+        assert _out(
+            tasks.retry_card_action(None, card_id, retry_target, str(project_id))
+        ).endswith("requeued")
+        return _scalar(
+            "SELECT id::text FROM assignments WHERE ticket_id = %s "
+            "AND status = 'queued' ORDER BY attempt DESC LIMIT 1",
+            (ticket_id,),
+        )
+
+    retry_assignment_id = retry_card(first_card_id, f"ticket:{ticket_id}")
+    runtime.nova_results = [RuntimeError("第二次失败")]
+    assert (
+        _out(tasks.run_ticket_attempt(None, ticket_id, retry_assignment_id))
+        == "failed"
+    )
+
+    cards = system_cards()
+    assert len(cards) == 2
+    pending = [row for row in cards if row[1] == "pending"]
+    assert len(pending) == 1
+    second_card_id, _, second_payload = pending[0]
+    assert cards[0][0] == first_card_id and cards[0][1] == "completed"
+    assert second_card_id != first_card_id
+    assert second_payload["retryable"] is True
+    assert second_payload["retry_target"] == f"ticket:{ticket_id}"
+    problem_created = [
+        payload
+        for event_type, payload, _ticket in _events(project_id)
+        if event_type == "card.created"
+        and payload.get("card", {}).get("kind") == "system_problem"
+    ]
+    assert [item["card"]["id"] for item in problem_created] == [
+        first_card_id,
+        second_card_id,
+    ]
+
+    success_assignment_id = retry_card(second_card_id, f"ticket:{ticket_id}")
+    assert (
+        _out(tasks.run_ticket_attempt(None, ticket_id, success_assignment_id))
+        == "completed"
+    )
+    assert _rows(
+        "SELECT stage, outcome FROM tickets WHERE id = %s", (ticket_id,)
+    ) == [("done", "delivered")]
+    final_cards = system_cards()
+    assert [row[0] for row in final_cards] == [first_card_id, second_card_id]
+    assert all(row[1] == "completed" for row in final_cards)
+    assert not any(row[1] == "pending" for row in final_cards)

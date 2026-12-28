@@ -1,6 +1,6 @@
 import { lazy, Suspense, useMemo, useState } from "react";
 import {
-  CodeIcon,
+  ChevronDownIcon,
   FileCodeIcon,
   GitCompareIcon,
 } from "lucide-react";
@@ -8,7 +8,6 @@ import { cn } from "cn";
 
 import { FileTree } from "@/components/ai-elements/file-tree";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
 import { Select } from "@/components/ui/select";
 import { describeBuildError, describeWorkspaceError, formatUnknownValue } from "@/lib/workspace-errors";
 import {
@@ -37,13 +36,6 @@ export interface FilesTabProps {
 
 type FilesMode = "code" | "diff";
 
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 const BUILD_STATUS_LABELS: Record<string, string> = {
   passed: "构建通过",
   failed: "构建失败",
@@ -52,10 +44,10 @@ const BUILD_STATUS_LABELS: Record<string, string> = {
 };
 
 /**
- * Files tab (ADR-0013, docs/api/05): version selector, read-only file tree +
- * CodeMirror 6 viewer (tabs, breadcrumb, language), v1→v2 diff via
- * @codemirror/merge, and build/eval/entry-route status. Draft versions are
- * readable but clearly marked as not previewable/publishable.
+ * Files tab (ADR-0013, docs/api/05): VS Code-style read-only file browser.
+ * One compact toolbar (version / mode / stats / self-check), editor on the
+ * left with tabs + breadcrumb + status bar, explorer tree on the right.
+ * Diff shares the main surface; build/eval detail lives behind 「查看」.
  */
 export default function FilesTab({ projectId }: FilesTabProps) {
   const projectQuery = useProject(projectId);
@@ -80,43 +72,29 @@ export default function FilesTab({ projectId }: FilesTabProps) {
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-3" data-testid="files-tab">
-      <section className="rounded-xl border border-border bg-card p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor="files-version-select" className="text-[13px] font-semibold">
-            版本文件
-          </label>
-          {selectedVersion && (
-            <Badge
-              variant={selectedVersion.status === "verified" ? "secondary" : "outline"}
-              data-testid="files-version-status"
-            >
-              {VERSION_STATUS_LABELS[selectedVersion.status] ?? selectedVersion.status}
-            </Badge>
-          )}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-testid="files-tab">
+      {versionsQuery.error ? (
+        <div className="p-3">
+          <ErrorState
+            title="版本列表加载失败"
+            message={describeWorkspaceError(versionsQuery.error)}
+            onRetry={() => void versionsQuery.refetch()}
+          />
         </div>
-        {versionsQuery.error ? (
-          <div className="mt-2">
-            <ErrorState
-              title="版本列表加载失败"
-              message={describeWorkspaceError(versionsQuery.error)}
-              onRetry={() => void versionsQuery.refetch()}
-            />
-          </div>
-        ) : versions.length === 0 ? (
-          <div className="mt-2">
-            <EmptyState
-              title="暂无版本文件"
-              description="在聊天中生成版本并通过 Pip 验收后，文件树、diff 与构建状态会显示在这里。"
-            />
-          </div>
-        ) : (
-          <>
+      ) : versions.length === 0 ? (
+        <EmptyState
+          className="m-3"
+          title="暂无版本文件"
+          description="生成版本并通过验收后，文件会显示在这里。"
+        />
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2 px-3 pb-2 pt-2.5">
             <Select
               id="files-version-select"
               data-testid="files-version-selector"
               aria-label="选择版本"
-              className="mt-2 text-xs"
+              className="h-7 w-auto max-w-[200px] text-xs font-semibold"
               value={selectedId ?? ""}
               onChange={setSelectedVersionId}
             >
@@ -128,154 +106,166 @@ export default function FilesTab({ projectId }: FilesTabProps) {
                 </option>
               ))}
             </Select>
-            {selectedVersion && selectedVersion.status !== "verified" && (
-              <p
-                data-testid="files-unverified-note"
-                className="mt-2 rounded-lg bg-warning-soft px-2.5 py-2 text-[11px] leading-relaxed text-warning"
+            {selectedVersion && (
+              <span
+                data-testid="files-version-status"
+                className={cn(
+                  "pill",
+                  selectedVersion.status === "verified" ? "pill-ok" : "",
+                )}
               >
-                V{selectedVersion.number} 当前为「
                 {VERSION_STATUS_LABELS[selectedVersion.status] ?? selectedVersion.status}
-                」：可以查看文件与 diff，但只有已验证版本可以预览或发布。
-              </p>
+              </span>
             )}
-          </>
-        )}
-      </section>
-
-      {selectedVersion && selectedId && (
-        <FilesContent
-          key={selectedId}
-          version={selectedVersion}
-          versionId={selectedId}
-          versions={versions}
-        />
+            {selectedVersion && selectedVersion.status !== "verified" && (
+              <span
+                data-testid="files-unverified-note"
+                className="text-[11px] text-warning"
+              >
+                V{selectedVersion.number} 尚未验证，可查看文件但不能预览或发布。
+              </span>
+            )}
+          </div>
+          {selectedVersion && selectedId && (
+            <FilesContent
+              key={selectedId}
+              version={selectedVersion}
+              versionId={selectedId}
+              versions={versions}
+            />
+          )}
+        </>
       )}
     </div>
   );
 }
 
-function BuildEvalSummary({ detail }: { detail: VersionDetail }) {
+function BuildEvalSummary({
+  detail,
+  open,
+  onToggle,
+}: {
+  detail: VersionDetail;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const build = detail.build ?? null;
   const evalDetail = detail.eval_detail ?? null;
   const checks = evalDetail?.checks ?? [];
-  const failedChecks = checks.filter(
-    (check) => (check.result ?? check.status ?? check.verdict) === "fail",
-  );
-  const pages = detail.pages ?? [];
   const buildError = describeBuildError(build?.error);
   const buildStatus = build?.status ?? "unknown";
   const buildTone =
     buildStatus === "passed"
-      ? "bg-success-soft text-success"
+      ? "text-success"
       : buildStatus === "failed"
-        ? "bg-destructive/10 text-destructive"
-        : "bg-secondary text-muted-foreground";
+        ? "text-destructive"
+        : "text-muted-foreground";
   const verdict = evalDetail?.verdict ?? null;
 
   return (
-    <section
-      className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3"
-      data-testid="files-build-eval"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[13px] font-semibold">构建与验收</h2>
-        <span
-          data-testid="build-status"
-          className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", buildTone)}
-        >
+    <div className="contents" data-testid="files-build-eval">
+      <button
+        type="button"
+        data-testid="files-build-details-toggle"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-full border border-[#EDE4DA] bg-white px-2.5 text-[11px] transition-colors hover:border-[#E2D0BE] hover:bg-muted"
+      >
+        <span data-testid="build-status" className={cn("font-medium", buildTone)}>
           {BUILD_STATUS_LABELS[buildStatus] ?? buildStatus}
         </span>
-        {build?.duration_ms !== undefined && build?.duration_ms !== null && (
-          <span className="text-[11px] text-muted-foreground">
-            {formatDuration(build.duration_ms)}
-          </span>
+        {detail.eval_score && (
+          <span className="pill pill-ok">自检 {detail.eval_score}</span>
         )}
         {verdict && (
           <span
             data-testid="eval-verdict"
             className={cn(
-              "rounded-full px-2 py-0.5 text-[11px] font-medium",
+              "font-medium",
               verdict === "pass"
-                ? "bg-success-soft text-success"
+                ? "text-success"
                 : verdict === "fail"
-                  ? "bg-destructive/10 text-destructive"
-                  : "bg-warning-soft text-warning",
+                  ? "text-destructive"
+                  : "text-warning",
             )}
           >
-            验收：{VERDICT_LABELS[verdict] ?? verdict}
+            {VERDICT_LABELS[verdict] ?? verdict}
           </span>
         )}
-        {detail.eval_score && (
-          <span className="text-[11px] text-muted-foreground">自检 {detail.eval_score}</span>
-        )}
-        <span className="ml-auto text-[11px] text-muted-foreground">
-          {detail.file_count ?? 0} 个文件 · {formatBytes(detail.total_bytes ?? 0)}
-        </span>
-      </div>
+        <ChevronDownIcon
+          className={cn("size-3 transition-transform", open && "rotate-180")}
+          aria-hidden="true"
+        />
+      </button>
 
       {buildError && (
         <p
           role="alert"
           data-testid="build-error"
-          className="rounded-lg bg-destructive/8 px-2.5 py-2 text-[11px] text-destructive"
+          className="order-last w-full rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
         >
           构建错误：{buildError}
         </p>
       )}
 
-      {checks.length > 0 && (
-        <ul className="flex flex-col gap-1 text-[11px]">
-          {checks.slice(0, 4).map((check, index) => {
-            const result = check.result ?? check.status ?? check.verdict ?? "uncertain";
-            const evidenceText = Array.isArray(check.evidence)
-              ? check.evidence
-                  .map((item) => formatUnknownValue(item) ?? "")
-                  .filter(Boolean)
-                  .join("；")
-              : formatUnknownValue(check.evidence);
-            return (
-              <li key={`${check.item ?? check.name ?? index}`} className="flex items-start gap-1.5">
-                <span
-                  className={cn(
-                    "mt-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
-                    result === "pass"
-                      ? "bg-success-soft text-success"
-                      : result === "fail"
-                        ? "bg-destructive/10 text-destructive"
-                        : "bg-warning-soft text-warning",
-                  )}
-                >
-                  {VERDICT_LABELS[result] ?? result}
-                </span>
-                <span className="min-w-0 flex-1 text-body">
-                  {check.item ?? check.name ?? check.label ?? "验收项"}
-                  {evidenceText && (
-                    <span className="block text-[10px] text-muted-foreground">{evidenceText}</span>
-                  )}
-                </span>
-              </li>
-            );
-          })}
-          {failedChecks.length === 0 && checks.length > 4 && (
-            <li className="text-[10px] text-muted-foreground">还有 {checks.length - 4} 项验收记录…</li>
+      {open && (
+        <div
+          data-testid="files-build-details"
+          className="order-last w-full rounded-xl border border-[#EDE4DA] bg-card px-3 py-2.5 text-[11px]"
+        >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+            <span className={cn("font-medium", buildTone)}>
+              {BUILD_STATUS_LABELS[buildStatus] ?? buildStatus}
+            </span>
+            {build?.duration_ms !== undefined && build?.duration_ms !== null && (
+              <span>{formatDuration(build.duration_ms)}</span>
+            )}
+            {detail.eval_score && <span>自检 {detail.eval_score}</span>}
+            <span className="ml-auto">
+              {detail.file_count ?? 0} 个文件
+            </span>
+          </div>
+          {checks.length > 0 && (
+            <ul className="mt-2 flex flex-col gap-1">
+              {checks.slice(0, 8).map((check, index) => {
+                const result = check.result ?? check.status ?? check.verdict ?? "uncertain";
+                const evidenceText = Array.isArray(check.evidence)
+                  ? check.evidence
+                      .map((item) => formatUnknownValue(item) ?? "")
+                      .filter(Boolean)
+                      .join("；")
+                  : formatUnknownValue(check.evidence);
+                return (
+                  <li key={`${check.item ?? check.name ?? index}`} className="flex items-start gap-1.5">
+                    <span
+                      className={cn(
+                        "mt-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
+                        result === "pass"
+                          ? "bg-success-soft text-success"
+                          : result === "fail"
+                            ? "bg-destructive/10 text-destructive"
+                            : "bg-warning-soft text-warning",
+                      )}
+                    >
+                      {VERDICT_LABELS[result] ?? result}
+                    </span>
+                    <span className="min-w-0 flex-1 text-body">
+                      {check.item ?? check.name ?? check.label ?? "验收项"}
+                      {evidenceText && (
+                        <span className="block text-[10px] text-muted-foreground">{evidenceText}</span>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+              {checks.length > 8 && (
+                <li className="text-[10px] text-muted-foreground">还有 {checks.length - 8} 项…</li>
+              )}
+            </ul>
           )}
-        </ul>
+        </div>
       )}
-
-      <div
-        className="rounded-lg border border-dashed border-border bg-background px-2.5 py-2 text-[11px] leading-relaxed text-body"
-        data-testid="entry-route-hint"
-      >
-        <span className="font-medium text-foreground">入口路由提示：</span>
-        入口文件{" "}
-        <span className="font-mono">{detail.entry_file ?? "index.html"}</span>；页面{" "}
-        {pages.length > 0
-          ? pages.map((page) => `${page.path}${page.title ? `（${page.title}）` : ""}`).join(" · ")
-          : "/"}
-        。发布时入口路由必须是这些页面之一，否则服务端返回{" "}
-        <span className="font-mono">entry_route_not_found</span>；预览/发布只对已验证版本开放。
-      </div>
-    </section>
+    </div>
   );
 }
 
@@ -303,6 +293,7 @@ function FilesContent({
   const [activePath, setActivePath] = useState<string | null>(null);
   const [autoOpenDismissed, setAutoOpenDismissed] = useState(false);
   const [againstOverride, setAgainstOverride] = useState<string | null>(null);
+  const [buildDetailsOpen, setBuildDetailsOpen] = useState(false);
 
   const openTabs = useMemo(() => {
     if (openTabsState.length > 0) return openTabsState;
@@ -364,123 +355,149 @@ function FilesContent({
     }
   }
 
+  const rootLabel =
+    version.branch?.replace(/[^a-zA-Z0-9-]/g, "-").toUpperCase() || "PROJECT";
+
   return (
-    <>
-      <section className="rounded-xl border border-border bg-card p-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div
-            role="tablist"
-            aria-label="文件视图"
-            className="inline-flex rounded-lg border border-border bg-background p-0.5"
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="flex flex-wrap items-center gap-2 px-3 pb-2">
+        <div
+          role="tablist"
+          aria-label="文件视图"
+          className="inline-flex rounded-full bg-secondary p-0.5"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "code"}
+            data-testid="files-mode-code"
+            className={cn(
+              "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors",
+              mode === "code"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => setMode("code")}
           >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "code"}
-              data-testid="files-mode-code"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors",
-                mode === "code"
-                  ? "bg-card font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => setMode("code")}
-            >
-              <FileCodeIcon className="size-3" aria-hidden="true" />
-              代码
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "diff"}
-              data-testid="files-mode-diff"
-              className={cn(
-                "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors",
-                mode === "diff"
-                  ? "bg-card font-medium text-foreground shadow-sm"
-                  : "text-muted-foreground hover:text-foreground",
-              )}
-              onClick={() => setMode("diff")}
-            >
-              <GitCompareIcon className="size-3" aria-hidden="true" />
-              Diff
-            </button>
-          </div>
-
-          {mode === "diff" && (
-            <label className="ml-auto flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
-              <span>对比基线</span>
-              <Select
-                data-testid="diff-against-select"
-                aria-label="对比基线版本"
-                className="h-7 w-auto min-w-0 text-xs"
-                value={effectiveAgainst}
-                onChange={setAgainstOverride}
-              >
-                {againstOptions.map((option) => (
-                  <option key={option.value || "empty"} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-            </label>
-          )}
-
-          {mode === "code" && filesQuery.data && (
-            <span className="ml-auto text-[11px] text-muted-foreground" data-testid="files-stats">
-              {filesQuery.data.file_count} 个文件 · {formatBytes(filesQuery.data.total_bytes)}
-            </span>
-          )}
+            <FileCodeIcon className="size-3" aria-hidden="true" />
+            代码
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "diff"}
+            data-testid="files-mode-diff"
+            className={cn(
+              "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-[11.5px] font-semibold transition-colors",
+              mode === "diff"
+                ? "bg-card text-foreground shadow-sm"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => setMode("diff")}
+          >
+            <GitCompareIcon className="size-3" aria-hidden="true" />
+            Diff
+          </button>
         </div>
-      </section>
 
-      {detailQuery.error ? (
-        <ErrorState
-          title="版本详情加载失败"
-          message={describeWorkspaceError(detailQuery.error)}
-          onRetry={() => void detailQuery.refetch()}
-        />
-      ) : detail ? (
-        <BuildEvalSummary detail={{ ...detail, ...version }} />
-      ) : detailQuery.isLoading ? (
-        <LoadingState label="正在加载版本详情…" className="min-h-24" />
-      ) : null}
+        {mode === "diff" && (
+          <label className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+            <span>基线</span>
+            <Select
+              data-testid="diff-against-select"
+              aria-label="对比基线版本"
+              className="h-7 w-auto min-w-0 text-xs"
+              value={effectiveAgainst}
+              onChange={setAgainstOverride}
+            >
+              {againstOptions.map((option) => (
+                <option key={option.value || "empty"} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+        )}
+
+        {mode === "code" && filesQuery.data && (
+          <span className="text-[11px] text-muted-foreground" data-testid="files-stats">
+            {filesQuery.data.file_count} 个文件
+          </span>
+        )}
+
+        {detailQuery.error ? (
+          <ErrorState
+            title="版本详情加载失败"
+            message={describeWorkspaceError(detailQuery.error)}
+            onRetry={() => void detailQuery.refetch()}
+          />
+        ) : detail ? (
+          <BuildEvalSummary
+            detail={{ ...detail, ...version }}
+            open={buildDetailsOpen}
+            onToggle={() => setBuildDetailsOpen((value) => !value)}
+          />
+        ) : null}
+      </div>
 
       {filesQuery.isLoading ? (
         <LoadingState label="正在加载版本文件树…" className="min-h-52" />
       ) : filesQuery.error ? (
-        <ErrorState
-          title="版本文件加载失败"
-          message={describeWorkspaceError(filesQuery.error)}
-          onRetry={() => void filesQuery.refetch()}
-        />
-      ) : items.length === 0 ? (
-        <EmptyState
-          title="该版本没有文本源码文件"
-          description="版本文件树只包含文本源文件；构建产物在 artifacts 中，不通过文件 API 读取。"
-        />
-      ) : mode === "diff" ? (
-        <Suspense fallback={<LoadingState label="正在加载差异视图…" className="min-h-[220px]" />}>
-          <DiffPanel
-            key={`${versionId}:${effectiveAgainst}`}
-            versionId={versionId}
-            selectedNumber={version.number}
-            againstVersionId={effectiveAgainst}
-            againstNumber={againstVersion?.number ?? null}
-            viewModel={diffViewModel}
-            loading={diffQuery.isLoading}
-            error={diffQuery.error ? describeWorkspaceError(diffQuery.error) : null}
-            onRetry={() => void diffQuery.refetch()}
+        <div className="p-3">
+          <ErrorState
+            title="版本文件加载失败"
+            message={describeWorkspaceError(filesQuery.error)}
+            onRetry={() => void filesQuery.refetch()}
           />
-        </Suspense>
+        </div>
+      ) : items.length === 0 ? (
+        <EmptyState className="m-3" title="该版本没有文本源码文件" />
+      ) : mode === "diff" ? (
+        <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+          <Suspense fallback={<LoadingState label="正在加载差异视图…" className="min-h-[220px]" />}>
+            <DiffPanel
+              key={`${versionId}:${effectiveAgainst}`}
+              versionId={versionId}
+              selectedNumber={version.number}
+              againstVersionId={effectiveAgainst}
+              againstNumber={againstVersion?.number ?? null}
+              viewModel={diffViewModel}
+              loading={diffQuery.isLoading}
+              error={diffQuery.error ? describeWorkspaceError(diffQuery.error) : null}
+              onRetry={() => void diffQuery.refetch()}
+            />
+          </Suspense>
+        </div>
       ) : (
-        <div className="flex min-h-[360px] gap-2.5" data-testid="files-code-layout">
-          <aside className="flex w-44 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
-            <div className="flex items-center gap-1 border-b border-border px-2 py-1.5 text-[11px] font-medium text-muted-foreground">
-              <CodeIcon className="size-3" aria-hidden="true" />
-              文件树（只读）
+        <div
+          className="flex min-h-0 flex-1 border-t border-[#EDE4DA]"
+          data-testid="files-code-layout"
+        >
+          <Suspense
+            fallback={<LoadingState label="正在加载代码视图…" className="min-h-[220px] flex-1" />}
+          >
+            <CodeViewer
+              openTabs={openTabs}
+              activePath={effectiveActivePath}
+              onSelectTab={openFile}
+              onCloseTab={closeTab}
+              content={contentQuery.data?.content ?? null}
+              loading={contentQuery.isLoading}
+              error={
+                contentQuery.error ? describeWorkspaceError(contentQuery.error) : null
+              }
+              onRetry={() => void contentQuery.refetch()}
+              branch={version.branch}
+            />
+          </Suspense>
+          <aside className="flex w-[184px] shrink-0 flex-col overflow-hidden border-l border-[#EDE4DA] bg-[#F8F4EF]">
+            <div className="flex items-center justify-between px-3 pb-1.5 pt-2.5 font-mono text-[9px] uppercase tracking-[0.08em] text-muted-foreground">
+              <span>资源管理器</span>
             </div>
-            <div className="scrollbar-thin max-h-[420px] overflow-auto p-1.5">
+            <div className="px-3 pb-1.5 font-mono text-[9px] font-semibold tracking-[0.05em] text-body">
+              {rootLabel}
+            </div>
+            <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-1.5 pb-2.5">
               <FileTree
                 nodes={tree}
                 selectedPath={effectiveActivePath ?? ""}
@@ -488,20 +505,8 @@ function FilesContent({
               />
             </div>
           </aside>
-          <Suspense fallback={<LoadingState label="正在加载代码视图…" className="min-h-[220px] flex-1" />}>
-            <CodeViewer
-              openTabs={openTabs}
-              activePath={effectiveActivePath}
-              onSelectTab={setActivePath}
-              onCloseTab={closeTab}
-              content={contentQuery.data?.content ?? null}
-              loading={contentQuery.isLoading}
-              error={contentQuery.error ? describeWorkspaceError(contentQuery.error) : null}
-              onRetry={() => void contentQuery.refetch()}
-            />
-          </Suspense>
         </div>
       )}
-    </>
+    </div>
   );
 }

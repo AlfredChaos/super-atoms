@@ -84,7 +84,6 @@ export function RunDetail({
   return (
     <PanelSection
       title="运行详情"
-      description="metrics / cases / evidence / limitations / provider / model；报告导出需写明样本量、模型、日期与限制。"
       testId="run-detail"
       actions={
         run && (
@@ -146,7 +145,7 @@ export function RunDetail({
             </div>
             <dl className="mt-2 grid gap-x-4 gap-y-1 text-[11px] text-muted-foreground sm:grid-cols-2">
               <div>
-                <dt className="inline">Provider / Model：</dt>
+                <dt className="inline">模型服务：</dt>
                 <dd className="inline text-body">
                   {run.provider ?? "—"} / {run.model ?? "—"}
                 </dd>
@@ -167,7 +166,7 @@ export function RunDetail({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Pill tone="info">样本 n={run.case_count}</Pill>
+            <Pill tone="info">样本 {run.case_count} 条</Pill>
             <Pill tone="success">通过 {run.passed}</Pill>
             <Pill tone="danger">失败 {run.failed}</Pill>
             <Pill tone="warning">不确定 {run.uncertain}</Pill>
@@ -212,7 +211,7 @@ export function RunDetail({
           )}
 
           <section>
-            <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">限制（limitations）</h4>
+            <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">限制说明</h4>
             {run.limitations.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">未记录限制说明。</p>
             ) : (
@@ -225,7 +224,7 @@ export function RunDetail({
           </section>
 
           <section>
-            <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">指标（metrics）</h4>
+            <h4 className="mb-1 text-[11px] font-medium text-muted-foreground">指标</h4>
             {metricEntries.length === 0 ? (
               <p className="text-[11px] text-muted-foreground">
                 暂无指标（运行未完成或失败时可能为空）。

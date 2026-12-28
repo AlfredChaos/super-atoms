@@ -122,7 +122,7 @@ describe("OverviewTab prototype team card and version tree", () => {
 
     const roster = screen.getByTestId("bot-roster");
     expect(roster).toHaveTextContent("团队");
-    expect(roster).toHaveTextContent("本会话可调度");
+    expect(roster).not.toHaveTextContent("本会话可调度");
     expect(screen.getByTestId("team-config-link")).toHaveAttribute("href", "/agents");
     expect(screen.getByTestId("team-config-link")).toHaveTextContent("配置");
     expect(screen.getByTestId("bot-flag-milo")).toHaveTextContent("当前对话");
@@ -185,6 +185,26 @@ describe("OverviewTab prototype team card and version tree", () => {
     expect(nodes[1]).toHaveStyle({ marginLeft: "14px" });
 
     expect(screen.getByTestId("recent-activity")).toHaveTextContent("版本 V2 草稿创建");
+  });
+
+  it("humanizes recent activity, merges duplicates, hides unknown raw events", async () => {
+    installOverviewApi({
+      ...OVERVIEW_WITH_TREE,
+      recent_activity: [
+        { seq: 1, type: "canvas.updated", created_at: "2026-12-28T04:20:00Z" },
+        { seq: 2, type: "canvas.updated", created_at: "2026-12-28T04:21:00Z" },
+        { seq: 3, type: "canvas.updated", created_at: "2026-12-28T04:22:00Z" },
+        { seq: 4, type: "totally.unknown_event", created_at: "2026-12-28T04:23:00Z" },
+        { seq: 5, type: "version.verified", summary: "版本 1 通过自检 5/5", created_at: "2026-12-28T04:24:00Z" },
+      ],
+    });
+    renderOverview();
+    const recent = await screen.findByTestId("recent-activity");
+    expect(recent).toHaveTextContent("画布已更新");
+    expect(recent).toHaveTextContent("×3");
+    expect(recent).toHaveTextContent("版本 1 通过自检 5/5");
+    expect(recent).not.toHaveTextContent("canvas.updated");
+    expect(recent).not.toHaveTextContent("totally.unknown_event");
   });
 
   it("falls back to all four bots with Milo first and prototype flags when the team list is empty", async () => {

@@ -8,13 +8,14 @@ UUID strings. Framework tables (Procrastinate, Agno) are intentionally absent.
 from __future__ import annotations
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     Double,
     ForeignKey,
@@ -246,7 +247,7 @@ class Policy(Base):
     )
     daily_token_budget: Mapped[int | None] = mapped_column(Integer, nullable=True)
     quota_enforcement: Mapped[str] = mapped_column(
-        Text, nullable=False, server_default=sa_text("'placeholder'")
+        Text, nullable=False, server_default=sa_text("'enforced'")
     )
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
@@ -1577,6 +1578,39 @@ class IdempotencyKey(Base):
     created_at: Mapped[datetime] = _created_at()
 
 
+class TokenUsageDaily(Base):
+    """Daily token accounting per UTC day (W7-PLATFORM, docs/engineering/limits.md)."""
+
+    __tablename__ = "token_usage_daily"
+    __table_args__ = (
+        CheckConstraint(_in("scope", ("global", "owner")), name="scope_valid"),
+        CheckConstraint(
+            "(scope = 'global' AND subject = '*') OR "
+            "(scope = 'owner' AND subject <> '*')",
+            name="subject_scope_consistency",
+        ),
+        CheckConstraint(
+            "tokens_in >= 0 AND tokens_out >= 0 AND calls >= 0",
+            name="counts_non_negative",
+        ),
+        Index("ix_token_usage_daily_scope_day", "scope", "day"),
+    )
+
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    scope: Mapped[str] = mapped_column(Text, primary_key=True)
+    subject: Mapped[str] = mapped_column(Text, primary_key=True)
+    tokens_in: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=sa_text("0")
+    )
+    tokens_out: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=sa_text("0")
+    )
+    calls: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=0, server_default=sa_text("0")
+    )
+    updated_at: Mapped[datetime] = _updated_at()
+
+
 # Convenience export used by seeding/services.
 ALL_MODELS = [
     Owner,
@@ -1622,4 +1656,5 @@ ALL_MODELS = [
     WebhookEndpoint,
     OutboxMessage,
     IdempotencyKey,
+    TokenUsageDaily,
 ]

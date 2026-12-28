@@ -63,10 +63,11 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
 | `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
 | `DEMO_TOOLS_ENABLED` | `false` | 生产关闭 mock 连接器/工具 |
-| `SYSTEM_LLM_ADAPTER` | `openai_like` | 系统默认 LLM adapter（当前渠道 opencode-go-gmail，OpenAI-compatible） |
-| `SYSTEM_LLM_MODEL` | `deepseek-v4.1-flash` | 系统默认模型 |
-| `SYSTEM_LLM_BASE_URL` | `https://opencode.ai/inference/go/v1` | 可选；OpenAI-compatible 网关地址 |
-| `SYSTEM_LLM_EXTRA_HEADERS` | `{"x-opencode-session":"!uuidgen"}` | 可选 JSON 对象；网关必需的非敏感请求头 |
+| `DEMO_SHARED_OWNER` | `true` | W7-IDENTITY 演示共享身份模式（ADR-0017）：所有访客共享一个演示 owner，内容公开可读写；改回 `false` 并滚动重启即恢复每设备匿名隔离（见 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md) §3） |
+| `SYSTEM_LLM_ADAPTER` | `openai_like` | 系统默认 LLM adapter（当前渠道 DeepSeek 官方，OpenAI-compatible） |
+| `SYSTEM_LLM_MODEL` | `deepseek-flash` | 系统默认模型 |
+| `SYSTEM_LLM_BASE_URL` | `https://api.deepseek.com` | 可选；OpenAI-compatible 网关地址 |
+| `SYSTEM_LLM_EXTRA_HEADERS` | —（已不再使用） | 原为 opencode-go 网关所需的非敏感请求头（`x-opencode-session`）；当前 DeepSeek 官方配置不设置该键 |
 | `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | 内部 builder-sandbox 地址（`Settings.builder_sandbox_url`） |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | `150` | 必须小于 worker `terminationGracePeriodSeconds: 180` |
 | `WATCHDOG_RUN_TIMEOUT_SECONDS` | `1800` | 运行中 assignment 超时阈值（秒）。真实 LLM 生成（Nova）约 18–20 分钟，30 分钟给足余量；默认值同为 1800 |
@@ -838,4 +839,56 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **过程记录**：同一发布流程在 `main@5a2b846` 的按需发布 run `52322851827` 曾因 `src/test/app-shell.test.tsx` 的 `preview-tab` 等待超时失败（push CI 同 SHA 通过）；`#68` 提高 vitest `asyncUtilTimeout=5s`/`testTimeout=15s` 后在 `114343f` 重跑通过。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份在 bangkok `~/backups/super-atoms-pre-w6-deploy-20261228T153034Z.dump`，建议纳入轮转。
 - **回滚参考**：上一线上版本 SHA `741543e5d656e6f25979334db2d6bd5958d582b5`（部署前集群正在运行的镜像）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:741543e…`，worker/sandbox 同步替换并 `rollout status`）；备份见 §18.2。
+
+## 19. 线上系统 Provider 切换记录（DeepSeek 官方，2026-12-28）
+
+> 脱敏声明：只记录操作时间、资源名、配置键名与前后非敏感值、备份路径和验证结果；**不含**任何 Secret 值、API key、Cookie/token 或连接串。本次未改代码镜像、未改业务数据、未触发 LLM 调用。
+
+### 19.1 变更背景与时间
+
+- 时间：`2026-12-28T23:48Z`。
+- 原因：opencode-go 订阅额度将耗尽，DeepSeek 官方已充值；将 Bangkok 线上系统 Provider 从 opencode-go 切到 DeepSeek 官方。
+- 变更对象：ConfigMap `super-atoms/web-config`、Secret `super-atoms/llm-credentials`，随后 `rollout restart` Deployment `web` 与 `worker`。
+
+### 19.2 备份
+
+| 资源 | bangkok 备份路径 | 说明 |
+|---|---|---|
+| ConfigMap `web-config` | `~/backups/web-config-pre-deepseek-20261228T234817Z.yaml` | `chmod 600`，切换前快照 |
+| Secret `llm-credentials` | `~/backups/llm-credentials-pre-deepseek-20261228T234817Z.yaml` | `chmod 600`，切换前快照（含敏感值，不入库、不记录内容） |
+
+### 19.3 变更内容
+
+**ConfigMap `super-atoms/web-config`**：
+
+| 键 | 切换前 | 切换后 |
+|---|---|---|
+| `SYSTEM_LLM_BASE_URL` | `https://opencode.ai/inference/go/v1` | `https://api.deepseek.com` |
+| `SYSTEM_LLM_MODEL` | `deepseek-v4.1-flash` | `deepseek-flash` |
+| `SYSTEM_LLM_EXTRA_HEADERS` | 存在（`x-opencode-session` 相关） | **删除**（opencode-go 专用，不再需要） |
+| `SYSTEM_LLM_ADAPTER` | `openai_like` | `openai_like`（保持不变） |
+
+**Secret `super-atoms/llm-credentials`**：
+
+| 键 | 变更 |
+|---|---|
+| `SYSTEM_LLM_API_KEY` | 更新为 DeepSeek 官方 API key（值不记录） |
+
+### 19.4 生效与验证
+
+| 项 | 结果 |
+|---|---|
+| 滚动重启 | `kubectl -n super-atoms rollout restart deploy/web deploy/worker`；`web`、`worker` rollout 均成功 |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<脱敏>","adapter":"openai_like","default_model":"deepseek-flash"}}`（`system_default.model=deepseek-flash`） |
+| 冒烟 | 无异常 |
+
+### 19.5 回滚方式
+
+- 用上述两份备份恢复 ConfigMap `super-atoms/web-config` 与 Secret `super-atoms/llm-credentials`（恢复 `SYSTEM_LLM_BASE_URL`、`SYSTEM_LLM_MODEL`、`SYSTEM_LLM_EXTRA_HEADERS` 与旧 `SYSTEM_LLM_API_KEY`），然后执行 `kubectl -n super-atoms rollout restart deploy/web deploy/worker` 并确认 rollout 成功与 `/health/ready` 的 `system_default` 回到 `deepseek-v4.1-flash`（adapter `openai_like`）。
+
+### 19.6 仓库 manifest 同步（2026-12-29）
+
+- `deploy/k8s/configmap.yaml` 已同步为 DeepSeek 官方配置：`SYSTEM_LLM_ADAPTER: openai_like`、`SYSTEM_LLM_MODEL: deepseek-flash`、`SYSTEM_LLM_BASE_URL: https://api.deepseek.com`，并删除 `SYSTEM_LLM_EXTRA_HEADERS`（不再需要 `x-opencode-session`）。
+- 目的：避免下次 `kubectl kustomize deploy/k8s` 渲染并 apply 时把线上 `web-config` 回退到 opencode-go-gmail 旧值；本次仅修改仓库清单与文档，未 apply 到集群，线上运行配置仍与 §19.3 一致。
+- §3.1 环境变量表已同步更新，`SYSTEM_LLM_EXTRA_HEADERS` 标注为已不再使用（代码仍保留该可选能力）。
 

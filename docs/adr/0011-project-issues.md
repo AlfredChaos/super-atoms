@@ -106,3 +106,11 @@ Accepted — 2026-12-28。修订初版“`issues` 取代 `tickets`”的过度�
 5. `@dnd-kit` + `@dagrejs/dagre` 在现有 Vite React 19 下可用；DAG 20 节点内性能可接受。
 
 **参考**：原型 v03 `prototype/CONCEPT.md`（项目/Issues/依赖图/Issue 抽屉）；现有 `tickets` 模型见 `docs/proposal.md` §6.2/§6.3；组件许可与选型见 ADR-0005。
+
+## 实现状态补充（2026-12-28 W7 核对）
+
+- `issues.priority` 实际枚举为 `low/medium/high`（非 P0–P3 / urgent）；`assignee_type ∈ {agent, owner, none}`；`description ≤20,000`、`labels ≤20×32`、`estimate 0–1000`、`acceptance_checklist ≤50 项`；`branch` 正则 `^[a-z0-9][a-z0-9._/-]{0,63}$`。
+- `tickets.stage` 实际枚举为 `queued/working/awaiting_answer/awaiting_review/blocked/failed/done`（无 `cancelled`；停止 = `done` + `outcome=stopped`）；`outcome ∈ {delivered, stopped, failed, null}`。
+- Issue 自动派发：创建/分配且依赖完成且未暂停 → `inbox_events(source=issue)`；PATCH 改派 / 删除最后一条未完成依赖 / 依赖变 `done` → 对应 `source=issue|dependency`；手动 `POST /api/issues/{id}/dispatch` 写 `source=manual` 并支持 `Idempotency-Key`；Fast Path 不经 Milo LLM 直接建 Ticket。
+- 本版无项目删除接口、无 Issue 删除/评论接口；默认项目通过 `POST /api/projects/{id}/set-default` 切换。
+- 实现中的 Issue 状态投影：活跃 Ticket → `in_progress`；Ticket `done + delivered` → `in_review`；仅 owner PATCH 或领域验收写 `done`；`stopped/failed` 不自动推进。

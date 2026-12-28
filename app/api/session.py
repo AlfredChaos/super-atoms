@@ -20,6 +20,7 @@ from app.domain.providers import seed_agent_templates, system_provider_configure
 from app.domain.serialize import default_project_brief, project_brief
 from app.domain.workspace import (
     OWNER_COOKIE_NAME,
+    demo_shared_owner_token_hash,
     ensure_owner,
     ensure_owner_workspace,
     hash_owner_token,
@@ -53,21 +54,31 @@ def bootstrap_session(
             status_code=503,
         )
 
-    existing_token = request.cookies.get(OWNER_COOKIE_NAME)
     owner_created = False
     new_token: str | None = None
     owner_token_hash: str | None = None
 
-    if existing_token:
-        candidate_hash = hash_owner_token(existing_token)
-        if session.get(Owner, candidate_hash) is not None:
-            owner_token_hash = candidate_hash
+    if settings.demo_shared_owner:
+        # ADR-0017: all visitors share one demo owner. Any per-device cookie is
+        # ignored; the shared token is issued so the cookie stays host-only,
+        # HttpOnly, Secure, SameSite=Lax like the default path.
+        shared_token = settings.demo_shared_owner_token.get_secret_value()
+        owner_token_hash = demo_shared_owner_token_hash(settings)
+        _, owner_created = ensure_owner(session, owner_token_hash)
+        if request.cookies.get(OWNER_COOKIE_NAME) != shared_token:
+            new_token = shared_token
+    else:
+        existing_token = request.cookies.get(OWNER_COOKIE_NAME)
+        if existing_token:
+            candidate_hash = hash_owner_token(existing_token)
+            if session.get(Owner, candidate_hash) is not None:
+                owner_token_hash = candidate_hash
 
-    if owner_token_hash is None:
-        new_token = new_owner_token()
-        owner_token_hash = hash_owner_token(new_token)
-        ensure_owner(session, owner_token_hash)
-        owner_created = True
+        if owner_token_hash is None:
+            new_token = new_owner_token()
+            owner_token_hash = hash_owner_token(new_token)
+            ensure_owner(session, owner_token_hash)
+            owner_created = True
 
     seed_agent_templates(session)
     workspace = ensure_owner_workspace(session, owner_token_hash, settings=settings)

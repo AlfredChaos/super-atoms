@@ -286,15 +286,17 @@ def _defer(
     task_name: str,
     *,
     queueing_lock: str | None = None,
+    delay_seconds: int | None = None,
     **kwargs: Any,
 ) -> int | None:
     """Best-effort defer through the dedicated sync app (never the worker async app)."""
     try:
-        configured = (
-            task.configure(queueing_lock=queueing_lock)
-            if queueing_lock
-            else task.configure()
-        )
+        options: dict[str, Any] = {}
+        if queueing_lock:
+            options["queueing_lock"] = queueing_lock
+        if delay_seconds is not None and delay_seconds > 0:
+            options["schedule_in"] = {"seconds": int(delay_seconds)}
+        configured = task.configure(**options)
         job = configured.make_new_job(**kwargs)
         active_app = _ensure_defer_open()
         deferred = active_app.job_manager.defer_job(job)
@@ -321,11 +323,23 @@ def enqueue_process_inbox(inbox_event_id: str) -> int | None:
 
 
 def enqueue_run_ticket_attempt(
-    ticket_id: str, assignment_id: str | None = None
+    ticket_id: str,
+    assignment_id: str | None = None,
+    *,
+    delay_seconds: int | None = None,
 ) -> int | None:
     kwargs: dict[str, Any] = {"ticket_id": ticket_id}
     if assignment_id is not None:
         kwargs["assignment_id"] = assignment_id
+    if delay_seconds is not None and delay_seconds > 0:
+        lock = f"run_ticket_attempt:{ticket_id}:{assignment_id or '-'}"
+        return _defer(
+            run_ticket_attempt,
+            "run_ticket_attempt",
+            queueing_lock=lock,
+            delay_seconds=delay_seconds,
+            **kwargs,
+        )
     return _defer(run_ticket_attempt, "run_ticket_attempt", **kwargs)
 
 

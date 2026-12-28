@@ -174,19 +174,30 @@ class DbToolCallRecorder:
 
 
 class DbLlmCallRecorder:
-    """Writes ``llm_calls`` rows without ever storing secrets."""
+    """Writes ``llm_calls`` rows and accumulates daily token usage.
+
+    Accounting happens in the same short-lived session/transaction as the audit
+    row (via an atomic upsert savepoint) so every completed LLM call is counted
+    for both the owner and the global scope even under concurrent workers.
+    """
 
     def __init__(self, session_factory: Any) -> None:
         self.session_factory = session_factory
 
     def record(self, record: dict[str, Any]) -> None:
-        from app.domain.models import LlmCall
+        from sqlalchemy import select
+
+        from app.domain.models import LlmCall, Project
+        from app.domain.token_usage import record_token_usage
 
         try:
             with self.session_factory() as session:
+                project_id = _maybe_uuid(record.get("project_id"))
+                tokens_in = int(record.get("tokens_in") or 0)
+                tokens_out = int(record.get("tokens_out") or 0)
                 session.add(
                     LlmCall(
-                        project_id=_maybe_uuid(record.get("project_id")),
+                        project_id=project_id,
                         ticket_id=_maybe_uuid(record.get("ticket_id")),
                         assignment_id=_maybe_uuid(record.get("assignment_id")),
                         run_id=record.get("run_id"),
@@ -199,11 +210,29 @@ class DbLlmCallRecorder:
                         required_capabilities=record.get("required_capabilities") or [],
                         ok=bool(record.get("ok", True)),
                         latency_ms=record.get("latency_ms"),
-                        tokens_in=int(record.get("tokens_in") or 0),
-                        tokens_out=int(record.get("tokens_out") or 0),
+                        tokens_in=tokens_in,
+                        tokens_out=tokens_out,
                         error=record.get("error"),
                     )
                 )
+                session.flush()
+                owner_token_hash = record.get("owner_token_hash")
+                if owner_token_hash is None and project_id is not None:
+                    owner_token_hash = session.scalar(
+                        select(Project.owner_token_hash).where(Project.id == project_id)
+                    )
+                try:
+                    with session.begin_nested():
+                        record_token_usage(
+                            session,
+                            owner_token_hash=owner_token_hash,
+                            tokens_in=tokens_in,
+                            tokens_out=tokens_out,
+                        )
+                except Exception:
+                    logger.warning(
+                        "token_usage_record_failed", extra={"model": record.get("model")}
+                    )
                 session.commit()
         except Exception:
             logger.warning("llm_call_record_failed", extra={"model": record.get("model")})

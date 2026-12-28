@@ -22,7 +22,7 @@ import {
 } from "@/components/chat/AttachmentChips";
 import { Markdown } from "@/components/chat/Markdown";
 import { Button } from "@/components/ui/button";
-import { botProfileFor } from "@/lib/agent";
+import { agentDisplayName, botProfileFor } from "@/lib/agent";
 import { ApiError } from "@/lib/api";
 import type { AvatarState } from "@/lib/avatar-state";
 import {
@@ -65,6 +65,7 @@ import {
 } from "@/lib/queries";
 import { groupRunSteps, isActiveRunStep, type ActivityGroup } from "@/lib/run-activity";
 import { useProjectEvents } from "@/lib/sse-store";
+import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
 const CHAT_POLL_INTERVAL_MS = 4000;
@@ -139,6 +140,68 @@ function messageAt(message: Message): string {
   return message.created_at ?? message.updated_at ?? "";
 }
 
+type RailKind = "user" | "bot" | "activity" | "version" | "card" | "system";
+
+interface RailItem {
+  key: string;
+  kind: RailKind;
+  label: string;
+  summary: string;
+}
+
+const RAIL_CARD_LABELS: Record<string, string> = {
+  approval: "审批",
+  question: "提问",
+  preview: "版本",
+  eval_report: "验收报告",
+  connector_auth: "授权",
+  tool_result: "工具结果",
+  schedule_created: "定时任务",
+  system_problem: "系统问题",
+  suggestion_chips: "建议",
+};
+
+/** Strip markdown syntax and collapse whitespace for compact rail tooltips. */
+function summaryText(content: string, max = 40): string {
+  const plain = content
+    .replace(/```[\s\S]*?```/g, " 代码 ")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[#>*_`~|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (plain.length <= max) return plain;
+  return `${plain.slice(0, max)}…`;
+}
+
+function cardRailTitle(card: Card): string {
+  const payload = card.payload ?? {};
+  for (const key of ["title", "summary", "question", "verdict", "tool"]) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) return summaryText(value.trim());
+  }
+  return RAIL_CARD_LABELS[card.kind] ?? "卡片";
+}
+
+/** Display title for a conversation tab: untitled drafts borrow the first user message (≤8 chars). */
+function conversationTabTitle(conversation: Conversation, messages: Message[]): string {
+  const raw = conversation.title?.trim() || "主聊天";
+  if (/^新会话(?:\s*\d+)?$/.test(raw)) {
+    const first = messages.find(
+      (message) =>
+        message.role === "user" &&
+        message.conversation_id === conversation.id &&
+        message.content.trim().length > 0,
+    );
+    if (first) {
+      const derived = summaryText(first.content, 8);
+      if (derived) return derived;
+    }
+    return "新会话";
+  }
+  return raw;
+}
+
 /** Center chat column: conversation tabs, message flow, cards, run progress and composer. */
 export function ChatPane({ projectId, conversationId, onSelectConversation, onOpenPreview }: ChatPaneProps) {
   const queryClient = useQueryClient();
@@ -199,6 +262,10 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const [stoppedDraftVersionId, setStoppedDraftVersionId] = useState<string | null>(null);
   const submitKeyRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const [activeRailKey, setActiveRailKey] = useState<string | null>(null);
+  const [railTipKey, setRailTipKey] = useState<string | null>(null);
   const composerFileInputRef = useRef<HTMLInputElement>(null);
   const editFileInputRef = useRef<HTMLInputElement>(null);
   const uploadCounterRef = useRef(0);
@@ -292,6 +359,148 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       return a.key.localeCompare(b.key);
     });
   }, [visibleCards, messages, activityGroups]);
+
+  const railItems = useMemo<RailItem[]>(() => {
+    const items: RailItem[] = [];
+    for (const entry of timeline) {
+      if (entry.kind === "message") {
+        const message = entry.message;
+        if (message.role === "user") {
+          items.push({
+            key: entry.key,
+            kind: "user",
+            label: "你",
+            summary: summaryText(message.content, 40) || "用户消息",
+          });
+        } else if (message.role === "system") {
+          items.push({
+            key: entry.key,
+            kind: "system",
+            label: "系统",
+            summary: summaryText(message.content, 40) || "系统消息",
+          });
+        } else {
+          const profile = botProfileFor(message.agent_key);
+          const content = message.content.trim();
+          items.push({
+            key: entry.key,
+            kind: entry.linkedCard?.kind === "preview" ? "version" : "bot",
+            label: profile.name,
+            summary:
+              summaryText(content, 40) ||
+              (message.status === "processing" ? "正在处理…" : "助手消息"),
+          });
+        }
+      } else if (entry.kind === "card") {
+        items.push({
+          key: entry.key,
+          kind: entry.card.kind === "preview" ? "version" : "card",
+          label: RAIL_CARD_LABELS[entry.card.kind] ?? "卡片",
+          summary: cardRailTitle(entry.card),
+        });
+      } else {
+        const group = entry.group;
+        const firstStep = group.steps[0]?.title;
+        items.push({
+          key: entry.key,
+          kind: "activity",
+          label: `${agentDisplayName(group.agentKey)} · 执行`,
+          summary:
+            group.status === "working"
+              ? `${firstStep ?? "执行中"} · 已处理 ${group.steps.length} 步`
+              : `${firstStep ?? "执行步骤"} · 共 ${group.steps.length} 步`,
+        });
+      }
+    }
+    return items;
+  }, [timeline]);
+
+  useEffect(() => {
+    const container = timelineScrollRef.current;
+    if (!container || railItems.length === 0) {
+      setActiveRailKey(null);
+      return;
+    }
+    let frame = 0;
+    const update = () => {
+      frame = 0;
+      const anchors = Array.from(
+        container.querySelectorAll<HTMLElement>("[data-rail-key]"),
+      );
+      if (anchors.length === 0) return;
+      const atBottom =
+        container.scrollHeight > container.clientHeight &&
+        container.scrollHeight - container.scrollTop - container.clientHeight < 4;
+      let current = anchors[0]?.dataset.railKey ?? null;
+      if (atBottom) {
+        current = anchors[anchors.length - 1]?.dataset.railKey ?? current;
+      } else {
+        const rect = container.getBoundingClientRect();
+        const probe = rect.top + container.clientHeight * 0.4;
+        for (const anchor of anchors) {
+          if (anchor.getBoundingClientRect().top <= probe) {
+            current = anchor.dataset.railKey ?? current;
+          } else {
+            break;
+          }
+        }
+      }
+      setActiveRailKey((previous) => (previous === current ? previous : current));
+    };
+    const onScroll = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(update);
+    };
+    update();
+    container.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      container.removeEventListener("scroll", onScroll);
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  }, [railItems, conversationId]);
+
+  function jumpToRail(key: string) {
+    setActiveRailKey(key);
+    const container = timelineScrollRef.current;
+    if (!container) return;
+    const anchors = Array.from(container.querySelectorAll<HTMLElement>("[data-rail-key]"));
+    const target = anchors.find((anchor) => anchor.dataset.railKey === key);
+    if (!target) return;
+    const top =
+      target.getBoundingClientRect().top -
+      container.getBoundingClientRect().top +
+      container.scrollTop -
+      12;
+    const nextTop = Math.max(0, top);
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({
+        top: nextTop,
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    } else {
+      container.scrollTop = nextTop;
+    }
+  }
+
+  function handleRailKeyDown(
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) {
+    const ticks = Array.from(
+      event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>(
+        ".chat-rail-tick",
+      ) ?? [],
+    );
+    if (ticks.length === 0) return;
+    let next = index;
+    if (event.key === "ArrowDown") next = Math.min(ticks.length - 1, index + 1);
+    else if (event.key === "ArrowUp") next = Math.max(0, index - 1);
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = ticks.length - 1;
+    else return;
+    event.preventDefault();
+    ticks[next]?.focus();
+  }
 
   const hasProcessingMessage = messages.some(
     (message) => message.role === "user" && message.status === "processing",
@@ -1053,7 +1262,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     <section
       aria-label="聊天窗口"
       data-testid="chat-pane"
-      className="flex min-h-0 min-w-0 flex-1 flex-col bg-card"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[#EDE4DA] bg-card px-3">
         <div
@@ -1068,7 +1277,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 ? conversationId === null
                 : conversation.id === conversationId;
             const pendingCount = pendingByConversation.get(conversation.id) ?? 0;
-            const title = conversation.title || "主聊天";
+            const title = conversationTabTitle(conversation, messages);
             const closable = conversation.id !== "__pending__" && tabConversations.length > 1;
             return (
               <div
@@ -1143,7 +1352,11 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         )}
       </header>
 
-      <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-[26px] pb-1.5 pt-[18px]">
+      <div
+        ref={timelineScrollRef}
+        data-testid="chat-timeline"
+        className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-1.5 pl-[26px] pr-[48px] pt-[18px]"
+      >
         <div className="mx-auto flex max-w-[640px] flex-col gap-4">
           {messagesQuery.error && (
             <div
@@ -1179,16 +1392,17 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               <p className="text-sm font-medium text-foreground">
                 {conversationId ? "这个会话还没有消息" : "描述你想做的产品，Milo 会开始接待"}
               </p>
-              <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
-                输入需求后，这里会显示 Milo 的回复、实时执行进度、版本卡片与验收报告。
-              </p>
             </div>
           )}
 
           {timeline.map((entry) => {
             if (entry.kind === "message") {
               return (
-                <div key={entry.key} className="flex min-w-0 flex-col gap-2">
+                <div
+                  key={entry.key}
+                  data-rail-key={entry.key}
+                  className="flex min-w-0 flex-col gap-2"
+                >
                   {renderMessage(entry.message)}
                   {entry.linkedCard && (
                     <CardView
@@ -1204,18 +1418,23 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               );
             }
             if (entry.kind === "activity") {
-              return <ActivityCard key={entry.key} group={entry.group} />;
+              return (
+                <div key={entry.key} data-rail-key={entry.key} className="min-w-0">
+                  <ActivityCard group={entry.group} />
+                </div>
+              );
             }
             return (
-              <CardView
-                key={entry.key}
-                card={entry.card}
-                actions={cardActions}
-                projectId={projectId}
-                conversationId={conversationId}
-                request={entry.card.request_id ? requests[entry.card.request_id] : null}
-                version={entry.card.payload?.version_id ? versionById.get(String(entry.card.payload.version_id)) : null}
-              />
+              <div key={entry.key} data-rail-key={entry.key} className="min-w-0">
+                <CardView
+                  card={entry.card}
+                  actions={cardActions}
+                  projectId={projectId}
+                  conversationId={conversationId}
+                  request={entry.card.request_id ? requests[entry.card.request_id] : null}
+                  version={entry.card.payload?.version_id ? versionById.get(String(entry.card.payload.version_id)) : null}
+                />
+              </div>
             );
           })}
 
@@ -1226,13 +1445,59 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         </div>
       </div>
 
+      {railItems.length > 0 && (
+        <aside
+          className="chat-rail"
+          aria-label="聊天历史定位"
+          data-testid="chat-rail"
+        >
+          <div className="chat-rail-ticks" role="navigation" aria-label="消息导航">
+            {railItems.map((item, index) => (
+              <button
+                key={item.key}
+                type="button"
+                className="chat-rail-tick"
+                data-kind={item.kind}
+                data-rail-target={item.key}
+                data-active={activeRailKey === item.key ? "true" : undefined}
+                data-testid={`chat-rail-tick-${index}`}
+                aria-label={`${item.label}：${item.summary}`}
+                aria-current={activeRailKey === item.key ? "true" : undefined}
+                onClick={() => jumpToRail(item.key)}
+                onMouseEnter={() => setRailTipKey(item.key)}
+                onMouseLeave={() =>
+                  setRailTipKey((previous) => (previous === item.key ? null : previous))
+                }
+                onFocus={() => setRailTipKey(item.key)}
+                onBlur={() =>
+                  setRailTipKey((previous) => (previous === item.key ? null : previous))
+                }
+                onKeyDown={(event) => handleRailKeyDown(event, index)}
+              >
+                <span className="chat-rail-mark" aria-hidden="true" />
+                {railTipKey === item.key && (
+                  <span
+                    className="chat-rail-tip"
+                    role="tooltip"
+                    data-testid={`chat-rail-tooltip-${index}`}
+                  >
+                    <b>{item.label}</b>
+                    <span>{item.summary}</span>
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </aside>
+      )}
+
       <footer className="shrink-0 px-[22px] pb-4 pt-1">
         <div className="mx-auto max-w-[640px]">
           {notice && (
             <p
               role="status"
               className={cn(
-                "mb-2 rounded-lg px-3 py-2 text-xs",
+                "ux-toast mb-2 rounded-lg px-3 py-2 text-xs",
                 notice.tone === "success"
                   ? "bg-success-soft text-success"
                   : "bg-destructive/8 text-destructive",
@@ -1252,7 +1517,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
             </p>
           )}
           {composerError && (
-            <p role="alert" className="mb-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive">
+            <p role="alert" className="ux-toast mb-2 rounded-lg bg-destructive/8 px-3 py-2 text-xs text-destructive">
               {composerError}
             </p>
           )}

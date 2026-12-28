@@ -128,7 +128,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
                 data-step-status={step.phase}
                 data-step-index={step.number}
                 className={cn(
-                  "flex items-start gap-2.5 py-2",
+                  "ux-step-enter flex items-start gap-2.5 py-2",
                   index > 0 && "border-t border-dashed border-[#EDE4DA]",
                 )}
               >
@@ -186,7 +186,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
               ) : (
                 <div
                   className={cn(
-                    "h-full w-full rounded-full",
+                    "ux-progress-fill h-full w-full rounded-full",
                     group.status === "failed" ? "bg-destructive" : "bg-primary",
                   )}
                 />

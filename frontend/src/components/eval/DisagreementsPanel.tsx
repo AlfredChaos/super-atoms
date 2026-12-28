@@ -17,9 +17,9 @@ import { useEvalDisagreements, useResolveDisagreement } from "@/lib/eval-queries
 import type { EvalDisagreement } from "@/lib/types";
 
 const RESOLVE_LABELS = [
-  { value: "pass", label: "pass（通过）" },
-  { value: "fail", label: "fail（失败）" },
-  { value: "uncertain", label: "uncertain（不确定）" },
+  { value: "pass", label: "通过" },
+  { value: "fail", label: "失败" },
+  { value: "uncertain", label: "不确定" },
 ];
 
 interface Draft {
@@ -57,7 +57,7 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
   async function resolve(item: EvalDisagreement) {
     const draft = drafts[item.id] ?? { label: "", note: "" };
     if (!draft.label) {
-      setItemErrors((previous) => ({ ...previous, [item.id]: "请选择裁决结果（pass / fail / uncertain）。" }));
+      setItemErrors((previous) => ({ ...previous, [item.id]: "请选择裁决结果。" }));
       return;
     }
     setNotice(null);
@@ -84,7 +84,6 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
   return (
     <PanelSection
       title="裁判分歧"
-      description="judge 运行中 actual ≠ human_label 的用例会生成 open 分歧；人工裁决写入 resolved_label 与 note。"
       testId="disagreements-panel"
       actions={
         <>
@@ -135,7 +134,6 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
         <EmptyState
           icon={<ScaleIcon className="size-4" />}
           title={status === "open" ? "暂无待裁决分歧" : "暂无已裁决分歧"}
-          description="运行 judge-12 后，与人工标签不一致的用例会自动出现在这里。"
         />
       ) : (
         <ul className="space-y-2" data-testid="disagreement-list">
@@ -161,7 +159,7 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
                   </span>
                 </div>
                 <p className="mt-1 text-xs text-body">
-                  labels：{disagreementLabelsText(item.labels)}
+                  标注：{disagreementLabelsText(item.labels)}
                 </p>
                 {item.reason && (
                   <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
@@ -169,14 +167,14 @@ export function DisagreementsPanel({ onOpenRun }: { onOpenRun: (runId: string) =
                   </p>
                 )}
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
-                  <span>run：</span>
+                  <span>运行：</span>
                   <button
                     type="button"
                     data-testid="disagreement-open-run"
                     onClick={() => onOpenRun(item.eval_run_id)}
-                    className="font-mono text-[10px] text-primary underline-offset-2 hover:underline"
+                    className="text-[10px] text-primary underline-offset-2 hover:underline"
                   >
-                    {item.eval_run_id}
+                    查看运行
                   </button>
                 </div>
 

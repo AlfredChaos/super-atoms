@@ -3,7 +3,6 @@ import { useState } from "react";
 import { AgentDetailPanel } from "@/components/config/AgentDetail";
 import { BotAvatar } from "@/components/BotAvatar";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import { useProjectAgents } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
@@ -28,9 +27,7 @@ export default function AgentsPage() {
       <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
         <div className="mb-5">
           <h1 className="text-xl font-semibold tracking-tight">智能体</h1>
-          <p className="mt-1 text-sm text-body">
-            Milo / Nova / Pip / Scout · 系统提示词 / 模型 / 技能绑定 / 工具授权（默认拒绝）· Scout 是调研 Bot，不是 Connector Bot
-          </p>
+          <p className="mt-1 text-sm text-body">4 个固定成员</p>
         </div>
 
         {!projectId ? (
@@ -46,7 +43,7 @@ export default function AgentsPage() {
         ) : agents.length === 0 ? (
           <EmptyState
             title="项目里还没有智能体"
-            description="项目创建后会自动克隆 Milo / Nova / Pip / Scout 四个系统智能体；如果长期为空，请刷新重试或检查后端初始化。"
+            description="系统会自动创建 Milo / Nova / Pip / Scout 四个成员。"
           />
         ) : (
           <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
@@ -76,23 +73,18 @@ export default function AgentsPage() {
                       label={`${agent.name} avatar`}
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-sm font-semibold text-foreground">{agent.name}</span>
-                        <Badge variant={needsModel ? "destructive" : "secondary"}>
-                          {needsModel ? "未配置模型" : "已就绪"}
-                        </Badge>
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="truncate text-sm font-semibold text-foreground">{agent.name}</span>
+                        <span
+                          role="status"
+                          aria-label={needsModel ? "未配置模型" : "已就绪"}
+                          title={needsModel ? "未配置模型" : "已就绪"}
+                          className={`size-2 shrink-0 rounded-full ${
+                            needsModel ? "bg-destructive" : "bg-success"
+                          }`}
+                        />
                       </span>
                       <span className="mt-0.5 block text-[11px] text-muted-foreground">{role}</span>
-                      <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                        <span className="font-mono">{agent.key}</span>
-                        <span>· rev {agent.revision}</span>
-                        <span>· {agent.skills.length} 技能</span>
-                      </span>
-                      {agent.effective_model && (
-                        <span className="mt-1 block truncate font-mono text-[10px] text-body">
-                          {agent.effective_model.adapter} / {agent.effective_model.model}
-                        </span>
-                      )}
                     </span>
                   </button>
                 );

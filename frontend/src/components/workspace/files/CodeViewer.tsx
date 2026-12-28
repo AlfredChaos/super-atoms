@@ -22,9 +22,39 @@ export interface CodeViewerProps {
   loading: boolean;
   error: string | null;
   onRetry: () => void;
+  branch?: string | null;
 }
 
-/** Read-only VS Code-style file viewer: tabs, breadcrumb, language badge, status bar. */
+const FRIENDLY_LANGUAGE: Record<string, string> = {
+  tsx: "TypeScript React",
+  ts: "TypeScript",
+  jsx: "JavaScript React",
+  js: "JavaScript",
+  json: "JSON",
+  css: "CSS",
+  scss: "SCSS",
+  html: "HTML",
+  md: "Markdown",
+  py: "Python",
+};
+
+function extensionFor(name: string): string {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return "TXT";
+  return name.slice(dot + 1).toUpperCase().slice(0, 4);
+}
+
+const EXT_TONES: Record<string, string> = {
+  TSX: "text-[#2E6FD8]",
+  TS: "text-[#2E6FD8]",
+  JSX: "text-[#2E6FD8]",
+  CSS: "text-[#7A5AF8]",
+  HTML: "text-[#B04619]",
+  JSON: "text-[#855800]",
+  MD: "text-[#2A6E52]",
+};
+
+/** Read-only VS Code-style file viewer: tabs, breadcrumb, editor, status bar. */
 export function CodeViewer({
   openTabs,
   activePath,
@@ -34,6 +64,7 @@ export function CodeViewer({
   loading,
   error,
   onRetry,
+  branch,
 }: CodeViewerProps) {
   const language = activePath ? languageForPath(activePath) : "text";
   const [extensions, setExtensions] = useState<Extension[]>([]);
@@ -42,6 +73,8 @@ export function CodeViewer({
     [activePath],
   );
   const lineCount = content ? content.split("\n").length : 0;
+  const lines = useMemo(() => (content ? content.split("\n") : []), [content]);
+  const friendlyLanguage = FRIENDLY_LANGUAGE[language] ?? languageLabel(language);
 
   useEffect(() => {
     let cancelled = false;
@@ -63,42 +96,52 @@ export function CodeViewer({
 
   return (
     <div
-      className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-white"
       data-testid="file-viewer"
     >
       {openTabs.length > 0 && (
         <div
           role="tablist"
           aria-label="打开的文件"
-          className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-muted/50 px-1.5 py-1"
+          className="flex h-[33px] shrink-0 items-stretch overflow-x-auto border-b border-border bg-[#F8F4EF]"
         >
           {openTabs.map((path) => {
             const active = path === activePath;
+            const name = fileNameForPath(path);
+            const ext = extensionFor(name);
             return (
               <div
                 key={path}
                 role="tab"
                 aria-selected={active}
                 className={cn(
-                  "inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]",
+                  "inline-flex shrink-0 items-center gap-1.5 border-r border-[#EDE4DA] px-2.5 text-[11px] transition-colors",
                   active
-                    ? "border-border bg-card text-foreground shadow-sm"
-                    : "border-transparent text-muted-foreground hover:bg-muted",
+                    ? "bg-white font-semibold text-foreground shadow-[inset_0_2px_0_var(--accent)]"
+                    : "text-muted-foreground hover:bg-white/60 hover:text-foreground",
                 )}
               >
                 <button
                   type="button"
-                  className="inline-flex items-center gap-1"
+                  className="inline-flex items-center gap-1.5"
                   title={path}
                   onClick={() => onSelectTab(path)}
                 >
-                  <FileCodeIcon className="size-3" aria-hidden="true" />
-                  {fileNameForPath(path)}
+                  <span
+                    className={cn(
+                      "font-mono text-[7.5px] font-semibold",
+                      EXT_TONES[ext] ?? "text-muted-foreground",
+                    )}
+                    aria-hidden="true"
+                  >
+                    {ext}
+                  </span>
+                  {name}
                 </button>
                 <button
                   type="button"
                   aria-label={`关闭 ${path}`}
-                  className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  className="flex size-3.5 items-center justify-center rounded text-muted-foreground hover:bg-black/10 hover:text-foreground"
                   onClick={() => onCloseTab(path)}
                 >
                   <XIcon className="size-2.5" aria-hidden="true" />
@@ -109,22 +152,24 @@ export function CodeViewer({
         </div>
       )}
 
-      <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border px-2.5 py-1.5">
+      <div className="flex h-7 shrink-0 items-center gap-1 border-b border-[#EDE4DA]/60 px-3">
         <nav
           aria-label="文件路径"
           data-testid="file-breadcrumb"
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5 text-[11px] text-muted-foreground"
+          className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden font-mono text-[9.5px] text-muted-foreground"
         >
           {breadcrumb.length === 0 ? (
             <span>未选择文件</span>
           ) : (
             breadcrumb.map((segment, index) => (
-              <span key={`${segment}-${index}`} className="inline-flex items-center gap-0.5">
-                {index > 0 && <ChevronRightIcon className="size-3" aria-hidden="true" />}
+              <span key={`${segment}-${index}`} className="inline-flex items-center gap-1">
+                {index > 0 && (
+                  <ChevronRightIcon className="size-2.5 shrink-0" aria-hidden="true" />
+                )}
                 <span
                   className={cn(
                     "max-w-[180px] truncate",
-                    index === breadcrumb.length - 1 && "font-medium text-foreground",
+                    index === breadcrumb.length - 1 && "font-medium text-body",
                   )}
                 >
                   {segment}
@@ -133,65 +178,72 @@ export function CodeViewer({
             ))
           )}
         </nav>
-        {activePath && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span
-              data-testid="file-language"
-              className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] font-medium text-body"
-            >
-              {languageLabel(language)}
-            </span>
-            <span className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-muted-foreground">
-              只读
-            </span>
-          </div>
-        )}
       </div>
 
-      <div className="min-h-[280px] flex-1 overflow-auto" data-testid="file-code-viewer">
-        {!activePath ? (
-          <EmptyState
-            className="m-3 min-h-[220px]"
-            icon={<FileCodeIcon className="size-4" />}
-            title="选择左侧文件查看源码"
-            description="文件 tab 为只读查看；修改代码请回到聊天让 Nova 执行。"
-          />
-        ) : error ? (
-          <div className="p-3">
-            <ErrorState title="文件加载失败" message={error} onRetry={onRetry} />
-          </div>
-        ) : loading && content === null ? (
-          <LoadingState label="正在读取文件…" className="min-h-[220px]" />
-        ) : (
-          <CodeMirror
-            value={content ?? ""}
-            height="360px"
-            readOnly
-            editable={false}
-            extensions={extensions}
-            basicSetup={{
-              lineNumbers: true,
-              foldGutter: false,
-              highlightActiveLine: false,
-              highlightActiveLineGutter: false,
-              autocompletion: false,
-            }}
-            className="text-xs"
-          />
-        )}
-      </div>
-
-      {activePath && !error && (
-        <div
-          data-testid="file-status-bar"
-          className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border bg-muted/30 px-2.5 py-1 text-[10px] text-muted-foreground"
-        >
-          <span className="truncate font-mono">{activePath}</span>
-          <span className="ml-auto tabular-nums">{lineCount} 行</span>
-          <span className="tabular-nums">{content ? content.length : 0} 字符</span>
-          <span>{languageLabel(language)}</span>
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div className="min-h-0 min-w-0 flex-1 overflow-auto" data-testid="file-code-viewer">
+          {!activePath ? (
+            <EmptyState
+              className="m-3 min-h-[220px]"
+              icon={<FileCodeIcon className="size-4" />}
+              title="从右侧资源管理器选择文件"
+            />
+          ) : error ? (
+            <div className="p-3">
+              <ErrorState title="文件加载失败" message={error} onRetry={onRetry} />
+            </div>
+          ) : loading && content === null ? (
+            <LoadingState label="正在读取文件…" className="min-h-[220px]" />
+          ) : (
+            <CodeMirror
+              value={content ?? ""}
+              height="100%"
+              readOnly
+              editable={false}
+              extensions={extensions}
+              basicSetup={{
+                lineNumbers: true,
+                foldGutter: false,
+                highlightActiveLine: false,
+                highlightActiveLineGutter: false,
+                autocompletion: false,
+              }}
+              className="min-h-full text-xs"
+            />
+          )}
         </div>
-      )}
+        {activePath && !error && content !== null && (
+          <div
+            aria-hidden="true"
+            className="hidden w-8 shrink-0 flex-col gap-[2px] overflow-hidden border-l border-[#EDE4DA]/60 bg-[#FDFBF8] p-1.5 lg:flex"
+          >
+            {lines.slice(0, 90).map((line, index) => (
+              <i
+                key={index}
+                className="block h-[2px] shrink-0 rounded-sm bg-foreground/10"
+                style={{ width: `${Math.min(100, Math.max(8, line.trim().length * 3))}%` }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div
+        data-testid="file-status-bar"
+        className="flex h-[22px] shrink-0 items-center gap-2 overflow-hidden bg-[#F2EBE2] px-2.5 font-mono text-[9px] text-body"
+      >
+        <span data-testid="file-language" className="truncate">
+          {activePath ? `${friendlyLanguage} · ${lineCount} 行` : friendlyLanguage}
+        </span>
+        {activePath && !error && (
+          <>
+            <span className="ml-auto shrink-0">{branch || "main"}</span>
+            <span className="shrink-0">UTF-8</span>
+            <span className="shrink-0">LF</span>
+            <span className="shrink-0">行 1</span>
+          </>
+        )}
+      </div>
     </div>
   );
 }

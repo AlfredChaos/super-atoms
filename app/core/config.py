@@ -20,6 +20,11 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 # Must run before any module imports agno. GATE-T0 freezes telemetry to false.
 os.environ["AGNO_TELEMETRY"] = "false"
 
+# Default token for the shared demo owner (ADR-0017, docs/engineering/identity-and-isolation.md).
+# Fixed placeholder, not a credential: demo mode intentionally gives every visitor the same
+# workspace. Only its SHA-256 hash is stored in ``owners``.
+DEMO_SHARED_OWNER_TOKEN_DEFAULT = "super-atoms-demo-shared-owner-v1"
+
 
 def sqlalchemy_database_url(url: str) -> str:
     """Return a SQLAlchemy URL that always uses the psycopg 3 driver."""
@@ -125,6 +130,11 @@ class Settings(BaseSettings):
     public_app_domain: str = "alfred-develop.online"
     builder_sandbox_url: str = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
     demo_tools_enabled: bool = False
+    # Demo shared-owner mode (ADR-0017): when true every visitor resolves to one fixed
+    # demo owner so a reviewer sees prepared projects. Off by default; enabling it makes
+    # all workspace content public and read/write. Never log or return the token.
+    demo_shared_owner: bool = False
+    demo_shared_owner_token: SecretStr = SecretStr(DEMO_SHARED_OWNER_TOKEN_DEFAULT)
     # Connector provider: "mock" (deterministic local MCP + mock OAuth flow) or
     # "composio" (real Composio Session MCP; requires COMPOSIO_* config or the
     # API fails explicitly with connector_unavailable, never fakes connected).
@@ -156,6 +166,27 @@ class Settings(BaseSettings):
     worker_shutdown_grace_seconds: float | None = Field(default=None, gt=0)
     worker_poll_interval: float = Field(default=1.0, gt=0)
 
+    # Platform limits (W7-PLATFORM): HTTP rate limits are enforced in-process
+    # per web replica; token budgets are stored in PostgreSQL (see
+    # docs/engineering/limits.md). Any *_LIMIT reached at 0 disables that check.
+    rate_limit_enabled: bool = True
+    rate_limit_trust_proxy_headers: bool = True
+    rate_limit_api_requests: int = Field(default=300, ge=0)
+    rate_limit_api_ip_requests: int = Field(default=600, ge=0)
+    rate_limit_api_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_messages_per_owner: int = Field(default=30, ge=0)
+    rate_limit_messages_per_conversation: int = Field(default=20, ge=0)
+    rate_limit_messages_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_webhook_requests: int = Field(default=60, ge=0)
+    rate_limit_webhook_ip_requests: int = Field(default=120, ge=0)
+    rate_limit_webhook_window_seconds: int = Field(default=60, ge=1)
+    rate_limit_sse_connections_per_owner: int = Field(default=10, ge=0)
+    rate_limit_max_active_runs_per_owner: int = Field(default=2, ge=0)
+    rate_limit_max_active_runs_global: int = Field(default=4, ge=0)
+    rate_limit_active_run_retry_delay_seconds: int = Field(default=5, ge=1)
+    demo_daily_token_budget: int = Field(default=5_000_000, ge=0)
+    demo_global_daily_token_budget: int = Field(default=50_000_000, ge=0)
+
     @field_validator("database_url")
     @classmethod
     def _strip_database_url(cls, value: str) -> str:
@@ -173,6 +204,18 @@ class Settings(BaseSettings):
         if any(char in stripped for char in ("/", ":", " ")):
             raise ValueError("PUBLIC_APP_DOMAIN must be a bare domain name")
         return stripped
+
+    @field_validator("demo_shared_owner_token", mode="before")
+    @classmethod
+    def _normalize_demo_shared_owner_token(cls, value: object) -> object:
+        if value is None:
+            return DEMO_SHARED_OWNER_TOKEN_DEFAULT
+        if isinstance(value, SecretStr):
+            raw = value.get_secret_value().strip()
+            return raw or DEMO_SHARED_OWNER_TOKEN_DEFAULT
+        if isinstance(value, str):
+            return value.strip() or DEMO_SHARED_OWNER_TOKEN_DEFAULT
+        return value
 
     @field_validator("agno_telemetry")
     @classmethod

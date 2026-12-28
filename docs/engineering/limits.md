@@ -1,0 +1,220 @@
+# 限流与限额设计（W7-PLATFORM）
+
+> **状态**：2026-12-28 实现并接入（`app/core/ratelimit.py`、`app/domain/token_usage.py`、`app/api/middleware.py`、`app/worker/*`）。
+> **对应契约**：[docs/api/12-errors-enums-schemas.md](../api/12-errors-enums-schemas.md)、[observability.md](observability.md)。
+> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，以及 owner 级与全站级每日 token 预算。
+
+## 1. 背景与约束
+
+Super Atoms 线上 demo 没有账号体系：每个浏览器首次 `POST /api/session/bootstrap` 得到匿名 owner（`sa_owner` Cookie），LLM 调用按第三方 token 计费。没有工程约束时，三类风险同时存在：
+
+1. 单个页面/脚本高频请求打满 web、消息队列或 SSE 连接；
+2. 单个 owner 或整站持续发任务把第三方 LLM 额度烧光；
+3. 多用户同时提交任务时，worker 被单一 owner 占满，其他人长时间排队。
+
+当前部署事实（`deploy/k8s/web.yaml`、`deploy/k8s/worker.yaml`）：**web = 1 副本、worker = 1 副本**（worker 进程内 `WORKER_CONCURRENCY=2`），PostgreSQL 16 单实例，入口只有 ingress-nginx。因此：
+
+- HTTP/消息/Webhook/SSE/worker 并发限制使用**进程内内存限流器**（零依赖、低延迟，重启即清零）；
+- token 预算计数落 PostgreSQL（`token_usage_daily`），因为 LLM 调用发生在独立 worker 与 web 进程，且需要重启后保留、原子累加；
+- 多副本路径见 §7，当前**未实现**共享限流存储。
+
+## 2. 场景、算法与阈值总表
+
+| 场景 | 作用对象（key） | 算法 | 默认阈值 | 配置项（env） | 超限行为 |
+|---|---|---|---|---|---|
+| 通用 HTTP API | owner Cookie 哈希 + 客户端 IP | 滑动窗口日志（精确） | owner 300 次/60s；IP 600 次/60s | `RATE_LIMIT_API_REQUESTS`、`RATE_LIMIT_API_IP_REQUESTS`、`RATE_LIMIT_API_WINDOW_SECONDS` | 429 `rate_limited` + `Retry-After` |
+| 发消息 `POST /api/conversations/{cid}/messages` | owner Cookie、会话 ID | 滑动窗口日志（在通用 API 之外叠加） | owner 30 次/60s；会话 20 次/60s | `RATE_LIMIT_MESSAGES_PER_OWNER`、`RATE_LIMIT_MESSAGES_PER_CONVERSATION`、`RATE_LIMIT_MESSAGES_WINDOW_SECONDS` | 429 `rate_limited`（`details.scope=messages_*`） |
+| Webhook 入站 `POST /api/webhooks/{id}` | webhook 端点 ID、客户端 IP | 滑动窗口日志 | 端点 60 次/60s；IP 120 次/60s | `RATE_LIMIT_WEBHOOK_REQUESTS`、`RATE_LIMIT_WEBHOOK_IP_REQUESTS`、`RATE_LIMIT_WEBHOOK_WINDOW_SECONDS` | 429 `rate_limited`（`details.scope=webhook_*`） |
+| SSE 事件流 `GET /api/projects/{pid}/events` | owner | 计数信号量（并发连接数） | 每 owner 10 条并发 | `RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER` | 429 `rate_limited`（`details.scope=sse_connections`） |
+| Agent run 并发准入 | owner、全局（worker 进程） | 计数信号量 + 延迟重入队（背压） | 每 owner 2 个；全局 4 个 | `RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER`、`RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL`、`RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS` | 不放失败卡片；保持 ticket `queued`，`delay_seconds` 后重投 job |
+| Owner 每日 token 预算 | owner（UTC 日） | 运行前检查 + 完成时原子 UPSERT（`ON CONFLICT`） | 5,000,000 tokens/日（`policy.daily_token_budget` 可覆盖） | `DEMO_DAILY_TOKEN_BUDGET` | 429 `token_budget_exceeded`（API 预检）；worker 内以同错误码失败 message/ticket |
+| 全站每日 token 上限 | 全局（UTC 日） | 同上 | 50,000,000 tokens/日 | `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 429 `global_token_budget_exceeded` |
+
+说明：
+
+- 所有 `RATE_LIMIT_*` 阈值或 `DEMO_*_TOKEN_BUDGET` 设为 `0` 表示**关闭该项检查**（不限流/不限预算）；窗口必须 ≥1 秒。
+- 现有领域限制仍然生效：单会话队列上限 20 条（409 `message_queue_full`）、单消息 32,000 字符、Webhook body 64KB、单 owner 项目数等；它们与限流互补，不是替代。
+- `RATE_LIMIT_ENABLED=false` 关闭全部 HTTP/SSE/并发限制（保留 token 预算；预算用 `DEMO_*_BUDGET=0` 关闭）。仅用于本地压测/排障。
+
+### 为什么选择这些算法
+
+| 算法 | 用在哪 | 理由 | 放弃的替代方案 |
+|---|---|---|---|
+| 滑动窗口日志（精确记录窗口内每次命中的时间戳） | HTTP API、发消息、Webhook | 阈值低、QPS 有限，内存为 O(limit)；不存在固定窗口在窗口边界的 2× 突发；能精确算出 `Retry-After`（等最早一次命中过期） | 固定窗口有边界双倍突发；令牌桶需要按速率调参，对“每分钟 N 次”的直观配额不如窗口好解释；漏桶会把正常 burst 也削平 |
+| 计数信号量 | SSE 连接、Agent run 并发 | 需求是“同时最多 N 个长期占用资源”，不是速率；计数最小且 O(1) | 令牌桶/窗口管不住长连接占用；队列无上限会造成资源堆积 |
+| 运行前检查 + 完成后原子 UPSERT | token 预算 | 单次 LLM run 的真实 token 用量只有完成后才知道；`ON CONFLICT DO UPDATE` 在 PostgreSQL 行锁下天然支持多进程/多副本并发累加且无丢失更新 | 运行前预扣（reserve）需要估算上限，容易误杀或浪费；本版不做 |
+
+## 3. 各场景实现细节
+
+### 3.1 通用 HTTP API（`RateLimitMiddleware`）
+
+- 只处理 `/api/*`；`/health/*` 与静态资源（含前端 SPA）不计数，避免探针/加载页面触发限流。
+- owner key 来自 `Cookie: sa_owner=...` 的 **SHA-256 前 32 位十六进制**，内存里不存原始 Cookie，日志也不输出 key。
+- IP 来自 `X-Real-IP`（ingress-nginx 用 `$remote_addr` 覆盖，客户端不可伪造），否则 `X-Forwarded-For` 第一段，否则 ASGI `client`。`RATE_LIMIT_TRUST_PROXY_HEADERS=false` 时始终用 TCP peer 地址（web 直接暴露时的安全选择）。
+- 有 owner Cookie 时同时检查 owner 桶与 IP 桶（任一超限即拒绝）；无 Cookie 时只检查 IP 桶（覆盖 `session/bootstrap` 及未认证请求）。
+- 通过请求的响应也带 `X-RateLimit-Limit/Remaining/Reset`（取剩余比例最小的一桶）；被拒绝响应额外带 `Retry-After`（向上取整秒数）。
+- 中间件顺序：`RequestIdMiddleware` → `RateLimitMiddleware` → `HostRoutingMiddleware` → `OriginCheckMiddleware` → 路由。因此 429 响应一定有 `request_id`，并与 `X-Request-Id` 一致。
+
+### 3.2 发消息限流
+
+`POST /api/conversations/{cid}/messages` 在通用 API 桶之外再检查：
+
+1. owner 维度：防止单 owner 在多个会话刷消息；
+2. 会话维度：防止单会话刷满 20 条队列。
+
+命中任一即 429，`details.scope` 为 `messages_owner` 或 `messages_conversation`。消息真正入队前还会做 token 预算预检（见 §3.6），超预算同样 429。`POST /api/home/messages` 也做 token 预算预检并经过通用 API 限流（未加独立消息桶，默认走同一套 owner/IP 保护）。
+
+### 3.3 Webhook 入站限流
+
+`POST /api/webhooks/{webhook_id}` 跳过通用 API 桶，使用独立的端点 + IP 滑动窗口；先限流再读 body（`_read_limited_body` 只会在通过限流后执行），避免刷流量放大内存/CPU。webhook 管理端点（`/api/projects/{pid}/webhooks` 等）仍走通用 API 桶。
+
+### 3.4 SSE 连接数
+
+`GET /api/projects/{pid}/events` 在认证 + 项目归属校验通过后，向 `app.state.rate_limiter` 申请一个 per-owner 并发槽；返回 `StreamingResponse` 时包装生成器，在流结束/客户端断开/取消时 `finally` 释放。超限返回 429（`details.scope=sse_connections`）。进程内计数在进程重启/连接断开时自动归零。
+
+### 3.5 Agent run 并发准入（worker）
+
+`app/worker/attempt.py:run_ticket_attempt` 是对外的包装函数：
+
+1. 解析 ticket，读取 `owner_token_hash`、ticket 阶段与 assignment 状态；只有 `ticket.stage='queued'`、未请求取消且存在 `queued/running` assignment 的任务才需要准入；
+2. 原子申请两个并发槽：`run:owner:<hash>`（`RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER`）与 `run:global`（`RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL`）；任一满即不执行；
+3. 超限时**不把 ticket 标记失败**：ticket 保持 `queued`，记录结构化日志 `action=run_admission_deferred`，调用 `enqueue_run_ticket_attempt(..., delay_seconds=...)` 延迟重投（`queueing_lock` 防止重复延迟 job 堆积，`schedule_in` 由 Procrastinate 的 `scheduled_at` 实现）；
+4. 被准入的任务在 `try/finally` 中释放槽位。
+
+设计取舍：
+
+- 选择“排队（延迟重投）”而不是“拒绝失败”，因为这是容量竞争而非用户错误；前端继续显示排队状态，不需要额外错误码。
+- 单个任务内（initial → build/Pip → repair → follow-up）全程持有一个槽位；`_invoke_nova` / `_run_pip_judge` 每次调用前继续检查 token 预算，避免中途超支。
+- `run:global` 默认 4，但当前单 worker `WORKER_CONCURRENCY=2`，实际同时执行上限是 2；该配置是为多副本/提高并发预留的安全阀。
+- 队列上限：新任务入队受消息限流（§3.2）与并发准入（延迟重投）约束；长时间排队由 watchdog 队列超时（900s）兜底标记 blocked，避免无限堆积。
+
+### 3.6 Token 预算（owner + 全局）
+
+数据表 `token_usage_daily`（迁移 `alembic/versions/0004_platform_limits.py`）：
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| `day` | `DATE` | UTC 日历日（主键） |
+| `scope` | `TEXT` | `global` 或 `owner`（主键，CHECK 约束） |
+| `subject` | `TEXT` | global 固定 `*`；owner 为 `owners.token_hash`（主键） |
+| `tokens_in` / `tokens_out` | `BIGINT` | 当日累计输入/输出 token（≥0） |
+| `calls` | `BIGINT` | 当日已完成记账的 LLM 调用次数 |
+| `updated_at` | `TIMESTAMPTZ` | 最近更新时间 |
+
+**记账（已实现）**：`DbLlmCallRecorder.record()` 在写入 `llm_calls` 的同一短事务里，用 savepoint 执行：
+
+```sql
+INSERT INTO token_usage_daily (day, scope, subject, tokens_in, tokens_out, calls, updated_at)
+VALUES (:day,'global','*',:tin,:tout,1,now()), (:day,'owner',:owner,:tin,:tout,1,now())
+ON CONFLICT (day, scope, subject) DO UPDATE SET
+  tokens_in = token_usage_daily.tokens_in + EXCLUDED.tokens_in,
+  tokens_out = token_usage_daily.tokens_out + EXCLUDED.tokens_out,
+  calls = token_usage_daily.calls + EXCLUDED.calls,
+  updated_at = now();
+```
+
+`llm_calls` 的所有调用方（Milo 判断/聊天、Nova/Pip/Scout、自动命名、Eval 等）都经过 runtime 的 recorder，因此都会计入。`day` 取**记账时刻的 UTC 日**（跨 UTC 午夜的 run 记在完成当天）。
+
+**预算来源**：检查时项目 `policies.daily_token_budget` 非空则用该值（`budget_source=policy`），否则用 `DEMO_DAILY_TOKEN_BUDGET`（`budget_source=env_default`）。注意 policy 是项目级字段、计数器是 owner 级：同一 owner 的多个项目共享 owner 当日用量，当前规则是“该次运行所属项目的 policy 覆盖该次检查的 owner 预算”，文档化即可；若需严格 owner 级统一策略，后续可在 owner 表新增字段。`quota_enforcement` 现在为 `enforced`（旧数据由 0004 迁移更新）。
+
+**检查点（已实现）**：
+
+- HTTP 入口：`POST /api/conversations/{cid}/messages` 与 `POST /api/home/messages` 入队前检查，超限直接返回 429（带 `Retry-After` 到下一个 UTC 零点），不创建消息/Inbox 事件；
+- Milo：`_call_milo`（判断）与 `_stream_milo_reply`（聊天回复）在 `runtime.start_run` 前检查，超限把消息/事件置 failed，错误码为 `token_budget_exceeded` / `global_token_budget_exceeded`；
+- Nova：`run_ticket_attempt` 在创建草稿/开始 attempt 前检查（超限直接 `fail_attempt`，不创建版本草稿）；`_invoke_nova` 在每次生成（含修复轮、追问）前再检查；
+- HITL 恢复：`resume_requirement` 在 `resume_from_request` 前检查，超限让 ticket/消息以同错误码失败；
+- Pip 评审：`_run_pip_judge` 每次尝试前检查，超限立即按失败结束，不进行后续修复轮；
+- 自动命名：`auto_name_project` 在 LLM 调用前检查，超限直接跳过（保留占位名称并记录 warning）。
+
+**原子性与超发边界**：
+
+- 并发记账靠单条 `ON CONFLICT DO UPDATE` 原子累加，不会丢更新；`token_usage_daily` 对多副本/多进程天然安全。
+- 预算检查与记账之间存在时间窗：同时启动的多个 run 可能都通过检查，随后在途 token 才完成记账；因此当日总消耗最多超出“预算 + 同时在途 run 的用量”。下一个 run 会被拒绝。
+- 未实现单 run 的硬性 token 上限（Agno 流式调用中途强制中止需要接入 token 回调/取消逻辑），属于已知缺口；当前是“事后记账 + 下次拒绝 + 每次子调用前拒绝”。
+- 检查函数在 worker 侧异常（如数据库短暂不可用）时 **fail-open** 并记录 `token_budget_check_failed` warning；API 预检直接使用当前请求的数据库会话，异常按 500 处理。这与“数据库不可用时业务本身也无法运行”的现实一致。
+
+## 4. 错误码与响应
+
+错误信封遵循 `docs/api/12-errors-enums-schemas.md`：
+
+```json
+{
+  "error": {
+    "code": "rate_limited",
+    "message": "Too many requests for this session; retry after 42s",
+    "details": {
+      "scope": "api_owner",
+      "limit": 300,
+      "remaining": 0,
+      "window_seconds": 60,
+      "retry_after_seconds": 42
+    }
+  },
+  "request_id": "req_..."
+}
+```
+
+| HTTP | code | 触发 | 关键 details / header |
+|---|---|---|---|
+| 429 | `rate_limited` | HTTP/消息/Webhook/SSE 限流或 SSE 连接数超限 | `scope`∈{`api_owner`,`api_ip`,`messages_owner`,`messages_conversation`,`webhook_endpoint`,`webhook_ip`,`sse_connections`}、`limit`、`window_seconds`、`retry_after_seconds`；响应头 `Retry-After`、`X-RateLimit-Limit/Remaining/Reset` |
+| 429 | `token_budget_exceeded` | owner 当日 token 预算耗尽 | `scope=owner_daily_tokens`、`limit`、`used`、`tokens_in`、`tokens_out`、`budget_source`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
+| 429 | `global_token_budget_exceeded` | 全站当日 token 上限耗尽 | `scope=global_daily_tokens`、`limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
+
+worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误码写入 `messages.error`、`tickets.mandate.error` 或 warning 日志，前端沿用现有失败消息/问题卡片展示；若后续需要专属前端文案，可基于这两个错误码区分。
+
+## 5. 配置项一览
+
+见 `.env.example` 与 `deploy/k8s/configmap.yaml` 新增段落（示例值非密钥）。所有字段在 `app/core/config.py:Settings` 中由 pydantic-settings 自动映射大写环境变量：
+
+| 环境变量 | 默认 | 含义 |
+|---|---|---|
+| `RATE_LIMIT_ENABLED` | `true` | 总开关（HTTP/SSE/run 并发） |
+| `RATE_LIMIT_TRUST_PROXY_HEADERS` | `true` | 是否信任 `X-Real-IP`/`X-Forwarded-For`；web 不直接暴露时保持 true |
+| `RATE_LIMIT_API_REQUESTS` / `RATE_LIMIT_API_IP_REQUESTS` / `RATE_LIMIT_API_WINDOW_SECONDS` | 300 / 600 / 60 | 通用 API 限流 |
+| `RATE_LIMIT_MESSAGES_PER_OWNER` / `RATE_LIMIT_MESSAGES_PER_CONVERSATION` / `RATE_LIMIT_MESSAGES_WINDOW_SECONDS` | 30 / 20 / 60 | 发消息限流 |
+| `RATE_LIMIT_WEBHOOK_REQUESTS` / `RATE_LIMIT_WEBHOOK_IP_REQUESTS` / `RATE_LIMIT_WEBHOOK_WINDOW_SECONDS` | 60 / 120 / 60 | Webhook 入站限流 |
+| `RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER` | 10 | SSE 并发连接上限 |
+| `RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER` / `RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL` / `RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS` | 2 / 4 / 5 | Agent run 并发准入与重投延迟 |
+| `DEMO_DAILY_TOKEN_BUDGET` | 5,000,000 | owner 默认每日 token 预算（0=不限；policy 非空时覆盖） |
+| `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 50,000,000 | 全站每日 token 上限（0=不限） |
+
+调整阈值后需滚动重启 web/worker（Settings 启动时读取并缓存）。KV/ConfigMap 改动通过 `kubectl apply` 后滚动更新生效；不需要迁移。
+
+## 6. 失败模式与已知局限
+
+| 风险 / 场景 | 当前行为 | 缓解 / 后续 |
+|---|---|---|
+| web 重启或多副本 | 进程内窗口/信号量清零或按副本独立计数；`N` 个副本时实际阈值可到 `N×` | 当前 web/worker 各 1 副本；扩容前必须切共享存储（§7） |
+| 伪造/轮换 owner Cookie | 默认模式下 `bootstrap` 每次新无痕窗口可拿到新 owner，绕过 owner 桶与 owner 预算 | IP 桶（真实客户端 IP）与全站 token 预算兜底；演示环境可进一步限制 bootstrap 频率（已有 IP 桶覆盖） |
+| `DEMO_SHARED_OWNER=true`（ADR-0017 演示共享身份） | 所有访客拿到同一共享 Cookie / 同一 `owner_token_hash`：owner 桶、SSE 并发桶与 owner 每日 token 预算被全体访客共享（不是按人配额） | 保留 IP 桶区分来源、全站每日预算兜底；演示结束关闭开关或恢复备份；详见 [identity-and-isolation.md](identity-and-isolation.md) §3.4 |
+| 直接访问 web Pod 伪造 `X-Real-IP` | `RATE_LIMIT_TRUST_PROXY_HEADERS=true` 时会信任该请求头 | web 仅通过 ingress 暴露（Service ClusterIP + Ingress）；不要把 web 端口直接暴露公网；如必须直连设 `RATE_LIMIT_TRUST_PROXY_HEADERS=false` |
+| 在途 run 超预算 | 检查通过后并发/长时间运行可能继续消耗，直到完成后记账 | 下次调用/下次 run 被拒绝；已知超发窗口；后续可加单 run token 上限或预留 |
+| 数据库故障 | worker 预算检查 fail-open（记 warning）；API 请求本身依赖 DB，通常直接 500 | 监控 `token_budget_check_failed` 日志与数据库可用性告警 |
+| 并发准入延迟重投失败（队列不可用） | 记录 `failed to defer run_ticket_attempt retry`，ticket 保持 queued；watchdog 队列超时 900s 后标记 blocked | 监控 `run_admission_deferred` 与 watchdog blocked；恢复后重试 ticket |
+| 内存增长 | 滑动窗口按“窗口内活跃 key”占用内存；每 512 次检查清理过期 key | 高唯一 IP 攻击时内存会升到唯一 key 数 × limit；公网部署建议在 ingress 层加 IP 限流并监控进程内存 |
+| UTC 午夜边界 | 预算按 UTC 日切换；`Retry-After` 指向下一个 UTC 零点 | 与文档/前端时间一致；跨午夜运行记在完成日 |
+| 阈值太低误伤 demo | 默认值按现有测试与 demo 体量取宽（300 req/min、5M tokens/day owner）；测试用 env 覆盖小值验证 | 上线后通过 §4 日志与 observability 指标观察命中率再调参 |
+
+## 7. 多副本演进路径（设计，未实现）
+
+当 `replicas > 1`（web 或 worker）时，进程内状态不再准确，需要共享存储：
+
+1. **HTTP/消息/Webhook 滑动窗口**：用 Redis ZSET + Lua 脚本原子实现（`ZREMRANGEBYSCORE` + `ZCARD` + `ZADD` + `EXPIRE`），key 带 TTL；或 PostgreSQL 表 `rate_limit_hits(key, ts)` + 定期清理/分区。返回同样的 `RateLimitDecision`。`app/core/ratelimit.py` 的接口已经抽象为 `check_*` 返回 decision，可替换实现而不改中间件。
+2. **SSE 并发连接数**：Redis `INCR key`（带 TTL 心跳续期）在连接建立时 +1、关闭时 -1；进程崩溃靠 TTL 自动回收。当前进程内计数在重启/断连时释放。
+3. **Agent run 并发准入**：Redis 信号量（`SET run:owner:<hash> <token> NX PX ...` + Lua）或 PostgreSQL 侧表 `active_runs(owner_token_hash, ticket_id, lease_expires_at)` + `pg_advisory_xact_lock`（`app/domain/locks.py:lock_run_admission` 已预留 namespace 4 的锁键），在 `start_attempt` 同一事务内占用/释放；进程崩溃用租约过期回收。
+4. **Token 预算**：`token_usage_daily` 已经位于 PostgreSQL，多副本原子 upsert 无需改动；只需确认迁移在扩容前完成。
+5. **入口层**：可在 ingress-nginx 加 `limit_req_zone` 作为外部兜底（按客户端 IP），与进程内/Redis 配额叠加。
+
+## 8. 测试覆盖
+
+见 `tests/test_platform_limits.py`：
+
+- HTTP 通用限流：低阈值下第 N+1 个请求 429、`Retry-After`、`X-RateLimit-*`、错误信封与 `request_id`；
+- 发消息限流：per-conversation 与 per-owner 分别触发；
+- Webhook 入站限流：第 2 次请求 429；
+- SSE 并发槽：并发上限与释放后可再次获得；
+- Agent run 并发准入：超限返回 `deferred:runs_owner` / `deferred:runs_global` 并延迟重投；
+- Token 预算：owner 耗尽拒绝、全局耗尽拒绝、policy 覆盖 env、UTC 跨日重置、API 预检 429、Milo worker 拒绝、`DbLlmCallRecorder` 记账、并发记账原子性；
+- 正常路径：低用量下检查通过、请求正常。
+
+验证命令：`uv run ruff check .`、`uv run pytest -q`（新测试文件 + 既有全量）。

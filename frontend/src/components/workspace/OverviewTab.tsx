@@ -128,6 +128,48 @@ function nodeDepth(node: VersionTreeNode, byId: Map<string, VersionTreeNode>): n
   return depth;
 }
 
+const HUMAN_ACTIVITY_SUMMARIES: Record<string, string> = {
+  "version.created": "新版本已创建",
+  "version.verified": "版本通过自检",
+  "version.published": "新版本已发布",
+  "canvas.updated": "画布已更新",
+  "card.created": "收到新的待确认卡片",
+  "request.created": "收到新的待确认卡片",
+  "message.created": "收到新消息",
+  "issue.created": "新增 Issue",
+  "issue.updated": "Issue 已更新",
+  "issue.moved": "Issue 状态已更新",
+  "bot.status": "智能体状态已更新",
+  "run.step": "智能体执行进展",
+};
+
+const CARD_KIND_ACTIVITY_LABELS: Record<string, string> = {
+  preview: "版本卡片",
+  approval: "审批卡片",
+  question: "提问卡片",
+  connector_auth: "连接器授权卡片",
+  eval_report: "验收报告",
+  decision: "决策卡片",
+  system_problem: "系统问题卡片",
+  suggestion_chips: "建议卡片",
+};
+
+/** Turn raw event types/summary strings into human text; unknown events return null. */
+function humanActivityLabel(item: { type?: string; summary?: string }): string | null {
+  const summary = item.summary?.trim() ?? "";
+  if (summary) {
+    const rawCard = summary.match(/^(?:新卡片|卡片)[：:]\s*([a-z0-9_]+)$/i);
+    if (rawCard) {
+      return `新增${CARD_KIND_ACTIVITY_LABELS[rawCard[1].toLowerCase()] ?? "卡片"}`;
+    }
+    const rawLike =
+      summary === item.type || /^[a-z0-9_]+(?:\.[a-z0-9_]+)+$/i.test(summary);
+    if (!rawLike) return summary;
+  }
+  const mapped = item.type ? HUMAN_ACTIVITY_SUMMARIES[item.type] : undefined;
+  return mapped ?? null;
+}
+
 function relativeUpdatedLabel(value: string | null | undefined): string | null {
   if (!value) return null;
   const time = new Date(value).getTime();
@@ -216,7 +258,25 @@ export default function OverviewTab({
   const priority = overview.project.priority ?? project?.priority;
   const head = overview.head_version;
   const current = overview.current;
-  const recent = overview.recent_activity ?? [];
+  const recentRaw = overview.recent_activity ?? [];
+  const mergedActivity = new Map<
+    string,
+    { text: string; count: number; createdAt?: string }
+  >();
+  for (const item of recentRaw) {
+    const text = humanActivityLabel(item);
+    if (!text) continue;
+    const existing = mergedActivity.get(text);
+    if (existing) {
+      existing.count += 1;
+      if (item.created_at && (!existing.createdAt || item.created_at > existing.createdAt)) {
+        existing.createdAt = item.created_at;
+      }
+    } else {
+      mergedActivity.set(text, { text, count: 1, createdAt: item.created_at });
+    }
+  }
+  const recent = [...mergedActivity.values()];
   const roster = rosterFromOverview(overview.team, bots);
   const versionNodes = [...(overview.version_tree?.nodes ?? [])].sort(
     (a, b) => a.number - b.number || a.id.localeCompare(b.id),
@@ -250,12 +310,9 @@ export default function OverviewTab({
         aria-label="团队"
       >
         <div className="mb-2 flex items-center justify-between gap-2.5">
-          <div className="flex items-baseline gap-1.5">
-            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
-              团队
-            </span>
-            <span className="text-[10.5px] text-muted-foreground">本会话可调度</span>
-          </div>
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
+            团队
+          </span>
           <Link
             to="/agents"
             data-testid="team-config-link"
@@ -317,9 +374,8 @@ export default function OverviewTab({
                   </div>
                   <div className="mt-0.5">{entry.role}</div>
                   <div className="mt-1 text-muted-foreground">
-                    状态：{label}（{state}） · {entry.schedulable === false ? "本会话不可调度" : "本会话可调度"}
+                    状态：{label}（{state}）
                   </div>
-                  <div className="mt-0.5 text-muted-foreground">点击进入智能体配置</div>
                 </div>
               </li>
             );
@@ -445,7 +501,7 @@ export default function OverviewTab({
           {versionNodes.length === 0 ? (
             <div className="mt-2 flex items-center gap-1.5 border-t border-[#EDE4DA] pt-2.5 text-[11px] text-muted-foreground">
               <GitBranchIcon className="size-3 shrink-0" aria-hidden="true" />
-              这个会话还没有 Git 分支；创建分支后会在这里显示 Git 树。
+              暂无版本
             </div>
           ) : (
             <>
@@ -557,18 +613,28 @@ export default function OverviewTab({
             <ul className="flex flex-col">
               {recent.slice(0, 8).map((item, index) => (
                 <li
-                  key={`${item.seq ?? index}-${item.type ?? ""}`}
+                  key={item.text}
                   className={cn(
-                    "flex items-baseline justify-between gap-2.5 py-2 text-[12px] text-body",
+                    "ux-step-enter flex items-baseline justify-between gap-2.5 py-2 text-[12px] text-body",
                     index > 0 && "border-t border-[#EDE4DA]",
                   )}
                 >
                   <span className="min-w-0 flex-1 break-words">
-                    {item.summary ?? item.type ?? "更新"}
+                    {item.text}
+                    {item.count > 1 && (
+                      <span
+                        data-testid="activity-count"
+                        className="ml-1.5 rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[9.5px] text-muted-foreground"
+                      >
+                        ×{item.count}
+                      </span>
+                    )}
                   </span>
-                  <time className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                    {formatDateTime(item.created_at)}
-                  </time>
+                  {item.createdAt && (
+                    <time className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {formatDateTime(item.createdAt)}
+                    </time>
+                  )}
                 </li>
               ))}
             </ul>

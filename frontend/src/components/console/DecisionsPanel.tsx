@@ -6,12 +6,6 @@ import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Notice, PanelSection, Pill, type PillTone } from "@/components/status-ui";
-import {
-  DECISION_CORRECTION_OPTIONS,
-  DECISION_MODE_LABELS,
-  DECISION_OUTCOME_TEXT,
-  labelFor,
-} from "@/lib/console-helpers";
 import { describeError } from "@/lib/error-text";
 import { formatDateTime } from "@/lib/format";
 import { useDecisions } from "@/lib/console-queries";
@@ -25,10 +19,23 @@ const OUTCOME_TONES: Record<string, PillTone> = {
   would_accept: "warning",
 };
 
+const MODE_LABELS: Record<string, string> = { observe: "观察", auto: "自动" };
+const OUTCOME_LABELS: Record<string, string> = {
+  accept: "接受",
+  ignore: "忽略",
+  stop: "停止",
+  would_accept: "暂缓接受",
+};
 const FEEDBACK_VERDICTS = [
-  { value: "up", label: "赞同（up）" },
-  { value: "down", label: "不赞同（down）" },
-  { value: "override", label: "纠偏（override）" },
+  { value: "up", label: "赞同" },
+  { value: "down", label: "不赞同" },
+  { value: "override", label: "纠偏" },
+];
+const CORRECTION_OUTCOMES = [
+  { value: "accept", label: "接受" },
+  { value: "ignore", label: "忽略" },
+  { value: "stop", label: "停止" },
+  { value: "would_accept", label: "暂缓接受" },
 ];
 
 interface DecisionNotice {
@@ -71,7 +78,7 @@ export function DecisionsPanel({
     }
     const trimmedNote = note.trim();
     try {
-      const created = await feedback.mutateAsync({
+      await feedback.mutateAsync({
         decisionId: decision.id,
         body: {
           verdict,
@@ -79,7 +86,7 @@ export function DecisionsPanel({
           note: trimmedNote || null,
         },
       });
-      setNotice({ tone: "success", text: `已记录反馈 ${created.id}（不改变历史 decision）。` });
+      setNotice({ tone: "success", text: "已记录反馈，历史决策不会被改写。" });
       setOpenId(null);
     } catch (cause) {
       setFormError(describeError(cause));
@@ -89,7 +96,6 @@ export function DecisionsPanel({
   return (
     <PanelSection
       title="Milo 决策"
-      description="mode / outcome / reason / matched_rule / confidence；可提交人工纠偏（进入评测候选，不重放旧事件）。"
       testId="decisions-panel"
       actions={
         <Button size="xs" variant="outline" onClick={() => void query.refetch()} disabled={query.isFetching}>
@@ -110,7 +116,6 @@ export function DecisionsPanel({
         <EmptyState
           icon={<ScaleIcon className="size-4" />}
           title="暂无决策记录"
-          description="Milo 处理 Inbox 事件后会在这里留下决策审计。"
         />
       ) : (
         <ul className="space-y-2" data-testid="decision-list">
@@ -130,15 +135,11 @@ export function DecisionsPanel({
                 }`}
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <Pill tone="info">{labelFor(
-                    Object.entries(DECISION_MODE_LABELS).map(([value, label]) => ({ value, label })),
-                    decision.mode,
-                  )}</Pill>
+                  <Pill tone="info">{MODE_LABELS[decision.mode] ?? decision.mode}</Pill>
                   <Pill tone={OUTCOME_TONES[decision.outcome] ?? "neutral"}>
-                    {DECISION_OUTCOME_TEXT[decision.outcome] ?? decision.outcome}
+                    {OUTCOME_LABELS[decision.outcome] ?? decision.outcome}
                   </Pill>
                   {decision.needs_approval && <Pill tone="warning">需审批</Pill>}
-                  <span className="font-mono text-[10px] text-muted-foreground">{decision.id}</span>
                   <span className="ml-auto text-[11px] text-muted-foreground">
                     {formatDateTime(decision.created_at)}
                   </span>
@@ -146,11 +147,11 @@ export function DecisionsPanel({
                 <p className="mt-2 text-xs leading-relaxed text-foreground">{decision.reason}</p>
                 <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
                   <div>
-                    <dt className="inline">matched_rule：</dt>
+                    <dt className="inline">命中规则：</dt>
                     <dd className="inline font-mono text-body">{decision.matched_rule ?? "—"}</dd>
                   </div>
                   <div>
-                    <dt className="inline">confidence：</dt>
+                    <dt className="inline">置信度：</dt>
                     <dd className="inline text-body">
                       {typeof decision.confidence === "number"
                         ? decision.confidence.toFixed(2)
@@ -158,18 +159,18 @@ export function DecisionsPanel({
                     </dd>
                   </div>
                   <div>
-                    <dt className="inline">model：</dt>
+                    <dt className="inline">模型：</dt>
                     <dd className="inline text-body">{decision.model ?? "—"}</dd>
                   </div>
                   {typeof decision.latency_ms === "number" && (
                     <div>
-                      <dt className="inline">latency：</dt>
+                      <dt className="inline">耗时：</dt>
                       <dd className="inline text-body">{decision.latency_ms}ms</dd>
                     </div>
                   )}
                   {decision.event_id && (
                     <div>
-                      <dt className="inline">event：</dt>
+                      <dt className="inline">事件：</dt>
                       <dd className="inline font-mono text-body">{decision.event_id}</dd>
                     </div>
                   )}
@@ -213,7 +214,7 @@ export function DecisionsPanel({
                             value={correctionOutcome}
                             onChange={setCorrectionOutcome}
                           >
-                            {DECISION_CORRECTION_OPTIONS.map((item) => (
+                            {CORRECTION_OUTCOMES.map((item) => (
                               <option key={item.value} value={item.value}>
                                 {item.label}
                               </option>

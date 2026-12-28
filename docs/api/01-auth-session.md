@@ -1,6 +1,6 @@
 # 01 · 认证、首访与首页
 
-> 相关：ADR-0016、04 §6.13、架构 §8.1。所有 `/api` 路径在工作台 Host 上；认证通过 `sa_owner` Cookie。
+> 相关：ADR-0016、ADR-0017、04 §6.13、架构 §8.1。所有 `/api` 路径在工作台 Host 上；认证通过 `sa_owner` Cookie。演示共享身份模式见 §2.1。
 
 ## 1. 健康检查
 
@@ -17,7 +17,7 @@
 就绪探针：检查 PostgreSQL 可连接、Alembic 迁移完成、存在启用的 `provider_configs(scope=system, is_default=true, kind=llm)`，以及 S3/本地资产存储配置可用（只读探测）。
 
 - 200：`{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"...","adapter":"deepseek","default_model":"deepseek-chat"}}`
-- 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`
+- 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`；数据库/迁移/资产存储不可用时 `error.code` 为 `service_unavailable`（配置不完整时同为 `service_unavailable`）
 - 该端点不返回密钥/内部连接串；不暴露于应用子域（仅工作台 Host）。
 
 ## 2. 首访与匿名 Owner
@@ -35,6 +35,7 @@
 2. 校验 `provider_configs` 存在启用的 system default；缺失返回 503（见下），不返回可用工作区。
 3. 设置响应头：`Set-Cookie: sa_owner=<token>; HttpOnly; Secure; SameSite=Lax; Path=/`（**不设 Domain**）。
 4. `DEMO_TOOLS_ENABLED=true` 时，可为新 owner 创建 `is_mock=true` 的 mock 连接器账号并安装最小 mock 工具；默认关闭。
+5. `DEMO_SHARED_OWNER=true`（演示共享身份模式，ADR-0017）时：忽略请求中的 per-device Cookie，始终复用/创建 `SHA-256(DEMO_SHARED_OWNER_TOKEN)` 对应的同一个演示 owner（首次创建 `owner_created=true`，之后 `false`）；仍下发 `sa_owner` Cookie，属性与默认路径相同（`HttpOnly`、`Secure`、`SameSite=Lax`、无 `Domain`）；共享 token 不出现在响应 body/日志。`features.demo_shared_owner` 为 `true`。
 
 **请求**：无 body（或 `{}`）。
 
@@ -59,6 +60,7 @@
   "system_provider_ok": true,
   "features": {
     "demo_tools": false,
+    "demo_shared_owner": false,
     "aigc": "mock",
     "custom_agents": false
   },
@@ -66,7 +68,7 @@
     "message_chars": 32000,
     "conversation_queue": 20,
     "message_attachments": 4,
-    "quota_enforcement": "placeholder"
+    "quota_enforcement": "enforced"
   }
 }
 ```
@@ -88,12 +90,22 @@
   "default_project_id": "9d1e...",
   "project_count": 1,
   "system_provider_ok": true,
-  "features": {"demo_tools": false, "aigc": "mock", "custom_agents": false},
-  "limits": {"message_chars": 32000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "placeholder"}
+  "features": {"demo_tools": false, "demo_shared_owner": false, "aigc": "mock", "custom_agents": false},
+  "limits": {"message_chars": 32000, "conversation_queue": 20, "message_attachments": 4, "quota_enforcement": "enforced"}
 }
 ```
 
 - 401 `unauthenticated`：无有效 Cookie（客户端应调用 bootstrap）。
+
+### 2.1 演示共享身份模式（`DEMO_SHARED_OWNER`）
+
+默认关闭（`false`）：每个浏览器独立匿名 owner，跨 owner 访问返回 404。设为 `true` 时（线上演示 ConfigMap 已开启）：
+
+- `POST /api/session/bootstrap` 总是指向同一个共享演示 owner（固定 `DEMO_SHARED_OWNER_TOKEN` 的 SHA-256），无论是否带 Cookie；旧 per-device Cookie 被忽略，不创建新 owner 行。
+- `GET /api/session` 等所有 owner 解析路径同样解析到共享 owner；因此没有 Cookie 或带旧 Cookie 也能读取同一工作区（前提是共享 owner 已 bootstrap，否则仍 401）。
+- 共享 owner 是普通 owner，项目/会话/资源过滤、Host、namespace、资产、SSE、eval、webhook 隔离逻辑全部不变。
+- `features.demo_shared_owner`（bootstrap 与 `GET /api/session` 均返回）指示当前是否处于演示模式，供前端显示共享身份提示。
+- 代价：所有访客共享同一份可读写内容（无逐人隐私、无逐用户限流）。风险、备份与关闭方式见 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md) §3 与 ADR-0017。
 
 ## 3. 首页
 
@@ -161,7 +173,7 @@
 
 - 行为：事务写 `messages(status=queued, queue_order)` + `message_attachments` + `inbox_events(source=chat|home, source_id=message.id, dedupe_key=chat:{message.id})`；响应 `202`。
 - **Issue 产生**：默认项目下的显式交付请求由 Milo/领域服务在决定执行交付工作时创建 Issue（`source` 标记 home/chat）；纯问答/解释类请求可不建 Issue。该流程是异步的，客户端通过 SSE 或 `GET /api/issues` 看到。
-- 出错：400 `empty_message`、413/422 校验失败、409 `message_queue_full`、415/422 附件不可用（非 ready/跨项目/超过 4 个）。
+- 出错：422 `empty_message` / `message_too_long` / `invalid_attachment`（非 ready/跨项目/重复/超过 4 个）、404 `asset_not_found` / `conversation_not_found`、409 `message_queue_full`。
 
 ## 4. 典型调用序列
 

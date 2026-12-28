@@ -201,16 +201,16 @@ describe("AgentsPage", () => {
     const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
     await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
 
-    const keyInput = screen.getByLabelText("只读字段 key") as HTMLInputElement;
-    expect(keyInput).toBeDisabled();
-    expect(keyInput.value).toBe("milo");
-    expect(screen.getByLabelText("只读字段 name")).toBeDisabled();
-    expect(screen.getByLabelText("只读字段 role")).toBeDisabled();
-    expect(screen.getByLabelText("只读字段 description")).toBeDisabled();
+    expect(screen.queryByLabelText("只读字段 key")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("只读字段 name")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("只读字段 role")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("只读字段 description")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("高级 · 系统字段"));
+    expect(screen.getByTestId("agent-key")).toHaveTextContent("milo");
+    expect(screen.getByTestId("agent-revision")).toHaveTextContent("3");
 
     expect(await screen.findByTestId("effective-model-name")).toHaveTextContent("deepseek-chat");
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("系统默认");
-    expect(screen.getByText("revision 3")).toBeInTheDocument();
+    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("跟随系统默认");
 
     // System provider is shown as a read-only option and exposes only the secret ref name.
     const providerSelect = screen.getByLabelText("模型 Provider");
@@ -227,7 +227,7 @@ describe("AgentsPage", () => {
     // Switch to Nova: detail panel remounts with Nova's saved model and skill binding.
     fireEvent.click(screen.getByTestId("agent-list-item-nova"));
     expect(await screen.findByTestId("effective-model-name")).toHaveTextContent("gpt-4.1-mini");
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("Agent 配置");
+    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("智能体配置");
     await waitFor(() =>
       expect((screen.getByLabelText("系统提示词") as HTMLTextAreaElement).value).toBe(
         "你是 Nova，负责编写页面与样式。",
@@ -255,8 +255,7 @@ describe("AgentsPage", () => {
     fireEvent.click(saveButton);
 
     const success = await screen.findByTestId("agent-config-success");
-    expect(success).toHaveTextContent("revision 4");
-    expect(success).toHaveTextContent("gpt-4.1-mini");
+    expect(success).toHaveTextContent("已保存");
 
     const patchCall = fetchCalls(fetchMock).find(
       ([url, init]) => url === "/api/agents/a_milo" && init.method === "PATCH",
@@ -276,8 +275,8 @@ describe("AgentsPage", () => {
     }
 
     await waitFor(() => expect(screen.getByTestId("effective-model-name")).toHaveTextContent("gpt-4.1-mini"));
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("Agent 配置");
-    expect(screen.getByText("revision 4")).toBeInTheDocument();
+    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("智能体配置");
+    await waitFor(() => expect(screen.getByTestId("agent-revision")).toHaveTextContent("4"));
   });
 
   it("validates params locally (JSON object, no secret keys) and surfaces readable 422/403 API errors", async () => {
@@ -339,7 +338,7 @@ describe("AgentsPage", () => {
     expect(screen.getByTestId("save-agent-skills")).toBeEnabled();
     fireEvent.click(screen.getByTestId("save-agent-skills"));
 
-    expect(await screen.findByTestId("agent-skills-success")).toHaveTextContent("revision 4");
+    expect(await screen.findByTestId("agent-skills-success")).toHaveTextContent("已保存");
     const putCall = fetchCalls(fetchMock).find(
       ([url, init]) => url === "/api/agents/a_milo/skills" && init.method === "PUT",
     );
@@ -366,7 +365,7 @@ describe("AgentsPage", () => {
     // Add connector grant for the mock Gmail account.
     const accountSelect = await screen.findByLabelText("添加连接器账号");
     openSelect(accountSelect);
-    const accountOption = await screen.findByRole("option", { name: /gmail.*mock/ });
+    const accountOption = await screen.findByRole("option", { name: /Gmail.*Mock/ });
     expect(accountOption).toBeInTheDocument();
     fireEvent.click(accountOption);
     fireEvent.click(screen.getByTestId("add-connector-grant"));
@@ -391,7 +390,7 @@ describe("AgentsPage", () => {
     fireEvent.click(within(mediaRow).getByLabelText("工具 generate_image"));
 
     fireEvent.click(screen.getByTestId("save-agent-grants"));
-    expect(await screen.findByTestId("agent-grants-success")).toHaveTextContent("revision 4");
+    expect(await screen.findByTestId("agent-grants-success")).toHaveTextContent("已保存");
 
     const putCall = fetchCalls(fetchMock).find(
       ([url, init]) => url === "/api/agents/a_milo/tool-grants" && init.method === "PUT",

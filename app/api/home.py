@@ -195,6 +195,16 @@ def post_home_message(
     else:
         conversation, _created = ensure_main_conversation(session, default_project)
 
+    from app.domain.token_usage import TokenBudgetExceeded, check_token_budget
+
+    try:
+        check_token_budget(
+            session,
+            owner_token_hash=owner_token_hash,
+            project_id=default_project.id,
+        )
+    except TokenBudgetExceeded as exc:
+        raise exc.to_app_error() from exc
     key = validate_idempotency_key(idempotency_key)
     idempotency = None
     if key is not None:

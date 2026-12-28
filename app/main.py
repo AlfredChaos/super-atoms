@@ -33,7 +33,7 @@ from app.api.health import router as health_router
 from app.api.home import router as home_router
 from app.api.issues import router as issues_router
 from app.api.messages import router as messages_router
-from app.api.middleware import OriginCheckMiddleware, RequestIdMiddleware
+from app.api.middleware import OriginCheckMiddleware, RateLimitMiddleware, RequestIdMiddleware
 from app.api.projects import router as projects_router
 from app.api.providers import router as providers_router
 from app.api.publish import router as publish_router
@@ -49,6 +49,7 @@ from app.core.config import get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.ratelimit import RateLimiter, load_rate_limit_config
 
 logger = logging.getLogger("super_atoms.main")
 
@@ -95,8 +96,11 @@ def create_app() -> FastAPI:
     if dist is not None:
         root, index = dist
         application.add_middleware(FrontendStaticMiddleware, root=root, index=index)
+    limiter = RateLimiter(load_rate_limit_config())
+    application.state.rate_limiter = limiter
     application.add_middleware(OriginCheckMiddleware)
     application.add_middleware(HostRoutingMiddleware)
+    application.add_middleware(RateLimitMiddleware, limiter=limiter)
     application.add_middleware(RequestIdMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)

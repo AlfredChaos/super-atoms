@@ -1,13 +1,12 @@
+import { useCallback, useEffect, useState, type CSSProperties } from "react";
 import {
   AtomIcon,
   BotIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
   ClockIcon,
-  FlaskConicalIcon,
   FolderKanbanIcon,
   HomeIcon,
-  LayoutDashboardIcon,
-  PlugIcon,
   PlusIcon,
   SettingsIcon,
   SparklesIcon,
@@ -15,7 +14,7 @@ import {
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { cn } from "cn";
 
-import { PROJECT_STATUS_LABELS } from "@/lib/format";
+import { NavProjectItem } from "@/components/NavProjectItem";
 import { useProjects, useSession } from "@/lib/queries";
 
 const PRIMARY_NAV = [
@@ -26,151 +25,251 @@ const PRIMARY_NAV = [
   { to: "/skills", label: "技能", icon: SparklesIcon, end: false },
 ] as const;
 
-const SECONDARY_NAV = [
-  { to: "/console", label: "控制台", icon: LayoutDashboardIcon },
-  { to: "/eval", label: "评测", icon: FlaskConicalIcon },
-  { to: "/connectors", label: "连接器", icon: PlugIcon },
-] as const;
-
-function navLinkClass({ isActive }: { isActive: boolean }): string {
+function navLinkClass({ isActive, collapsed }: { isActive: boolean; collapsed: boolean }): string {
   return cn(
-    "flex items-center gap-2.5 rounded-full px-3 py-1.5 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+    "flex items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+    collapsed ? "size-8 justify-center rounded-lg" : "h-[34px] gap-2.5 rounded-[10px] px-2.5 text-[13px]",
     isActive
       ? "bg-secondary font-medium text-foreground"
       : "text-body hover:bg-muted hover:text-foreground",
   );
 }
 
-export function GlobalNav({ className }: { className?: string } = {}) {
+export interface GlobalNavProps {
+  className?: string;
+  style?: CSSProperties;
+  collapsed?: boolean;
+  onToggleCollapse?: () => void;
+}
+
+export function GlobalNav({
+  className,
+  style,
+  collapsed = false,
+  onToggleCollapse,
+}: GlobalNavProps = {}) {
   const location = useLocation();
   const projectsQuery = useProjects();
   const session = useSession().data;
   const projects = projectsQuery.data ?? [];
+  const projectCount = projects.length > 0 ? projects.length : (session?.project_count ?? 0);
+
+  const activeProjectMatch = location.pathname.match(/^\/projects\/([^/]+)/);
+  const activeProjectId = activeProjectMatch ? decodeURIComponent(activeProjectMatch[1]) : null;
+  const [expandedProjects, setExpandedProjects] = useState<Record<string, boolean>>(() =>
+    activeProjectId ? { [activeProjectId]: true } : {},
+  );
+
+  useEffect(() => {
+    if (!activeProjectId) return;
+    setExpandedProjects((previous) =>
+      previous[activeProjectId] ? previous : { ...previous, [activeProjectId]: true },
+    );
+  }, [activeProjectId]);
+
+  const setProjectExpanded = useCallback((projectId: string, expanded: boolean) => {
+    setExpandedProjects((previous) =>
+      previous[projectId] === expanded ? previous : { ...previous, [projectId]: expanded },
+    );
+  }, []);
+
+  const onSettings =
+    location.pathname === "/settings" || location.pathname.startsWith("/settings/");
 
   return (
     <aside
       aria-label="全局导航"
+      style={style}
       className={cn(
         "flex h-full shrink-0 flex-col border-r border-border bg-background",
-        className ?? "w-[220px]",
+        collapsed ? "px-2 pb-3 pt-3.5" : "px-3 pb-3 pt-3.5",
+        !style && !className && "w-[232px]",
+        className,
       )}
     >
-      <div className="flex h-12 items-center gap-2 px-4">
-        <AtomIcon className="size-4 text-primary" aria-hidden="true" />
-        <Link to="/" className="text-[15px] font-semibold tracking-tight text-foreground">
-          Super Atoms
-        </Link>
-      </div>
+      {collapsed ? (
+        <div className="flex flex-col items-center gap-1.5 pb-3">
+          <Link
+            to="/"
+            aria-label="Super Atoms 首页"
+            title="Super Atoms"
+            className="flex size-8 items-center justify-center rounded-lg text-primary outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <AtomIcon className="size-[18px]" aria-hidden="true" />
+          </Link>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              aria-label="展开侧边栏"
+              title="展开侧边栏"
+              onClick={onToggleCollapse}
+              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronRightIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="flex h-9 items-center gap-2 px-1 pb-3">
+          <AtomIcon className="size-[22px] shrink-0 text-primary" aria-hidden="true" />
+          <Link
+            to="/"
+            className="rounded-md text-[17px] font-extrabold leading-none tracking-[-0.02em] text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background"
+          >
+            Super <span className="text-primary">Atoms</span>
+          </Link>
+          {onToggleCollapse && (
+            <button
+              type="button"
+              aria-label="折叠侧边栏"
+              title="折叠侧边栏"
+              onClick={onToggleCollapse}
+              className="ml-auto flex size-[26px] items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
-      <nav className="flex flex-col gap-0.5 px-2 pt-2" aria-label="主导航">
+      <nav
+        className={cn("flex flex-col", collapsed ? "items-center gap-1" : "gap-0.5")}
+        aria-label="主导航"
+      >
         {PRIMARY_NAV.map((item) => {
           const Icon = item.icon;
           return (
-            <NavLink key={item.to} to={item.to} end={item.end} className={navLinkClass}>
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.end}
+              aria-label={collapsed ? item.label : undefined}
+              title={collapsed ? item.label : undefined}
+              className={(props) => navLinkClass({ isActive: props.isActive, collapsed })}
+            >
               <Icon className="size-4 shrink-0" aria-hidden="true" />
-              <span>{item.label}</span>
+              {!collapsed && <span>{item.label}</span>}
             </NavLink>
           );
         })}
       </nav>
 
-      <div className="mx-4 my-3 border-t border-border" />
+      <div className={cn("border-t border-border", collapsed ? "my-3 w-8 self-center" : "mx-1 my-3.5")} />
 
-      <div className="flex min-h-0 flex-1 flex-col px-2">
-        <div className="flex items-center justify-between px-2 pb-1 text-[11px] text-muted-foreground">
-          <span>项目 {projects.length > 0 ? projects.length : session?.project_count ?? ""}</span>
-          <Link
-            to="/projects?new=1"
-            aria-label="新建项目"
-            title="新建项目"
-            className="flex size-5 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <PlusIcon className="size-3.5" aria-hidden="true" />
-          </Link>
-        </div>
+      <div className="flex min-h-0 flex-1 flex-col">
+        {collapsed ? (
+          <div className="flex flex-col items-center pb-1.5">
+            <Link
+              to="/projects?new=1"
+              aria-label="新建项目"
+              title="新建项目"
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PlusIcon className="size-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        ) : (
+          <div className="flex items-center gap-1.5 px-1 pb-1.5">
+            <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">
+              项目
+            </span>
+            <span className="text-[10px] tabular-nums text-muted-foreground">{projectCount}</span>
+            <Link
+              to="/projects?new=1"
+              aria-label="新建项目"
+              title="新建项目"
+              className="ml-auto flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PlusIcon className="size-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        )}
+
         <div
-          className="scrollbar-thin flex flex-col gap-0.5 overflow-y-auto"
+          className={cn(
+            "scrollbar-thin flex flex-col overflow-y-auto",
+            collapsed ? "items-center gap-1" : "gap-1",
+          )}
           data-testid="nav-project-list"
         >
-          {projectsQuery.isLoading && (
-            <span className="px-2 py-2 text-[11px] text-muted-foreground">正在加载项目…</span>
-          )}
-          {projectsQuery.error && (
-            <div className="px-2 py-2 text-[11px] text-muted-foreground">
-              <p>无法加载项目</p>
+          {projectsQuery.isLoading &&
+            (collapsed ? (
+              <span className="py-2 text-[10px] text-muted-foreground">…</span>
+            ) : (
+              <span className="px-2 py-2 text-[11px] text-muted-foreground">正在加载项目…</span>
+            ))}
+          {projectsQuery.error &&
+            (collapsed ? (
               <button
                 type="button"
+                aria-label="重试加载项目"
+                title="重试加载项目"
                 onClick={() => void projectsQuery.refetch()}
-                className="mt-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-7 items-center justify-center rounded-full border border-border text-[11px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
-                重试
+                ↻
               </button>
-            </div>
-          )}
+            ) : (
+              <div className="px-2 py-2 text-[11px] text-muted-foreground">
+                <p>无法加载项目</p>
+                <button
+                  type="button"
+                  onClick={() => void projectsQuery.refetch()}
+                  className="mt-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  重试
+                </button>
+              </div>
+            ))}
           {!projectsQuery.isLoading &&
             !projectsQuery.error &&
-            projects.map((project) => {
-              const active =
-                location.pathname === `/projects/${project.id}` ||
-                location.pathname.startsWith(`/projects/${project.id}/`);
-              return (
-                <Link
-                  key={project.id}
-                  to={`/projects/${project.id}`}
-                  aria-current={active ? "page" : undefined}
-                  data-project-id={project.id}
-                  className={cn(
-                    "group flex items-start gap-2 rounded-lg px-2 py-2 text-[13px] outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
-                    active && "bg-secondary font-medium",
-                  )}
-                >
-                  <ChevronRightIcon
-                    className="mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0">
-                    <span className="block truncate font-medium text-foreground">
-                      {project.name || "未命名项目"}
-                      {project.is_default && (
-                        <span className="ml-1 rounded bg-background px-1 py-0.5 text-[9px] font-normal text-muted-foreground">
-                          默认
-                        </span>
-                      )}
-                    </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">
-                      {project.key ?? "—"} · {PROJECT_STATUS_LABELS[project.status] ?? project.status}
-                    </span>
-                  </span>
-                </Link>
-              );
-            })}
-        </div>
-
-        <div className="mt-4 border-t border-border pt-2">
-          <div className="px-2 pb-1 text-[11px] text-muted-foreground">工作区</div>
-          {SECONDARY_NAV.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink key={item.to} to={item.to} className={navLinkClass}>
-                <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </NavLink>
-            );
-          })}
+            projects.map((project) => (
+              <NavProjectItem
+                key={project.id}
+                project={project}
+                collapsed={collapsed}
+                expanded={Boolean(expandedProjects[project.id])}
+                setExpanded={(next) => setProjectExpanded(project.id, next)}
+              />
+            ))}
         </div>
       </div>
 
-      <div className="flex items-center gap-2 border-t border-border px-4 py-3">
-        <div className="flex size-7 items-center justify-center rounded-full bg-secondary text-xs font-medium text-foreground">
-          访
+      <div
+        className={cn(
+          "mt-3 flex items-center border-t border-border pt-2.5",
+          collapsed ? "flex-col gap-2" : "gap-2.5",
+        )}
+      >
+        <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-semibold text-primary">
+          匿
         </div>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-medium text-foreground">匿名 Owner</div>
-          <div className="truncate text-[11px] text-muted-foreground">
-            {session?.default_project_id ? "本机 Cookie 会话" : "本机匿名会话"}
+        {!collapsed && (
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-semibold leading-tight text-foreground">
+              匿名 Owner
+            </div>
+            <div className="truncate font-mono text-[9.5px] tracking-[0.06em] text-muted-foreground">
+              OWNER · {projectCount} 个项目
+            </div>
           </div>
-        </div>
-        <SettingsIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+        )}
+        <Link
+          to="/settings"
+          aria-label="设置"
+          title="设置"
+          aria-current={onSettings ? "page" : undefined}
+          data-active={onSettings ? "true" : undefined}
+          className={cn(
+            "flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+            !collapsed && "ml-auto",
+            onSettings
+              ? "bg-secondary text-foreground"
+              : "text-muted-foreground hover:bg-muted hover:text-foreground",
+          )}
+        >
+          <SettingsIcon className="size-4" aria-hidden="true" />
+        </Link>
       </div>
     </aside>
   );

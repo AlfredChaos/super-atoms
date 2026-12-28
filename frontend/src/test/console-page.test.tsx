@@ -430,7 +430,7 @@ describe("ConsolePage", () => {
     const link = await screen.findByTestId("needs-you-oauth-link");
     expect(link).toHaveAttribute("href", "https://example.test/oauth/authorize?state=abc");
     expect(link).toHaveAttribute("target", "_blank");
-    expect(screen.getByTestId("needs-you-oauth-connectors")).toHaveAttribute("href", "/connectors");
+    expect(screen.getByTestId("needs-you-oauth-connectors")).toHaveAttribute("href", "/settings/connectors");
   });
 
   it("shows not_ready health state with checks and error code", async () => {

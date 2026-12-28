@@ -1,6 +1,6 @@
 import { lazy, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 
 import { AppShell } from "@/components/AppShell";
 import { BootstrapGate } from "@/components/BootstrapGate";
@@ -18,9 +18,7 @@ const WorkspacePage = lazy(() => import("@/pages/WorkspacePage"));
 const SchedulesPage = lazy(() => import("@/pages/SchedulesPage"));
 const AgentsPage = lazy(() => import("@/pages/AgentsPage"));
 const SkillsPage = lazy(() => import("@/pages/SkillsPage"));
-const ConsolePage = lazy(() => import("@/pages/ConsolePage"));
-const EvalPage = lazy(() => import("@/pages/EvalPage"));
-const ConnectorsPage = lazy(() => import("@/pages/ConnectorsPage"));
+const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
 
 export default function App() {
@@ -41,9 +39,13 @@ export default function App() {
                   <Route path="schedules" element={<SchedulesPage />} />
                   <Route path="agents" element={<AgentsPage />} />
                   <Route path="skills" element={<SkillsPage />} />
-                  <Route path="console" element={<ConsolePage />} />
-                  <Route path="eval" element={<EvalPage />} />
-                  <Route path="connectors" element={<ConnectorsPage />} />
+                  <Route path="settings" element={<SettingsPage />} />
+                  <Route path="settings/console" element={<SettingsPage section="console" />} />
+                  <Route path="settings/eval" element={<SettingsPage section="eval" />} />
+                  <Route path="settings/connectors" element={<SettingsPage section="connectors" />} />
+                  <Route path="console" element={<Navigate to="/settings/console" replace />} />
+                  <Route path="eval" element={<Navigate to="/settings/eval" replace />} />
+                  <Route path="connectors" element={<Navigate to="/settings/connectors" replace />} />
                   <Route
                     path="provider-error"
                     element={<ProviderErrorPage error={undefined} />}

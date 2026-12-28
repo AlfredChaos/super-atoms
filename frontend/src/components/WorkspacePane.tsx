@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Maximize2Icon } from "lucide-react";
+import { Maximize2Icon, Minimize2Icon, PanelRightCloseIcon } from "lucide-react";
 import { cn } from "cn";
 
 import { RouteLoading } from "@/components/states";
@@ -32,6 +32,10 @@ export interface WorkspacePaneProps {
   onOpenPreview?: (versionId: string) => void;
   onOpenCard?: (cardId: string, card?: Card) => void;
   onOpenBot?: (bot: CanvasBotInfo) => void;
+  width?: number;
+  maximized?: boolean;
+  onCollapse?: () => void;
+  onToggleMaximize?: () => void;
 }
 
 /**
@@ -49,20 +53,29 @@ export function WorkspacePane({
   onOpenPreview,
   onOpenCard,
   onOpenBot,
+  width,
+  maximized = false,
+  onCollapse,
+  onToggleMaximize,
 }: WorkspacePaneProps) {
   const activeTab = controlledTab ?? "overview";
   const setActiveTab = onTabChange ?? (() => undefined);
   const narrow = useNarrowViewport();
+  const isMaximized = !narrow && maximized;
 
   return (
     <section
       aria-label="项目工作区"
       data-testid="workspace-pane"
+      data-state={isMaximized ? "maximized" : "open"}
+      style={!narrow && !isMaximized && width ? { width } : undefined}
       className={cn(
         "flex h-full min-h-0 flex-col bg-background",
         narrow
           ? "w-full min-w-0"
-          : "w-[42%] min-w-[430px] max-w-[600px] shrink-0 border-l border-border",
+          : isMaximized
+            ? "w-full min-w-0 flex-1 border-l-0"
+            : "min-w-[320px] max-w-[calc(100%-320px)] shrink-0 border-l border-border",
       )}
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-3">
@@ -95,17 +108,38 @@ export function WorkspacePane({
             );
           })}
         </div>
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <Suspense fallback={null}>
             <EventsBadge />
           </Suspense>
-          <button
-            type="button"
-            aria-label="最大化工作区（占位）"
-            className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Maximize2Icon className="size-3.5" aria-hidden="true" />
-          </button>
+          {!narrow && onToggleMaximize && (
+            <button
+              type="button"
+              aria-label={maximized ? "还原工作区" : "最大化工作区"}
+              title={maximized ? "还原工作区" : "最大化工作区"}
+              data-testid="workspace-maximize"
+              onClick={onToggleMaximize}
+              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {maximized ? (
+                <Minimize2Icon className="size-3.5" aria-hidden="true" />
+              ) : (
+                <Maximize2Icon className="size-3.5" aria-hidden="true" />
+              )}
+            </button>
+          )}
+          {!narrow && onCollapse && (
+            <button
+              type="button"
+              aria-label="折叠侧栏"
+              title="折叠侧栏"
+              data-testid="workspace-collapse"
+              onClick={onCollapse}
+              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <PanelRightCloseIcon className="size-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
 

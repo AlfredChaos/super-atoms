@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+
+// Lazy route/tab chunks and first-mount queries can exceed Testing Library's
+// 1s default on slow CI machines; give findBy*/waitFor a single 5s budget.
+configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
   cleanup();

@@ -26,5 +26,8 @@ export default defineConfig({
     environment: 'jsdom',
     setupFiles: './src/test/setup.ts',
     css: true,
+    // Keep the per-test budget above asyncUtilTimeout (5s) so slow CI reports
+    // the failing assertion instead of a bare TestTimeoutError.
+    testTimeout: 15_000,
   },
 })

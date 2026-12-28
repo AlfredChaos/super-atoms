@@ -384,7 +384,7 @@ describe("ConsolePage", () => {
     expect(await screen.findAllByTestId("needs-you-item")).toHaveLength(2);
     expect(screen.getAllByTestId("needs-you-open-card")[0]).toHaveAttribute(
       "href",
-      `/projects/${PROJECT_ID}?conversation=c_1`,
+      `/projects/${PROJECT_ID}/workspace?conversation=c_1`,
     );
 
     fireEvent.click(screen.getByRole("button", { name: "批准" }));

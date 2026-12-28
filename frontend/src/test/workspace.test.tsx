@@ -154,7 +154,7 @@ function LocationProbe() {
 function SwitchProjectButton() {
   const navigate = useNavigate();
   return (
-    <button type="button" onClick={() => navigate(`/projects/${P2}`)}>
+    <button type="button" onClick={() => navigate(`/projects/${P2}/workspace`)}>
       切项目
     </button>
   );
@@ -180,7 +180,7 @@ function renderWorkspace(route: string) {
       <MemoryRouter initialEntries={[route]}>
         <SwitchProjectButton />
         <Routes>
-          <Route path="/projects/:id" element={<WorkspacePage />} />
+          <Route path="/projects/:id/workspace" element={<WorkspacePage />} />
         </Routes>
         <LocationProbe />
       </MemoryRouter>
@@ -202,7 +202,7 @@ describe("WorkspacePage narrow layout (<1024px)", () => {
   it("stacks chat and workspace behind a 聊天/工作区 switch and keeps both mounted", async () => {
     mockNarrowViewport();
     installWorkspaceApi();
-    renderWorkspace(`/projects/${PROJECT_ID}`);
+    renderWorkspace(`/projects/${PROJECT_ID}/workspace`);
 
     expect(await screen.findByTestId("workspace-narrow-switch")).toBeInTheDocument();
     expect(screen.getByTestId("narrow-tab-chat")).toHaveAttribute("aria-selected", "true");
@@ -228,7 +228,7 @@ describe("WorkspacePage orchestration", () => {
 
   it("resolves the default 主聊天 conversation, streams SSE into the store/overview/chat and syncs version cards with the preview tab", async () => {
     const { pushTo, fetchMock } = installWorkspaceApi();
-    renderWorkspace(`/projects/${PROJECT_ID}`);
+    renderWorkspace(`/projects/${PROJECT_ID}/workspace`);
 
     // Default conversation resolution: 主聊天 (c_1) wins over the newer-looking 菜单改版 (c_2).
     expect(await screen.findByTestId("message-m_1")).toBeInTheDocument();
@@ -357,10 +357,10 @@ describe("WorkspacePage orchestration", () => {
 
   it("honours ?conversation=, switches conversations through the tab list and clears the param when switching projects", async () => {
     const { fetchMock, streams } = installWorkspaceApi();
-    renderWorkspace(`/projects/${PROJECT_ID}?conversation=c_2`);
+    renderWorkspace(`/projects/${PROJECT_ID}/workspace?conversation=c_2`);
 
     expect(await screen.findByTestId("location-probe")).toHaveTextContent(
-      `/projects/${PROJECT_ID}?conversation=c_2`,
+      `/projects/${PROJECT_ID}/workspace?conversation=c_2`,
     );
     await waitFor(() =>
       expect(fetchCalls(fetchMock).some(([url]) => url.startsWith("/api/conversations/c_2/messages"))).toBe(true),
@@ -373,7 +373,7 @@ describe("WorkspacePage orchestration", () => {
     fireEvent.click(within(tabs).getByRole("tab", { name: "主聊天" }));
     await waitFor(() => expect(screen.getByTestId("message-m_1")).toBeInTheDocument());
     expect(screen.getByTestId("location-probe")).toHaveTextContent(
-      `/projects/${PROJECT_ID}?conversation=${CONVERSATION_ID}`,
+      `/projects/${PROJECT_ID}/workspace?conversation=${CONVERSATION_ID}`,
     );
 
     await waitFor(() => expect(streams.has(PROJECT_ID)).toBe(true));
@@ -384,7 +384,7 @@ describe("WorkspacePage orchestration", () => {
     await waitFor(() => expect(streams.has(P2)).toBe(true));
     await waitFor(() => expect(useProjectEvents.getState().projectId).toBe(P2));
     expect(useProjectEvents.getState().bots).toEqual({});
-    await waitFor(() => expect(screen.getByTestId("location-probe")).toHaveTextContent(`/projects/${P2}`));
+    await waitFor(() => expect(screen.getByTestId("location-probe")).toHaveTextContent(`/projects/${P2}/workspace`));
     expect(await screen.findByTestId("chat-empty")).toBeInTheDocument();
     await waitFor(() =>
       expect(fetchCalls(fetchMock).some(([url]) => url.startsWith(`/api/projects/${P2}/conversations`))).toBe(true),

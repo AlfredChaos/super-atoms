@@ -1,0 +1,46 @@
+[
+  {
+    "name": "01-projects-list-1440x900",
+    "url": "http://127.0.0.1:4173/projects",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "file": "/Users/alfredchaos/orca/workspaces/super-atoms/w6-2-projects/docs/implementation/evidence/w6/projects/01-projects-list-1440x900.png",
+    "consoleErrors": [],
+    "pageErrors": []
+  },
+  {
+    "name": "02-project-detail-1440x900",
+    "url": "http://127.0.0.1:4173/projects/p_demo",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "file": "/Users/alfredchaos/orca/workspaces/super-atoms/w6-2-projects/docs/implementation/evidence/w6/projects/02-project-detail-1440x900.png",
+    "consoleErrors": [],
+    "pageErrors": []
+  },
+  {
+    "name": "03-projects-list-390x844",
+    "url": "http://127.0.0.1:4173/projects",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "file": "/Users/alfredchaos/orca/workspaces/super-atoms/w6-2-projects/docs/implementation/evidence/w6/projects/03-projects-list-390x844.png",
+    "consoleErrors": [],
+    "pageErrors": []
+  },
+  {
+    "name": "04-project-detail-390x844",
+    "url": "http://127.0.0.1:4173/projects/p_demo",
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "file": "/Users/alfredchaos/orca/workspaces/super-atoms/w6-2-projects/docs/implementation/evidence/w6/projects/04-project-detail-390x844.png",
+    "consoleErrors": [],
+    "pageErrors": []
+  }
+]

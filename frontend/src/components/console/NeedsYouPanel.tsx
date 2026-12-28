@@ -159,7 +159,7 @@ export function NeedsYouPanel({
                     {item.conversation_id ? (
                       <Button size="xs" variant="outline" asChild>
                         <Link
-                          to={`/projects/${encodeURIComponent(projectId)}?conversation=${encodeURIComponent(item.conversation_id)}`}
+                          to={`/projects/${encodeURIComponent(projectId)}/workspace?conversation=${encodeURIComponent(item.conversation_id)}`}
                           data-testid="needs-you-open-card"
                         >
                           打开会话卡片

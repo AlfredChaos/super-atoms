@@ -1,6 +1,5 @@
 import { create } from "zustand";
-import type { AvatarState } from "open-bot-avatar";
-import { avatarState } from "@/lib/avatar-state";
+import { avatarState, type AvatarState } from "@/lib/avatar-state";
 import { avatarStateForRunStep, avatarStateForTicketStage } from "@/lib/bot-status";
 import type {
   HelloPayload,
@@ -8,6 +7,7 @@ import type {
   ResyncPayload,
   SseStatus,
 } from "@/lib/sse";
+import type { OverviewRunStep } from "@/lib/types";
 
 export interface MessageSummary {
   id: string;
@@ -102,6 +102,11 @@ export interface ProjectEventState {
   requestResync: (resync: ResyncPayload) => void;
   markResynced: (lastSeq: number) => void;
   setConnection: (connection: SseStatus) => void;
+  hydrateRunSteps: (
+    projectId: string,
+    conversationId: string | null | undefined,
+    rows: OverviewRunStep[] | undefined,
+  ) => void;
 }
 
 const EMPTY_MESSAGES: Record<string, MessageSummary> = {};
@@ -114,6 +119,19 @@ const INITIAL_CANVAS = { revision: 0, pendingReload: false };
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function isTerminalStepStatus(status: string): boolean {
+  return status === "done" || status === "completed" || status === "failed" || status === "error";
+}
+
+function stepTimestamp(value: string | number | null | undefined, fallback: number): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return fallback;
 }
 
 function agentForTicket(
@@ -274,6 +292,7 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
       const agentKey = typeof data.agent_key === "string" ? data.agent_key : null;
       if (agentKey) {
         const now = Date.now();
+        const at = stepTimestamp(event.created_at, now);
         const ticketId =
           typeof data.ticket_id === "string"
             ? data.ticket_id
@@ -283,25 +302,27 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
         const key = `${ticketId ?? "ticket"}:${assignmentId ?? "assignment"}:${stepIndex}`;
         const previous = state.runSteps[key];
         const status = typeof data.status === "string" ? data.status : "working";
-        const finished = status === "done" || status === "failed" || status === "completed";
-        const step: RunStepSummary = {
-          key,
-          ticket_id: ticketId,
-          conversation_id: event.conversation_id ?? previous?.conversation_id ?? null,
-          assignment_id: assignmentId,
-          agent_key: agentKey,
-          step_index: stepIndex,
-          title: typeof data.title === "string" ? data.title : previous?.title ?? "执行步骤",
-          status,
-          detail: typeof data.detail === "string" ? data.detail : previous?.detail ?? null,
-          started_at: previous?.started_at ?? now,
-          updated_at: now,
-          finished_at: finished ? previous?.finished_at ?? now : null,
-        };
-        const runSteps = { ...state.runSteps, [key]: step };
-        patch.runSteps = runSteps;
-        const nextState = deriveStateFromSteps(agentKey, runSteps);
-        if (nextState) patch.bots = { ...state.bots, [agentKey]: nextState };
+        const finished = isTerminalStepStatus(status);
+        if (!previous || previous.updated_at <= at) {
+          const step: RunStepSummary = {
+            key,
+            ticket_id: ticketId,
+            conversation_id: event.conversation_id ?? previous?.conversation_id ?? null,
+            assignment_id: assignmentId,
+            agent_key: agentKey,
+            step_index: stepIndex,
+            title: typeof data.title === "string" ? data.title : previous?.title ?? "执行步骤",
+            status,
+            detail: typeof data.detail === "string" ? data.detail : previous?.detail ?? null,
+            started_at: Math.min(previous?.started_at ?? at, at),
+            updated_at: at,
+            finished_at: finished ? previous?.finished_at ?? at : null,
+          };
+          const runSteps = { ...state.runSteps, [key]: step };
+          patch.runSteps = runSteps;
+          const nextState = deriveStateFromSteps(agentKey, runSteps);
+          if (nextState) patch.bots = { ...state.bots, [agentKey]: nextState };
+        }
       }
     } else if (event.type === "ticket.updated") {
       const ticket = asRecord(data.ticket);
@@ -402,4 +423,54 @@ export const useProjectEvents = create<ProjectEventState>((set, get) => ({
   },
 
   setConnection: (connection) => set({ connection }),
+
+  hydrateRunSteps: (projectId, conversationId, rows) => {
+    const state = get();
+    if (state.projectId !== projectId) return;
+    if (!rows || rows.length === 0) return;
+    const now = Date.now();
+    const runSteps: Record<string, RunStepSummary> = { ...state.runSteps };
+    const updatedAgents = new Set<string>();
+    let changed = false;
+    for (const row of rows) {
+      const agentKey = typeof row.agent_key === "string" ? row.agent_key.trim() : "";
+      if (!agentKey) continue;
+      const ticketId = typeof row.ticket_id === "string" ? row.ticket_id : row.ticket_id ?? null;
+      const assignmentId = typeof row.assignment_id === "string" ? row.assignment_id : row.assignment_id ?? null;
+      const stepIndex = typeof row.step_index === "number" ? row.step_index : 0;
+      const key = `${ticketId ?? "ticket"}:${assignmentId ?? "assignment"}:${stepIndex}`;
+      const previous = runSteps[key];
+      const at = stepTimestamp(row.created_at, now);
+      // Merge by key; an older snapshot row must not overwrite a newer SSE step.
+      if (previous && previous.updated_at > at) continue;
+      const status = typeof row.status === "string" ? row.status : "working";
+      const finished = isTerminalStepStatus(status);
+      const step: RunStepSummary = {
+        key,
+        ticket_id: ticketId,
+        conversation_id: conversationId ?? previous?.conversation_id ?? null,
+        assignment_id: assignmentId,
+        agent_key: agentKey,
+        step_index: stepIndex,
+        title: typeof row.title === "string" && row.title.trim() ? row.title : previous?.title ?? "执行步骤",
+        status,
+        detail: typeof row.detail === "string" ? row.detail : row.detail ?? previous?.detail ?? null,
+        started_at: previous ? Math.min(previous.started_at, at) : at,
+        updated_at: at,
+        finished_at: finished ? previous?.finished_at ?? at : null,
+      };
+      runSteps[key] = step;
+      updatedAgents.add(agentKey);
+      changed = true;
+    }
+    if (!changed) return;
+    const patch: Partial<ProjectEventState> = { runSteps };
+    const bots = { ...state.bots };
+    for (const agentKey of updatedAgents) {
+      const derived = deriveStateFromSteps(agentKey, runSteps);
+      if (derived) bots[agentKey] = derived;
+    }
+    patch.bots = bots;
+    set(patch);
+  },
 }));

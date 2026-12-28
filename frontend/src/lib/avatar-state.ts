@@ -1,14 +1,6 @@
-import type { AvatarState } from "open-bot-avatar";
-
-/** The six stable states exposed by open-bot-avatar@0.5.2. */
-export const AVATAR_STATES: readonly AvatarState[] = [
-  "idle",
-  "thinking",
-  "working",
-  "waiting",
-  "blocked",
-  "done",
-];
+/** The six stable avatar states (docs/api/12). */
+export const AVATAR_STATES = ["idle", "thinking", "working", "waiting", "blocked", "done"] as const;
+export type AvatarState = (typeof AVATAR_STATES)[number];
 
 export const AVATAR_STATE_LABELS: Record<AvatarState, string> = {
   idle: "待命",
@@ -66,20 +58,12 @@ export interface BotProfile {
   role: string;
   /** Brand color from prototype/CONCEPT.md (Apricot Paper). */
   color: string;
-  /** Built-in open-bot-avatar example; brand glyphs are pending generate-avatar output. */
-  exampleId: string;
 }
 
-/*
- * Four bot definitions for S0-02. open-bot-avatar@0.5.2 ships only 7 built-in
- * examples and has no CLI generator; the brand glyphs (cat/rocket/shield/magnifier)
- * come from the repo's generate-avatar design prompt and are not bundled, so we
- * use the nearest built-in examples with the CONCEPT brand colors. Swap exampleId
- * for custom AvatarDefinitions when generated (see README known limitations).
- */
+/** Product-facing bot profiles aligned with prototype/direction-g.html (`AGENTS`). */
 export const BOT_PROFILES: Record<BotId, BotProfile> = {
-  milo: { id: "milo", name: "Milo", role: "管家 · 默认接待", color: "#f8a01c", exampleId: "chat" },
-  nova: { id: "nova", name: "Nova", role: "编码", color: "#1f7cf2", exampleId: "lightbulb" },
-  pip: { id: "pip", name: "Pip", role: "质检 · 验收与部署", color: "#1fbf68", exampleId: "barbell" },
-  scout: { id: "scout", name: "Scout", role: "调研", color: "#8b5cf6", exampleId: "sprout" },
+  milo: { id: "milo", name: "Milo", role: "管家 · 接待、调度、汇总", color: "#f8a01c" },
+  nova: { id: "nova", name: "Nova", role: "编码 · 页面与文件", color: "#1f7cf2" },
+  pip: { id: "pip", name: "Pip", role: "质检 · 验收与部署", color: "#1fbf68" },
+  scout: { id: "scout", name: "Scout", role: "调研 · 资料与参考", color: "#8b5cf6" },
 };

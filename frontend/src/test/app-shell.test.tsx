@@ -1,10 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("open-bot-avatar/dom", () => ({
-  mountAvatar: () => ({ update: () => undefined, destroy: () => undefined }),
-}));
-
 import App from "@/App";
 import {
   BOOTSTRAP,
@@ -106,9 +102,9 @@ describe("AppShell routing (S1 workbench)", () => {
     expect(await screen.findByTestId("bot-milo")).toHaveAttribute("data-bot-state", "idle");
     expect(await screen.findByTestId("bot-nova")).toHaveAttribute("data-bot-state", "working");
 
-    // Real chat timeline from REST snapshot.
+    // Real chat timeline from REST snapshot (admission decision cards stay hidden).
     expect(await screen.findByText("收到，已接收为交付任务，Nova 开始搭建页面。")).toBeInTheDocument();
-    expect(await screen.findByTestId("card-decision")).toBeInTheDocument();
+    expect(screen.queryByTestId("card-decision")).not.toBeInTheDocument();
     expect(await screen.findByTestId("card-preview")).toBeInTheDocument();
 
     // Global nav project list from GET /api/projects.

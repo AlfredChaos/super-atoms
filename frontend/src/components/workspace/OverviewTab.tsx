@@ -1,11 +1,10 @@
-import { useMemo } from "react";
 import { Link } from "react-router-dom";
-import { ChevronRightIcon, GitBranchIcon, UsersIcon } from "lucide-react";
+import { GitBranchIcon } from "lucide-react";
 
 import { BotAvatar } from "@/components/BotAvatar";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { botProfileFor } from "@/lib/agent";
+import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import {
   avatarState,
   AVATAR_STATE_LABELS,
@@ -17,7 +16,7 @@ import { describeError } from "@/lib/error-text";
 import { formatDateTime, PROJECT_STATUS_LABELS, VERSION_STATUS_LABELS } from "@/lib/format";
 import { useOverview, useProject } from "@/lib/queries";
 import { useProjectEvents } from "@/lib/sse-store";
-import type { NeedsYouItem, OverviewTeamMember, VersionTreeNode } from "@/lib/types";
+import type { OverviewTeamMember, VersionTreeNode } from "@/lib/types";
 
 interface RosterEntry {
   key: string;
@@ -42,10 +41,11 @@ function rosterFromOverview(
   for (const member of team ?? []) {
     const profile = botProfileFor(member.key);
     const key = normalizeBotKey(member.key ?? profile.id);
+    const known = normalizedBotId(member.key) !== null;
     entries.set(key, {
       key,
       name: member.name || profile.name,
-      role: member.role ?? profile.role,
+      role: known ? profile.role : member.role ?? profile.role,
       profile: { ...profile, name: member.name || profile.name },
       baseStatus: bots[key] ?? member.status ?? "idle",
       schedulable: member.schedulable,
@@ -102,7 +102,7 @@ function nodeDepth(node: VersionTreeNode, byId: Map<string, VersionTreeNode>): n
   return depth;
 }
 
-/** 概要 tab: current project/version summary, conversation team with six live states, version tree, needs-you and recent activity. */
+/** 概要 tab: current project/version summary, conversation team with live states, version tree and recent activity. */
 export default function OverviewTab({
   projectId,
   conversationId,
@@ -113,29 +113,6 @@ export default function OverviewTab({
   const overviewQuery = useOverview(projectId, conversationId);
   const projectQuery = useProject(projectId);
   const bots = useProjectEvents((state) => state.bots);
-  const tickets = useProjectEvents((state) => state.tickets);
-  const runSteps = useProjectEvents((state) => state.runSteps);
-  const storeRequests = useProjectEvents((state) => state.requests);
-
-  const needsByAgent = useMemo(() => {
-    const counts = new Map<string, number>();
-    const items = overviewQuery.data?.needs_you ?? [];
-    for (const item of items) {
-      const storeRequest = storeRequests[item.request_id];
-      const ticketId = storeRequest?.ticket_id ?? item.ticket_id ?? null;
-      let agentKey = ticketId ? tickets[ticketId]?.agent_key ?? null : null;
-      if (!agentKey && ticketId) {
-        const steps = Object.values(runSteps)
-          .filter((step) => step.ticket_id === ticketId)
-          .sort((a, b) => b.updated_at - a.updated_at);
-        agentKey = steps[0]?.agent_key ?? null;
-      }
-      // When SSE history is unavailable (e.g. reload), Milo (host/triage) owns the badge.
-      const key = normalizeBotKey(agentKey ?? "milo");
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [overviewQuery.data?.needs_you, storeRequests, tickets, runSteps]);
 
   if (overviewQuery.isLoading) {
     return <LoadingState label="正在加载项目概要…" className="min-h-60" />;
@@ -167,7 +144,6 @@ export default function OverviewTab({
   const head = overview.head_version;
   const published = overview.published;
   const current = overview.current;
-  const needsYou = overview.needs_you ?? [];
   const recent = overview.recent_activity ?? [];
   const roster = rosterFromOverview(overview.team, bots);
   const versionNodes = [...(overview.version_tree?.nodes ?? [])].sort(
@@ -265,92 +241,58 @@ export default function OverviewTab({
         </div>
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-4" data-testid="bot-roster">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-1.5 text-[13px] font-semibold">
-              <UsersIcon className="size-3.5" aria-hidden="true" />
-              会话团队
-            </h2>
-            <p className="text-[11px] text-muted-foreground">
-              本会话可调度 · Milo 固定 · 状态随 SSE 实时更新 · 点击进入配置
-            </p>
-          </div>
-          <Badge variant="outline">{roster.length} 个 Bot</Badge>
+      <section className="rounded-xl border border-border bg-card p-4" data-testid="bot-roster" aria-label="团队">
+        <div className="mb-2 flex items-center gap-2">
+          <h2 className="text-[13px] font-semibold">
+            团队 <span className="font-normal text-muted-foreground">/ 本会话可调度</span>
+          </h2>
+          <Link
+            to="/agents"
+            data-testid="team-config-link"
+            className="ml-auto rounded-full border border-border px-2.5 py-0.5 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            配置
+          </Link>
         </div>
-        <ul className="flex flex-col gap-1.5">
+        <ul className="flex flex-col gap-0.5">
           {roster.map((entry) => {
             const state = bots[entry.key] ?? avatarState(entry.baseStatus);
             const label = AVATAR_STATE_LABELS[state] ?? state;
-            const needsCount = needsByAgent.get(entry.key) ?? 0;
             const detailId = `bot-detail-${entry.key}`;
+            const flag = entry.fixed ? "当前对话" : "按需调度";
             return (
               <li key={entry.key} className="group relative">
                 <Link
                   to={`/agents?agent=${encodeURIComponent(entry.key)}`}
                   data-testid={`bot-${entry.key}`}
                   data-bot-state={state}
-                  data-bot-needs-you={needsCount > 0 ? "true" : "false"}
-                  aria-label={`${entry.name} 状态：${label}${needsCount > 0 ? `，${needsCount} 个待你处理` : ""}，点击进入配置`}
+                  aria-label={`${entry.name} 状态：${label}，点击进入配置`}
                   aria-describedby={detailId}
                   title={`${entry.name} · ${entry.role} · ${label}`}
-                  className="flex items-center gap-3 rounded-lg px-1 py-1.5 outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/40"
+                  className="flex items-center gap-2.5 rounded-xl px-2 py-2 outline-none transition-colors hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring/40"
                 >
-                  <span className="relative shrink-0">
-                    <BotAvatar
-                      exampleId={entry.profile.exampleId}
-                      color={entry.profile.color}
-                      state={state}
-                      size={34}
-                      label={`${entry.name} avatar`}
-                    />
-                    {needsCount > 0 && (
-                      <span
-                        data-testid="bot-needs-you"
-                        className="absolute -top-1 -right-1 flex min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[9px] font-semibold text-primary-foreground"
-                        title={`${needsCount} 个待你处理`}
-                      >
-                        {needsCount}
-                      </span>
-                    )}
-                  </span>
+                  <BotAvatar
+                    agent={entry.key}
+                    state={state}
+                    size={30}
+                    label={`${entry.name} avatar`}
+                  />
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center gap-1.5 text-[13px] font-medium">
-                      <span className="truncate">{entry.name}</span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                          state === "working"
-                            ? "bg-warning-soft text-warning"
-                            : state === "blocked"
-                              ? "bg-destructive/10 text-destructive"
-                              : state === "done"
-                                ? "bg-success-soft text-success"
-                                : state === "waiting"
-                                  ? "bg-warning-soft text-warning"
-                                  : state === "thinking"
-                                    ? "bg-secondary text-foreground"
-                                    : "bg-secondary text-muted-foreground"
-                        }`}
-                      >
-                        {label}
-                      </span>
-                      {entry.fixed && (
-                        <span className="rounded-full border border-border px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          固定
-                        </span>
-                      )}
-                      {needsCount > 0 && (
-                        <span
-                          data-testid="bot-needs-you-label"
-                          className="rounded-full bg-warning-soft px-1.5 py-0.5 text-[10px] font-medium text-warning"
-                        >
-                          Needs you
-                        </span>
-                      )}
+                    <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">
+                      {entry.name}
                     </span>
-                    <span className="block truncate text-[11px] text-muted-foreground">{entry.role}</span>
+                    <span className="block truncate text-[11px] leading-tight text-muted-foreground">
+                      {entry.role}
+                    </span>
                   </span>
-                  <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  <span
+                    data-testid={`bot-flag-${entry.key}`}
+                    className={`shrink-0 font-mono text-[10px] tracking-[0.04em] ${
+                      entry.fixed ? "text-primary" : "text-muted-foreground"
+                    }`}
+                  >
+                    {flag}
+                  </span>
                 </Link>
                 <div
                   id={detailId}
@@ -366,9 +308,7 @@ export default function OverviewTab({
                   <div className="mt-1 text-muted-foreground">
                     状态：{label}（{state}） · {entry.schedulable === false ? "本会话不可调度" : "本会话可调度"}
                   </div>
-                  <div className="mt-0.5 text-muted-foreground">
-                    待你处理：{needsCount} 个 · 点击进入智能体配置
-                  </div>
+                  <div className="mt-0.5 text-muted-foreground">点击进入智能体配置</div>
                 </div>
               </li>
             );
@@ -439,22 +379,6 @@ export default function OverviewTab({
         )}
       </section>
 
-      <section className="rounded-xl border border-border bg-card p-4" data-testid="overview-needs-you">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <h2 className="text-[13px] font-semibold">Needs you</h2>
-          <Badge variant={needsYou.length > 0 ? "secondary" : "outline"}>{needsYou.length}</Badge>
-        </div>
-        {needsYou.length === 0 ? (
-          <p className="text-xs text-muted-foreground">暂无待处理请求；审批/提问会出现在聊天卡片中。</p>
-        ) : (
-          <ul className="flex flex-col gap-1.5">
-            {needsYou.map((item) => (
-              <NeedsYouRow key={`${item.request_id}-${item.card_id ?? ""}`} item={item} projectId={projectId} />
-            ))}
-          </ul>
-        )}
-      </section>
-
       <section className="rounded-xl border border-dashed border-border p-4" data-testid="recent-activity">
         <h2 className="text-[13px] font-semibold">最近动态</h2>
         {recent.length === 0 ? (
@@ -477,43 +401,5 @@ export default function OverviewTab({
         )}
       </section>
     </div>
-  );
-}
-
-function NeedsYouRow({ item, projectId }: { item: NeedsYouItem; projectId: string }) {
-  const body = (
-    <>
-      <span className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full bg-warning-soft text-[10px] font-semibold text-warning">
-        ?
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block break-words font-medium text-foreground">
-          {item.title ?? item.kind ?? "待处理请求"}
-        </span>
-        <span className="block text-[11px] text-muted-foreground">
-          {item.kind ?? "request"} · {formatDateTime(item.created_at)}
-        </span>
-      </span>
-    </>
-  );
-  const classes =
-    "flex items-start gap-2 rounded-lg bg-background px-2.5 py-2 text-xs transition-colors hover:bg-muted/60";
-  if (!item.conversation_id) {
-    return (
-      <li data-testid="needs-you-item" className={classes}>
-        {body}
-      </li>
-    );
-  }
-  return (
-    <li>
-      <Link
-        data-testid="needs-you-item"
-        to={`/projects/${encodeURIComponent(projectId)}?conversation=${encodeURIComponent(item.conversation_id)}`}
-        className={classes}
-      >
-        {body}
-      </Link>
-    </li>
   );
 }

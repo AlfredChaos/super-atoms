@@ -4,7 +4,7 @@ import { AgentDetailPanel } from "@/components/config/AgentDetail";
 import { BotAvatar } from "@/components/BotAvatar";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
-import { botProfileFor } from "@/lib/agent";
+import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import { useProjectAgents } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
 import { useSession } from "@/lib/queries";
@@ -53,6 +53,7 @@ export default function AgentsPage() {
                 const profile = botProfileFor(agent.key);
                 const active = selected?.id === agent.id;
                 const needsModel = !agent.effective_model;
+                const role = normalizedBotId(agent.key) ? profile.role : agent.role;
                 return (
                   <button
                     key={agent.id}
@@ -67,8 +68,7 @@ export default function AgentsPage() {
                     }
                   >
                     <BotAvatar
-                      exampleId={profile.exampleId}
-                      color={profile.color}
+                      agent={profile.id}
                       state="idle"
                       size={44}
                       label={`${agent.name} avatar`}
@@ -80,7 +80,7 @@ export default function AgentsPage() {
                           {needsModel ? "未配置模型" : "已就绪"}
                         </Badge>
                       </span>
-                      <span className="mt-0.5 block text-[11px] text-muted-foreground">{agent.role}</span>
+                      <span className="mt-0.5 block text-[11px] text-muted-foreground">{role}</span>
                       <span className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
                         <span className="font-mono">{agent.key}</span>
                         <span>· rev {agent.revision}</span>

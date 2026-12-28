@@ -8,6 +8,7 @@ import {
 
 import { AVATAR_STATE_LABELS, avatarState } from "@/lib/avatar-state";
 import { canvasAssetPlaceholders, sortNodesForList } from "@/lib/canvas-graph";
+import { isHiddenChatCardKind } from "@/lib/card-filters";
 import type { Card, OverviewTeamMember, VersionSummary } from "@/lib/types";
 import type { Asset, CanvasNode, CanvasSnapshot } from "@/lib/workspace-types";
 import { canvasBotInfo, type CanvasNodeActions } from "./canvas-types";
@@ -68,7 +69,9 @@ export function CanvasListView({
   const assetById = new Map(assets.map((asset) => [asset.id, asset]));
   const cardById = new Map(cards.map((card) => [card.id, card]));
   const placeholders = canvasAssetPlaceholders(snapshot, assets);
-  const sortedNodes = sortNodesForList(snapshot.nodes);
+  const sortedNodes = sortNodesForList(snapshot.nodes).filter(
+    (node) => !(node.item_type === "card" && isHiddenChatCardKind(cardById.get(node.ref_id)?.kind)),
+  );
 
   return (
     <div className="flex flex-col gap-3" data-testid="canvas-list-fallback">

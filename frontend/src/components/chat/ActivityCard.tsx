@@ -1,0 +1,232 @@
+import { useEffect, useState } from "react";
+import { ChevronDownIcon } from "lucide-react";
+import { cn } from "cn";
+
+import { BotAvatar } from "@/components/BotAvatar";
+import { agentDisplayName } from "@/lib/agent";
+import { formatTime } from "@/lib/format";
+import type { ActivityGroup } from "@/lib/run-activity";
+
+export const ACTIVITY_VISIBLE_STEPS = 6;
+
+function statusLabelFor(group: ActivityGroup): string {
+  if (group.status === "working") return "执行中";
+  if (group.status === "failed") return "失败";
+  return "已完成";
+}
+
+function headingFor(group: ActivityGroup): string {
+  if (group.status === "working") return "正在工作";
+  if (group.status === "failed") return "执行失败";
+  return "已完成";
+}
+
+function stepTime(startedAt: number): string {
+  if (!Number.isFinite(startedAt)) return "";
+  return formatTime(new Date(startedAt).toISOString());
+}
+
+/**
+ * Prototype `.act` card: live agent progress in the conversation timeline.
+ * Working groups open automatically and keep the latest steps visible;
+ * completed groups start collapsed. No fabricated percentages.
+ */
+export function ActivityCard({ group }: { group: ActivityGroup }) {
+  const active = group.status === "working";
+  const [open, setOpen] = useState(active);
+  const [showAll, setShowAll] = useState(false);
+
+  useEffect(() => {
+    if (active) setOpen(true);
+  }, [active]);
+
+  const agentName = agentDisplayName(group.agentKey);
+  const statusLabel = statusLabelFor(group);
+  const heading = headingFor(group);
+  const steps = group.steps;
+  const hiddenCount = active && !showAll ? Math.max(0, steps.length - ACTIVITY_VISIBLE_STEPS) : 0;
+  const visibleSteps = hiddenCount > 0 ? steps.slice(-ACTIVITY_VISIBLE_STEPS) : steps;
+  const bodyId = `activity-body-${group.key.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
+
+  return (
+    <section
+      data-testid="activity-card"
+      data-activity-status={group.status}
+      data-agent-key={group.agentKey}
+      data-ticket-id={group.ticketId ?? ""}
+      data-assignment-id={group.assignmentId ?? ""}
+      aria-label={`${agentName} 执行进度`}
+      aria-live={active ? "polite" : undefined}
+      className="overflow-hidden rounded-2xl border border-border bg-background/60"
+    >
+      <button
+        type="button"
+        data-testid="activity-card-header"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center gap-2 px-3 py-2.5 text-left"
+      >
+        <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-foreground">
+          <BotAvatar
+            agent={group.agentKey}
+            state={
+              group.status === "working"
+                ? "working"
+                : group.status === "failed"
+                  ? "blocked"
+                  : "done"
+            }
+            size={20}
+            label={`${agentName} avatar`}
+          />
+          <span>
+            {agentName} {heading}
+          </span>
+        </span>
+        <span className="truncate text-xs text-body">· 已处理 {steps.length} 步</span>
+        <span className="ml-auto flex items-center gap-1.5">
+          <span
+            data-testid="activity-status"
+            className={cn(
+              "inline-flex items-center gap-1 text-[11px] font-semibold",
+              group.status === "working"
+                ? "text-primary"
+                : group.status === "failed"
+                  ? "text-destructive"
+                  : "text-success",
+            )}
+          >
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                group.status === "working"
+                  ? "animate-pulse bg-primary"
+                  : group.status === "failed"
+                    ? "bg-destructive"
+                    : "bg-success",
+              )}
+              aria-hidden="true"
+            />
+            {statusLabel}
+          </span>
+          <ChevronDownIcon
+            className={cn("size-3.5 text-muted-foreground transition-transform", open && "rotate-180")}
+            aria-hidden="true"
+          />
+        </span>
+      </button>
+      {open && (
+        <div id={bodyId} className="border-t border-border px-3 pb-3 pt-0.5">
+          <ol>
+            {visibleSteps.map((step, index) => (
+              <li
+                key={step.key}
+                data-testid="activity-step"
+                data-step-status={step.phase}
+                data-step-index={step.number}
+                className={cn(
+                  "flex items-start gap-2.5 py-2",
+                  index > 0 && "border-t border-dashed border-border",
+                )}
+              >
+                <span
+                  className={cn(
+                    "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-full font-mono text-[10px]",
+                    step.phase === "working"
+                      ? "bg-primary text-primary-foreground"
+                      : step.phase === "failed"
+                        ? "bg-destructive text-primary-foreground"
+                        : "bg-secondary text-muted-foreground",
+                  )}
+                  aria-hidden="true"
+                >
+                  {step.number}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="break-words text-[12.5px] font-medium leading-snug text-foreground">
+                    {step.title}
+                  </div>
+                  {step.pillLabel && step.pillValue && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      <span className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                        <b className="shrink-0 font-medium text-body">{step.pillLabel}</b>
+                        <span className="max-w-[260px] truncate">{step.pillValue}</span>
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <span className="shrink-0 pt-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+                  {stepTime(step.startedAt)}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {active && steps.length > ACTIVITY_VISIBLE_STEPS && (
+            <button
+              type="button"
+              data-testid="activity-toggle-all"
+              onClick={() => setShowAll((value) => !value)}
+              className="mt-1 text-[11px] text-primary underline-offset-2 hover:underline"
+            >
+              {showAll ? "收起步骤" : `展开全部 ${steps.length} 步`}
+            </button>
+          )}
+          <div
+            data-testid="activity-progress"
+            data-progress={active ? "indeterminate" : "complete"}
+            className="mt-2 border-t border-dashed border-border pt-2.5"
+            aria-label={active ? "执行进度" : "已完成"}
+          >
+            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+              {active ? (
+                <div className="activity-bar-indeterminate h-full rounded-full bg-primary" />
+              ) : (
+                <div
+                  className={cn(
+                    "h-full w-full rounded-full",
+                    group.status === "failed" ? "bg-destructive" : "bg-primary",
+                  )}
+                />
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Placeholder shown immediately while a processing message has no run.step yet. */
+export function ActivityPlaceholder({
+  agentKey,
+  label,
+}: {
+  agentKey: string;
+  label: string;
+}) {
+  const agentName = agentDisplayName(agentKey);
+  return (
+    <section
+      data-testid="activity-placeholder"
+      data-agent-key={agentKey}
+      aria-label={label}
+      aria-live="polite"
+      className="overflow-hidden rounded-2xl border border-border bg-background/60"
+    >
+      <div className="flex items-center gap-2 px-3 py-2.5">
+        <BotAvatar agent={agentKey} state="working" size={20} label={`${agentName} avatar`} />
+        <span className="text-xs font-semibold text-foreground">{label}</span>
+        <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-primary">
+          <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />
+          执行中
+        </span>
+      </div>
+      <div className="px-3 pb-3">
+        <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+          <div className="activity-bar-indeterminate h-full rounded-full bg-primary" />
+        </div>
+      </div>
+    </section>
+  );
+}

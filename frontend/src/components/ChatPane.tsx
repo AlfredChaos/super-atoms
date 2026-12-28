@@ -14,8 +14,8 @@ import { cn } from "cn";
 
 import { BotAvatar } from "@/components/BotAvatar";
 import { CardView } from "@/components/cards/CardView";
-import { RunStepRow } from "@/components/cards/RunStepCard";
 import type { CardActions } from "@/components/cards/types";
+import { ActivityCard, ActivityPlaceholder } from "@/components/chat/ActivityCard";
 import {
   DraftAttachmentChips,
   MessageAttachmentChips,
@@ -32,6 +32,7 @@ import {
   type DraftAttachment,
 } from "@/lib/attachments";
 import { upsertRequestInCache } from "@/lib/cache-updates";
+import { isHiddenChatCardKind } from "@/lib/card-filters";
 import {
   getRequest,
   getVersion,
@@ -60,8 +61,11 @@ import {
   useStopConversation,
   useVersions,
 } from "@/lib/queries";
+import { groupRunSteps, isActiveStepStatus, type ActivityGroup } from "@/lib/run-activity";
 import { useProjectEvents } from "@/lib/sse-store";
 import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
+
+const CHAT_POLL_INTERVAL_MS = 4000;
 
 export interface ChatPaneProps {
   projectId: string;
@@ -72,7 +76,23 @@ export interface ChatPaneProps {
 
 type TimelineEntry =
   | { kind: "message"; key: string; at: string; order: number; message: Message; linkedCard?: Card }
-  | { kind: "card"; key: string; at: string; order: number; card: Card };
+  | { kind: "card"; key: string; at: string; order: number; card: Card }
+  | { kind: "activity"; key: string; at: string; order: number; group: ActivityGroup };
+
+function timelineKindRank(kind: TimelineEntry["kind"]): number {
+  if (kind === "message") return 0;
+  if (kind === "activity") return 1;
+  return 2;
+}
+
+function shouldPollChat(messages: Message[] | undefined, connection: string): boolean {
+  if (connection !== "open") return true;
+  return (messages ?? []).some(
+    (message) =>
+      message.role === "user" &&
+      (message.status === "queued" || message.status === "processing"),
+  );
+}
 
 const USER_STATUS_TONES: Record<string, string> = {
   queued: "bg-warning-soft text-warning",
@@ -95,15 +115,27 @@ function messageAt(message: Message): string {
 export function ChatPane({ projectId, conversationId, onSelectConversation, onOpenPreview }: ChatPaneProps) {
   const queryClient = useQueryClient();
   const conversationsQuery = useConversations(projectId);
-  const messagesQuery = useMessages(conversationId);
+  const connection = useProjectEvents((state) => state.connection);
+  const messagesQuery = useMessages(conversationId, {
+    refetchInterval: (query) =>
+      shouldPollChat(query.state.data, connection) ? CHAT_POLL_INTERVAL_MS : false,
+  });
   const cardsQuery = useCards(projectId, conversationId);
   const versionsQuery = useVersions(projectId);
-  const requests = useProjectRequests(projectId).data ?? {};
-  const overview = useOverview(projectId, conversationId).data;
   const session = useSession().data;
-
   const bots = useProjectEvents((state) => state.bots);
   const runStepsMap = useProjectEvents((state) => state.runSteps);
+
+  const messages = messagesQuery.data ?? EMPTY_MESSAGES;
+  const activeUserMessages = messages.filter(
+    (message) =>
+      message.role === "user" && (message.status === "queued" || message.status === "processing"),
+  );
+  const shouldPollOverview = activeUserMessages.length > 0 || connection !== "open";
+  const overview = useOverview(projectId, conversationId, {
+    refetchInterval: shouldPollOverview ? CHAT_POLL_INTERVAL_MS : false,
+  }).data;
+  const requests = useProjectRequests(projectId).data ?? {};
 
   const sendMessageMutation = useSendMessage(projectId);
   const editMessageMutation = useEditMessage(projectId);
@@ -116,7 +148,6 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const publishMutation = usePublishProject(projectId);
 
   const conversations = conversationsQuery.data ?? EMPTY_CONVERSATIONS;
-  const messages = messagesQuery.data ?? EMPTY_MESSAGES;
   const cards = cardsQuery.data ?? EMPTY_CARDS;
   const versions = versionsQuery.data ?? EMPTY_VERSIONS;
 
@@ -142,8 +173,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   const attachmentControllersRef = useRef<Map<string, AbortController>>(new Map());
   const previewUrlsRef = useRef<Set<string>>(new Set());
 
-  const maxChars = session?.limits?.message_chars ?? 16000;
-  const queueLimit = session?.limits?.conversation_queue ?? 20;
+  const maxChars = session?.limits?.message_chars ?? 32000;
   const maxAttachments = Math.min(
     session?.limits?.message_attachments ?? MAX_MESSAGE_ATTACHMENTS,
     MAX_MESSAGE_ATTACHMENTS,
@@ -162,13 +192,21 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         ),
     [runStepsMap, conversationId],
   );
+  const activityGroups = useMemo(() => groupRunSteps(conversationSteps), [conversationSteps]);
+
+  const visibleCards = useMemo(
+    () =>
+      cards.filter(
+        (card) =>
+          !isHiddenChatCardKind(card.kind) &&
+          (!conversationId || !card.conversation_id || card.conversation_id === conversationId),
+      ),
+    [cards, conversationId],
+  );
 
   const timeline = useMemo<TimelineEntry[]>(() => {
-    const conversationCards = cards.filter(
-      (card) => !conversationId || !card.conversation_id || card.conversation_id === conversationId,
-    );
     const cardsByMessage = new Map<string, Card>();
-    for (const card of conversationCards) {
+    for (const card of visibleCards) {
       const owner = messages.find((message) => message.card_id === card.id);
       if (owner) cardsByMessage.set(owner.id, card);
     }
@@ -184,7 +222,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         linkedCard: cardsByMessage.get(message.id),
       });
     }
-    for (const card of conversationCards) {
+    for (const card of visibleCards) {
       if (linkedCardIds.has(card.id)) continue;
       entries.push({
         kind: "card",
@@ -194,10 +232,19 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         card,
       });
     }
+    for (const group of activityGroups) {
+      entries.push({
+        kind: "activity",
+        key: `a:${group.key}`,
+        at: new Date(group.startedAt).toISOString(),
+        order: 0,
+        group,
+      });
+    }
     return entries.sort((a, b) => {
       const byTime = a.at.localeCompare(b.at);
       if (byTime !== 0) return byTime;
-      const kindOrder = a.kind === b.kind ? 0 : a.kind === "message" ? -1 : 1;
+      const kindOrder = timelineKindRank(a.kind) - timelineKindRank(b.kind);
       if (kindOrder !== 0) return kindOrder;
       if (a.kind === "message" && b.kind === "message") {
         const byQueue = (a.message.queue_order ?? 0) - (b.message.queue_order ?? 0);
@@ -205,19 +252,34 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       }
       return a.key.localeCompare(b.key);
     });
-  }, [cards, messages, conversationId]);
+  }, [visibleCards, messages, activityGroups]);
 
-  const activeUserMessages = messages.filter(
-    (message) =>
-      message.role === "user" && (message.status === "queued" || message.status === "processing"),
-  );
   const runtimeRunning =
     activeUserMessages.length > 0 ||
-    conversationSteps.some((step) => step.status === "working" || step.status === "running");
-  const queuedCount = activeUserMessages.length;
+    conversationSteps.some((step) => isActiveStepStatus(step.status));
+  const hasProcessingMessage = messages.some(
+    (message) => message.role === "user" && message.status === "processing",
+  );
+  const hasWorkingActivity = activityGroups.some((group) => group.status === "working");
+  const showActivityPlaceholder = hasProcessingMessage && !hasWorkingActivity;
+  const activeAgentEntry = Object.entries(bots).find(
+    ([, state]) => state === "working" || state === "thinking",
+  );
+  const placeholderAgentKey = activeAgentEntry?.[0] ?? "milo";
+  const placeholderAgentProfile = botProfileFor(placeholderAgentKey);
+  const placeholderLabel =
+    placeholderAgentKey === "milo"
+      ? "Milo 正在处理…"
+      : `${placeholderAgentProfile.name} 正在准备…`;
   // 正在停止 intermediate state: stays visible from STOP until the server
   // confirms (response + cancelled messages) or the run is no longer active.
   const stopping = stopRequested && (runtimeRunning || !stopConfirmed);
+
+  useEffect(() => {
+    const rows = overview?.run_steps;
+    if (!rows || rows.length === 0) return;
+    useProjectEvents.getState().hydrateRunSteps(projectId, conversationId ?? null, rows);
+  }, [overview, projectId, conversationId]);
 
   useEffect(() => {
     const controllers = attachmentControllersRef.current;
@@ -239,7 +301,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [messages.length, cards.length, conversationSteps.length, conversationId]);
+  }, [messages.length, timeline.length, conversationId]);
 
   function releasePreview(url?: string | null) {
     if (!url || !url.startsWith("blob:")) return;
@@ -760,17 +822,6 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
               </div>
             )}
             <div className="flex flex-wrap items-center justify-end gap-1.5 text-[11px] text-muted-foreground">
-              {message.status === "queued" && message.queue_order !== undefined && message.queue_order !== null && (
-                <span data-testid="queue-order" className="tabular-nums">
-                  队列 #{message.queue_order}
-                </span>
-              )}
-              <span
-                data-testid="message-status"
-                className={cn("rounded-full px-1.5 py-0.5 text-[10px] font-medium", statusTone)}
-              >
-                {statusLabel}
-              </span>
               <span className="tabular-nums">{formatTime(message.created_at)}</span>
               {canEdit && !editing && (
                 <>
@@ -832,8 +883,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         className="flex min-w-0 items-start gap-2.5"
       >
         <BotAvatar
-          exampleId={profile.exampleId}
-          color={profile.color}
+          agent={profile.id}
           state={bots[profile.id] ?? "idle"}
           size={28}
           label={`${profile.name} avatar`}
@@ -866,7 +916,8 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
   }
 
   const messagesLoading = Boolean(conversationId) && messagesQuery.isLoading;
-  const hasContent = messages.length > 0 || cards.length > 0 || conversationSteps.length > 0;
+  const hasContent =
+    messages.length > 0 || visibleCards.length > 0 || conversationSteps.length > 0;
 
   return (
     <section
@@ -978,7 +1029,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 {conversationId ? "这个会话还没有消息" : "描述你想做的产品，Milo 会开始接待"}
               </p>
               <p className="mx-auto mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
-                输入需求后，这里会显示 Milo 的准入决策、Nova / Pip 的执行步骤、版本卡片与验收报告。
+                输入需求后，这里会显示 Milo 的回复、实时执行进度、版本卡片与验收报告。
               </p>
             </div>
           )}
@@ -1001,6 +1052,9 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 </div>
               );
             }
+            if (entry.kind === "activity") {
+              return <ActivityCard key={entry.key} group={entry.group} />;
+            }
             return (
               <CardView
                 key={entry.key}
@@ -1014,37 +1068,14 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
             );
           })}
 
-          {conversationSteps.length > 0 && (
-            <div
-              data-testid="run-steps"
-              className="rounded-xl border border-border bg-background/70 px-3.5 py-2.5"
-            >
-              <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">执行进度</span>
-                <span className="text-[11px] text-muted-foreground">实时步骤（SSE run.step）</span>
-              </div>
-              <ul>
-                {conversationSteps.map((step) => (
-                  <RunStepRow
-                    key={step.key}
-                    agentKey={step.agent_key}
-                    title={step.title}
-                    status={step.status}
-                    detail={step.detail}
-                    stepIndex={step.step_index + 1}
-                    durationMs={
-                      step.finished_at !== null ? step.finished_at - step.started_at : null
-                    }
-                  />
-                ))}
-              </ul>
-            </div>
+          {showActivityPlaceholder && (
+            <ActivityPlaceholder agentKey={placeholderAgentKey} label={placeholderLabel} />
           )}
           <div ref={endRef} />
         </div>
       </div>
 
-      <footer className="shrink-0 border-t border-border p-4">
+      <footer className="shrink-0 p-4">
         <div className="mx-auto max-w-[640px]">
           {notice && (
             <p
@@ -1103,7 +1134,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                 onKeyDown={handleComposerKeyDown}
                 rows={2}
                 maxLength={maxChars}
-                placeholder="继续和 Milo 说…（Enter 发送，Shift+Enter 换行）"
+                placeholder="继续和 Milo 说…"
                 className="w-full resize-none bg-transparent px-1.5 py-1 text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground"
               />
               <input
@@ -1135,11 +1166,8 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                     {draftAttachments.length}/{maxAttachments}
                   </span>
                 )}
-                {(runtimeRunning || stopping) && (
-                  <>
-                    <span data-testid="queue-hint" className="text-[11px] text-muted-foreground">
-                      {stopping ? "正在停止…" : "运行中 · 新消息会排队"}
-                    </span>
+                <div className="ml-auto flex items-center gap-1.5">
+                  {(runtimeRunning || stopping) && (
                     <Button
                       type="button"
                       size="sm"
@@ -1152,23 +1180,20 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
                       <SquareIcon className="size-3" aria-hidden="true" />
                       {stopping || stopMutation.isPending ? "正在停止…" : "STOP"}
                     </Button>
-                  </>
-                )}
-                <span className="ml-auto text-[11px] tabular-nums text-muted-foreground">
-                  {queuedCount}/{queueLimit} 排队 · {draft.length}/{maxChars}
-                </span>
-                <Button
-                  type="submit"
-                  size="icon-sm"
-                  aria-label="发送消息"
-                  disabled={
-                    !draft.trim() ||
-                    sending ||
-                    draftAttachments.some((attachment) => attachment.status !== "ready")
-                  }
-                >
-                  <ArrowUpIcon className="size-4" aria-hidden="true" />
-                </Button>
+                  )}
+                  <Button
+                    type="submit"
+                    size="icon-sm"
+                    aria-label="发送消息"
+                    disabled={
+                      !draft.trim() ||
+                      sending ||
+                      draftAttachments.some((attachment) => attachment.status !== "ready")
+                    }
+                  >
+                    <ArrowUpIcon className="size-4" aria-hidden="true" />
+                  </Button>
+                </div>
               </div>
             </div>
           </form>

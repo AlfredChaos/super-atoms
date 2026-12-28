@@ -78,6 +78,11 @@ describe("HomePage", () => {
 
     const send = screen.getByRole("button", { name: "发送需求" });
     expect(send).toBeDisabled();
+    // Character counter is intentionally not rendered (limit stays enforced invisibly).
+    expect(screen.queryByText(/^\d+\/\d+$/)).not.toBeInTheDocument();
+    expect((screen.getByLabelText("描述你想做的产品") as HTMLTextAreaElement).maxLength).toBe(
+      SESSION.limits.message_chars,
+    );
 
     const suggestion = await screen.findByRole("button", { name: "做一个咖啡店预约页" });
     fireEvent.click(suggestion);

@@ -3,10 +3,6 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("open-bot-avatar/dom", () => ({
-  mountAvatar: () => ({ update: () => undefined, destroy: () => undefined }),
-}));
-
 import WorkspacePage from "@/pages/WorkspacePage";
 import { pickDefaultConversation } from "@/lib/conversation";
 import { createQueryClient } from "@/lib/query-client";
@@ -257,7 +253,8 @@ describe("WorkspacePage orchestration", () => {
       }),
     );
     await waitFor(() => expect(screen.getByTestId("bot-nova")).toHaveAttribute("data-bot-state", "blocked"));
-    expect(within(screen.getByTestId("bot-nova")).getByText("阻塞")).toBeInTheDocument();
+    expect(document.getElementById("bot-detail-nova")).toHaveTextContent("状态：阻塞（blocked）");
+    expect(screen.getByTestId("bot-flag-nova")).toHaveTextContent("按需调度");
 
     // run.step creates a live step row and working state; request.created moves the agent to waiting.
     pushTo(

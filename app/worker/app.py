@@ -17,7 +17,7 @@ def create_worker_app(settings: Settings | None = None) -> App:
             min_size=1,
             max_size=max(2, active.worker_concurrency + 2),
         ),
-        import_paths=["app.worker.tasks"],
+        import_paths=["app.worker.tasks", "app.worker.always_on"],
     )
 
 

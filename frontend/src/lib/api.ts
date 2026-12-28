@@ -176,6 +176,18 @@ export function patchJson<T>(
   });
 }
 
+export function putJson<T>(
+  path: string,
+  body: unknown,
+  options: ApiRequestOptions = {},
+): Promise<T> {
+  return apiFetch<T>(path, {
+    ...options,
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
 export function deleteJson<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   return apiFetch<T>(path, { ...options, method: "DELETE" });
 }

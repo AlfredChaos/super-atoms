@@ -6,6 +6,7 @@ import {
   FlaskConicalIcon,
   FolderKanbanIcon,
   HomeIcon,
+  LayoutDashboardIcon,
   PlugIcon,
   PlusIcon,
   SettingsIcon,
@@ -26,6 +27,7 @@ const PRIMARY_NAV = [
 ] as const;
 
 const SECONDARY_NAV = [
+  { to: "/console", label: "控制台", icon: LayoutDashboardIcon },
   { to: "/eval", label: "评测", icon: FlaskConicalIcon },
   { to: "/connectors", label: "连接器", icon: PlugIcon },
 ] as const;

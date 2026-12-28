@@ -426,8 +426,13 @@ export function useSendMessage(projectId: string) {
 
 export function useEditMessage(projectId: string) {
   const queryClient = useQueryClient();
-  return useMutation<Message, Error, { conversationId: string; messageId: string; content: string }>({
-    mutationFn: ({ messageId, content }) => patchMessage(messageId, { content }),
+  return useMutation<
+    Message,
+    Error,
+    { conversationId: string; messageId: string; content: string; attachment_ids?: string[] }
+  >({
+    mutationFn: ({ messageId, content, attachment_ids }) =>
+      patchMessage(messageId, attachment_ids ? { content, attachment_ids } : { content }),
     onSuccess: (message, variables) => {
       upsertMessageInCache(queryClient, message.conversation_id ?? variables.conversationId, message);
       void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
@@ -477,6 +482,7 @@ export function useCardAction(projectId: string) {
     onSuccess: (card) => {
       upsertCardInCache(queryClient, projectId, card);
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
     },
   });
 }
@@ -499,6 +505,7 @@ export function useRespondRequest(projectId: string) {
         });
       }
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.needsYouPrefix(projectId) });
     },
   });
 }

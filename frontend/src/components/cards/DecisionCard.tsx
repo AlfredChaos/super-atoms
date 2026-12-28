@@ -2,7 +2,7 @@ import { useState } from "react";
 import { SparklesIcon } from "lucide-react";
 
 import { CardShell, CardError } from "@/components/cards/CardShell";
-import { asString, normalizeSuggestions } from "@/components/cards/helpers";
+import { asString, asStringArray, normalizeSuggestions } from "@/components/cards/helpers";
 import type { CardRenderProps } from "@/components/cards/types";
 import { describeError } from "@/lib/error-text";
 import { DECISION_OUTCOME_LABELS } from "@/lib/format";
@@ -24,6 +24,8 @@ export function DecisionCard({ card, payload, state, actions }: CardRenderProps)
   const outcome = asString(payload.outcome) ?? "unknown";
   const reason = asString(payload.reason);
   const matchedRule = asString(payload.matched_rule);
+  const evidence =
+    typeof payload.evidence === "string" ? [payload.evidence] : asStringArray(payload.evidence);
   const suggestions = normalizeSuggestions(payload.suggestions);
   const [busy, setBusy] = useState<string | null>(null);
   const [sent, setSent] = useState<string | null>(null);
@@ -66,6 +68,20 @@ export function DecisionCard({ card, payload, state, actions }: CardRenderProps)
       </div>
       {reason && (
         <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-body">{reason}</p>
+      )}
+      {evidence.length > 0 && (
+        <details data-testid="decision-evidence" className="text-[11px] text-muted-foreground">
+          <summary className="cursor-pointer select-none text-body hover:text-foreground">
+            证据（{evidence.length}）
+          </summary>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {evidence.map((item, index) => (
+              <li key={index} className="whitespace-pre-wrap break-words">
+                {item}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
       {suggestions.length > 0 && (
         <div className="flex flex-wrap gap-2">

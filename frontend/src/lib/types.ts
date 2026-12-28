@@ -58,6 +58,8 @@ export interface SessionResponse {
   system_provider_ok: boolean;
   features: SessionFeatures;
   limits: SessionLimits;
+  /** Optional model capability summary (defaults to text-only when absent). */
+  model_capabilities?: { vision?: boolean };
 }
 
 export interface HomeSuggestion {
@@ -347,6 +349,39 @@ export interface ConnectorAuthPayload {
   display_name?: string;
   connect_url?: string;
   status?: string;
+  /** Optional expiry for the pending authorization request. */
+  expires_at?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Assets (docs/api/06-canvas-assets.md §2–3)                          */
+/* ------------------------------------------------------------------ */
+
+export type AssetKind = "image" | "video" | "audio" | "text" | "other";
+export type AssetStatus = "pending" | "processing" | "ready" | "failed" | "archived";
+
+export interface Asset {
+  id: string;
+  project_id?: string;
+  kind: AssetKind | string;
+  source?: string;
+  status: AssetStatus | string;
+  original_filename?: string;
+  mime?: string;
+  bytes?: number;
+  width?: number | null;
+  height?: number | null;
+  meta?: Record<string, unknown> & { text?: string; is_mock?: boolean };
+  content_url?: string;
+  thumbnail_url?: string | null;
+  archived_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface AssetUploadResponse {
+  asset: Asset;
+  job_id?: string;
 }
 
 export interface PreviewPayload {
@@ -401,6 +436,7 @@ export interface DecisionPayload {
   outcome?: string;
   reason?: string;
   matched_rule?: string;
+  evidence?: string | string[];
   suggestions?: Array<string | SuggestionChip>;
 }
 
@@ -408,12 +444,16 @@ export interface ToolResultPayload {
   tool?: string;
   ok?: boolean;
   summary?: string;
+  detail?: string;
+  error?: string | { code?: string; message?: string };
+  duration_ms?: number;
 }
 
 export interface ScheduleCreatedPayload {
   schedule_id?: string;
   title?: string;
   next_run_at?: string;
+  enabled?: boolean;
 }
 
 export interface RunStepPayload {
@@ -666,4 +706,240 @@ export interface AgentSummary {
   role?: string;
   description?: string;
   avatar?: string;
+}
+
+/* ------------------------------------------------------------------ */
+/* Console: policy, memory, inbox, tickets, decisions (docs/api/07)    */
+/* ------------------------------------------------------------------ */
+
+export interface Policy {
+  accept_mode: "observe" | "auto" | string;
+  allowed_sources: string[];
+  paused: boolean;
+  rules: Array<Record<string, unknown>>;
+  daily_token_budget?: number | null;
+  quota_enforcement?: string;
+}
+
+export interface PolicyPatch {
+  accept_mode?: string;
+  allowed_sources?: string[];
+  paused?: boolean;
+  rules?: Array<Record<string, unknown>>;
+}
+
+export interface MemoryFile {
+  name: string;
+  content: string;
+  bytes: number;
+  updated_at?: string | null;
+}
+
+export interface ConsoleNeedsYouItem {
+  request_id?: string | null;
+  card_id?: string | null;
+  kind: string;
+  title: string;
+  conversation_id?: string | null;
+  ticket_id?: string | null;
+  issue_id?: string | null;
+  created_at?: string | null;
+}
+
+export interface NeedsYouResponse {
+  count: number;
+  items: ConsoleNeedsYouItem[];
+}
+
+export interface InboxEvent {
+  id: string;
+  project_id: string;
+  source: string;
+  external_id?: string | null;
+  dedupe_key: string;
+  text?: string | null;
+  payload: Record<string, unknown>;
+  thread_key?: string | null;
+  status: string;
+  decision_id?: string | null;
+  received_at?: string | null;
+  processed_at?: string | null;
+}
+
+export interface TicketAssignment {
+  id: string;
+  worker: string;
+  attempt: number;
+  status: string;
+  run_id?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+}
+
+export interface Ticket {
+  id: string;
+  project_id: string;
+  issue_id?: string | null;
+  kind: string;
+  source_type: string;
+  source_id?: string | null;
+  conversation_id?: string | null;
+  title?: string | null;
+  stage: string;
+  outcome?: string | null;
+  cancel_requested_at?: string | null;
+  mandate: Record<string, unknown>;
+  decision_id?: string | null;
+  created_at?: string | null;
+  closed_at?: string | null;
+  latest_assignment?: TicketAssignment | null;
+}
+
+export interface TicketDetail {
+  ticket: Ticket;
+  assignments: TicketAssignment[];
+  requests: Array<{ id: string; kind: string; status: string; card_id?: string | null }>;
+  cards: Array<{ id: string; kind: string; state: string }>;
+  versions: Array<{ id: string; number: number; status: string; preview_url?: string | null }>;
+}
+
+export interface TicketStopResult {
+  stopping: boolean;
+  ticket_id: string;
+  stage?: string | null;
+  outcome?: string | null;
+}
+
+export interface Decision {
+  id: string;
+  project_id: string;
+  event_id?: string | null;
+  mode: string;
+  model?: string | null;
+  outcome: string;
+  reason: string;
+  matched_rule?: string | null;
+  confidence?: number | null;
+  needs_approval?: boolean;
+  latency_ms?: number | null;
+  tokens?: Record<string, unknown>;
+  created_at?: string | null;
+}
+
+export interface HealthReadyResponse {
+  status: "ready" | "not_ready" | string;
+  checks: {
+    database: string;
+    migrations: string;
+    system_provider: string;
+    asset_store: string;
+  };
+  system_default?: {
+    provider_id: string;
+    adapter: string;
+    default_model: string;
+  } | null;
+  error?: { code: string; message: string };
+}
+
+/* ------------------------------------------------------------------ */
+/* Eval 2.0, disagreements, feedback (docs/api/08)                      */
+/* ------------------------------------------------------------------ */
+
+export interface EvalSuite {
+  id: string;
+  name: string;
+  kind: string;
+  description: string;
+  case_count: number;
+  status: string;
+  metrics: string[];
+  gate: { enabled: boolean; thresholds: Record<string, number> };
+}
+
+export interface EvalCase {
+  id: string;
+  input_summary: string;
+  expected?: unknown;
+  actual?: unknown;
+  result: string;
+  evidence?: unknown[];
+  latency_ms?: number | null;
+  tokens?: { in?: number; out?: number } | null;
+  category?: string | null;
+}
+
+export interface EvalRun {
+  id: string;
+  suite: string;
+  suite_kind: string;
+  status: string;
+  project_id?: string | null;
+  provider_config_id?: string | null;
+  provider?: string | null;
+  model?: string | null;
+  metrics: Record<string, unknown>;
+  summary?: string | null;
+  case_count: number;
+  passed: number;
+  failed: number;
+  uncertain: number;
+  limitations: string[];
+  cancel_requested?: boolean;
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface EvalRunDetail extends EvalRun {
+  cases: EvalCase[];
+}
+
+export interface EvalGate {
+  name: string;
+  status: string;
+  run_id?: string | null;
+  value?: number | null;
+  suite?: string | null;
+  metric?: string | null;
+  op?: string | null;
+  threshold?: number | null;
+}
+
+export interface EvalSummarySuite {
+  suite: string;
+  latest_run?: EvalRun | null;
+  gate_status: string;
+  metrics: Record<string, unknown>;
+}
+
+export interface EvalSummary {
+  suites: EvalSummarySuite[];
+  gates: EvalGate[];
+  disagreements_open: number;
+}
+
+export interface EvalDisagreement {
+  id: string;
+  eval_run_id: string;
+  suite: string;
+  case_id: string;
+  labels: Record<string, unknown>;
+  reason?: string | null;
+  status: string;
+  resolved_label?: string | null;
+  note?: string | null;
+  created_at?: string | null;
+  resolved_at?: string | null;
+}
+
+export interface Feedback {
+  id: string;
+  project_id: string;
+  target_type: string;
+  target_id: string;
+  verdict: string;
+  correction?: Record<string, unknown> | null;
+  note?: string | null;
+  created_at?: string | null;
 }

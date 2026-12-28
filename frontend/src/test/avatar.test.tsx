@@ -19,6 +19,8 @@ import {
   BOT_PROFILES,
   BOT_STATUS_TO_AVATAR,
 } from "@/lib/avatar-state";
+import { useProjectEvents } from "@/lib/sse-store";
+import type { ProjectEventEnvelope } from "@/lib/sse";
 
 interface FakeMediaQueryList {
   matches: boolean;
@@ -169,5 +171,54 @@ describe("BotAvatar React wrapper", () => {
       followPointer: false,
     });
     expect(screen.getByTestId("bot-avatar")).toHaveAttribute("data-still", "true");
+  });
+});
+
+describe("avatar states driven by project SSE", () => {
+  function envelope(seq: number, type: string, data: Record<string, unknown>): ProjectEventEnvelope {
+    return {
+      seq,
+      type,
+      project_id: "p_demo",
+      conversation_id: "c_1",
+      ticket_id: null,
+      issue_id: null,
+      created_at: `2026-12-28T04:00:${String(seq).padStart(2, "0")}Z`,
+      data,
+    };
+  }
+
+  it("moves idle → thinking → working → waiting → done and ignores duplicate seq", () => {
+    const store = useProjectEvents.getState();
+    store.resetForProject("p_demo");
+    expect(store.applyEvent(envelope(1, "bot.status", { agent_key: "nova", status: "thinking" })).status).toBe("applied");
+    expect(useProjectEvents.getState().bots.nova).toBe("thinking");
+    store.applyEvent(envelope(2, "bot.status", { agent_key: "nova", status: "working" }));
+    expect(useProjectEvents.getState().bots.nova).toBe("working");
+
+    store.applyEvent(envelope(3, "run.step", {
+      ticket_id: "t_1",
+      assignment_id: "a_1",
+      agent_key: "nova",
+      step_index: 0,
+      title: "写入页面",
+      status: "working",
+    }));
+    expect(useProjectEvents.getState().bots.nova).toBe("working");
+
+    store.applyEvent(envelope(4, "request.created", {
+      request: { id: "r_1", kind: "approval", status: "pending", ticket_id: "t_1", card_id: "card_1" },
+    }));
+    expect(useProjectEvents.getState().bots.nova).toBe("waiting");
+    store.applyEvent(envelope(5, "bot.status", { agent_key: "nova", status: "done" }));
+    expect(useProjectEvents.getState().bots.nova).toBe("done");
+
+    // Duplicate/replayed seq is ignored by the store (no avatar flicker/duplicate render).
+    expect(store.applyEvent(envelope(5, "bot.status", { agent_key: "nova", status: "idle" }))).toEqual({
+      status: "duplicate",
+      seq: 5,
+    });
+    expect(useProjectEvents.getState().bots.nova).toBe("done");
+    store.resetForProject("p_demo");
   });
 });

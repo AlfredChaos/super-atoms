@@ -95,6 +95,8 @@ export function installFetch(handler: MockHandler) {
       } catch {
         body = init.body;
       }
+    } else if (typeof FormData !== "undefined" && init?.body instanceof FormData) {
+      body = init.body;
     }
     const request: MockRequest = {
       url: rawUrl,

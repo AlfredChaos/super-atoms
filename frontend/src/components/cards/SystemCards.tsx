@@ -12,7 +12,7 @@ import { asString, normalizeSuggestions } from "@/components/cards/helpers";
 import type { CardRenderProps } from "@/components/cards/types";
 import { Button } from "@/components/ui/button";
 import { describeError } from "@/lib/error-text";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatDuration } from "@/lib/format";
 import type {
   ScheduleCreatedPayload,
   SystemProblemPayload,
@@ -140,28 +140,64 @@ export function SuggestionChipsCard({ card, payload, state, actions }: CardRende
   );
 }
 
-/** `tool_result` card (compact S1 renderer, full detail on W2-F5). */
+/** `tool_result` card: success/failure summary with optional detail, error and elapsed time. */
 export function ToolResultCard({ card, payload, state }: CardRenderProps) {
   const result = payload as ToolResultPayload;
   const tool = asString(result.tool) ?? "工具";
-  const ok = result.ok === true;
   const summary = asString(result.summary);
+  const detail = asString(result.detail);
+  const durationMs = typeof result.duration_ms === "number" ? result.duration_ms : null;
+  const errorText =
+    typeof result.error === "string"
+      ? asString(result.error)
+      : asString(result.error?.message) ?? asString(result.error?.code);
+  const stateLabel =
+    result.ok === true ? "成功" : result.ok === false ? "失败" : undefined;
   return (
     <CardShell
       kind="tool_result"
       title={`工具结果 · ${tool}`}
       icon={<WrenchIcon className="size-3.5" aria-hidden="true" />}
       state={state}
-      stateLabel={ok ? "成功" : "失败"}
+      stateLabel={stateLabel}
       createdAt={card.created_at}
     >
+      <div className="flex flex-wrap items-center gap-2" data-testid="tool-result-meta">
+        {result.ok === true && (
+          <span className="rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success">
+            执行成功
+          </span>
+        )}
+        {result.ok === false && (
+          <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[11px] font-medium text-destructive">
+            执行失败
+          </span>
+        )}
+        {durationMs !== null && (
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            耗时 {formatDuration(durationMs)}
+          </span>
+        )}
+      </div>
       {summary && <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-body">{summary}</p>}
-      {!summary && <p className="text-xs text-muted-foreground">工具未返回摘要。</p>}
+      {detail && (
+        <p className="whitespace-pre-wrap break-words text-[11px] leading-relaxed text-muted-foreground">
+          {detail}
+        </p>
+      )}
+      {errorText && (
+        <p role="alert" className="rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive">
+          {errorText}
+        </p>
+      )}
+      {!summary && !detail && !errorText && (
+        <p className="text-xs text-muted-foreground">工具未返回摘要。</p>
+      )}
     </CardShell>
   );
 }
 
-/** `schedule_created` card (compact S1 renderer). */
+/** `schedule_created` card: title, next run, schedule id and a link to the schedules page. */
 export function ScheduleCreatedCard({ card, payload, state }: CardRenderProps) {
   const schedule = payload as ScheduleCreatedPayload;
   const title = asString(schedule.title) ?? "定时任务已创建";
@@ -174,12 +210,23 @@ export function ScheduleCreatedCard({ card, payload, state }: CardRenderProps) {
       state={state}
       createdAt={card.created_at}
     >
-      <p className="text-xs text-body">
-        下次运行：{nextRun ? formatDateTime(nextRun) : "—"}
-      </p>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-body">
+        <span data-testid="schedule-next-run">
+          下次运行：{nextRun ? formatDateTime(nextRun) : "—"}
+        </span>
+        {schedule.enabled === false && (
+          <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] text-muted-foreground">已暂停</span>
+        )}
+      </div>
       {schedule.schedule_id && (
         <p className="font-mono text-[11px] text-muted-foreground">{schedule.schedule_id}</p>
       )}
+      <a
+        href="/schedules"
+        className="inline-flex text-[11px] font-medium text-primary underline-offset-2 hover:underline"
+      >
+        查看定时任务
+      </a>
     </CardShell>
   );
 }

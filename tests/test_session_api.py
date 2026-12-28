@@ -52,7 +52,10 @@ def test_bootstrap_cookie_attributes_and_hash_only(provider_configured: str) -> 
         )
         assert project_rows == [(token_hash, "SA", "未命名项目", True)]
         assert query(provider_configured, "SELECT count(*) FROM policies") == [(1,)]
-        assert query(provider_configured, "SELECT count(*) FROM owner_skills") == [(0,)]
+        installed_skills = query(
+            provider_configured, "SELECT slug, source_type FROM owner_skills"
+        )
+        assert ("atomsdb-client", "builtin") in installed_skills
 
         second = client.post("/api/session/bootstrap", headers={"Cookie": cookie_pair})
         assert second.status_code == 200

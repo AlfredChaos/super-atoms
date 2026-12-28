@@ -133,23 +133,23 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 
 ```json
 {
-  "id": "sk_react_vite_starter",
-  "slug": "react-vite-starter",
-  "name": "React Vite Starter",
-  "description": "Vite + React + TypeScript 脚手架规范与目录约定",
-  "category": "frontend",
+  "id": "sk_official_webapp_testing",
+  "slug": "webapp-testing",
+  "name": "Webapp Testing",
+  "description": "用 Playwright 验证本地 Web 应用功能、截图与浏览器日志",
+  "category": "ops",
   "source_type": "official",
-  "repo_url": "https://github.com/...",
-  "path": "skills/react-vite-starter",
-  "ref": "main",
-  "license": "MIT",
+  "repo_url": "https://github.com/anthropics/skills",
+  "path": "skills/webapp-testing",
+  "ref": "719bc4d770751e89b8937629f83a2f87bcdef070",
+  "license": "Apache-2.0",
   "installed": true,
   "installed_skill_id": "os_..."
 }
 ```
 
 - `category` 为字符串分类（如 `frontend/design/data/research/ops/general`，对应 UI 筛选）；`source_type ∈ {official, community}`；市场只存 GitHub 链接，不预下载源码（ADR-0012）。
-- 内置技能在 bootstrap 时已安装并标记 `installed=true`；市场容器 seeded 条目数由部署配置决定。
+- 内置技能（仓库 `skills/builtin/<slug>/`，默认含 `atomsdb-client`）在 bootstrap 时已安装并标记 `installed=true`；官方/社区种子固定到具体 GitHub commit（40 位 SHA），不使用会漂移的分支名。
 
 ### `GET /api/skills/catalog`
 
@@ -172,11 +172,11 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 ```json
 {
   "id": "os_...",
-  "catalog_id": "sk_...",
-  "slug": "react-vite-starter",
-  "name": "React Vite Starter",
+  "catalog_id": "sk_official_webapp_testing",
+  "slug": "webapp-testing",
+  "name": "Webapp Testing",
   "description": "...",
-  "source": {"repo_url": "...", "path": "skills/react-vite-starter", "ref": "main", "commit": "abc123..."},
+  "source": {"repo_url": "https://github.com/anthropics/skills", "path": "skills/webapp-testing", "ref": "719bc4d770751e89b8937629f83a2f87bcdef070", "commit": "719bc4d770751e89b8937629f83a2f87bcdef070"},
   "file_count": 4,
   "total_bytes": 12345,
   "files": [{"path": "SKILL.md", "bytes": 1234, "sha256": "..."}],
@@ -231,7 +231,8 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
   - 列表/详情不存在的 catalog id 返回 **404 `skill_not_found`**。
 - 安装 `POST /api/skills/catalog/{skill_id}/install`：
   - 只抓取技能子目录内的 `SKILL.md`、`references/**`、`scripts/**` 文本；其他目录/文件忽略。必须含合法 `SKILL.md` frontmatter（`name` 匹配 `^[a-z0-9]+(?:-[a-z0-9]+)*$` 且 ≤64，`description` 1–1024 字符）。
-  - 文件数 >100 或总文本 >2MB 返回 **413 `skill_too_large`**；路径穿越/绝对路径/隐藏文件/非法 frontmatter/二进制（含 NUL）返回 **422 `invalid_skill`**；GitHub/传输失败返回 **502 `skill_fetch_failed`**。
+  - 文件数 >100 或总文本 >2MB 返回 **413 `skill_too_large`**；路径穿越/绝对路径/隐藏文件/非法 frontmatter/二进制（含 NUL）返回 **422 `invalid_skill`**；GitHub/传输失败返回 **502 `skill_fetch_failed`**，`details.reason` 区分 `not_found`（404，检查 `repo_url`/`path`/`ref`）、`rate_limited`（403/429，提示配置 `GITHUB_TOKEN` 或稍后重试，可带 `retry_after`/`reset_at`）、`unauthorized`（401）、`http_error`、`network_error`。
+  - 可选环境变量 `GITHUB_TOKEN` 用于提升 GitHub API 限流额度（仅服务端读取，不写入日志/响应）；种子 `ref` 为完整 commit SHA 时不再调用 commits API 解析，直接按该 SHA 抓取。
   - 快照记录 `source={repo_url, path, ref, commit}`（commit 为解析后的 40/64 位 SHA）、各文件 `sha256`/`bytes`、整体 `content_sha256` 与 `license`（优先源仓库 license，缺失时回退 catalog license）。
   - 已安装返回 **200** 且响应带 `already_installed: true`（不再抓取）；新安装 **201** 且 `already_installed: false`。内置技能卸载后可通过同一端点从本地内置快照重新安装。
 - 已安装技能读取：
@@ -239,3 +240,17 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
   - 文件读取路径需 URL 编码（含 `/`），路径遍历/不存在统一 **404 `file_not_found`**。
   - 跨 owner 的 `owner_skill_id` 统一 **404 `owner_skill_not_found`**。
   - `DELETE /api/skills/installed/{owner_skill_id}` 删除快照与绑定，逐一对受影响 Agent `revision += 1` 并写 `agent.updated`，返回 `affected_agents`（按 Milo/Nova/Pip/Scout 顺序）；下一次 run 的 materializer 不再加载该技能。
+
+### 种子与内置技能来源（W2-S5 修复）
+
+- 上游探测（2026-12-28，GitHub API/raw）：`anthropics/skills` 固定在 commit `719bc4d770751e89b8937629f83a2f87bcdef070`；以下目录的 `SKILL.md` 均返回 HTTP 200，可被安装端点按目录抓取：
+
+| 种子 id | source_type | 上游路径 | 许可 |
+|---|---|---|---|
+| `sk_official_webapp_testing` | official | `skills/webapp-testing` | Apache-2.0（目录内 LICENSE.txt） |
+| `sk_official_skill_creator` | official | `skills/skill-creator` | Apache-2.0（目录内 LICENSE.txt） |
+| `sk_community_frontend_design` | community | `skills/frontend-design` | Apache-2.0（目录内 LICENSE.txt） |
+| `sk_community_doc_coauthoring` | community | `skills/doc-coauthoring` | 无 LICENSE 文件，`license=null` |
+
+- 仓库内置技能 `skills/builtin/atomsdb-client`（`SKILL.md` + `references/api-reference.md`）随镜像发布，bootstrap 时安装为 `source_type="builtin"` 快照；卸载后可通过 `POST /api/skills/catalog/sk_builtin_atomsdb_client/install` 从本地快照重新安装（不访问网络）。
+- 注意 `skills/xlsx`、`skills/web-artifacts-builder` 等目录因含 100+ 文件或二进制文件，不符合当前安装边界（≤100 文件、仅 UTF-8 文本），未纳入种子。

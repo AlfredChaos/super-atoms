@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -262,32 +263,45 @@ _SECRET_PARAM_KEYS = frozenset(
 _MAX_JSON_BYTES = 2 * 1024 * 1024
 _FETCH_TIMEOUT_SECONDS = 10.0
 
+# Upstream probe 2026-12-28: every path below exists in anthropics/skills at this
+# commit (raw SKILL.md HTTP 200). Seeds pin the commit instead of a branch so
+# installs cannot drift. Per-skill LICENSE.txt is Apache-2.0; doc-coauthoring
+# ships no license file, so its license falls back to None.
+PINNED_SEED_COMMIT = "719bc4d770751e89b8937629f83a2f87bcdef070"
+_SEED_REPO_URL = "https://github.com/anthropics/skills"
+
 # Market seeds only carry GitHub links; no skill body is stored in skill_catalog.
 OFFICIAL_CATALOG_SEEDS: tuple[dict[str, Any], ...] = (
     {
-        "id": "sk_official_react_vite_starter",
-        "slug": "react-vite-starter",
-        "name": "React Vite Starter",
-        "description": "Vite + React + TypeScript 脚手架规范与目录约定 (来源: 官方技能库)",
-        "category": "frontend",
+        "id": "sk_official_webapp_testing",
+        "slug": "webapp-testing",
+        "name": "Webapp Testing",
+        "description": (
+            "用 Playwright 验证本地 Web 应用功能、截图与浏览器日志 "
+            "(来源: 官方技能库 anthropics/skills)"
+        ),
+        "category": "ops",
         "source_type": "official",
-        "repo_url": "https://github.com/anthropics/skills",
-        "path": "skills/react-vite-starter",
-        "ref": "main",
-        "license": "MIT",
+        "repo_url": _SEED_REPO_URL,
+        "path": "skills/webapp-testing",
+        "ref": PINNED_SEED_COMMIT,
+        "license": "Apache-2.0",
         "verified": True,
     },
     {
-        "id": "sk_official_atomsdb_client",
-        "slug": "atomsdb-client",
-        "name": "atomsdb Client",
-        "description": "atomsdb 前端持久化接入约定 (来源: 官方技能库)",
-        "category": "data",
+        "id": "sk_official_skill_creator",
+        "slug": "skill-creator",
+        "name": "Skill Creator",
+        "description": (
+            "创建、迭代与评估 Agent Skills 的工作流 "
+            "(来源: 官方技能库 anthropics/skills)"
+        ),
+        "category": "general",
         "source_type": "official",
-        "repo_url": "https://github.com/anthropics/skills",
-        "path": "skills/atomsdb-client",
-        "ref": "main",
-        "license": "MIT",
+        "repo_url": _SEED_REPO_URL,
+        "path": "skills/skill-creator",
+        "ref": PINNED_SEED_COMMIT,
+        "license": "Apache-2.0",
         "verified": True,
     },
 )
@@ -297,40 +311,33 @@ COMMUNITY_SKILL_SEEDS: tuple[dict[str, Any], ...] = (
         "id": "sk_community_frontend_design",
         "slug": "frontend-design-review",
         "name": "Frontend Design Review",
-        "description": "前端视觉与交互评审清单 (来源: GitHub 社区技能库)",
+        "description": (
+            "前端视觉方向、排版与交互设计指导 "
+            "(来源: GitHub anthropics/skills)"
+        ),
         "category": "design",
         "source_type": "community",
-        "repo_url": "https://github.com/anthropics/skills",
+        "repo_url": _SEED_REPO_URL,
         "path": "skills/frontend-design",
-        "ref": "main",
-        "license": "MIT",
-        "verified": False,
+        "ref": PINNED_SEED_COMMIT,
+        "license": "Apache-2.0",
+        "verified": True,
     },
     {
-        "id": "sk_community_data_sql",
-        "slug": "sql-analytics",
-        "name": "SQL Analytics",
-        "description": "数据分析与 SQL 查询规范 (来源: GitHub 社区技能库)",
-        "category": "data",
-        "source_type": "community",
-        "repo_url": "https://github.com/anthropics/skills",
-        "path": "skills/sql-analytics",
-        "ref": "main",
-        "license": "MIT",
-        "verified": False,
-    },
-    {
-        "id": "sk_community_research_digest",
-        "slug": "research-digest",
-        "name": "Research Digest",
-        "description": "资料检索与来源核对流程 (来源: GitHub 社区技能库)",
+        "id": "sk_community_doc_coauthoring",
+        "slug": "doc-coauthoring",
+        "name": "Doc Co-Authoring",
+        "description": (
+            "结构化协作文档撰写与读者验证流程 "
+            "(来源: GitHub anthropics/skills)"
+        ),
         "category": "research",
         "source_type": "community",
-        "repo_url": "https://github.com/anthropics/skills",
-        "path": "skills/research-digest",
-        "ref": "main",
+        "repo_url": _SEED_REPO_URL,
+        "path": "skills/doc-coauthoring",
+        "ref": PINNED_SEED_COMMIT,
         "license": None,
-        "verified": False,
+        "verified": True,
     },
 )
 
@@ -353,7 +360,68 @@ def _skill_fetch_failed(message: str, **details: Any) -> AppError:
 
 
 def _skill_too_large(message: str, **details: Any) -> AppError:
-    return AppError("skill_too_large", message, status_code=413, details=details or None)
+    return AppError(
+        "skill_too_large", message, status_code=413, details=details or None
+    )
+
+
+def _header_value(headers: Any, name: str) -> str | None:
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    value = headers.get(name)
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _github_http_error(exc: HTTPError) -> AppError:
+    """Map GitHub HTTP failures to readable 502 errors without exposing secrets."""
+    status = int(getattr(exc, "code", 0) or 0)
+    headers = getattr(exc, "headers", None) or getattr(exc, "hdrs", None)
+    remaining = _header_value(headers, "X-RateLimit-Remaining")
+    retry_after = _header_value(headers, "Retry-After")
+    reset = _header_value(headers, "X-RateLimit-Reset")
+    body = ""
+    try:
+        raw = exc.read(2048)
+        if isinstance(raw, bytes):
+            body = raw.decode("utf-8", "replace")
+    except Exception:
+        body = ""
+    if status == 429 or (
+        status == 403 and (remaining == "0" or "rate limit" in body.lower())
+    ):
+        details: dict[str, Any] = {"reason": "rate_limited", "http_status": status}
+        if retry_after:
+            details["retry_after"] = retry_after
+        if reset:
+            details["reset_at"] = reset
+        if retry_after:
+            message = (
+                f"GitHub API rate limit exceeded; retry after {retry_after}s "
+                "or set GITHUB_TOKEN"
+            )
+        else:
+            message = "GitHub API rate limit exceeded; set GITHUB_TOKEN or retry later"
+        return _skill_fetch_failed(message, **details)
+    if status == 404:
+        return _skill_fetch_failed(
+            "Skill path not found on GitHub (HTTP 404); check repo_url, path and ref",
+            reason="not_found",
+            http_status=status,
+        )
+    if status == 401:
+        return _skill_fetch_failed(
+            "GitHub authentication failed (HTTP 401); check GITHUB_TOKEN",
+            reason="unauthorized",
+            http_status=status,
+        )
+    return _skill_fetch_failed(
+        f"GitHub request failed (HTTP {status})",
+        reason="http_error",
+        http_status=status,
+    )
 
 
 def seed_skill_catalog(session: Session) -> None:
@@ -384,6 +452,18 @@ def seed_skill_catalog(session: Session) -> None:
                     verified=bool(seed.get("verified", False)),
                 )
             )
+            continue
+        # Realign rows seeded before paths/refs were corrected.
+        existing.name = seed["name"]
+        existing.description = seed["description"]
+        existing.category = seed["category"]
+        existing.icon = seed.get("icon")
+        existing.source_type = seed["source_type"]
+        existing.repo_url = seed["repo_url"]
+        existing.path = seed["path"]
+        existing.ref = seed["ref"]
+        existing.license = seed["license"]
+        existing.verified = bool(seed.get("verified", False))
     session.flush()
 
 
@@ -663,19 +743,26 @@ class GitHubSkillFetcher:
         get_json: Callable[[str], Any] | None = None,
         get_text: Callable[[str, int], str] | None = None,
         timeout: float = _FETCH_TIMEOUT_SECONDS,
+        token: str | None = None,
     ) -> None:
         self._get_json = get_json or self._default_get_json
         self._get_text = get_text or self._default_get_text
         self.timeout = timeout
+        if token is None:
+            token = os.environ.get("GITHUB_TOKEN", "")
+        self._token = token.strip() or None
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "super-atoms",
+        }
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        return headers
 
     def _default_get_json(self, url: str) -> Any:
-        request = Request(
-            url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "super-atoms",
-            },
-        )
+        request = Request(url, headers=self._headers())
         with urlopen(request, timeout=self.timeout) as response:
             raw = response.read(_MAX_JSON_BYTES + 1)
         if len(raw) > _MAX_JSON_BYTES:
@@ -683,10 +770,7 @@ class GitHubSkillFetcher:
         return json.loads(raw.decode("utf-8"))
 
     def _default_get_text(self, url: str, max_bytes: int) -> str:
-        request = Request(
-            url,
-            headers={"User-Agent": "super-atoms"},
-        )
+        request = Request(url, headers=self._headers())
         with urlopen(request, timeout=self.timeout) as response:
             raw = response.read(max_bytes + 1)
         if len(raw) > max_bytes:
@@ -699,6 +783,10 @@ class GitHubSkillFetcher:
             raise _skill_invalid("Skill files must be UTF-8 text (binary rejected)") from exc
 
     def _resolve_commit(self, owner: str, repo: str, ref: str) -> str:
+        normalized = ref.strip()
+        # A pinned full SHA needs no API round-trip (saves rate-limit budget).
+        if _COMMIT_RE.fullmatch(normalized) and len(normalized) in {40, 64}:
+            return normalized
         url = (
             f"{self.API_BASE}/repos/{owner}/{repo}/commits/"
             f"{quote(ref, safe='')}"
@@ -801,9 +889,12 @@ class GitHubSkillFetcher:
             walk(base_path, "")
         except AppError:
             raise
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as exc:
+        except HTTPError as exc:
+            raise _github_http_error(exc) from exc
+        except (URLError, TimeoutError, OSError, ValueError) as exc:
             raise _skill_fetch_failed(
-                "Could not fetch skill from GitHub; check the repository link or retry"
+                "Could not fetch skill from GitHub; check the repository link or retry",
+                reason="network_error",
             ) from exc
         license_value = self._fetch_license(owner, repo, commit)
         return FetchedSkill(

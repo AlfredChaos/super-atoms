@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 import pytest
 from api_helpers import bootstrap_cookie, owner_headers
@@ -12,7 +13,14 @@ from support import query
 from app.api.skills import get_skill_fetcher
 from app.core.errors import AppError
 from app.domain.models import SkillCatalog
-from app.domain.skills import FetchedSkill, GitHubSkillFetcher
+from app.domain.skills import (
+    COMMUNITY_SKILL_SEEDS,
+    OFFICIAL_CATALOG_SEEDS,
+    PINNED_SEED_COMMIT,
+    FetchedSkill,
+    GitHubSkillFetcher,
+    discover_builtin_skills,
+)
 from app.main import create_app
 
 VALID_SKILL_MD = (
@@ -82,18 +90,25 @@ def test_skill_catalog_lists_builtin_and_community_with_filters(
         items = body["items"]
         assert body["next_cursor"] is None
         by_id = {item["id"]: item for item in items}
-        official = by_id["sk_official_react_vite_starter"]
-        assert official["slug"] == "react-vite-starter"
-        assert official["category"] == "frontend"
+        official = by_id["sk_official_webapp_testing"]
+        assert official["slug"] == "webapp-testing"
+        assert official["category"] == "ops"
         assert official["source_type"] == "official"
+        assert official["ref"] == PINNED_SEED_COMMIT
         assert official["installed"] is False
         assert official["installed_skill_id"] is None
         assert official["verified"] is True
         community = by_id["sk_community_frontend_design"]
         assert community["source_type"] == "community"
         assert community["repo_url"].startswith("https://github.com/")
+        assert community["ref"] == PINNED_SEED_COMMIT
         assert community["installed"] is False
         assert community["installed_skill_id"] is None
+        builtin = by_id["sk_builtin_atomsdb_client"]
+        assert builtin["slug"] == "atomsdb-client"
+        assert builtin["ref"] == "builtin"
+        assert builtin["installed"] is True
+        assert builtin["installed_skill_id"]
         # Catalog items never carry skill body content.
         assert all("content" not in str(item) for item in items)
         # Official entries sort before community entries.
@@ -105,9 +120,11 @@ def test_skill_catalog_lists_builtin_and_community_with_filters(
         assert [item["slug"] for item in filtered.json()["items"]] == [
             "frontend-design-review"
         ]
-        searched = client.get("/api/skills/catalog?q=SQL", headers=headers)
+        searched = client.get("/api/skills/catalog?q=Playwright", headers=headers)
         assert searched.status_code == 200
-        assert [item["slug"] for item in searched.json()["items"]] == ["sql-analytics"]
+        assert [item["slug"] for item in searched.json()["items"]] == [
+            "webapp-testing"
+        ]
 
         page1 = client.get("/api/skills/catalog?limit=1", headers=headers)
         assert page1.status_code == 200
@@ -121,7 +138,7 @@ def test_skill_catalog_lists_builtin_and_community_with_filters(
         assert page2.json()["items"][0]["id"] != page1.json()["items"][0]["id"]
 
         detail = client.get(
-            "/api/skills/catalog/sk_official_react_vite_starter", headers=headers
+            "/api/skills/catalog/sk_official_webapp_testing", headers=headers
         )
         assert detail.status_code == 200, detail.text
         detail_body = detail.json()
@@ -159,7 +176,7 @@ def test_skill_install_snapshots_commit_sha_license_and_is_idempotent(
         assert body["source"] == {
             "repo_url": "https://github.com/anthropics/skills",
             "path": "skills/frontend-design",
-            "ref": "main",
+            "ref": PINNED_SEED_COMMIT,
             "commit": COMMIT,
         }
         assert body["file_count"] == 3
@@ -231,7 +248,7 @@ def test_skill_install_snapshots_commit_sha_license_and_is_idempotent(
         listed = client.get("/api/skills/installed", headers=headers)
         assert listed.status_code == 200
         slugs = [item["slug"] for item in listed.json()["items"]]
-        assert slugs == ["frontend-design-review"]
+        assert slugs == ["atomsdb-client", "frontend-design-review"]
 
         detail_meta = client.get(f"/api/skills/installed/{skill_id}", headers=headers)
         assert detail_meta.status_code == 200
@@ -692,3 +709,230 @@ def test_uninstall_builtin_then_reinstall_from_market(
         )
         assert files.status_code == 200
         assert files.json()["content"] == "guide\n"
+
+
+def test_shipped_builtin_skill_is_installed_on_bootstrap(
+    provider_configured: str,
+) -> None:
+    expected_count = len(discover_builtin_skills())
+    assert expected_count >= 1
+
+    with TestClient(create_app()) as client:
+        _bootstrap_view, _cookie, headers = _bootstrap(client)
+        assert query(provider_configured, "SELECT count(*) FROM owner_skills") == [
+            (expected_count,)
+        ]
+        installed = client.get("/api/skills/installed", headers=headers)
+        assert installed.status_code == 200
+        by_slug = {item["slug"]: item for item in installed.json()["items"]}
+        builtin = by_slug["atomsdb-client"]
+        assert builtin["source_type"] == "builtin"
+        assert builtin["source"]["ref"] == "builtin"
+        paths = [entry["path"] for entry in builtin["files"]]
+        assert paths == ["SKILL.md", "references/api-reference.md"]
+        assert builtin["file_count"] == 2
+
+        owner_row = query(
+            provider_configured,
+            "SELECT slug, source_type, catalog_id, file_count FROM owner_skills "
+            "WHERE slug = 'atomsdb-client'",
+        )
+        assert owner_row == [
+            ("atomsdb-client", "builtin", "sk_builtin_atomsdb_client", 2)
+        ]
+        file_rows = query(
+            provider_configured,
+            "SELECT path FROM skill_files WHERE owner_skill_id = %s ORDER BY path",
+            (builtin["id"],),
+        )
+        assert [row[0] for row in file_rows] == paths
+
+        catalog = client.get(
+            "/api/skills/catalog/sk_builtin_atomsdb_client", headers=headers
+        )
+        assert catalog.status_code == 200
+        assert catalog.json()["installed"] is True
+        assert catalog.json()["installed_skill_id"] == builtin["id"]
+        content = client.get(
+            f"/api/skills/installed/{builtin['id']}/files/SKILL.md",
+            headers=headers,
+        )
+        assert content.status_code == 200
+        assert "window.atomsdb" in content.json()["content"]
+
+
+def test_seed_catalog_sources_are_real_paths_pinned_to_commit() -> None:
+    seeds = (*OFFICIAL_CATALOG_SEEDS, *COMMUNITY_SKILL_SEEDS)
+    assert any(seed["source_type"] == "official" for seed in seeds)
+    assert any(seed["source_type"] == "community" for seed in seeds)
+    ids = [seed["id"] for seed in seeds]
+    slugs = [seed["slug"] for seed in seeds]
+    assert len(ids) == len(set(ids))
+    assert len(slugs) == len(set(slugs))
+    assert re.fullmatch(r"[0-9a-f]{40}", PINNED_SEED_COMMIT)
+
+    for seed in seeds:
+        assert seed["id"].startswith(f"sk_{seed['source_type']}_")
+        assert seed["repo_url"] == "https://github.com/anthropics/skills"
+        assert seed["path"].startswith("skills/")
+        assert not any(part in ("", ".", "..") for part in seed["path"].split("/"))
+        assert seed["ref"] == PINNED_SEED_COMMIT
+        assert seed["ref"] not in {"main", "master"}
+        assert "license" in seed and "verified" in seed
+        assert seed["verified"] is True
+
+
+def test_catalog_reseeding_realigns_previous_stale_seed_rows(
+    provider_configured: str,
+) -> None:
+    with TestClient(create_app()) as client:
+        _bootstrap_view, _cookie, headers = _bootstrap(client)
+        from support import execute
+
+        execute(
+            provider_configured,
+            "UPDATE skill_catalog SET repo_url = %s, path = %s, ref = %s, "
+            "verified = false WHERE id = 'sk_official_webapp_testing'",
+            (
+                "https://github.com/anthropics/skills",
+                "skills/missing-path",
+                "main",
+            ),
+        )
+        detail = client.get(
+            "/api/skills/catalog/sk_official_webapp_testing", headers=headers
+        )
+        assert detail.status_code == 200, detail.text
+        body = detail.json()
+        assert body["path"] == "skills/webapp-testing"
+        assert body["ref"] == PINNED_SEED_COMMIT
+        assert body["verified"] is True
+
+
+def _github_catalog(*, ref: str = PINNED_SEED_COMMIT) -> SkillCatalog:
+    return SkillCatalog(
+        id="sk_test",
+        slug="webapp-testing",
+        name="Webapp Testing",
+        description="",
+        category="ops",
+        source_type="community",
+        repo_url="https://github.com/anthropics/skills",
+        path="skills/webapp-testing",
+        ref=ref,
+        license="Apache-2.0",
+    )
+
+
+def test_github_fetcher_maps_not_found_and_rate_limit_to_readable_errors() -> None:
+    catalog = _github_catalog()
+
+    def json_404(_url: str):
+        raise HTTPError("https://api.github.com/x", 404, "Not Found", {}, None)
+
+    with pytest.raises(AppError) as not_found:
+        GitHubSkillFetcher(get_json=json_404, get_text=lambda *_: "").fetch(catalog)
+    assert not_found.value.code == "skill_fetch_failed"
+    assert not_found.value.status_code == 502
+    assert not_found.value.details == {"reason": "not_found", "http_status": 404}
+    assert "404" in not_found.value.message
+    assert "path" in not_found.value.message
+
+    def json_403(_url: str):
+        raise HTTPError(
+            "https://api.github.com/x",
+            403,
+            "rate limit exceeded",
+            {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1798431620"},
+            None,
+        )
+
+    with pytest.raises(AppError) as limited:
+        GitHubSkillFetcher(get_json=json_403, get_text=lambda *_: "").fetch(catalog)
+    assert limited.value.code == "skill_fetch_failed"
+    assert limited.value.status_code == 502
+    assert limited.value.details == {
+        "reason": "rate_limited",
+        "http_status": 403,
+        "reset_at": "1798431620",
+    }
+    assert "rate limit" in limited.value.message.lower()
+    assert "GITHUB_TOKEN" in limited.value.message
+
+    def json_429(_url: str):
+        raise HTTPError(
+            "https://api.github.com/x",
+            429,
+            "Too Many Requests",
+            {"Retry-After": "60"},
+            None,
+        )
+
+    with pytest.raises(AppError) as retry_later:
+        GitHubSkillFetcher(get_json=json_429, get_text=lambda *_: "").fetch(catalog)
+    assert retry_later.value.code == "skill_fetch_failed"
+    assert retry_later.value.status_code == 502
+    assert retry_later.value.details == {
+        "reason": "rate_limited",
+        "http_status": 429,
+        "retry_after": "60",
+    }
+    assert "retry after 60s" in retry_later.value.message
+
+
+def test_github_fetcher_uses_pinned_commit_without_commit_api_and_sends_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sha = "d" * 40
+    urls: list[str] = []
+
+    def fake_json(url: str):
+        urls.append(url)
+        if url == "https://api.github.com/repos/anthropics/skills":
+            return {"license": {"spdx_id": "Apache-2.0"}}
+        if url.endswith(f"/contents/skills/webapp-testing?ref={sha}"):
+            return [{"name": "SKILL.md", "type": "file"}]
+        raise AssertionError(f"unexpected URL {url}")
+
+    def fake_text(url: str, _max_bytes: int) -> str:
+        assert url == (
+            "https://raw.githubusercontent.com/anthropics/skills/"
+            f"{sha}/skills/webapp-testing/SKILL.md"
+        )
+        return "---\nname: webapp-testing\ndescription: x\n---\n# x\n"
+
+    catalog = _github_catalog(ref=sha)
+    fetched = GitHubSkillFetcher(get_json=fake_json, get_text=fake_text).fetch(catalog)
+    assert fetched.commit == sha
+    assert sorted(fetched.files) == ["SKILL.md"]
+    assert fetched.license == "Apache-2.0"
+    assert not any("/commits/" in url for url in urls)
+
+    captured: dict[str, str | None] = {}
+
+    class _Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self, _limit: int) -> bytes:
+            return b'{"sha": "' + sha.encode() + b'"}'
+
+    def fake_urlopen(request, timeout):
+        captured["url"] = request.full_url
+        captured["auth"] = request.get_header("Authorization")
+        return _Response()
+
+    monkeypatch.setenv("GITHUB_TOKEN", "tok_test_123")
+    monkeypatch.setattr("app.domain.skills.urlopen", fake_urlopen)
+    fetcher = GitHubSkillFetcher()
+    assert fetcher._resolve_commit("anthropics", "skills", "main") == sha
+    assert captured["auth"] == "Bearer tok_test_123"
+    assert captured["url"].endswith("/commits/main")
+
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    captured.clear()
+    GitHubSkillFetcher()._resolve_commit("anthropics", "skills", "main")
+    assert captured["auth"] is None

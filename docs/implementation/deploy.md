@@ -892,3 +892,57 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - 目的：避免下次 `kubectl kustomize deploy/k8s` 渲染并 apply 时把线上 `web-config` 回退到 opencode-go-gmail 旧值；本次仅修改仓库清单与文档，未 apply 到集群，线上运行配置仍与 §19.3 一致。
 - §3.1 环境变量表已同步更新，`SYSTEM_LLM_EXTRA_HEADERS` 标注为已不再使用（代码仍保留该可选能力）。
 
+## 20. W7 全量部署记录（5ecd179，2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要、非敏感配置键值与 HTTP/日志计数结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未调用真实 LLM（冒烟不调用聊天/生成）。
+> 对应 issue：#80。
+
+### 20.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `5ecd179514224a781b209bf3089e31f0f9d9ec45`（W7：前端 UX 重做——右栏 4 tab、三页拆分、聊天横轨、微动效、管理页简化；演示共享身份 `DEMO_SHARED_OWNER=true`（ADR-0017）；限流 + token 限额（迁移 `0004_platform_limits`）；性能优化（DB pool 20/20 等）；HITL/DST 修复；自动命名/聊天跟随/Nova 短回复修复；DeepSeek 官方 provider 配置） |
+| 前置预算校准（本分支提交 `4ce1dbe`） | 线上 `llm_calls`（2026-12-28）实测：一次完整生成约 1.1–1.6M tokens（in 约 1.0–1.6M + out 约 0.1M）。共享演示 owner 模式下 `DEMO_DAILY_TOKEN_BUDGET=5000000` 仅约 3 次生成/天；`deploy/k8s/configmap.yaml` 调整为 `DEMO_DAILY_TOKEN_BUDGET=40000000`（≈25 次/天）、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`；`docs/engineering/limits.md` 同步校准说明与示例值（代码默认值保持 5,000,000 / 50,000,000） |
+| main push CI | [`52335759220`](https://github.com/AlfredChaos/super-atoms/actions/runs/52335759220)（`push`，2026-12-28T16:21:46Z → 16:30:26Z，结论 **success**）：`backend` ✓（16:22:10→16:30:25Z）、`frontend` ✓（16:22:10→16:23:03Z）、`sandbox` ✓（16:22:10→16:23:58Z），`images` 按设计 skipped |
+| 按需发布 run | [`52337374147`](https://github.com/AlfredChaos/super-atoms/actions/runs/52337374147)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T16:30:41Z → 16:43:41Z，结论 **success**）：`frontend` ✓（16:30:50→16:31:50Z）、`sandbox` ✓（16:30:50→16:32:46Z）、`backend` ✓（16:30:49→16:40:47Z）、`images` ✓（16:40:53→16:43:40Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:5ecd179514224a781b209bf3089e31f0f9d9ec45` → `sha256:7313fec4a588e5fa3c301e822346ccfa4149992fdfb95bbf60667fa0fe4c1ba9`；`ghcr.io/alfredchaos/super-atoms-sandbox:5ecd179514224a781b209bf3089e31f0f9d9ec45` → `sha256:56eaf8bb9f930f8afefd2ddf6505378f1d3be308fa27d1bc746ea864bf5ca5e5`；两包 token 流程 manifest 拉取均 **HTTP 200**（无凭据直连 401） |
+| 清单差异（相对上一线上 `114343f`） | `kubectl diff` 预检：仅三个 Deployment 镜像 tag 更新、`networkpolicy/builder-sandbox-deny-all` generation 变化、ConfigMap `web-config` 新增键（`DEMO_SHARED_OWNER`、15 个 `RATE_LIMIT_*`、`DEMO_DAILY_TOKEN_BUDGET=40000000`、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`，共 18 个；合并后 30 键）；`Namespace`/`Service`/`PVC`/`Ingress`/`NetworkPolicy allow-worker` 与既有 ConfigMap 键（含 `SYSTEM_LLM_*`、`WATCHDOG_RUN_TIMEOUT_SECONDS`）均无改动 |
+
+### 20.2 前置检查、备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| Secret 检查（不读值） | `super-atoms/llm-credentials` 存在键 `SYSTEM_LLM_API_KEY` 且非空（Base64 长度 48 字节，未解码/未打印）；未修改 Secret。ConfigMap 中 `SYSTEM_LLM_ADAPTER=openai_like`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`（DeepSeek 官方），无 `SYSTEM_LLM_EXTRA_HEADERS` |
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w7-20261228T162333Z.dump`（`pg_dump -Fc -d super_atoms`，**2,481,246 B**，`sha256:7cb6d724108d1c6bffdec569ba581b0c9d4266d2aa2e13c618ee6c2b7c5787c6`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 先 `delete job migrate` 再用 `5ecd179…` 镜像重建；pod `migrate-4khzv`，**Complete 1/1**；日志：`Running upgrade 0002_idempotency_keys -> 0004_platform_limits, platform limits: daily token usage table and enforced policy marker` → `alembic: head; procrastinate: already-present` |
+| 迁移后 schema 核对 | `alembic_version=0004_platform_limits`；新表 `token_usage_daily`（列 `day date`、`scope text`、`subject text`、`tokens_in/tokens_out/calls bigint`、`updated_at timestamptz`；主键 `(day, scope, subject)`；索引 `(scope, day)`；CHECK 约束：计数非负、`scope in ('global','owner')`、`global` 对应 `subject='*'` 且 `owner` 对应 `subject<>'*'`）；当前 0 行 |
+| apply 清单 | 用 `kubectl kustomize deploy/k8s` 渲染并将 `__IMAGE_TAG__` 替换为 `5ecd179…` 后上传 bangkok 并 apply（16:45:xx Z）：`configmap/web-config configured`、`deployment.apps/{web,worker,builder-sandbox} configured`、`networkpolicy/builder-sandbox-deny-all configured`，`namespace`/`service`×2/`pvc`/`job`/`ingress`/`builder-sandbox-allow-worker` 均 `unchanged`（Ingress 保留 TLS `cloudflare-origin-tls` 与 hosts `super-atoms.alfred-develop.online,*.alfred-develop.online`） |
+| ConfigMap 合并核对 | apply 后 `web-config` 共 **30** 键；关键项：`SYSTEM_LLM_ADAPTER=openai_like`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`、`DEMO_SHARED_OWNER=true`、`DEMO_DAILY_TOKEN_BUDGET=40000000`、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`、`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`、`PUBLIC_BASE_URL=https://super-atoms.alfred-develop.online`、`RATE_LIMIT_ENABLED=true`；无缺失 |
+| Rollout | `rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（新 Pod 创建 `2026-12-28T16:45:01Z`，旧 Pod 全部终止） |
+| 最终 Pod（16:50:48Z） | `web-6c976d74bb-fkzft`、`worker-5fdf6f7b66-k2ps9`、`builder-sandbox-7c9fc47c49-v99lv` 均 **Running 1/1、RESTARTS 0**，镜像 tag 均为 `5ecd179514224a781b209bf3089e31f0f9d9ec45`；`migrate-4khzv` Completed；三个 Deployment 均 1/1 Ready |
+| worker 环境 | `DATA_DIR=/data`、`DEMO_SHARED_OWNER=true`、`DEMO_DAILY_TOKEN_BUDGET=40000000`、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`、`RATE_LIMIT_ENABLED=true`、`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`、`SYSTEM_LLM_ADAPTER=openai_like` |
+| 沙箱内部 | `builder-sandbox` 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` 经 Service `builder-sandbox:8080/healthz` **200** |
+
+### 20.3 线上冒烟（只读，无 LLM）
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<脱敏>","adapter":"openai_like","default_model":"deepseek-flash"}}` |
+| 首页 `/` | **200** `text/html; charset=utf-8`，601 B，`<title>Super Atoms</title>`，入口 bundle `/assets/index-B01D9Qj9.js` + `/assets/index-BJv6rRmQ.css`（新前端，上一版入口 `index-DRwPIaJ8.js`）；`/assets/index-B01D9Qj9.js` **200** 404,443 B `text/javascript` |
+| 页面路由 | `/projects`、`/settings`、`/skills`、`/console` 均 **200** `text/html` 601 B（SPA 入口） |
+| 未登录 `/api/session` | **401** |
+| 共享演示身份（两个独立 cookie jar） | 分别 `POST /api/session/bootstrap`（带 `Origin`）均 **200**：jar1 `owner_created=true`、jar2 `owner_created=false`（首次 bootstrap 创建共享 owner，第二个复用）；两者 `Set-Cookie sa_owner` 值相同（32 字符，sha256 前 16 位 `f03eeb87efbe2f23`；值不记录），属性 `HttpOnly; Secure; SameSite=Lax; Path=/`；`default_project.id` 均为 `31a5b150-51ae-493c-bacb-c8b0ac86573e`；`features.demo_shared_owner=true`（两者）；`limits.quota_enforcement=enforced` |
+| 带 Cookie API | `GET /api/session` **200**（`authenticated=true`、`project_count=1`、`system_provider_ok=true`、`features.demo_shared_owner=true`）；`GET /api/projects` **200**（1 个默认项目）；`GET /api/home` **200** |
+| 限流响应头 | 响应含 `X-RateLimit-Limit/Remaining/Reset`：无 Cookie `POST /api/session/bootstrap` → `600 / 599 / 60`（IP 桶）；带 Cookie `GET /api/projects` → `300 / 299 / 60`（owner 桶）；`/api/session` → `300 / 298`；`/api/home` → `300 / 297` |
+| Worker 日志（新 pod，启动 16:45:01Z，`worker_id=14`，观察至 16:50:48Z） | 8 分钟窗口 59 行：`Traceback`=**0**、`KeyError`=**0**、`level=ERROR`=**0** |
+| 周期任务（DB `procrastinate_jobs`，只读） | id 1810–1820 共 11 行全部 `succeeded`（`worker_id=14`）：`schedule_scan_periodic` 5、`dispatch_outbox_periodic` 5、`watchdog_tick_periodic` 1（id 1819，16:50:00Z，`Result: {'failed_tickets': []}`）；`worker_id=14` 的 failed = **0** |
+| Web 日志（新 pod，8 分钟窗口） | 144 行：`Traceback`=**0**、`level=ERROR`=**0**、`Logging error`=**0** |
+
+### 20.4 未决项与回滚
+
+- **本次无阻塞项**：push CI / 按需发布 / 备份 / 迁移 / rollout / 冒烟全部通过；未修改 Secret，未触发真实 LLM，未改业务数据（冒烟仅执行 `bootstrap` 创建共享演示 owner 及其默认项目）。
+- **观察**：共享演示 owner 此前不存在，首次 `bootstrap` 返回 `owner_created=true` 并创建共享 owner 的默认项目（`key=SA, name=未命名项目`）；后续访客复用同一 owner。若需要预置演示内容，由演示准备流程在该 owner 下创建，不属于本次部署。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w7-20261228T162333Z.dump`，建议纳入轮转。
+- **回滚参考**：上一线上版本 SHA `114343f423d69f190e6a59e54eae0eb07ae814ee`（§18 W6）。数据库已前进到 `0004_platform_limits`（新增 `token_usage_daily` 表、更新 `policies.quota_enforcement`），按 §9 只前进不回退；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:114343f423d69f190e6a59e54eae0eb07ae814ee`，`deploy/worker` 与 `deploy/builder-sandbox` 同步替换并 `rollout status`；ConfigMap 回退：`kubectl -n super-atoms edit cm web-config` 将 `DEMO_SHARED_OWNER` 改回 `"false"`（或删除新增 `RATE_LIMIT_*`/`DEMO_*` 键；旧镜像忽略这些键），随后 `rollout restart deploy/web deploy/worker`；数据备份见 §20.2。**不要**对本分支 `git push origin main`（由 Conductor 合并）。
+

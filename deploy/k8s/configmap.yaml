@@ -48,5 +48,9 @@ data:
   RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER: "2"
   RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL: "4"
   RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS: "5"
-  DEMO_DAILY_TOKEN_BUDGET: "5000000"
-  DEMO_GLOBAL_DAILY_TOKEN_BUDGET: "50000000"
+  # Calibrated to production measurements (llm_calls, 2026-12-28): one full
+  # generation uses ~1.1-1.6M tokens (in ~1.0-1.6M + out ~0.1M). In
+  # DEMO_SHARED_OWNER mode the owner budget is shared by all visitors, so
+  # 40M/day allows ~25 full generations per day; 60M is the site-wide cap.
+  DEMO_DAILY_TOKEN_BUDGET: "40000000"
+  DEMO_GLOBAL_DAILY_TOKEN_BUDGET: "60000000"

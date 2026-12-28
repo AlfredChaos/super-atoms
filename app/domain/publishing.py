@@ -1,0 +1,419 @@
+"""Preview-link and publish lifecycle services (S1-06, docs/api/05, ADR-0015)."""
+
+from __future__ import annotations
+
+import re
+import secrets
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import AppError
+from app.domain.events import append_event
+from app.domain.host import app_url, preview_url_for_version
+from app.domain.models import Project, Version
+from app.domain.serialize import iso
+from app.domain.versions import version_summary
+
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$")
+RESERVED_SLUGS = frozenset(
+    {
+        "www",
+        "app",
+        "api",
+        "admin",
+        "super-atoms",
+        "auth",
+        "docs",
+        "help",
+        "status",
+        "assets",
+        "static",
+        "cdn",
+        "mail",
+        "preview",
+        "pv",
+    }
+)
+PREVIEW_SLUG_BYTES = 8  # secrets.token_hex(8) -> 16 hex chars (>=16 chars per docs)
+
+
+def validate_slug(value: str) -> None:
+    if isinstance(value, str) and (
+        value in RESERVED_SLUGS or value.startswith("pv-")
+    ):
+        raise AppError("slug_reserved", "Project slug is reserved", status_code=422)
+    if not isinstance(value, str) or not SLUG_RE.fullmatch(value):
+        raise AppError("invalid_slug", "Invalid project slug", status_code=422)
+
+
+def _slug_taken(session: Session, project: Project, slug: str) -> bool:
+    existing = session.scalar(
+        select(Project.id).where(Project.slug == slug, Project.id != project.id)
+    )
+    return existing is not None
+
+
+def generate_slug(session: Session) -> str:
+    """Generate a free ``app-<hex>`` slug (valid, non-reserved, globally unique)."""
+    for _ in range(50):
+        candidate = f"app-{secrets.token_hex(4)}"
+        if session.scalar(select(Project.id).where(Project.slug == candidate)) is None:
+            return candidate
+    raise AppError("conflict", "Could not generate a unique slug", status_code=409)
+
+
+# --------------------------------------------------------------------------- #
+# Preview links
+# --------------------------------------------------------------------------- #
+def _lock_version(session: Session, version: Version) -> Version:
+    return session.execute(
+        select(Version)
+        .where(Version.id == version.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def _generate_preview_slug(session: Session, *, previous: str | None) -> str:
+    for _ in range(50):
+        candidate = secrets.token_hex(PREVIEW_SLUG_BYTES)
+        if candidate == previous:
+            continue
+        taken = session.scalar(
+            select(Version.id).where(Version.preview_slug == candidate)
+        )
+        if taken is None:
+            return candidate
+    raise AppError("conflict", "Could not generate a unique preview slug", status_code=409)
+
+
+def _emit_preview_events(session: Session, version: Version, settings: Settings) -> None:
+    append_event(
+        session,
+        version.project_id,
+        "preview.updated",
+        conversation_id=version.conversation_id,
+        ticket_id=version.ticket_id,
+        data={
+            "version_id": str(version.id),
+            "preview_slug": version.preview_slug,
+            "preview_url": preview_url_for_version(version, settings),
+            "preview_enabled": bool(version.preview_enabled),
+        },
+    )
+    append_event(
+        session,
+        version.project_id,
+        "version.updated",
+        conversation_id=version.conversation_id,
+        ticket_id=version.ticket_id,
+        data={"version": version_summary(version)},
+    )
+
+
+def enable_preview_link(
+    session: Session,
+    version: Version,
+    *,
+    rotate: bool,
+    settings: Settings,
+) -> Version:
+    """Create, rotate or re-enable a preview link; idempotent when already enabled."""
+    version = _lock_version(session, version)
+    if version.status != "verified":
+        raise AppError(
+            "version_not_verified",
+            "Only verified versions can have a preview link",
+            status_code=409,
+        )
+    if rotate or version.preview_slug is None:
+        version.preview_slug = _generate_preview_slug(
+            session, previous=version.preview_slug
+        )
+        version.preview_enabled = True
+        version.updated_at = datetime.now(UTC)
+        session.flush()
+        _emit_preview_events(session, version, settings)
+        return version
+    if not version.preview_enabled:
+        version.preview_enabled = True
+        version.updated_at = datetime.now(UTC)
+        session.flush()
+        _emit_preview_events(session, version, settings)
+        return version
+    # Already enabled and not rotating: return the same link without new events.
+    return version
+
+
+def disable_preview_link(
+    session: Session,
+    version: Version,
+    *,
+    settings: Settings,
+) -> Version:
+    """Disable preview; idempotent (no state change or event when already off)."""
+    version = _lock_version(session, version)
+    if not version.preview_enabled:
+        return version
+    version.preview_enabled = False
+    version.updated_at = datetime.now(UTC)
+    session.flush()
+    _emit_preview_events(session, version, settings)
+    return version
+
+
+# --------------------------------------------------------------------------- #
+# Publish status
+# --------------------------------------------------------------------------- #
+def latest_verified_version_id(
+    session: Session, project_id: uuid.UUID
+) -> uuid.UUID | None:
+    """Newest verified version: highest number, then newest created_at/id."""
+    return session.scalar(
+        select(Version.id)
+        .where(Version.project_id == project_id, Version.status == "verified")
+        .order_by(Version.number.desc(), Version.created_at.desc(), Version.id.desc())
+        .limit(1)
+    )
+
+
+def publish_status(session: Session, project: Project, settings: Settings) -> dict[str, Any]:
+    latest_verified = latest_verified_version_id(session, project.id)
+    published_id = project.published_version_id
+    published_url = (
+        app_url(settings, project.slug)
+        if published_id is not None and project.slug
+        else None
+    )
+    update_available = (
+        (published_id is None and latest_verified is not None)
+        or (published_id is not None and published_id != latest_verified)
+    )
+    return {
+        "project_id": str(project.id),
+        "slug": project.slug,
+        "published_version_id": str(published_id) if published_id else None,
+        "published_url": published_url,
+        "published_entry_route": project.published_entry_route,
+        "published_at": iso(project.published_at),
+        "head_version_id": str(project.head_version_id) if project.head_version_id else None,
+        "latest_verified_version_id": (
+            str(latest_verified) if latest_verified else None
+        ),
+        "update_available": bool(update_available),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Publish / unpublish
+# --------------------------------------------------------------------------- #
+def _parse_uuid(value: str) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(str(value))
+    except (ValueError, AttributeError, TypeError):
+        return None
+
+
+def _lock_project(session: Session, project: Project) -> Project:
+    return session.execute(
+        select(Project)
+        .where(Project.id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def _page_paths(version: Version) -> list[str]:
+    pages = version.pages
+    if isinstance(pages, dict):
+        pages = [pages]
+    if not isinstance(pages, list):
+        return []
+    paths: list[str] = []
+    for item in pages:
+        if isinstance(item, str):
+            paths.append(item)
+        elif isinstance(item, dict):
+            path = item.get("path")
+            if isinstance(path, str):
+                paths.append(path)
+    return paths
+
+
+def _select_publish_version(
+    session: Session, project: Project, version_id: str | None
+) -> Version:
+    if version_id is not None:
+        parsed = _parse_uuid(version_id)
+        if parsed is None:
+            raise AppError("version_not_found", "Version not found", status_code=404)
+        version = session.get(Version, parsed)
+        if version is None or version.project_id != project.id:
+            raise AppError("version_not_found", "Version not found", status_code=404)
+        if version.status != "verified":
+            raise AppError(
+                "version_not_verified",
+                "Only verified versions can be published",
+                status_code=409,
+            )
+        return version
+
+    candidate_id = project.head_version_id
+    if candidate_id is None:
+        candidate_id = latest_verified_version_id(session, project.id)
+    if candidate_id is None:
+        raise AppError(
+            "version_not_found", "No verified version available to publish", status_code=404
+        )
+    version = session.get(Version, candidate_id)
+    if version is None or version.project_id != project.id:
+        raise AppError("version_not_found", "Version not found", status_code=404)
+    if version.status != "verified":
+        raise AppError(
+            "version_not_verified",
+            "Only verified versions can be published",
+            status_code=409,
+        )
+    return version
+
+
+def _resolve_publish_slug(
+    session: Session, project: Project, requested: str | None
+) -> str:
+    if requested is not None:
+        if not isinstance(requested, str):
+            raise AppError("invalid_slug", "Invalid project slug", status_code=422)
+        validate_slug(requested)
+        if project.published_at is not None:
+            if requested != project.slug:
+                raise AppError(
+                    "slug_locked",
+                    "Project slug cannot change after first publish",
+                    status_code=409,
+                )
+            return requested
+        if requested != project.slug:
+            if _slug_taken(session, project, requested):
+                raise AppError(
+                    "slug_taken", "Project slug is already taken", status_code=409
+                )
+            return requested
+        return requested
+    if project.slug is not None:
+        return project.slug
+    return generate_slug(session)
+
+
+def _project_updated_event(session: Session, project: Project, summary: str) -> None:
+    append_event(
+        session,
+        project.id,
+        "project.updated",
+        data={
+            "project_id": str(project.id),
+            "name": project.name,
+            "status": project.status,
+            "priority": project.priority,
+            "slug": project.slug,
+            "head_version_id": (
+                str(project.head_version_id) if project.head_version_id else None
+            ),
+            "published_version_id": (
+                str(project.published_version_id)
+                if project.published_version_id
+                else None
+            ),
+            "summary": summary,
+        },
+    )
+
+
+def publish_project(
+    session: Session,
+    project: Project,
+    *,
+    version_id: str | None,
+    entry_route: str | None,
+    slug: str | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Publish a verified version; pointer change and events share one transaction."""
+    project = _lock_project(session, project)
+    version = _select_publish_version(session, project, version_id)
+    route = entry_route if entry_route is not None else "/"
+    if not isinstance(route, str) or not route or route not in _page_paths(version):
+        raise AppError(
+            "entry_route_not_found",
+            "Entry route is not present in the version pages",
+            status_code=409,
+        )
+    resolved_slug = _resolve_publish_slug(session, project, slug)
+    now = datetime.now(UTC)
+    project.published_version_id = version.id
+    project.published_entry_route = route
+    project.published_at = now
+    project.slug = resolved_slug
+    project.updated_at = now
+    project.last_activity_at = now
+    session.flush()
+    status = publish_status(session, project, settings)
+    append_event(
+        session,
+        project.id,
+        "publish.updated",
+        data={
+            "project_id": str(project.id),
+            "published_version_id": str(version.id),
+            "published_url": status["published_url"],
+            "published_entry_route": route,
+            "published_at": iso(now),
+            "slug": project.slug,
+        },
+    )
+    _project_updated_event(session, project, f"Published version V{version.number}")
+    return status
+
+
+def unpublish_project(
+    session: Session,
+    project: Project,
+    *,
+    slug: str | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Take the live app offline; idempotent, keeps slug/published_at/app_state."""
+    project = _lock_project(session, project)
+    if slug is not None and project.published_at is not None and slug != project.slug:
+        raise AppError(
+            "slug_locked",
+            "Project slug cannot change after first publish",
+            status_code=409,
+        )
+    if project.published_version_id is None:
+        return publish_status(session, project, settings)
+    now = datetime.now(UTC)
+    project.published_version_id = None
+    project.updated_at = now
+    project.last_activity_at = now
+    session.flush()
+    status = publish_status(session, project, settings)
+    append_event(
+        session,
+        project.id,
+        "publish.updated",
+        data={
+            "project_id": str(project.id),
+            "published_version_id": None,
+            "published_url": None,
+            "published_entry_route": project.published_entry_route,
+            "published_at": iso(project.published_at),
+            "slug": project.slug,
+        },
+    )
+    _project_updated_event(session, project, "Project unpublished")
+    return status

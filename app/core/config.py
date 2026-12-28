@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     frontend_dist_dir: Path | None = None
     asset_store: Literal["local", "s3"] = "local"
     public_base_url: str = "http://localhost:8000"
+    public_app_domain: str = "alfred-develop.online"
     demo_tools_enabled: bool = False
     # Forced false: the module sets AGNO_TELEMETRY=false at import time.
     agno_telemetry: bool = False
@@ -89,6 +90,16 @@ class Settings(BaseSettings):
         stripped = value.strip()
         if not stripped:
             raise ValueError("DATABASE_URL must not be empty")
+        return stripped
+
+    @field_validator("public_app_domain")
+    @classmethod
+    def _validate_public_app_domain(cls, value: str) -> str:
+        stripped = value.strip().lower().rstrip(".")
+        if not stripped:
+            raise ValueError("PUBLIC_APP_DOMAIN must not be empty")
+        if any(char in stripped for char in ("/", ":", " ")):
+            raise ValueError("PUBLIC_APP_DOMAIN must be a bare domain name")
         return stripped
 
     @field_validator("agno_telemetry")

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.domain.host import app_url
 from app.domain.models import (
     AgentDefinition,
     Asset,
@@ -33,23 +33,10 @@ def iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
-def wildcard_base(settings: Settings) -> tuple[str, str]:
-    """Return ``(scheme, base_host)`` for ``<slug>.<base_host>`` app URLs."""
-    parsed = urlsplit(settings.public_base_url or "http://localhost:8000")
-    scheme = parsed.scheme or "http"
-    host = parsed.hostname or "localhost"
-    parts = host.split(".")
-    base = ".".join(parts[1:]) if len(parts) >= 3 else host
-    if base == "localhost" and parsed.port:
-        return scheme, f"{base}:{parsed.port}"
-    return scheme, base
-
-
 def project_published_url(project: Project, settings: Settings) -> str | None:
     if project.published_version_id is None or not project.slug:
         return None
-    scheme, base = wildcard_base(settings)
-    return f"{scheme}://{project.slug}.{base}"
+    return app_url(settings, project.slug)
 
 
 def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.domain.events import append_event
+from app.domain.host import preview_url_for_version
 from app.domain.inbox import mark_follow_up_status
 from app.domain.models import (
     Assignment,
@@ -33,7 +34,6 @@ from app.domain.serialize import (
     conversation_dict,
     iso,
     message_dict,
-    wildcard_base,
 )
 from app.domain.tickets import (
     fail_attempt,
@@ -73,6 +73,7 @@ def version_summary(version: Version) -> dict[str, Any]:
         "pages": list(version.pages or []),
         "eval_score": version.eval_score,
         "preview_slug": version.preview_slug,
+        "preview_url": preview_url_for(version),
         "preview_enabled": bool(version.preview_enabled),
         "created_at": iso(version.created_at),
         "verified_at": iso(version.verified_at),
@@ -92,11 +93,8 @@ def set_pipeline(ticket: Ticket, pipeline: dict[str, Any]) -> None:
 
 
 def preview_url_for(version: Version) -> str | None:
-    """Preview URL once a preview slug exists; S1-06 owns preview-link creation."""
-    if not version.preview_slug or not version.preview_enabled:
-        return None
-    scheme, base = wildcard_base(get_settings())
-    return f"{scheme}://pv-{version.preview_slug}.{base}"
+    """Preview URL for verified versions with an enabled preview link (S1-06)."""
+    return preview_url_for_version(version, get_settings())
 
 
 def _emit_version_event(

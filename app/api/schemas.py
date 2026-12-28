@@ -434,3 +434,72 @@ class RequestRespondResponse(BaseModel):
     card: CardOut | None = None
     accepted: bool
     idempotent: bool
+
+
+# --------------------------------------------------------------------------- #
+# S1-06 preview / publish / host routing / atomsdb
+# --------------------------------------------------------------------------- #
+class PreviewLinkRequest(BaseModel):
+    rotate: bool = False
+
+
+class PreviewLinkOut(BaseModel):
+    version_id: str
+    preview_slug: str
+    preview_url: str
+    preview_enabled: bool
+
+
+class PreviewLinkDisabledOut(BaseModel):
+    version_id: str
+    preview_enabled: bool
+
+
+class PublishRequest(BaseModel):
+    version_id: str | None = None
+    entry_route: str | None = None
+    slug: str | None = None
+
+
+class UnpublishRequest(BaseModel):
+    slug: str | None = None
+
+
+class PublishStatusOut(BaseModel):
+    project_id: str
+    slug: str | None
+    published_version_id: str | None
+    published_url: str | None
+    published_entry_route: str | None
+    published_at: str | None
+    head_version_id: str | None
+    latest_verified_version_id: str | None
+    update_available: bool
+
+
+class AppStateItemOut(BaseModel):
+    key: str
+    value: Any
+    updated_at: str | None = None
+
+
+class AppStateListResponse(BaseModel):
+    namespace: str
+    client_id: str
+    items: list[AppStateItemOut]
+    total: int
+
+
+class AppStateDeleteResponse(BaseModel):
+    key: str
+    deleted: bool
+
+
+class AppStateBatchResultOut(BaseModel):
+    op: str
+    key: str
+
+
+class AppStateBatchResponse(BaseModel):
+    applied: int
+    results: list[AppStateBatchResultOut]

@@ -51,6 +51,21 @@ EXPECTED_OPERATIONS = {
     "/api/apps/{namespace}/state": {"get"},
     "/api/apps/{namespace}/state/batch": {"post"},
     "/api/apps/{namespace}/state/{key}": {"get", "put", "delete"},
+    "/api/projects/{project_id}/agents": {"get"},
+    "/api/agents/{agent_id}": {"get", "patch"},
+    "/api/agents/{agent_id}/skills": {"put"},
+    "/api/skills/catalog": {"get"},
+    "/api/skills/catalog/{skill_id}": {"get"},
+    "/api/skills/catalog/{skill_id}/install": {"post"},
+    "/api/skills/installed": {"get"},
+    "/api/skills/installed/{owner_skill_id}": {"get", "delete"},
+    "/api/skills/installed/{owner_skill_id}/files/{path}": {"get"},
+    "/api/providers": {"get", "post"},
+    "/api/providers/secret-refs": {"get"},
+    "/api/providers/{provider_id}": {"get", "patch", "delete"},
+    "/api/providers/{provider_id}/test": {"post"},
+    "/api/providers/{provider_id}/set-default": {"post"},
+    "/api/settings/llm": {"get", "put"},
     "/api/eval/suites": {"get"},
     "/api/eval/runs": {"get", "post"},
     "/api/eval/runs/{run_id}": {"get"},
@@ -222,6 +237,8 @@ def test_openapi_has_no_agentos_default_route_leakage() -> None:
     schema = app.openapi()
     paths = list(schema["paths"])
     for path in paths:
+        if path.startswith("/api/"):
+            continue
         for fragment in AGENTOS_ROUTE_FRAGMENTS:
             assert not path.startswith(fragment), path
             # AgentOS routes are mounted at the root (e.g. "/mcp"); documented

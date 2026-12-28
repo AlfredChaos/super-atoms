@@ -70,11 +70,57 @@ interface MockState {
   onRespond?: (request: MockRequest) => Response | Promise<Response>;
   onPatchConversation?: (request: MockRequest) => Response | Promise<Response>;
   onCreateConversation?: (request: MockRequest) => Response | Promise<Response>;
+  onUploadAsset?: (request: MockRequest) => Response | Promise<Response>;
+  onGetAsset?: (assetId: string) => Response | Promise<Response>;
 }
 
 function installChatApi(state: MockState) {
+  const uploadedAssets = new Map<
+    string,
+    { id: string; kind: string; original_filename: string; mime: string; thumbnail_url: string | null; content_url: string }
+  >();
+  let assetSeq = 0;
   return installFetch((request) => {
     const { method, path } = request;
+    if (method === "POST" && path === `/api/projects/${PROJECT_ID}/assets`) {
+      if (state.onUploadAsset) return state.onUploadAsset(request);
+      assetSeq += 1;
+      const id = `as_${assetSeq}`;
+      const body = request.body;
+      let file: File | null = null;
+      if (typeof FormData !== "undefined" && body instanceof FormData) {
+        const value = body.get("file");
+        if (value instanceof File) file = value;
+      }
+      const mime = file?.type || "image/png";
+      const kind = mime.startsWith("image/") ? "image" : "text";
+      const asset = {
+        id,
+        kind,
+        original_filename: file?.name ?? "upload.png",
+        mime,
+        thumbnail_url: kind === "image" ? `/api/assets/${id}/thumbnail` : null,
+        content_url: `/api/assets/${id}/content`,
+      };
+      uploadedAssets.set(id, asset);
+      return jsonResponse(
+        {
+          asset: {
+            ...asset,
+            project_id: PROJECT_ID,
+            status: "ready",
+            meta: {},
+          },
+          job_id: "aj_1",
+        },
+        202,
+      );
+    }
+    if (method === "GET" && path.startsWith("/api/assets/")) {
+      const assetId = decodeURIComponent(path.split("/")[3] ?? "");
+      if (state.onGetAsset) return state.onGetAsset(assetId);
+      return jsonResponse({ ...(uploadedAssets.get(assetId) ?? { id: assetId, kind: "image", original_filename: "asset.png", mime: "image/png" }), status: "ready" });
+    }
     if (method === "GET" && path === "/api/session") return jsonResponse(SESSION);
     if (method === "GET" && path === `/api/projects/${PROJECT_ID}/conversations`) {
       return jsonResponse({ items: state.conversations, next_cursor: null });
@@ -103,6 +149,18 @@ function installChatApi(state: MockState) {
     if (method === "POST" && path.endsWith("/messages")) {
       if (state.onPostMessage) return state.onPostMessage(request);
       const cid = decodeURIComponent(path.split("/")[3] ?? CONVERSATION_ID);
+      const body = request.body as { attachment_ids?: string[] } | undefined;
+      const attachments = (body?.attachment_ids ?? []).map((assetId, index) => {
+        const asset = uploadedAssets.get(assetId);
+        return {
+          asset_id: assetId,
+          position: index,
+          kind: asset?.kind ?? "image",
+          mime: asset?.mime ?? "image/png",
+          filename: asset?.original_filename ?? `${assetId}.png`,
+          thumbnail_url: asset?.thumbnail_url ?? undefined,
+        };
+      });
       return jsonResponse(
         makeMessage({
           id: "m_new",
@@ -110,6 +168,7 @@ function installChatApi(state: MockState) {
           content: requestContent(request),
           status: "queued",
           queue_order: 9,
+          attachments,
           created_at: "2026-12-28T04:06:00Z",
           updated_at: "2026-12-28T04:06:00Z",
         }),
@@ -288,6 +347,7 @@ describe("ChatPane queue / STOP / send", () => {
 
     expect(await screen.findByTestId("message-m_proc")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止当前运行" })).toBeInTheDocument();
+    expect(screen.getByTestId("queue-hint")).toHaveTextContent("运行中 · 新消息会排队");
 
     const composer = screen.getByLabelText("继续和 Milo 说");
     fireEvent.change(composer, { target: { value: "再加一个预约表单" } });
@@ -451,6 +511,51 @@ describe("ChatPane message editing, cancellation and retry", () => {
     expect(screen.queryByRole("button", { name: "编辑消息" })).not.toBeInTheDocument();
   });
 
+  it("shows 正在停止 while STOP is in flight, then preserves the draft version after cancellation", async () => {
+    const deferred = Promise.withResolvers<Response>();
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({ id: "m_proc", content: "运行中", status: "processing", queue_order: 1 }),
+        ],
+      },
+      cards: [],
+      onPostStop: () => deferred.promise,
+    });
+    renderChat();
+    await screen.findByTestId("message-m_proc");
+    const stopButton = screen.getByRole("button", { name: "停止当前运行" });
+    fireEvent.click(stopButton);
+
+    await waitFor(() => expect(stopButton).toHaveTextContent("正在停止…"));
+    expect(stopButton).toBeDisabled();
+    expect(screen.getByTestId("stopping-indicator")).toHaveTextContent("正在停止…");
+    expect(screen.queryByTestId("stopped-draft")).not.toBeInTheDocument();
+
+    deferred.resolve(
+      jsonResponse(
+        {
+          stopped: true,
+          ticket_id: "t_1",
+          cancelled_message_ids: ["m_proc"],
+          preserved_draft_version_id: "v_1",
+        },
+        202,
+      ),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_proc")).toHaveAttribute("data-message-status", "cancelled"),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("stopped-draft")).toHaveTextContent("草稿版本 V1 已保留（v_1）"),
+    );
+    expect(screen.getAllByText(/草稿版本 V1 已保留/).length).toBeGreaterThanOrEqual(1);
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "停止当前运行" })).not.toBeInTheDocument(),
+    );
+  });
+
   it("retries a failed user message by resending its content as a new queued message", async () => {
     const fetchMock = installChatApi({
       conversations: [CONVERSATION],
@@ -476,6 +581,191 @@ describe("ChatPane message editing, cancellation and retry", () => {
     expect(screen.getByText("已重新发送该消息。")).toBeInTheDocument();
     const call = fetchCalls(fetchMock).find(([url, init]) => url.endsWith("/messages") && init.method === "POST")!;
     expect(JSON.parse(call[1].body as string)).toEqual({ content: "重试内容" });
+  });
+
+  it("retries a failed message with its attachment_ids and edits queued message attachments", async () => {
+    const fetchMock = installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({
+            id: "m_failed_att",
+            content: "带图重试",
+            status: "failed",
+            error: { code: "upstream_error", message: "模型超时" },
+            queue_order: 1,
+            attachments: [
+              { asset_id: "as_9", kind: "image", mime: "image/png", filename: "retry.png", thumbnail_url: "/api/assets/as_9/thumbnail" },
+            ],
+          }),
+          makeMessage({
+            id: "m_q_att",
+            content: "旧内容",
+            status: "queued",
+            queue_order: 2,
+            attachments: [
+              { asset_id: "as_1", kind: "image", mime: "image/png", filename: "a.png", thumbnail_url: "/api/assets/as_1/thumbnail" },
+              { asset_id: "as_2", kind: "text", mime: "text/plain", filename: "b.txt" },
+            ],
+          }),
+        ],
+      },
+      cards: [],
+      onPatchMessage: (request) =>
+        jsonResponse(
+          makeMessage({
+            id: "m_q_att",
+            content: requestContent(request),
+            status: "queued",
+            queue_order: 2,
+            attachments: [{ asset_id: "as_2", kind: "text", mime: "text/plain", filename: "b.txt" }],
+          }),
+        ),
+    });
+    renderChat();
+
+    const failed = await screen.findByTestId("message-m_failed_att");
+    fireEvent.click(within(failed).getByRole("button", { name: /重试/ }));
+    await screen.findByTestId("message-m_new");
+    const retryCall = fetchCalls(fetchMock).find(([url, init]) => url.endsWith("/messages") && init.method === "POST")!;
+    expect(JSON.parse(retryCall[1].body as string)).toEqual({
+      content: "带图重试",
+      attachment_ids: ["as_9"],
+    });
+
+    const queued = screen.getByTestId("message-m_q_att");
+    fireEvent.click(within(queued).getByRole("button", { name: "编辑消息" }));
+    const editChips = screen.getByLabelText("编辑消息附件");
+    expect(within(editChips).getAllByTestId("attachment-chip")).toHaveLength(2);
+    fireEvent.change(screen.getByLabelText("编辑排队消息"), { target: { value: "新内容" } });
+    fireEvent.click(screen.getByRole("button", { name: "移除附件 a.png" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId("message-m_q_att")).toHaveTextContent("新内容"),
+    );
+    const patchCall = fetchCalls(fetchMock).find(([url, init]) => url === "/api/messages/m_q_att" && init.method === "PATCH")!;
+    expect(JSON.parse(patchCall[1].body as string)).toEqual({
+      content: "新内容",
+      attachment_ids: ["as_2"],
+    });
+    expect(within(screen.getByTestId("message-m_q_att")).getByText("b.txt")).toBeInTheDocument();
+  });
+});
+
+describe("ChatPane attachments", () => {
+  it("uploads an image, warns about vision=false, sends attachment_ids and renders the sent attachment", async () => {
+    const fetchMock = installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+    });
+    renderChat();
+    await screen.findByTestId("chat-empty");
+
+    const input = screen.getByTestId("composer-attachment-input");
+    const file = new File(["png-bytes"], "storefront.png", { type: "image/png" });
+    fireEvent.change(input, { target: { files: [file] } });
+
+    const chip = await screen.findByTestId("attachment-chip");
+    expect(chip).toHaveTextContent("storefront.png");
+    await waitFor(() => expect(chip).toHaveAttribute("data-attachment-status", "ready"));
+    expect(screen.getByTestId("vision-warning")).toHaveTextContent("vision=false");
+    expect(screen.getByTestId("attachment-count")).toHaveTextContent("1/4");
+
+    fireEvent.change(screen.getByLabelText("继续和 Milo 说"), { target: { value: "看看这张图" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送消息" }));
+    await screen.findByTestId("message-m_new");
+
+    const postCall = fetchCalls(fetchMock).find(
+      ([url, init]) => url.endsWith("/messages") && init.method === "POST",
+    )!;
+    expect(JSON.parse(postCall[1].body as string)).toEqual({
+      content: "看看这张图",
+      attachment_ids: ["as_1"],
+    });
+    const uploadCall = fetchCalls(fetchMock).find(
+      ([url, init]) => url.endsWith("/assets") && init.method === "POST",
+    )!;
+    expect(uploadCall[0]).toBe(`/api/projects/${PROJECT_ID}/assets`);
+    expect(uploadCall[1].body).toBeInstanceOf(FormData);
+    expect((uploadCall[1].body as FormData).get("purpose")).toBe("message");
+    expect((uploadCall[1].body as FormData).get("place_on_canvas")).toBe("false");
+
+    await waitFor(() => expect(screen.queryByTestId("attachment-chip")).not.toBeInTheDocument());
+    expect(screen.getByTestId("message-attachment")).toHaveTextContent("storefront.png");
+  });
+
+  it("waits for a pending asset to become ready before enabling send", async () => {
+    let polls = 0;
+    const fetchMock = installChatApi({
+      conversations: [CONVERSATION],
+      messages: { [CONVERSATION_ID]: [] },
+      cards: [],
+      onUploadAsset: () =>
+        jsonResponse(
+          {
+            asset: {
+              id: "as_slow",
+              project_id: PROJECT_ID,
+              kind: "image",
+              status: "pending",
+              original_filename: "slow.png",
+              mime: "image/png",
+              thumbnail_url: "/api/assets/as_slow/thumbnail",
+            },
+            job_id: "aj_slow",
+          },
+          202,
+        ),
+      onGetAsset: (assetId) => {
+        polls += 1;
+        return jsonResponse({
+          id: assetId,
+          project_id: PROJECT_ID,
+          kind: "image",
+          status: polls >= 2 ? "ready" : "processing",
+          original_filename: "slow.png",
+          mime: "image/png",
+          thumbnail_url: "/api/assets/as_slow/thumbnail",
+        });
+      },
+    });
+    renderChat();
+    await screen.findByTestId("chat-empty");
+    fireEvent.change(screen.getByTestId("composer-attachment-input"), {
+      target: { files: [new File(["x"], "slow.png", { type: "image/png" })] },
+    });
+    const chip = await screen.findByTestId("attachment-chip");
+    expect(chip).toHaveAttribute("data-attachment-status", "processing");
+    fireEvent.change(screen.getByLabelText("继续和 Milo 说"), { target: { value: "等图片就绪" } });
+    expect(screen.getByRole("button", { name: "发送消息" })).toBeDisabled();
+
+    await waitFor(() => expect(chip).toHaveAttribute("data-attachment-status", "ready"), { timeout: 3000 });
+    expect(screen.getByRole("button", { name: "发送消息" })).toBeEnabled();
+    expect(fetchCalls(fetchMock).some(([url, init]) => url === "/api/assets/as_slow" && init.method === "GET")).toBe(true);
+  });
+
+  it("rejects unsupported types and caps attachments at four", async () => {
+    installChatApi({ conversations: [CONVERSATION], messages: { [CONVERSATION_ID]: [] }, cards: [] });
+    renderChat();
+    await screen.findByTestId("chat-empty");
+    const input = screen.getByTestId("composer-attachment-input");
+
+    fireEvent.change(input, {
+      target: { files: [new File(["<svg/>"], "bad.svg", { type: "image/svg+xml" })] },
+    });
+    expect(await screen.findByText(/不支持的附件类型/)).toBeInTheDocument();
+    expect(screen.queryAllByTestId("attachment-chip")).toHaveLength(0);
+
+    const files = Array.from({ length: 5 }, (_, index) =>
+      new File(["x"], `img${index}.png`, { type: "image/png" }),
+    );
+    fireEvent.change(input, { target: { files } });
+    expect(await screen.findAllByTestId("attachment-chip")).toHaveLength(4);
+    expect(screen.getByTestId("attachment-count")).toHaveTextContent("4/4");
+    expect(screen.getByText(/最多只能附加 4 个附件/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "添加附件" })).toBeDisabled();
   });
 });
 

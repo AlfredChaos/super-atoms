@@ -62,6 +62,7 @@ const state = {
   runs: new Map(), // conversationId -> run
   appState: new Map(), // namespace -> Map(clientId -> Map(key -> {value, updated_at}))
   activity: new Map(), // projectId -> [{seq,type,created_at,summary}]
+  assets: new Map(), // assetId -> { asset, bytes: Buffer }
 };
 
 function defaultProject() {
@@ -370,6 +371,150 @@ function requestView(request) {
   return rest;
 }
 
+/* Assets (mock, in-memory) ------------------------------------------- */
+
+const ALLOWED_ASSET_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "text/plain",
+  "text/markdown",
+]);
+const ASSET_MIME_EXT = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+  "text/plain": "txt",
+  "text/markdown": "md",
+};
+const UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
+
+function assetKindForMime(mime) {
+  if (mime.startsWith("image/")) return "image";
+  if (mime.startsWith("text/")) return "text";
+  if (mime.startsWith("video/")) return "video";
+  if (mime.startsWith("audio/")) return "audio";
+  return "other";
+}
+
+function assetView(record) {
+  const { asset } = record;
+  return {
+    ...asset,
+    content_url: `/api/assets/${asset.id}/content`,
+    thumbnail_url:
+      asset.kind === "image" && asset.status !== "failed" ? `/api/assets/${asset.id}/thumbnail` : null,
+  };
+}
+
+function attachmentSummary(assetRecord, position) {
+  const asset = assetView(assetRecord);
+  return {
+    asset_id: asset.id,
+    position,
+    kind: asset.kind,
+    mime: asset.mime,
+    filename: asset.original_filename,
+    width: asset.width,
+    height: asset.height,
+    thumbnail_url: asset.thumbnail_url,
+  };
+}
+
+function validateAttachmentIds(projectId, rawIds) {
+  if (rawIds === undefined || rawIds === null) return { items: [], error: null };
+  if (!Array.isArray(rawIds)) {
+    return { items: [], error: { status: 422, code: "invalid_attachment", message: "attachment_ids must be an array" } };
+  }
+  if (rawIds.length > LIMITS.message_attachments) {
+    return { items: [], error: { status: 422, code: "invalid_attachment", message: "at most 4 attachments are allowed" } };
+  }
+  if (new Set(rawIds).size !== rawIds.length) {
+    return { items: [], error: { status: 422, code: "invalid_attachment", message: "duplicate attachment_ids" } };
+  }
+  const items = [];
+  for (const [index, id] of rawIds.entries()) {
+    if (typeof id !== "string") {
+      return { items: [], error: { status: 422, code: "invalid_attachment", message: "invalid attachment id" } };
+    }
+    const record = state.assets.get(id);
+    if (!record) {
+      return { items: [], error: { status: 404, code: "asset_not_found", message: `asset not found: ${id}` } };
+    }
+    if (record.asset.project_id !== projectId) {
+      return { items: [], error: { status: 422, code: "invalid_attachment", message: "asset belongs to another project" } };
+    }
+    if (record.asset.status !== "ready" || record.asset.archived_at) {
+      return { items: [], error: { status: 422, code: "invalid_attachment", message: "asset is not ready" } };
+    }
+    items.push(attachmentSummary(record, index));
+  }
+  return { items, error: null };
+}
+
+async function readMultipart(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const buffer = Buffer.concat(chunks);
+  const request = new Request("http://mock.local/upload", {
+    method: "POST",
+    headers: { "content-type": req.headers["content-type"] ?? "" },
+    body: buffer,
+  });
+  return request.formData();
+}
+
+function createUploadedAsset(projectId, filename, mime, bytes) {
+  const normalizedMime = String(mime ?? "").split(";")[0].trim().toLowerCase();
+  if (!ALLOWED_ASSET_MIMES.has(normalizedMime)) {
+    return { error: { status: 415, code: "unsupported_media_type", message: "unsupported file type" } };
+  }
+  if (bytes.length > UPLOAD_MAX_BYTES) {
+    return { error: { status: 413, code: "file_too_large", message: "file exceeds 25MB" } };
+  }
+  const id = uid("as");
+  const kind = assetKindForMime(normalizedMime);
+  const cleanName = String(filename ?? "").trim() || `upload.${ASSET_MIME_EXT[normalizedMime] ?? "bin"}`;
+  const asset = {
+    id,
+    project_id: projectId,
+    kind,
+    source: "upload",
+    status: "pending",
+    original_filename: cleanName,
+    mime: normalizedMime,
+    bytes: bytes.length,
+    sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
+    width: null,
+    height: null,
+    meta: {},
+    created_at: now(),
+    updated_at: now(),
+    archived_at: null,
+  };
+  if (kind === "image") {
+    if (normalizedMime === "image/png" && bytes.length >= 24) {
+      asset.width = bytes.readUInt32BE(16);
+      asset.height = bytes.readUInt32BE(20);
+    }
+  } else if (kind === "text") {
+    const text = bytes.toString("utf8");
+    asset.meta = { text: text.length <= 256 * 1024 ? text : undefined, has_text: text.length <= 256 * 1024 };
+  }
+  const record = { asset, bytes };
+  state.assets.set(id, record);
+  emit(projectId, "asset.created", { asset: assetView(record) });
+  setTimeout(() => {
+    if (!state.assets.has(id)) return;
+    record.asset.status = "ready";
+    record.asset.updated_at = now();
+    emit(projectId, "asset.updated", { asset: assetView(record) }, { conversation_id: null });
+  }, 150);
+  return { record, error: null };
+}
+
 function publishView(projectId) {
   const base = state.publishes.get(projectId);
   const versions = state.versions.get(projectId) ?? [];
@@ -399,12 +544,30 @@ function overviewView(projectId, conversationId) {
   const published = publishView(projectId);
   const conversation = conversationId ? state.conversations.get(conversationId) : null;
   const bots = state.botStates.get(projectId) ?? {};
-  const team = [
-    { id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", schedulable: true },
-    { id: "a_nova", key: "nova", name: "Nova", role: "编码", schedulable: true },
-    { id: "a_pip", key: "pip", name: "Pip", role: "质检 / 验收与部署", schedulable: true },
-    { id: "a_scout", key: "scout", name: "Scout", role: "调研", schedulable: true },
-  ].map((member) => ({ ...member, status: bots[member.key] ?? "idle" }));
+  const conversationTeam = conversation?.team?.length
+    ? conversation.team
+    : [
+        { agent_id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", schedulable: true },
+        { agent_id: "a_nova", key: "nova", name: "Nova", role: "编码", schedulable: true },
+        { agent_id: "a_pip", key: "pip", name: "Pip", role: "质检 / 验收与部署", schedulable: true },
+        { agent_id: "a_scout", key: "scout", name: "Scout", role: "调研", schedulable: true },
+      ];
+  // Milo is fixed and always first in a conversation team.
+  const orderedTeam = [
+    ...conversationTeam.filter((member) => member.key === "milo"),
+    ...conversationTeam.filter((member) => member.key !== "milo"),
+  ];
+  if (!orderedTeam.some((member) => member.key === "milo")) {
+    orderedTeam.unshift({ agent_id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", schedulable: true });
+  }
+  const team = orderedTeam.map((member) => ({
+    id: member.agent_id ?? `a_${member.key}`,
+    key: member.key,
+    name: member.name,
+    role: member.role,
+    schedulable: member.schedulable !== false,
+    status: bots[member.key] ?? "idle",
+  }));
   const needsYou = [...state.requests.values()]
     .filter(
       (request) =>
@@ -1403,6 +1566,7 @@ async function handleApi(req, res, url) {
       system_provider_ok: true,
       features: FEATURES,
       limits: LIMITS,
+      model_capabilities: { vision: false },
     });
   }
 
@@ -1528,6 +1692,61 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, overviewView(projectId, url.searchParams.get("conversation_id")));
   }
 
+  /* Assets (mock upload: pending → ready via setTimeout) */
+  match = pathname.match(/^\/api\/projects\/([^/]+)\/assets$/);
+  if (match && method === "GET") {
+    const projectId = parseBodyId(match[1]);
+    if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
+    const items = [...state.assets.values()]
+      .filter((record) => record.asset.project_id === projectId)
+      .map((record) => assetView(record))
+      .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+    return sendJson(res, 200, { items, next_cursor: null });
+  }
+  if (match && method === "POST") {
+    const projectId = parseBodyId(match[1]);
+    if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
+    let form;
+    try {
+      form = await readMultipart(req);
+    } catch {
+      return sendError(res, 400, "bad_request", "invalid multipart upload");
+    }
+    const file = form.get("file");
+    if (!file || typeof file === "string" || typeof file.arrayBuffer !== "function") {
+      return sendError(res, 400, "bad_request", "file is required");
+    }
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const created = createUploadedAsset(projectId, file.name, file.type, bytes);
+    if (created.error) return sendError(res, created.error.status, created.error.code, created.error.message);
+    return sendJson(res, 202, { asset: assetView(created.record), job_id: uid("aj") });
+  }
+
+  match = pathname.match(/^\/api\/assets\/([^/]+)\/(content|thumbnail)$/);
+  if (match && method === "GET") {
+    const assetId = parseBodyId(match[1]);
+    const variant = match[2];
+    const record = state.assets.get(assetId);
+    if (!record) return sendError(res, 404, "asset_not_found", "asset not found");
+    if (variant === "thumbnail" && record.asset.kind !== "image") {
+      return sendError(res, 404, "thumbnail_not_available", "thumbnail not available");
+    }
+    res.writeHead(200, {
+      "Content-Type": record.asset.mime,
+      "Content-Length": String(record.bytes.length),
+      "Cache-Control": "private, max-age=60",
+    });
+    res.end(record.bytes);
+    return;
+  }
+
+  match = pathname.match(/^\/api\/assets\/([^/]+)$/);
+  if (match && method === "GET") {
+    const record = state.assets.get(parseBodyId(match[1]));
+    if (!record) return sendError(res, 404, "asset_not_found", "asset not found");
+    return sendJson(res, 200, assetView(record));
+  }
+
   /* Conversations & messages */
   match = pathname.match(/^\/api\/projects\/([^/]+)\/conversations$/);
   if (match && method === "GET") {
@@ -1599,9 +1818,14 @@ async function handleApi(req, res, url) {
     if (queued >= LIMITS.conversation_queue) {
       return sendError(res, 409, "message_queue_full", "conversation queue is full");
     }
+    const projectId = projectOfConversation(cid);
+    const attachments = validateAttachmentIds(projectId, body.attachment_ids);
+    if (attachments.error) {
+      return sendError(res, attachments.error.status, attachments.error.code, attachments.error.message);
+    }
     const message = createMessage(cid, "user", content, {
       status: "queued",
-      attachments: [],
+      attachments: attachments.items,
       queue_order: nextQueueOrder(cid),
     });
     setTimeout(() => maybeStartPipeline(cid), 50);
@@ -1623,10 +1847,18 @@ async function handleApi(req, res, url) {
     if (found.message.role !== "user") return sendError(res, 403, "forbidden", "cannot edit bot/system message");
     if (found.message.status !== "queued") return sendError(res, 409, "message_not_editable", "message is not queued");
     const body = await readJson(req);
-    const content = typeof body.content === "string" ? body.content.trim() : "";
+    const content = typeof body.content === "string" ? body.content.trim() : found.message.content;
     if (!content) return sendError(res, 400, "empty_message", "content is required");
     if (content.length > LIMITS.message_chars) return sendError(res, 422, "message_too_long", "message too long");
-    const updated = updateMessage(found.cid, messageId, { content });
+    const patch = { content };
+    if (body.attachment_ids !== undefined) {
+      const attachments = validateAttachmentIds(projectOfConversation(found.cid), body.attachment_ids);
+      if (attachments.error) {
+        return sendError(res, attachments.error.status, attachments.error.code, attachments.error.message);
+      }
+      patch.attachments = attachments.items;
+    }
+    const updated = updateMessage(found.cid, messageId, patch);
     return sendJson(res, 200, updated);
   }
   if (match && method === "DELETE") {
@@ -1658,12 +1890,46 @@ async function handleApi(req, res, url) {
     if (!run) {
       return sendJson(res, 200, { stopped: false, ticket_id: null, cancelled_message_ids: [] });
     }
+    // Simulate async worker cancellation so the UI can show 正在停止 (real stop is async via SSE).
+    await new Promise((resolve) => setTimeout(resolve, 350));
     const cancelledIds = cancelRun(run, cancelQueued) ?? [];
+    const projectsVersions = state.versions.get(conversation.project_id) ?? [];
+    let draft = projectsVersions
+      .filter((version) => version.status === "draft" && version.ticket_id === run.ticketId)
+      .sort((a, b) => b.number - a.number)[0];
+    if (!draft) {
+      // Simulate work-in-progress draft preserved by STOP (head/current unchanged).
+      const number = projectsVersions.reduce((max, version) => Math.max(max, version.number), 0) + 1;
+      draft = {
+        id: uid("v"),
+        project_id: conversation.project_id,
+        number,
+        status: "draft",
+        branch: conversation.current_branch ?? "main",
+        parent_version_id: state.projects.get(conversation.project_id)?.head_version_id ?? null,
+        restored_from_version_id: null,
+        source_type: "chat",
+        source_id: run.userMessageId,
+        ticket_id: run.ticketId,
+        summary: `停止时保留的草稿：${trimPrompt(run.prompt)}`,
+        entry_file: "index.html",
+        pages: [{ path: "/", title: "首页" }],
+        eval_score: null,
+        preview_slug: null,
+        preview_url: null,
+        preview_enabled: false,
+        created_at: now(),
+        verified_at: null,
+      };
+      projectsVersions.push(draft);
+      state.versions.set(conversation.project_id, projectsVersions);
+      emit(conversation.project_id, "version.created", { version: draft }, { conversation_id: cid, ticket_id: run.ticketId });
+    }
     return sendJson(res, 202, {
       stopped: true,
       ticket_id: run.ticketId,
       cancelled_message_ids: cancelledIds,
-      preserved_draft_version_id: null,
+      preserved_draft_version_id: draft.id,
     });
   }
 
@@ -1703,10 +1969,18 @@ async function handleApi(req, res, url) {
     }
     const body = await readJson(req);
     if (body.action === "dismiss") {
+      if (["dismissed", "cancelled", "expired"].includes(found.state)) {
+        return sendError(res, 409, "conflict", "card state does not allow dismiss");
+      }
       const card = updateCard(found, { state: "dismissed" });
       return sendJson(res, 200, card);
     }
     if (body.action === "retry") {
+      if (found.kind !== "system_problem") {
+        return sendError(res, 422, "card_action_not_supported", "only system_problem cards support retry");
+      }
+      if (found.state !== "pending") return sendError(res, 409, "conflict", "card state does not allow retry");
+      if (found.payload?.retryable !== true) return sendError(res, 409, "conflict", "card is not retryable");
       const card = updateCard(found, { state: "completed" });
       return sendJson(res, 200, card);
     }
@@ -1757,7 +2031,11 @@ async function handleApi(req, res, url) {
     request.answered_at = now();
     request.action = action;
     request.value = value;
-    if (card) updateCard(card, { state: "answered" });
+    if (card) {
+      updateCard(card, {
+        state: request.kind === "oauth" ? (action === "complete" ? "completed" : "cancelled") : "answered",
+      });
+    }
     emit(request.project_id, "request.updated", { request: requestView(request) }, { conversation_id: request.conversation_id, ticket_id: request.ticket_id });
     setTimeout(() => resumeAfterAnswer(request, action), 50);
     return sendJson(res, 200, {
@@ -1917,6 +2195,235 @@ async function handleApi(req, res, url) {
       },
     );
     return sendJson(res, 200, view);
+  }
+
+  /* Mock-only demo helper: seed a conversation with all ten card kinds. */
+  if (method === "POST" && pathname === "/api/mock/demo-cards") {
+    const body = await readJson(req);
+    const projectId = typeof body.project_id === "string" ? body.project_id : "p_demo";
+    if (!state.projects.has(projectId)) return sendError(res, 404, "project_not_found", "project not found");
+    let cid = typeof body.conversation_id === "string" ? body.conversation_id : null;
+    if (cid && !state.conversations.has(cid)) return sendError(res, 404, "conversation_not_found", "conversation not found");
+    if (!cid) {
+      const conversation = createConversation(projectId, "全量卡片演示");
+      cid = conversation.id;
+      emit(projectId, "conversation.created", { conversation });
+    }
+    const demoVersions = state.versions.get(projectId) ?? [];
+    if (!demoVersions.some((version) => version.id === "v_1")) {
+      const proj = state.projects.get(projectId);
+      const demoVersion = {
+        id: "v_1",
+        project_id: projectId,
+        number: 1,
+        status: "verified",
+        branch: proj.default_branch ?? "main",
+        parent_version_id: null,
+        restored_from_version_id: null,
+        source_type: "chat",
+        source_id: null,
+        ticket_id: null,
+        summary: "演示版本（mock）：山野咖啡官网 + 预约表单",
+        entry_file: "index.html",
+        pages: [{ path: "/", title: "首页" }],
+        eval_score: "4/5",
+        preview_slug: "pv-demo",
+        preview_url: `${PREVIEW_ORIGIN}/preview/pv-demo/`,
+        preview_enabled: true,
+        created_at: now(),
+        verified_at: now(),
+      };
+      demoVersions.push(demoVersion);
+      state.versions.set(projectId, demoVersions);
+      proj.head_version_id = demoVersion.id;
+      emit(projectId, "version.created", { version: demoVersion }, { conversation_id: cid });
+    }
+    const addRequest = (card, kind) => {
+      const request = {
+        id: uid("r"),
+        project_id: projectId,
+        ticket_id: card.ticket_id,
+        card_id: card.id,
+        conversation_id: cid,
+        kind,
+        status: "pending",
+        payload: card.payload,
+        created_at: now(),
+        answered_at: null,
+        expires_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+        action: null,
+        value: null,
+      };
+      state.requests.set(request.id, request);
+      emit(projectId, "request.created", { request: requestView(request) }, { conversation_id: cid, ticket_id: card.ticket_id });
+      return request.id;
+    };
+    const ticketId = uid("t");
+    const cards = [];
+    cards.push(
+      createCard(
+        cid,
+        "decision",
+        {
+          decision_id: uid("d"),
+          outcome: "clarify",
+          reason: "需求里缺少预约表单字段范围，先确认再执行。",
+          matched_rule: "ambiguous_scope",
+          evidence: ["用户消息未提到日期/人数/联系方式字段", "历史版本只有菜单页"],
+          suggestions: [{ label: "补全预约字段", prompt: "预约表单包含日期、人数、姓名和手机号" }],
+        },
+        { state: "completed", ticket_id: ticketId },
+      ),
+    );
+    const approvalCard = createCard(
+      cid,
+      "approval",
+      {
+        title: "把预约表单接入项目数据",
+        blast_radius: "影响范围：新增 bookings 集合；访客提交后写入一条记录，并显示「已收到，我们会在 24 小时内回电」。",
+        actions: [
+          { id: "approve", label: "批准", style: "primary" },
+          { id: "always_allow", label: "总是允许" },
+          { id: "deny", label: "拒绝", style: "danger" },
+        ],
+        evidence: ["来自工单「到店预约表单」", "只写入本项目 atomsdb 命名空间"],
+      },
+      { state: "pending", ticket_id: ticketId },
+    );
+    approvalCard.request_id = addRequest(approvalCard, "approval");
+    cards.push(approvalCard);
+
+    const questionCard = createCard(
+      cid,
+      "question",
+      {
+        title: "确认页面与风格",
+        questions: [
+          { id: "color", text: "主色", type: "single", options: ["陶土橙", "墨绿"] },
+          {
+            id: "pages",
+            question: "需要哪些页面",
+            type: "multiple",
+            options: [
+              { value: "menu", label: "菜单" },
+              { value: "booking", label: "预约" },
+            ],
+          },
+          { id: "note", label: "补充说明", type: "text", required: false },
+        ],
+      },
+      { state: "pending", ticket_id: ticketId },
+    );
+    questionCard.request_id = addRequest(questionCard, "question");
+    cards.push(questionCard);
+
+    const connectorCard = createCard(
+      cid,
+      "connector_auth",
+      {
+        toolkit: "gmail",
+        display_name: "Gmail（mock OAuth）",
+        connect_url: "https://accounts.example.com/oauth?state=demo",
+        status: "pending",
+        expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      },
+      { state: "pending", ticket_id: ticketId },
+    );
+    connectorCard.request_id = addRequest(connectorCard, "oauth");
+    cards.push(connectorCard);
+
+    cards.push(
+      createCard(
+        cid,
+        "tool_result",
+        {
+          tool: "web_search",
+          ok: true,
+          summary: "找到 3 条同类咖啡店预约页参考。",
+          detail: "来源：mock 搜索结果（未调用真实搜索服务）",
+          duration_ms: 1280,
+        },
+        { state: "completed", ticket_id: ticketId },
+      ),
+    );
+    cards.push(
+      createCard(
+        cid,
+        "schedule_created",
+        {
+          schedule_id: "sch_demo",
+          title: "每日竞品简报",
+          next_run_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+          enabled: true,
+        },
+        { state: "completed", ticket_id: ticketId },
+      ),
+    );
+    cards.push(
+      createCard(
+        cid,
+        "eval_report",
+        {
+          version_id: "v_1",
+          verdict: "uncertain",
+          hard_checks: { console_errors: 0, page_errors: 0 },
+          checks: [
+            { item: "首页可访问", result: "pass", evidence: "GET / 返回 200" },
+            { item: "移动端布局", result: "uncertain", evidence: "仅验证 1440×900 视口" },
+          ],
+          evidence: ["构建日志 build-demo 通过"],
+        },
+        { state: "completed", ticket_id: ticketId },
+      ),
+    );
+    cards.push(
+      createCard(
+        cid,
+        "preview",
+        {
+          version_id: "v_1",
+          preview_url: `${PREVIEW_ORIGIN}/preview/demo/`,
+          summary: "演示版本摘要（mock）",
+          eval_score: "4/5",
+        },
+        { state: "pending", ticket_id: ticketId },
+      ),
+    );
+    cards.push(
+      createCard(
+        cid,
+        "system_problem",
+        {
+          title: "构建失败（mock 演示）",
+          detail: "vite build 退出码 1：演示 system_problem 收敛操作。",
+          retryable: true,
+          retry_target: "build:demo",
+        },
+        { state: "pending", ticket_id: ticketId },
+      ),
+    );
+    cards.push(
+      createCard(
+        cid,
+        "suggestion_chips",
+        {
+          suggestions: [
+            { label: "把主色换成陶土橙", prompt: "把主色换成陶土橙，并更新按钮文案" },
+            { label: "加一个英文版", prompt: "给官网增加英文版页面" },
+            "检查移动端布局",
+          ],
+        },
+        { state: "pending", ticket_id: ticketId },
+      ),
+    );
+    emit(
+      projectId,
+      "ticket.updated",
+      { ticket: { id: ticketId, stage: "awaiting_answer", outcome: null, agent_key: "nova", issue_id: null } },
+      { conversation_id: cid, ticket_id: ticketId },
+    );
+    setBot(projectId, "nova", "waiting", { ticket_id: ticketId });
+    return sendJson(res, 201, { conversation_id: cid, cards: cards.map((card) => ({ id: card.id, kind: card.kind, state: card.state })) });
   }
 
   /* SSE */

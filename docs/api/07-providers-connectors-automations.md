@@ -439,6 +439,17 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 - 预算/限额/并发/每日 token 拦截**未实现**；`quota_enforcement:"placeholder"`；只保留 `llm_calls`/`asset_jobs` 记账。
 - 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。
 
+## 6. W2-05 Provider 实现补充
+
+- `GET /api/providers/secret-refs` 返回运维允许的 Secret 名称白名单（`SYSTEM_LLM_API_KEY` + 常见 LLM 供应商环境变量名），`configured` 仅表示当前进程环境是否设置了该变量；**不返回任何值**。
+- `POST/PATCH /api/providers` 对 `api_key` 字段与不在白名单中的 `api_key_ref` 返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；其他字段（label/base_url/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。
+  - LLM `adapter` 支持 Agno 原生适配名（`deepseek`/`openrouter`/`openai`/`anthropic`/`google`/`gemini`/`groq`/`mistral`/`ollama`）与 `openai_like`（必须提供 `base_url`，非本地地址强制 https）；媒体支持 `mock`。
+  - `capabilities` 缺省按 adapter 默认值；显式提供时必须声明布尔 `tool_calling` 与 `structured_output`（LLM）。`params` ≤4KB 且不得包含 API key/secret 字段。
+- `PATCH /api/providers/{provider_id}` 传入 `kind`/`scope`/`adapter`/`id`/`is_default`/`read_only` 返回 **422 `readonly_field`**；system scope 一律 **403 `system_provider_read_only`**。
+- `DELETE /api/providers/{provider_id}` 被引用（任一 owner Agent 的 `model_config.provider_config_id`、任一 owner Agent 的 media `agent_tool_grants`、或 owner 默认）返回 **409 `provider_in_use`**，`details.reasons` 列出原因；system scope **403**。
+- `POST /api/providers/{provider_id}/test` 始终返回 **200**（内部异常除外）：成功 `{ok:true, latency_ms, adapter, model, error:null}`，失败 `{ok:false, latency_ms, adapter, model, error:{code,message}}`。错误消息经过密钥脱敏，不返回完整 prompt/密钥；媒体 `adapter=mock` 恒成功。
+- `PUT /api/settings/llm`：`default_provider_id=null` 清除 owner 默认并回退 system 默认；非 null 必须为当前 owner 的、`kind=llm` 且 enabled 的 Provider（system → **403**，跨 owner → **404 `provider_not_found`**，media/disabled → **422 `validation_error`**）。若同时提供非空 `default_model`，会更新该 Provider 的 `default_model`。
+
 ## 7. Outbox 通知与 Look around（W2-03 契约补充）
 
 > 与 04 §6.4/§6.8 对齐：`outbox_messages` 是通知发件箱；`ui` 通道即时可用，`email`/`composio` 为明确占位（不调用外部服务，不伪造已发送）。Look around 只读巡检仅写 `suggestion_chips` 卡片与 `project_events`，不改业务表。

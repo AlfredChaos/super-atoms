@@ -18,6 +18,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from pydantic import ValidationError as PydanticValidationError
 
+from app.api.agents import router as agents_router
 from app.api.app_host import HostRoutingMiddleware
 from app.api.apps import router as apps_router
 from app.api.assets import router as assets_router
@@ -34,10 +35,12 @@ from app.api.issues import router as issues_router
 from app.api.messages import router as messages_router
 from app.api.middleware import OriginCheckMiddleware, RequestIdMiddleware
 from app.api.projects import router as projects_router
+from app.api.providers import router as providers_router
 from app.api.publish import router as publish_router
 from app.api.requests import router as requests_router
 from app.api.schedules import router as schedules_router
 from app.api.session import router as session_router
+from app.api.skills import router as skills_router
 from app.api.static import FrontendStaticMiddleware, resolve_frontend_dist
 from app.api.tool_grants import router as tool_grants_router
 from app.api.versions import router as versions_router
@@ -110,6 +113,9 @@ def create_app() -> FastAPI:
     application.include_router(cards_router)
     application.include_router(requests_router)
     application.include_router(events_router)
+    application.include_router(agents_router)
+    application.include_router(skills_router)
+    application.include_router(providers_router)
     application.include_router(schedules_router)
     application.include_router(webhooks_router)
     application.include_router(console_router)

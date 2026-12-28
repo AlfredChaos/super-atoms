@@ -9,19 +9,27 @@ here: only the publish endpoint (S1-06) changes it.
 # ruff: noqa: RUF001 - Chinese UI/event copy keeps its native punctuation.
 from __future__ import annotations
 
+import copy
+import difflib
+import hashlib
 import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
+from app.core.errors import AppError
 from app.domain.events import append_event
 from app.domain.host import preview_url_for_version
+from app.domain.ids import parse_uuid
 from app.domain.inbox import mark_follow_up_status
+from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import (
+    Artifact,
     Assignment,
+    Build,
     Card,
     Conversation,
     Message,
@@ -29,6 +37,7 @@ from app.domain.models import (
     Ticket,
     Version,
 )
+from app.domain.pagination import decode_cursor, encode_cursor
 from app.domain.serialize import (
     card_dict,
     conversation_dict,
@@ -586,3 +595,569 @@ def mark_version_failed_for_error(
     pipeline["assessment"] = assessment
     set_pipeline(ticket, pipeline)
     return version
+
+# --------------------------------------------------------------------------- #
+# Read helpers (S1-09, docs/api/05 §1-§2)
+# --------------------------------------------------------------------------- #
+VERSION_STATUSES = ("draft", "verified", "failed")
+MAX_VERSION_PAGE_LIMIT = 200
+DIFF_PATCH_MAX_BYTES = 256 * 1024
+
+FILE_LANGUAGE_BY_EXTENSION = {
+    "tsx": "tsx",
+    "ts": "ts",
+    "jsx": "jsx",
+    "js": "js",
+    "mjs": "js",
+    "cjs": "js",
+    "json": "json",
+    "css": "css",
+    "scss": "scss",
+    "html": "html",
+    "htm": "html",
+    "md": "md",
+    "mdx": "md",
+    "py": "py",
+    "sh": "sh",
+    "bash": "sh",
+    "yaml": "yaml",
+    "yml": "yml",
+    "toml": "toml",
+    "sql": "sql",
+    "xml": "xml",
+    "svg": "xml",
+    "txt": "text",
+}
+
+
+def text_files_of_version(version: Version | None) -> dict[str, str]:
+    """Return the UTF-8 text source snapshot; non-string entries are skipped."""
+    if version is None:
+        return {}
+    raw = version.files
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        key: value
+        for key, value in raw.items()
+        if isinstance(key, str) and isinstance(value, str)
+    }
+
+
+def _file_stats(files: dict[str, str]) -> tuple[int, int]:
+    total_bytes = sum(len(content.encode("utf-8")) for content in files.values())
+    return len(files), total_bytes
+
+
+def list_versions(
+    session: Session,
+    project: Project,
+    *,
+    status: str | None,
+    branch: str | None,
+    limit: int,
+    cursor: str | None,
+) -> tuple[list[Version], str | None]:
+    """Newest-first version list (number DESC) with keyset cursor pagination."""
+    if status is not None and status not in VERSION_STATUSES:
+        raise AppError(
+            "validation_error",
+            "Invalid version status filter",
+            status_code=422,
+            details={"field": "status"},
+        )
+    bounded = min(max(int(limit), 1), MAX_VERSION_PAGE_LIMIT)
+    query = select(Version).where(Version.project_id == project.id)
+    if status is not None:
+        query = query.where(Version.status == status)
+    if branch is not None:
+        query = query.where(Version.branch == branch)
+    if cursor:
+        data = decode_cursor(cursor)
+        raw_number = data.get("n")
+        if isinstance(raw_number, bool) or not isinstance(raw_number, int):
+            raise AppError("validation_error", "Invalid cursor", status_code=422)
+        query = query.where(Version.number < raw_number)
+    rows = list(
+        session.scalars(
+            query.order_by(Version.number.desc()).limit(bounded + 1)
+        ).all()
+    )
+    has_more = len(rows) > bounded
+    items = rows[:bounded]
+    next_cursor = (
+        encode_cursor({"n": int(items[-1].number)}) if has_more and items else None
+    )
+    return items, next_cursor
+
+
+def version_tree(
+    session: Session, project: Project, *, branch: str | None
+) -> dict[str, Any]:
+    """Logical version tree (nodes by number ASC; parent edges for returned nodes)."""
+    query = select(Version).where(Version.project_id == project.id)
+    if branch is not None:
+        query = query.where(Version.branch == branch)
+    versions = list(
+        session.scalars(query.order_by(Version.number.asc(), Version.id.asc())).all()
+    )
+    nodes = [
+        {
+            "id": str(version.id),
+            "number": int(version.number),
+            "status": version.status,
+            "branch": version.branch,
+            "parent_version_id": (
+                str(version.parent_version_id)
+                if version.parent_version_id is not None
+                else None
+            ),
+            "summary": version.summary,
+            "created_at": iso(version.created_at),
+        }
+        for version in versions
+    ]
+    edges = [
+        {
+            "from": str(version.parent_version_id),
+            "to": str(version.id),
+            "edge_type": "parent",
+        }
+        for version in versions
+        if version.parent_version_id is not None
+    ]
+    return {"nodes": nodes, "edges": edges}
+
+
+def version_detail(session: Session, version: Version) -> dict[str, Any]:
+    """VersionSummary + artifact/build/eval/restored_from detail fields."""
+    artifact = session.scalar(
+        select(Artifact)
+        .where(Artifact.version_id == version.id)
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
+    if artifact is not None:
+        file_count = int(artifact.file_count)
+        total_bytes = int(artifact.total_bytes)
+    else:
+        file_count, total_bytes = _file_stats(text_files_of_version(version))
+
+    build = session.scalar(
+        select(Build)
+        .where(Build.version_id == version.id)
+        .order_by(Build.created_at.desc(), Build.id.desc())
+        .limit(1)
+    )
+    build_payload: dict[str, Any] | None = None
+    if build is not None:
+        build_payload = {
+            "id": str(build.id),
+            "status": build.status,
+            "duration_ms": build.duration_ms,
+            "error": build.error,
+        }
+
+    restored_from: dict[str, Any] | None = None
+    if version.restored_from_version_id is not None:
+        source = session.scalar(
+            select(Version).where(
+                Version.id == version.restored_from_version_id,
+                Version.project_id == version.project_id,
+            )
+        )
+        if source is not None:
+            restored_from = {
+                "id": str(source.id),
+                "number": int(source.number),
+                "status": source.status,
+                "summary": source.summary,
+            }
+
+    detail = version_summary(version)
+    detail.update(
+        {
+            "file_count": file_count,
+            "total_bytes": total_bytes,
+            "build": build_payload,
+            "eval_detail": version.eval_detail,
+            "restored_from": restored_from,
+        }
+    )
+    return detail
+
+
+def file_language(path: str) -> str:
+    filename = path.rsplit("/", 1)[-1]
+    if "." not in filename:
+        return "text"
+    extension = filename.rsplit(".", 1)[-1].lower()
+    return FILE_LANGUAGE_BY_EXTENSION.get(extension, "text")
+
+
+def version_files_payload(version: Version) -> dict[str, Any]:
+    files = text_files_of_version(version)
+    items: list[dict[str, Any]] = []
+    total_bytes = 0
+    for path in sorted(files):
+        raw = files[path].encode("utf-8")
+        total_bytes += len(raw)
+        items.append(
+            {
+                "path": path,
+                "bytes": len(raw),
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+    return {
+        "version_id": str(version.id),
+        "items": items,
+        "file_count": len(items),
+        "total_bytes": total_bytes,
+    }
+
+
+def _is_safe_file_path(path: str) -> bool:
+    if not path or path.startswith("/"):
+        return False
+    if "\\" in path or "\x00" in path:
+        return False
+    parts = path.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
+
+
+def version_file_content(version: Version, path: str) -> dict[str, Any]:
+    """Read one text source file from ``versions.files`` (draft allowed)."""
+    if not _is_safe_file_path(path):
+        raise AppError("file_not_found", "File not found", status_code=404)
+    raw_files = version.files if isinstance(version.files, dict) else {}
+    if path not in raw_files:
+        raise AppError("file_not_found", "File not found", status_code=404)
+    content = raw_files[path]
+    if not isinstance(content, str) or "\x00" in content:
+        raise AppError("binary_file", "File is not UTF-8 text", status_code=415)
+    try:
+        encoded = content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AppError("binary_file", "File is not valid UTF-8 text", status_code=415) from exc
+    return {
+        "version_id": str(version.id),
+        "path": path,
+        "content": content,
+        "bytes": len(encoded),
+        "sha256": hashlib.sha256(encoded).hexdigest(),
+        "language": file_language(path),
+    }
+
+
+def _diff_input(text: str) -> list[str]:
+    """Split text into newline-terminated lines so diff lines never concatenate."""
+    if not text:
+        return []
+    lines = text.splitlines(keepends=True)
+    if not lines[-1].endswith("\n"):
+        lines[-1] = f"{lines[-1]}\n"
+    return lines
+
+
+def _unified_patch(path: str, old: str, new: str) -> str:
+    return "".join(
+        difflib.unified_diff(
+            _diff_input(old),
+            _diff_input(new),
+            fromfile=f"a/{path}",
+            tofile=f"b/{path}",
+        )
+    )
+
+
+def _patch_counts(patch: str) -> tuple[int, int]:
+    additions = 0
+    deletions = 0
+    in_hunk = False
+    for line in patch.splitlines():
+        if line.startswith("@@"):
+            in_hunk = True
+            continue
+        if not in_hunk:
+            continue
+        if line.startswith("+"):
+            additions += 1
+        elif line.startswith("-"):
+            deletions += 1
+    return additions, deletions
+
+
+def _truncate_patches(
+    entries: list[dict[str, Any]], max_bytes: int = DIFF_PATCH_MAX_BYTES
+) -> bool:
+    """Cap the summed UTF-8 patch bytes across files while keeping all entries."""
+    remaining = max_bytes
+    truncated = False
+    for entry in entries:
+        raw = entry["patch"].encode("utf-8")
+        if not truncated and len(raw) <= remaining:
+            remaining -= len(raw)
+            continue
+        truncated = True
+        if remaining <= 0:
+            entry["patch"] = ""
+            continue
+        prefix = raw[:remaining].decode("utf-8", errors="ignore")
+        entry["patch"] = prefix
+        remaining -= len(prefix.encode("utf-8"))
+    return truncated
+
+
+def version_diff(
+    session: Session, version: Version, *, against: str | None
+) -> dict[str, Any]:
+    """Unified diff against ``against`` (default parent) or an empty baseline."""
+    base_version: Version | None = None
+    if against is not None and against != "":
+        parsed = parse_uuid(against)
+        if parsed is None:
+            raise AppError("version_not_found", "Version not found", status_code=404)
+        base_version = session.scalar(
+            select(Version).where(
+                Version.id == parsed, Version.project_id == version.project_id
+            )
+        )
+        if base_version is None:
+            raise AppError("version_not_found", "Version not found", status_code=404)
+    elif version.parent_version_id is not None:
+        base_version = session.scalar(
+            select(Version).where(
+                Version.id == version.parent_version_id,
+                Version.project_id == version.project_id,
+            )
+        )
+
+    old_files = text_files_of_version(base_version)
+    new_files = text_files_of_version(version)
+    entries: list[dict[str, Any]] = []
+    for path in sorted(set(old_files) | set(new_files)):
+        in_old = path in old_files
+        in_new = path in new_files
+        if not in_old:
+            status = "added"
+            old_content = ""
+            new_content = new_files[path]
+        elif not in_new:
+            status = "deleted"
+            old_content = old_files[path]
+            new_content = ""
+        else:
+            old_content = old_files[path]
+            new_content = new_files[path]
+            if old_content == new_content:
+                continue
+            status = "modified"
+        patch = _unified_patch(path, old_content, new_content)
+        additions, deletions = _patch_counts(patch)
+        entries.append(
+            {
+                "path": path,
+                "status": status,
+                "additions": additions,
+                "deletions": deletions,
+                "patch": patch,
+            }
+        )
+
+    truncated = _truncate_patches(entries)
+    return {
+        "version_id": str(version.id),
+        "against_version_id": str(base_version.id) if base_version is not None else None,
+        "files": entries,
+        "additions": sum(entry["additions"] for entry in entries),
+        "deletions": sum(entry["deletions"] for entry in entries),
+        "truncated": truncated,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Restore (S1-09, docs/api/05 §3)
+# --------------------------------------------------------------------------- #
+def latest_artifact_for_version(
+    session: Session, version_id: uuid.UUID
+) -> Artifact | None:
+    return session.scalar(
+        select(Artifact)
+        .where(Artifact.version_id == version_id)
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+    )
+
+
+def _lock_conversation_row(session: Session, conversation_id: uuid.UUID) -> Conversation:
+    return session.execute(
+        select(Conversation)
+        .where(Conversation.id == conversation_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def _lock_project_row(session: Session, project_id: uuid.UUID) -> Project:
+    return session.execute(
+        select(Project)
+        .where(Project.id == project_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def _lock_version_row(session: Session, version_id: uuid.UUID) -> Version:
+    return session.execute(
+        select(Version)
+        .where(Version.id == version_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+
+def restore_version(
+    session: Session,
+    *,
+    project: Project,
+    version: Version,
+    conversation: Conversation,
+) -> Version:
+    """Create a new verified version copying a historical verified version.
+
+    Copies files, pages, eval metadata and the latest artifact; updates the
+    conversation pointer and (only for the default branch) the project head.
+    ``projects.published_version_id`` is never touched.
+    """
+    lock_conversation(session, conversation.id)
+    lock_project(session, project.id)
+    conversation = _lock_conversation_row(session, conversation.id)
+    project = _lock_project_row(session, project.id)
+    version = _lock_version_row(session, version.id)
+
+    if version.project_id != project.id or conversation.project_id != project.id:
+        raise AppError("version_not_found", "Version not found", status_code=404)
+    if version.status != "verified":
+        raise AppError(
+            "version_not_verified",
+            "Only verified versions can be restored",
+            status_code=409,
+        )
+    source_artifact = latest_artifact_for_version(session, version.id)
+    if (
+        source_artifact is None
+        or not isinstance(source_artifact.files, list)
+        or len(source_artifact.files) == 0
+    ):
+        raise AppError(
+            "missing_artifact",
+            "Verified version has no artifact to restore",
+            status_code=409,
+        )
+
+    now = datetime.now(UTC)
+    branch = (conversation.current_branch or "").strip() or project.default_branch
+    parent_version_id = conversation.current_version_id
+    max_number = session.scalar(
+        select(func.max(Version.number)).where(Version.project_id == project.id)
+    )
+    next_number = int(max_number or 0) + 1
+    summary = (
+        f"恢复自 V{version.number}：{version.summary}"
+        if version.summary
+        else f"恢复自 V{version.number}"
+    )
+    source_files = version.files if isinstance(version.files, dict) else {}
+
+    restored = Version(
+        project_id=project.id,
+        number=next_number,
+        status="verified",
+        branch=branch,
+        parent_version_id=parent_version_id,
+        restored_from_version_id=version.id,
+        source_type="restore",
+        source_id=None,
+        ticket_id=None,
+        conversation_id=conversation.id,
+        summary=summary,
+        files=copy.deepcopy(source_files),
+        entry_file=version.entry_file,
+        pages=copy.deepcopy(version.pages if version.pages is not None else []),
+        eval_score=version.eval_score,
+        eval_detail=copy.deepcopy(version.eval_detail),
+        preview_slug=None,
+        preview_enabled=True,
+        verified_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(restored)
+    session.flush()
+
+    restored_artifact = Artifact(
+        project_id=project.id,
+        version_id=restored.id,
+        files=copy.deepcopy(source_artifact.files),
+        total_bytes=int(source_artifact.total_bytes),
+        file_count=int(source_artifact.file_count),
+        created_at=now,
+    )
+    session.add(restored_artifact)
+    session.flush()
+
+    emit_version_created(session, restored, conversation_id=conversation.id)
+    append_event(
+        session,
+        project.id,
+        "version.restored",
+        conversation_id=conversation.id,
+        data={
+            "version": version_summary(restored),
+            "restored_from_version_id": str(version.id),
+            "conversation_id": str(conversation.id),
+            "summary": f"恢复自 V{version.number}",
+        },
+    )
+
+    conversation.current_version_id = restored.id
+    conversation.current_branch = branch
+    conversation.updated_at = now
+    session.flush()
+    append_event(
+        session,
+        project.id,
+        "conversation.updated",
+        conversation_id=conversation.id,
+        data={
+            "conversation": conversation_dict(session, conversation),
+            "summary": f"会话当前版本恢复为 V{restored.number}",
+        },
+    )
+
+    if branch == project.default_branch:
+        project.head_version_id = restored.id
+        project.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            project.id,
+            "project.updated",
+            conversation_id=conversation.id,
+            data={
+                "project_id": str(project.id),
+                "name": project.name,
+                "status": project.status,
+                "priority": project.priority,
+                "slug": project.slug,
+                "head_version_id": str(project.head_version_id),
+                "published_version_id": (
+                    str(project.published_version_id)
+                    if project.published_version_id
+                    else None
+                ),
+                "summary": f"项目 head 恢复为 V{restored.number}",
+            },
+        )
+    return restored

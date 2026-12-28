@@ -503,3 +503,122 @@ class AppStateBatchResultOut(BaseModel):
 class AppStateBatchResponse(BaseModel):
     applied: int
     results: list[AppStateBatchResultOut]
+
+
+# --------------------------------------------------------------------------- #
+# S1-09 version read / file / diff / restore
+# --------------------------------------------------------------------------- #
+class VersionSummaryOut(BaseModel):
+    id: str
+    project_id: str
+    number: int
+    status: str
+    branch: str
+    parent_version_id: str | None = None
+    restored_from_version_id: str | None = None
+    source_type: str
+    source_id: str | None = None
+    ticket_id: str | None = None
+    conversation_id: str | None = None
+    summary: str
+    entry_file: str
+    pages: list[Any] = Field(default_factory=list)
+    eval_score: str | None = None
+    preview_slug: str | None = None
+    preview_url: str | None = None
+    preview_enabled: bool = False
+    created_at: str | None = None
+    verified_at: str | None = None
+
+
+class VersionListOut(BaseModel):
+    items: list[VersionSummaryOut]
+    next_cursor: str | None = None
+
+
+class VersionTreeNodeOut(BaseModel):
+    id: str
+    number: int
+    status: str
+    branch: str
+    parent_version_id: str | None = None
+    summary: str | None = None
+    created_at: str | None = None
+
+
+class VersionTreeEdgeOut(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    from_: str = Field(alias="from")
+    to: str
+    edge_type: str = "parent"
+
+
+class VersionTreeOut(BaseModel):
+    nodes: list[VersionTreeNodeOut]
+    edges: list[VersionTreeEdgeOut]
+
+
+class VersionBuildOut(BaseModel):
+    id: str
+    status: str
+    duration_ms: int | None = None
+    error: Any = None
+
+
+class VersionRestoredFromOut(BaseModel):
+    id: str
+    number: int
+    status: str
+    summary: str | None = None
+
+
+class VersionDetailOut(VersionSummaryOut):
+    file_count: int = 0
+    total_bytes: int = 0
+    build: VersionBuildOut | None = None
+    eval_detail: Any = None
+    restored_from: VersionRestoredFromOut | None = None
+
+
+class VersionFileItemOut(BaseModel):
+    path: str
+    bytes: int
+    sha256: str
+
+
+class VersionFilesOut(BaseModel):
+    version_id: str
+    items: list[VersionFileItemOut]
+    file_count: int
+    total_bytes: int
+
+
+class VersionFileOut(BaseModel):
+    version_id: str
+    path: str
+    content: str
+    bytes: int
+    sha256: str
+    language: str
+
+
+class VersionDiffFileOut(BaseModel):
+    path: str
+    status: str
+    additions: int
+    deletions: int
+    patch: str
+
+
+class VersionDiffOut(BaseModel):
+    version_id: str
+    against_version_id: str | None = None
+    files: list[VersionDiffFileOut]
+    additions: int
+    deletions: int
+    truncated: bool
+
+
+class RestoreVersionRequest(BaseModel):
+    conversation_id: str

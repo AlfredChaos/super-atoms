@@ -32,6 +32,7 @@ from app.api.publish import router as publish_router
 from app.api.requests import router as requests_router
 from app.api.session import router as session_router
 from app.api.static import FrontendStaticMiddleware, resolve_frontend_dist
+from app.api.versions import router as versions_router
 from app.core.config import get_settings
 from app.core.db import dispose_engine
 from app.core.errors import register_exception_handlers
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
     application.include_router(session_router)
     application.include_router(home_router)
     application.include_router(projects_router)
+    application.include_router(versions_router)
     application.include_router(publish_router)
     application.include_router(apps_router)
     application.include_router(conversations_router)

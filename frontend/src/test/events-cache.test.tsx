@@ -86,7 +86,20 @@ describe("applyProjectEventToCache", () => {
       qc,
       envelope(3, "message.updated", { message: { id: "m_1", status: "completed" } }),
     );
+    // Replayed created/updated events for the same id never duplicate the row.
+    applyProjectEventToCache(
+      qc,
+      envelope(4, "message.created", {
+        message: { id: "m_2", conversation_id: C, role: "user", status: "queued", queue_order: 2, content: "第二条", created_at: "2026-12-28T04:00:02Z" },
+      }),
+    );
+    applyProjectEventToCache(
+      qc,
+      envelope(5, "message.updated", { message: { id: "m_2", status: "processing" } }),
+    );
     const messages = qc.getQueryData<Message[]>(qk.messages(C))!;
+    expect(messages.filter((message) => message.id === "m_2")).toHaveLength(1);
+    expect(messages.find((message) => message.id === "m_2")).toMatchObject({ status: "processing", content: "第二条" });
     expect(messages).toHaveLength(2);
     expect(messages[0]).toMatchObject({ id: "m_1", status: "completed", content: "原始消息" });
 
@@ -116,6 +129,13 @@ describe("applyProjectEventToCache", () => {
     applyProjectEventToCache(
       qc,
       envelope(3, "card.updated", { card: { id: "card_stream", state: "completed", payload: { outcome: "accept" } } }),
+    );
+    // Replayed card.created with the same id must not duplicate the card.
+    applyProjectEventToCache(
+      qc,
+      envelope(4, "card.created", {
+        card: { id: "card_stream", conversation_id: C, kind: "decision", state: "completed", payload: { outcome: "accept" }, created_at: "2026-12-28T04:00:01Z" },
+      }),
     );
 
     const cards = qc.getQueryData<Card[]>(qk.cards(P, C))!;

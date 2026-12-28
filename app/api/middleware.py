@@ -34,8 +34,11 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # First-visit bootstrap is unauthenticated and documented with curl without Origin;
 # if an Origin/Referer is present it is still validated.
 ORIGIN_OPTIONAL_PATHS = frozenset({"/api/session/bootstrap"})
-# Public application/webhook endpoints carry their own auth (S1-06/W2-03).
-ORIGIN_EXEMPT_PREFIXES = ("/api/apps/", "/api/webhooks/")
+# Public application endpoints carry their own auth (S1-06).
+ORIGIN_EXEMPT_PREFIXES = ("/api/apps/",)
+# Only the inbound receiver (POST /api/webhooks/{id}) is public; management
+# writes under /api/webhooks/ still require Cookie + Origin (docs/api/01, W2-S2).
+_INBOUND_WEBHOOK_PATH_RE = re.compile(r"^/api/webhooks/[^/]+$")
 
 
 def _origin_of(url: str) -> str | None:
@@ -99,7 +102,11 @@ class OriginCheckMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "") or ""
+        method = scope.get("method")
         if not path.startswith("/api/") or path.startswith(ORIGIN_EXEMPT_PREFIXES):
+            await self.app(scope, receive, send)
+            return
+        if method == "POST" and _INBOUND_WEBHOOK_PATH_RE.fullmatch(path):
             await self.app(scope, receive, send)
             return
 

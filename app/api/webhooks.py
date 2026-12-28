@@ -146,6 +146,36 @@ def delete_webhook_endpoint(
     return {"deleted": True, "id": deleted_id}
 
 
+def _payload_too_large() -> AppError:
+    return AppError(
+        "payload_too_large",
+        f"Webhook body exceeds {MAX_WEBHOOK_BODY_BYTES} bytes",
+        status_code=413,
+        details={"max_bytes": MAX_WEBHOOK_BODY_BYTES},
+    )
+
+
+async def _read_limited_body(request: Request) -> bytes:
+    declared = request.headers.get("content-length")
+    if declared is not None:
+        try:
+            declared_bytes = int(declared)
+        except ValueError:
+            declared_bytes = 0
+        if declared_bytes > MAX_WEBHOOK_BODY_BYTES:
+            raise _payload_too_large()
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > MAX_WEBHOOK_BODY_BYTES:
+            raise _payload_too_large()
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post(
     "/api/webhooks/{webhook_id}",
     response_model=WebhookInboundResponse,
@@ -166,14 +196,7 @@ async def inbound_webhook(
     response: Response,
     session: Session = Depends(get_db),
 ) -> dict:
-    raw_body = await request.body()
-    if len(raw_body) > MAX_WEBHOOK_BODY_BYTES:
-        raise AppError(
-            "payload_too_large",
-            f"Webhook body exceeds {MAX_WEBHOOK_BODY_BYTES} bytes",
-            status_code=413,
-            details={"max_bytes": MAX_WEBHOOK_BODY_BYTES},
-        )
+    raw_body = await _read_limited_body(request)
     content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
     if content_type != "application/json":
         raise AppError(

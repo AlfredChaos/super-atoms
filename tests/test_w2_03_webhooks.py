@@ -342,6 +342,146 @@ def test_webhook_inbound_signature_timestamp_size_dedupe_and_untrusted(
         assert "sa_owner" not in first.headers.get("set-cookie", "")
 
 
+def test_webhook_management_writes_require_origin(
+    provider_configured: str, monkeypatch
+) -> None:
+    db_url = provider_configured
+    monkeypatch.setattr(
+        "app.api.webhooks._enqueue_process_inbox", lambda *, inbox_event_id: None
+    )
+    with TestClient(create_app()) as client:
+        headers, project = _setup(client, db_url)
+        base = f"/api/projects/{project['id']}/webhooks"
+        created = client.post(base, headers=headers, json={"label": "Origin 保护"}).json()
+        webhook_id = created["webhook"]["id"]
+        secret = created["secret"]
+        cookie = headers["Cookie"]
+
+        for bad_headers in (
+            {"Cookie": cookie},
+            {"Cookie": cookie, "Origin": "https://evil.example"},
+        ):
+            create_resp = client.post(base, headers=bad_headers, json={"label": "bad"})
+            assert create_resp.status_code == 403
+            assert create_resp.json()["error"]["code"] == "invalid_origin"
+
+            patch_resp = client.patch(
+                f"/api/webhooks/{webhook_id}", headers=bad_headers, json={"label": "hijack"}
+            )
+            assert patch_resp.status_code == 403
+            assert patch_resp.json()["error"]["code"] == "invalid_origin"
+
+            rotate_resp = client.post(
+                f"/api/webhooks/{webhook_id}/rotate-secret", headers=bad_headers
+            )
+            assert rotate_resp.status_code == 403
+            assert rotate_resp.json()["error"]["code"] == "invalid_origin"
+
+            delete_resp = client.delete(f"/api/webhooks/{webhook_id}", headers=bad_headers)
+            assert delete_resp.status_code == 403
+            assert delete_resp.json()["error"]["code"] == "invalid_origin"
+
+        listed = client.get(base, headers=headers).json()["items"]
+        assert len(listed) == 1
+        assert listed[0]["label"] == "Origin 保护"
+        assert listed[0]["enabled"] is True
+
+        # Rejected rotate-secret did not invalidate the original signing secret,
+        # and an inbound POST without Origin still verifies HMAC.
+        raw = json.dumps({"text": "no origin inbound"}).encode()
+        ts = str(int(time.time()))
+        inbound = client.post(
+            f"/api/webhooks/{webhook_id}",
+            content=raw,
+            headers={
+                "Content-Type": "application/json",
+                "X-Super-Atoms-Timestamp": ts,
+                "X-Super-Atoms-Signature": sign_payload(secret, ts, raw),
+                "X-Idempotency-Key": "no-origin-1",
+            },
+        )
+        assert inbound.status_code == 202, inbound.text
+
+
+def test_webhook_inbound_streams_body_and_rejects_oversize(
+    provider_configured: str, monkeypatch
+) -> None:
+    db_url = provider_configured
+    enqueued: list[str] = []
+    monkeypatch.setattr(
+        "app.api.webhooks._enqueue_process_inbox",
+        lambda *, inbox_event_id: enqueued.append(inbox_event_id),
+    )
+    with TestClient(create_app()) as client:
+        headers, project = _setup(client, db_url)
+        created = client.post(
+            f"/api/projects/{project['id']}/webhooks",
+            headers=headers,
+            json={"label": "Streaming"},
+        ).json()
+        webhook_id = created["webhook"]["id"]
+        secret = created["secret"]
+        url = f"/api/webhooks/{webhook_id}"
+
+        # Declared Content-Length over limit is rejected before the body is read.
+        early = client.post(
+            url,
+            content=b"{}",
+            headers={"Content-Type": "application/json", "Content-Length": "70000"},
+        )
+        assert early.status_code == 413
+        assert early.json()["error"]["code"] == "payload_too_large"
+
+        # Chunked transfer (no Content-Length) exceeding 64KB is cut off mid-stream.
+        oversized = b'{"text":"' + b"x" * 70000 + b'"}'
+
+        def oversized_chunks():
+            for offset in range(0, len(oversized), 8192):
+                yield oversized[offset : offset + 8192]
+
+        chunked_big = client.post(
+            url,
+            content=oversized_chunks(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Idempotency-Key": "chunked-big",
+            },
+        )
+        assert chunked_big.status_code == 413
+        assert chunked_big.json()["error"]["code"] == "payload_too_large"
+
+        # Valid chunked body without Content-Length and without Origin still verifies.
+        raw = json.dumps({"text": "chunked ok"}).encode()
+        ts = str(int(time.time()))
+
+        def valid_chunks():
+            yield raw[:4]
+            yield raw[4:]
+
+        chunked_ok = client.post(
+            url,
+            content=valid_chunks(),
+            headers={
+                "Content-Type": "application/json",
+                "X-Super-Atoms-Timestamp": ts,
+                "X-Super-Atoms-Signature": sign_payload(secret, ts, raw),
+                "X-Idempotency-Key": "chunked-ok",
+            },
+        )
+        assert chunked_ok.status_code == 202, chunked_ok.text
+        assert chunked_ok.json()["duplicate"] is False
+        assert enqueued == [chunked_ok.json()["event_id"]]
+
+        assert (
+            query(
+                db_url,
+                "SELECT count(*) FROM inbox_events WHERE project_id = %s",
+                (project["id"],),
+            )[0][0]
+            == 1
+        )
+
+
 def test_webhook_signature_helper_matches_documented_formula() -> None:
     secret = "whsec_test"
     timestamp = "1766890000"

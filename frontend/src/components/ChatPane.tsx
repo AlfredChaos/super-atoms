@@ -1135,7 +1135,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         {(runtimeRunning || stopping) && (
           <span
             data-testid={stopping ? "stopping-indicator" : "running-indicator"}
-            className="ml-auto hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
+            className="ml-2 hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
           >
             <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden="true" />
             {stopping ? "正在停止…" : "运行中"}

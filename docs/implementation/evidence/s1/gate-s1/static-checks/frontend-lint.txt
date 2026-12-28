@@ -1,0 +1,9 @@
+
+> super-atoms-frontend@0.1.0 lint /Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/frontend
+> oxlint
+
+src/components/ui/message-scroller.tsx:126:3: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/components/ui/message-scroller.tsx:127:3: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/components/ui/message-scroller.tsx:128:3: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/components/ui/button.tsx:66:18: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.
+src/components/ui/badge.tsx:48:17: warning react(only-export-components): Fast refresh only works when a file only exports components. Use a new file to share constants or functions between components.

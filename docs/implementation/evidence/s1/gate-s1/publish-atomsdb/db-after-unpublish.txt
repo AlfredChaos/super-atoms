@@ -1,0 +1,10 @@
+-- project --
+id|slug|published_version_id|published_at
+62d7e4a9-d47c-473f-8a8f-eea7f1f5c41a|shanye-verify||2026-12-28 09:13:24.253682+08
+(1 row)
+
+-- app_state retained after unpublish --
+namespace|key|value
+shanye-verify|booking:1798420404511|{"name": "林小满", "time": "19:30"}
+(1 row)
+

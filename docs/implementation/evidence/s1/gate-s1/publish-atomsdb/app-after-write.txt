@@ -1,0 +1,17 @@
+status=预约已保存
+atomsdb items=[{"key":"booking:1798420404511","value":{"name":"林小满","time":"19:30"}}]
+--- app page text ---
+PRECONDITION SEED ARTIFACT · V1
+
+山野咖啡 · 本地验证应用
+
+这是一个用于验证发布与 atomsdb 持久化的静态应用；预约记录通过 window.atomsdb 写入当前应用命名空间。
+
+你的名字
+预约时段
+提交预约
+
+预约已保存
+
+预约记录
+林小满 · 19:30

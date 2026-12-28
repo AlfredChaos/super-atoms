@@ -1,0 +1,12 @@
+-- owners created by UI bootstrap --
+count
+3
+-- projects owned --
+id|key|name|is_default
+baf84efc-c21b-4b96-ad8b-f26e9b022286|SA|未命名项目|t
+62d7e4a9-d47c-473f-8a8f-eea7f1f5c41a|SA|未命名项目|t
+eb701997-8a7b-433c-958e-03df7dc0a86f|SA|未命名项目|t
+(3 rows)
+-- seeded agent templates --
+count
+4

@@ -1,0 +1,57 @@
+===== /Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.tmp/verify/gate-s1-verify/logs/web.log (last 40 lines) =====
+    return self._loop.run_until_complete(task)
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 712, in run_until_complete
+    self.run_forever()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 683, in run_forever
+    self._run_once()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/base_events.py", line 2050, in _run_once
+    handle._run()
+  File "/Users/alfredchaos/.local/share/uv/python/cpython-3.13.7-macos-aarch64-none/lib/python3.13/asyncio/events.py", line 89, in _run
+    self._context.run(self._callback, *self._args)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py", line 425, in run_asgi
+    result = await app(  # type: ignore[func-returns-value]
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/middleware/proxy_headers.py", line 63, in __call__
+    return await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/applications.py", line 1226, in __call__
+    await super().__call__(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/applications.py", line 96, in __call__
+    await self.middleware_stack(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 164, in __call__
+    await self.app(scope, receive, _send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/telemetry/_asgi.py", line 164, in __call__
+    await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/fastapi/_body_limit.py", line 80, in __call__
+    await self.app(scope, receive, send)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/middleware.py", line 168, in __call__
+    await self.app(scope, receive, send_wrapper)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/app_host.py", line 455, in __call__
+    await _send_error(
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/app_host.py", line 270, in _send_error
+    await _send_bytes(
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/app_host.py", line 232, in _send_bytes
+    await send(
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/api/middleware.py", line 165, in send_wrapper
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/starlette/middleware/errors.py", line 161, in _send
+    await send(message)
+  File "/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.venv/lib/python3.13/site-packages/uvicorn/protocols/http/h11_impl.py", line 494, in send
+    self.access_logger.info(
+Message: '127.0.0.1:57209 - "GET / HTTP/1.1" 404'
+Arguments: None
+{"ts":"2026-12-28T01:13:24.965Z","level":"INFO","logger":"super_atoms.http","message":"request completed","request_id":"req_4b4dbb7a3bd54b3c8d2a860e4357d914","method":"GET","path":"/","status_code":404,"duration_ms":1.964}
+===== /Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.tmp/verify/gate-s1-verify/logs/worker.log (last 40 lines) =====
+{"ts":"2026-12-28T01:12:51.983Z","level":"INFO","logger":"procrastinate.blueprints","message":"Adding tasks from blueprint","action":"loading_blueprint","namespace":"builtin","tasks":["builtin:procrastinate.builtin_tasks.remove_old_jobs"]}
+{"ts":"2026-12-28T01:12:51.984Z","level":"INFO","logger":"super_atoms.worker","message":"starting procrastinate worker","action":"worker_start","queues":"all","concurrency":2}
+{"ts":"2026-12-28T01:12:51.993Z","level":"INFO","logger":"procrastinate.worker.worker","message":"Starting worker on all queues","action":"start_worker","worker":{"name":"worker","worker_id":1,"job_id":null,"queues":[]},"queues":null}
+{"ts":"2026-12-28T01:12:51.994Z","level":"INFO","logger":"procrastinate.periodic","message":"No periodic task found, periodic deferrer will not run.","action":"periodic_deferrer_no_task"}
+===== /Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.tmp/verify/gate-s1-verify/logs/sandbox.log (last 40 lines) =====
+builder-sandbox listening on 127.0.0.1:8180
+===== /Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.tmp/verify/gate-s1-verify/logs/db-setup.log (last 40 lines) =====
+{"ts":"2026-12-28T01:12:51.561Z","level":"INFO","logger":"alembic.runtime.migration","message":"Context impl PostgresqlImpl."}
+{"ts":"2026-12-28T01:12:51.561Z","level":"INFO","logger":"alembic.runtime.migration","message":"Will assume transactional DDL."}
+{"ts":"2026-12-28T01:12:51.567Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade  -> 0000_baseline, baseline: empty S0-01 migration (business schema is owned by S1-01)"}
+{"ts":"2026-12-28T01:12:51.568Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade 0000_baseline -> 0001_p0_schema, p0 domain schema"}
+{"ts":"2026-12-28T01:12:51.678Z","level":"INFO","logger":"alembic.runtime.migration","message":"Running upgrade 0001_p0_schema -> 0002_idempotency_keys, add idempotency_keys table for side-effect POST replay (docs/api/12)"}
+{"ts":"2026-12-28T01:12:51.684Z","level":"WARNING","logger":"procrastinate.blueprints","message":"App is instantiated in the main Python module (/Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/app/db.py). See https://procrastinate.readthedocs.io/en/stable/discussions.html#top-level-app","action":"app_defined_in___main__"}
+{"ts":"2026-12-28T01:12:51.686Z","level":"INFO","logger":"procrastinate.blueprints","message":"Adding tasks from blueprint","action":"loading_blueprint","namespace":"builtin","tasks":["builtin:procrastinate.builtin_tasks.remove_old_jobs"]}
+alembic: head; procrastinate: installed

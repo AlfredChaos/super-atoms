@@ -1,0 +1,18 @@
+=== iterate-versions ===
+[verify] driving feature=iterate-versions run=gate-s1-verify evidence=.tmp/gate-s1-verify/blocked-iterate-versions
+[drive] FAILED: Error: iterate-versions needs new versions/iteration; S1 backend does not implement the restore endpoint/UI (see features/iterate-versions.md Gotchas).
+    at main (file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:712:11)
+    at async file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:753:3
+EXIT=1
+=== hitl-approval-question ===
+[verify] driving feature=hitl-approval-question run=gate-s1-verify evidence=.tmp/gate-s1-verify/blocked-hitl-approval-question
+[drive] FAILED: Error: hitl-approval-question requires a paused Ticket/Request created by the agent runtime (LLM/tool approval); seed or drive that flow separately (see features/hitl-approval-question.md).
+    at main (file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:716:11)
+    at async file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:753:3
+EXIT=1
+=== home-generate-preview ===
+[verify] driving feature=home-generate-preview run=gate-s1-verify evidence=.tmp/gate-s1-verify/blocked-home-generate-preview
+[drive] FAILED: Error: home-generate-preview requires a real or loopback-stand-in LLM Provider (System Provider configured via SYSTEM_LLM_BASE_URL). This run uses a placeholder key only (no paid external LLM calls); follow features/home-generate-preview.md.
+    at main (file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:707:11)
+    at async file:///Users/alfredchaos/orca/workspaces/super-atoms/gate-s1-verify/.agents/skills/verify-super-atoms/scripts/drive.mjs:753:3
+EXIT=1

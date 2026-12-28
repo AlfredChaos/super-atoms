@@ -1,0 +1,154 @@
+
+=== A1 bootstrap (fresh owner2) + cookie attributes ===
+POST /api/session/bootstrap -> 200; keys=['authenticated', 'default_project', 'features', 'limits', 'owner_created', 'projects', 'system_provider_ok']
+set-cookie (sanitized): ['sa_owner=<redacted>;  HttpOnly;  Secure;  SameSite=Lax;  Path=/']
+owner_created=True authenticated=True
+cookie attrs HttpOnly+Secure+SameSite=Lax+Path=/+no Domain: True
+
+=== A2 bootstrap repeat idempotent ===
+repeat bootstrap -> 200; owner_created=False set-cookie count=0
+
+=== A3 session + projects ===
+GET /api/session -> 200; keys=['authenticated', 'default_project_id', 'features', 'limits', 'project_count', 'system_provider_ok']
+GET /api/session (no cookie) -> 401; code=unauthenticated message=Authentication required
+GET /api/projects -> 200; count=1
+
+=== A4 origin enforcement ===
+POST /api/projects (missing Origin) -> 403; code=invalid_origin message=Origin is not allowed for write requests
+POST /api/projects (evil Origin) -> 403; code=invalid_origin message=Origin is not allowed for write requests
+POST /api/projects (app-domain Origin) -> 403; code=invalid_origin message=Origin is not allowed for write requests
+
+=== A5 create project ===
+POST /api/projects -> 201; id=c9acc798-3561-43a5-ae0e-1eecb1668fec key=P01
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/overview -> 200; team keys=['milo', 'nova', 'pip', 'scout']
+
+=== B1 seed verified V1 (labeled precondition stand-in) + conversation ===
+seed_precondition: version=V1 id=2724fdc1-c08c-4ac2-9af2-f113d835bcd3 (stand-in for Nova/Pip)
+POST /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/conversations -> 201; keys=['created_at', 'current_branch', 'current_version_id', 'id', 'last_message_at', 'project_id', 'queued_count', 'status', 'team', 'thread_key', 'title', 'updated_at']
+conversation current_version_id=2724fdc1-c08c-4ac2-9af2-f113d835bcd3 branch=main
+
+=== B2 version list/tree/detail/files/diff (S1-09) ===
+GET versions?limit=200 -> 200; items=[(1, 'verified')]
+GET versions/tree -> 200; nodes=1 edges=0
+GET /api/versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3 -> 200; status=verified file_count=2 eval_score=4/4 build={'id': '92efa002-fea8-45fd-9078-43d58390e29e', 'status': 'passed', 'duration_ms': 0, 'error': None}
+GET versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/files -> 200; paths=['index.html', 'src/App.tsx']
+GET versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/files/src%2FApp.tsx -> 200; bytes=128 language=tsx
+GET versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/files/nope.txt -> 404; code=file_not_found message=File not found
+GET versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/diff -> 200; files=[('index.html', 'added'), ('src/App.tsx', 'added')]
+
+=== C1 cross-owner isolation (owner1 vs owner2 project) ===
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec as owner1 -> 404 code=project_not_found
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/overview as owner1 -> 404 code=project_not_found
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/versions?limit=200 as owner1 -> 404 code=project_not_found
+GET /api/versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3 as owner1 -> 404 code=version_not_found
+GET /api/versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/files as owner1 -> 404 code=version_not_found
+GET /api/conversations/0062c58f-7a5b-40ce-95e2-52b8d77a78ff as owner1 -> 404 code=conversation_not_found
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/publish as owner1 -> 404 code=project_not_found
+GET /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/cards as owner1 -> 404 code=project_not_found
+POST /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/preview-link as owner1 -> 404 code=project_not_found
+POST /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/publish as owner1 -> 404 code=project_not_found
+POST /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/unpublish as owner1 -> 404 code=project_not_found
+POST /api/projects/c9acc798-3561-43a5-ae0e-1eecb1668fec/versions/2724fdc1-c08c-4ac2-9af2-f113d835bcd3/restore as owner1 -> 404 code=project_not_found
+
+=== D1 preview-link lifecycle ===
+POST preview-link -> 200; slug_len=16 url=https://pv-39fd677f5345ed1c.alfred-develop.online
+preview-link idempotent same slug: True
+GET pv host / -> 200; cache-control=no-store csp_connect_self=True set-cookie=False
+GET pv host /assets/app.js -> 200; cache-control=public, max-age=31536000, immutable content-type=text/javascript; charset=utf-8
+DELETE preview-link -> 200; {'version_id': '2724fdc1-c08c-4ac2-9af2-f113d835bcd3', 'preview_enabled': False}
+GET pv host after disable -> 404; code=app_not_found
+re-enable preview-link -> 200; same slug=True
+rotate preview-link -> 200; new_slug_different=True len=16
+old pv host -> 404 (expect 404); new pv host -> 200 (expect 200)
+
+=== D2 publish validation + publish ===
+GET publish before -> 200; published=None latest_verified=2724fdc1-c08c-4ac2-9af2-f113d835bcd3 update_available=True
+smoke slug=gate-s1-smoke-0a97be
+POST publish (reserved slug) -> 422; code=slug_reserved
+POST publish (invalid slug) -> 422; code=invalid_slug
+POST publish (bad entry route) -> 409; code=entry_route_not_found
+POST publish -> 200; slug=gate-s1-smoke-0a97be url=https://gate-s1-smoke-0a97be.alfred-develop.online update_available=False
+POST publish different slug after first publish -> 409; code=slug_locked
+
+=== D3 app Host routing/security headers ===
+GET app host / (with owner cookie sent) -> 200; cache-control=no-store csp_connect_self=True set-cookie=False body_has_app=True
+GET app host /assets/app.js -> 200; cache-control=public, max-age=31536000, immutable
+GET app host /sdk.js -> 200; ct=application/javascript; charset=utf-8 has_atomsdb=True cache=no-store
+GET app host /some/route (SPA fallback) -> 200; cache=no-store
+GET app host /api/projects (with owner cookie) -> 401; code=unauthorized set-cookie=False
+GET app host /health/ready -> 200; body_keys=['checks', 'status', 'system_default'] (docs/api/01 says health is dashboard-only; recorded as contract mismatch if 200)
+unknown subdomain / -> 404 code=app_not_found; /api/projects -> 404 code=app_not_found
+dashboard /api/apps/... -> 404 code=namespace_host_mismatch; dashboard /sdk.js -> 404 code=not_found
+
+=== D4 atomsdb PUT/GET/list/DELETE/batch/limits/namespace isolation ===
+GET missing key -> 404; code=state_not_found
+PUT booking:1 -> 200; value={'name': '林小满', 'time': '19:30'} cache=no-store
+GET booking:1 -> 200; value={'name': '林小满', 'time': '19:30'}
+GET list -> 200; total=1 keys=['booking:1']
+GET list other client_id -> 200; total=0
+POST batch -> 200; body={'applied': 3, 'results': [{'op': 'put', 'key': 'booking:2'}, {'op': 'put', 'key': 'meta'}, {'op': 'delete', 'key': 'booking:1'}]}
+GET list after batch -> keys=['booking:2', 'meta'] total=2
+POST batch with invalid key -> 400; code=invalid_key
+POST batch 51 ops -> 413; code=payload_too_large
+PUT >64KB value -> 413; code=payload_too_large
+invalid client_id -> 400 invalid_client_id; invalid key -> 400 invalid_key
+namespace mismatch on pv host -> 404 namespace_host_mismatch; on slug host -> 404 namespace_host_mismatch
+pv namespace PUT -> 200; pv GET -> 200; slug namespace k1 -> 404
+DELETE booking:2 -> 200 deleted=True; repeat -> 200 deleted=False
+
+=== E restore API (S1-09) + pointers/published invariant ===
+POST restore (Idempotency-Key) -> 201; number=2 status=verified restored_from=2724fdc1-c08c-4ac2-9af2-f113d835bcd3 parent=2724fdc1-c08c-4ac2-9af2-f113d835bcd3
+restore same Idempotency-Key -> 201; same_version=True
+after restore: project.head=75f8e93b-c620-4a29-9a29-372c0c0c91c3 published=2724fdc1-c08c-4ac2-9af2-f113d835bcd3 conv.current=75f8e93b-c620-4a29-9a29-372c0c0c91c3 v2_file_count=2 v2_restored_from={'id': '2724fdc1-c08c-4ac2-9af2-f113d835bcd3', 'number': 1, 'status': 'verified', 'summary': 'GATE-S1 smoke seed'}
+GET v2 diff -> 200; files=0 truncated=False
+versions list after restore -> [(2, 'verified'), (1, 'verified')]
+POST publish unknown version -> 404; code=version_not_found
+
+=== F unpublish/republish data retention ===
+POST unpublish -> 200; published=None url=None slug=gate-s1-smoke-0a97be
+GET app host after unpublish -> 404; code=app_not_found
+DB app_state rows retained after unpublish: 1
+POST publish different slug after unpublish -> 409; code=slug_locked
+POST republish V2 same slug -> 200; published=75f8e93b-c620-4a29-9a29-372c0c0c91c3 update_available=False
+GET app state after republish -> 200; value={'count': 2}
+
+=== G SSE headers/hello/id/event/Last-Event-ID priority/replay/resync/cross-owner ===
+project_events count=23 first_seq=57 last_seq=79
+SSE headers: content-type=text/event-stream; charset=utf-8 cache-control=no-cache x-accel-buffering=no
+SSE first frame: event: hello | data: {"project_id":"c9acc798-3561-43a5-ae0e-1eecb1668fec","latest_seq":79,"retained_from_seq":57,"replayed":false} | 
+trigger PATCH project during stream -> 200
+SSE live event frame: id: 80 | event: project.updated | data: {"seq":80,"type":"project.updated","project_id":"c9acc798-3561-43a5-ae0e-1eecb1668fec","conversation_id":null,"ticket_id":null,"issue_id":null,"created_at | 
+SSE after_seq=77: hello.replayed=True replay_ids=['78', '79', '80']
+SSE Last-Event-ID=77 + after_seq=79 priority replay_ids=['78', '79', '80']
+SSE after_seq=0 (expired) -> events=['hello', 'resync'] resync=[{'project_id': 'c9acc798-3561-43a5-ae0e-1eecb1668fec', 'latest_seq': 80, 'retained_from_seq': 57, 'reason': 'cursor_expired'}]
+SSE invalid cursor -> 422; code=validation_error
+SSE cross-owner -> 404; code=project_not_found
+
+=== H HITL request respond (seeded, ticket_id NULL so no LLM resume) + one-shot + leak checks ===
+seeded pending approval request=1d0206c3-1bd7-43c0-b548-de93ea9e2cbb card=dc4d2398-a386-410a-b707-3f1496250cfa (ticket_id NULL; labeled precondition)
+GET /api/requests/1d0206c3-1bd7-43c0-b548-de93ea9e2cbb -> 200; payload_keys=['_runtime', 'actions', 'blast_radius', 'evidence', 'title']; _runtime_present=True
+  LEAK: _runtime keys in API response = ['agent_definition_id', 'agent_key', 'pause_type', 'root', 'session_id', 'tool_args', 'tool_call_id', 'tool_name', 'user_id'] (values hidden)
+  LEAK: status != 404 -> request payload exposes internal metadata in API response
+GET overview needs_you -> [{'request_id': '1d0206c3-1bd7-43c0-b548-de93ea9e2cbb', 'card_id': 'dc4d2398-a386-410a-b707-3f1496250cfa', 'kind': 'approval', 'title': '批准调用 file_write', 'created_at': '2026-12-28T01:16:44.360901Z'}]
+needs_you item has conversation_id: False (frontend ChatPane tab badge expects it)
+GET cards?kind=approval -> 200; items=[('dc4d2398-a386-410a-b707-3f1496250cfa', 'pending', '1d0206c3-1bd7-43c0-b548-de93ea9e2cbb')]
+concurrent same-answer respond -> [(200, True, True), (200, True, False)]
+  LEAK: respond response.request.payload also contains _runtime
+  LEAK: respond response.request.payload also contains _runtime
+repeat same respond -> 200; idempotent=True
+different action respond -> 409; code=request_already_answered
+DB after respond: request=('answered', 'approve', 'ok-note', True); card=('answered', True)
+SSE request.updated events=1; _runtime_present_in_event=True
+  LEAK: project_events/SSE request.updated payload also contains _runtime
+question respond wrong action -> 422; code=invalid_action
+question respond answer -> 200; idempotent=False card_state=answered
+expired request respond -> 410; code=request_expired; DB request=expired card=expired
+cross-owner card/request/respond -> 404/404/404
+PATCH conversation current_version_id=V1 -> 200; current=2724fdc1-c08c-4ac2-9af2-f113d835bcd3
+POST stop (no active ticket) -> 200; stopped=False ticket_id=None
+
+=== I health ===
+GET /health/live -> 200 {'status': 'alive', 'service': 'super-atoms'}
+GET /health/ready -> 200; status=ready checks={'database': 'ok', 'migrations': 'ok', 'system_provider': 'ok', 'asset_store': 'ok'}
+
+API SMOKE: ALL ASSERTIONS PASSED

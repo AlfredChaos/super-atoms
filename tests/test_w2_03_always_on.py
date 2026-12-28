@@ -61,7 +61,7 @@ def test_watchdog_running_timeout_marks_failed_creates_system_problem_and_retrya
         pid = project["id"]
         ticket_id = insert_ticket(db_url, pid, stage="working", source_type="chat")
         assignment_id = _insert_assignment(
-            db_url, pid, ticket_id, status="running", started_minutes_ago=30
+            db_url, pid, ticket_id, status="running", started_minutes_ago=40
         )
 
         from app.worker import always_on
@@ -127,6 +127,49 @@ def test_watchdog_running_timeout_marks_failed_creates_system_problem_and_retrya
         assert (
             query(db_url, "SELECT state FROM cards WHERE id = %s", (card_id,))[0][0]
             == "completed"
+        )
+
+
+def test_watchdog_run_timeout_default_1800_and_env_override(
+    provider_configured: str, monkeypatch
+) -> None:
+    from app.domain.watchdog import DEFAULT_RUN_TIMEOUT_SECONDS
+
+    assert DEFAULT_RUN_TIMEOUT_SECONDS == 1800
+    monkeypatch.delenv("WATCHDOG_RUN_TIMEOUT_SECONDS", raising=False)
+    db_url = provider_configured
+    with TestClient(create_app()) as client:
+        _headers, project = _setup(client, db_url)
+        pid = project["id"]
+        ticket_id = insert_ticket(db_url, pid, stage="working", source_type="chat")
+        assignment_id = _insert_assignment(
+            db_url, pid, ticket_id, status="running", started_minutes_ago=20
+        )
+
+        from app.worker import always_on
+
+        # 20 minutes is inside the new 30-minute default: the run must survive.
+        result = always_on.watchdog_tick_once(project_id=pid)
+        assert result["failed_tickets"] == []
+        assert (
+            query(db_url, "SELECT status FROM assignments WHERE id = %s", (assignment_id,))[0][0]
+            == "running"
+        )
+        assert (
+            query(db_url, "SELECT stage FROM tickets WHERE id = %s", (ticket_id,))[0][0]
+            == "working"
+        )
+
+        # An invalid env value falls back to the 1800s default as well.
+        monkeypatch.setenv("WATCHDOG_RUN_TIMEOUT_SECONDS", "not-a-number")
+        assert always_on.watchdog_tick_once(project_id=pid)["failed_tickets"] == []
+
+        # A valid env override tightens the cutoff and expires the 20-minute run.
+        monkeypatch.setenv("WATCHDOG_RUN_TIMEOUT_SECONDS", "600")
+        assert always_on.watchdog_tick_once(project_id=pid)["failed_tickets"] == [ticket_id]
+        assert (
+            query(db_url, "SELECT stage, outcome FROM tickets WHERE id = %s", (ticket_id,))[0]
+            == ("failed", "failed")
         )
 
 

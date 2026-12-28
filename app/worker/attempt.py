@@ -207,6 +207,14 @@ def _nova_constraints(feedback: str | None = None) -> list[str]:
         "with in-memory state or static HTML.",
         "All files are UTF-8 text at relative paths (<=200 files, <=2MB total); entry file "
         "is index.html; do not add node_modules/dist.",
+        "Keep the app compact: build the minimum reasonable file set; do not create "
+        "unnecessary modules, hooks, libraries, or abstractions.",
+        "Do not re-read files you just wrote or already read in this run; read only files "
+        "you need to change.",
+        "Write each file completely in one tool call when practical; avoid piecemeal "
+        "edits or rewrites.",
+        "Budget total tool calls to <=30; prefer finishing the implementation over "
+        "exhaustive reading or extra polish.",
     ]
     if feedback:
         constraints.append(

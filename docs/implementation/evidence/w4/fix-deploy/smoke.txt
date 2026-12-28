@@ -1,0 +1,45 @@
+W4-FIX deploy to Bangkok (2026-12-28, UTC) — sanitized smoke evidence
+Deployed SHA: 4580a4cb51b7d0eb324a92a4d240409e092866eb (web / worker / builder-sandbox)
+No Secret/ConfigMap values, tokens, cookies, connection strings or API keys in this file.
+
+[public HTTPS checks, 2026-12-28T09:06:35Z]
+GET /health/live -> HTTP 200
+{"status":"alive","service":"super-atoms"}
+
+GET /health/ready -> HTTP 200
+{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<redacted internal uuid>","adapter":"openai_like","default_model":"deepseek-v4.1-flash"}}
+
+GET / -> HTTP 200 type=text/html; charset=utf-8 size=601
+<title>Super Atoms</title> ; entry bundle /assets/index-7FJjpGWQ.js
+
+[in-cluster checks]
+configmap/web-config data.WATCHDOG_RUN_TIMEOUT_SECONDS = 1800
+worker env: WATCHDOG_RUN_TIMEOUT_SECONDS=1800 DATA_DIR=/data
+builder-sandbox in-container /healthz -> 200 {"status":"ok","runtime":"node","chromium":"ok"}
+worker -> http://builder-sandbox.super-atoms.svc.cluster.local:8080/healthz -> 200
+
+[pods, 2026-12-28T09:10:29Z]
+builder-sandbox-5485d7cc68-7c6f6   1/1   Running     0   ghcr.io/alfredchaos/super-atoms-sandbox:4580a4cb51b7d0eb324a92a4d240409e092866eb
+web-84685d85c-mw6dd                1/1   Running     0   ghcr.io/alfredchaos/super-atoms-web:4580a4cb51b7d0eb324a92a4d240409e092866eb
+worker-5cf79dfcc5-dg4tw            1/1   Running     0   ghcr.io/alfredchaos/super-atoms-web:4580a4cb51b7d0eb324a92a4d240409e092866eb
+migrate-t2qwz                      0/1   Completed   0   ghcr.io/alfredchaos/super-atoms-web:4580a4cb51b7d0eb324a92a4d240409e092866eb
+
+[worker logs, since 2026-12-28T09:04:29Z window read at 09:10:29Z, 51 lines]
+Traceback=0 KeyError=0 "level":"ERROR"=0 "Attempt to overwrite"=0
+Job dispatch_outbox_periodic[781] ended with status: Success
+Job schedule_scan_periodic[780] ended with status: Success
+Job schedule_scan_periodic[782] ended with status: Success
+Job dispatch_outbox_periodic[783] ended with status: Success
+Job schedule_scan_periodic[784] ended with status: Success
+Job dispatch_outbox_periodic[785] ended with status: Success
+Job schedule_scan_periodic[786] ended with status: Success
+Job watchdog_tick_periodic[787] ended with status: Success
+Job dispatch_outbox_periodic[788] ended with status: Success
+
+[web logs, same 6m window, 89 lines]
+Traceback=0 "level":"ERROR"=0 "Logging error"=0
+
+[DB procrastinate_jobs, read-only query]
+id 780..788 all status=succeeded, worker_id=10
+new failed rows with id >= 779: 0
+alembic_version = 0002_idempotency_keys

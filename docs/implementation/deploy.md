@@ -706,3 +706,46 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份在 bangkok `~/backups/super-atoms-pre-w4-20261228T074808Z.dump`，建议纳入轮转。
 - **回滚参考**：上一线上版本 SHA `1e9c696bb801f8baaac77ce195776a4430701d4a`（部署前集群正在运行的镜像）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:1e9c696…`，worker/sandbox 同步替换并 `rollout status`）；ConfigMap 的 `WATCHDOG_RUN_TIMEOUT_SECONDS` 为增量键，回滚镜像可保留或按 §9 回退；备份见 §15.2。
 
+## 16. W4-FIX 部署记录（2026-12-28）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要与 HTTP/日志计数结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未改 DB 业务数据、未调用真实 LLM；证据另存 `docs/implementation/evidence/w4/fix-deploy/smoke.txt`。
+
+### 16.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `4580a4cb51b7d0eb324a92a4d240409e092866eb`（合并 `w4-fix-pipeline`：D1 Pip judge 重试/降级、D2 `run_steps` 身份、D3 终态步骤/UI 状态；相对上一线上 `502c14d` 仅业务代码与测试、文档改动） |
+| main push CI | [`52259465822`](https://github.com/AlfredChaos/super-atoms/actions/runs/52259465822)（`push`，2026-12-28T08:45:31Z → 08:52:48Z，结论 **success**）：`backend` ✓（08:45:37→08:52:47Z）、`frontend` ✓（08:45:38→08:46:26Z）、`sandbox` ✓（08:45:53→08:47:37Z），`images` 按设计 skipped |
+| 按需发布 run | [`52260605767`](https://github.com/AlfredChaos/super-atoms/actions/runs/52260605767)（`workflow_dispatch`，`publish_images=true`，`ref=main`；2026-12-28T08:53:06Z → 09:05:26Z，结论 **success**）：`frontend` ✓（08:53:13→08:53:50Z）、`sandbox` ✓（08:53:13→08:54:54Z）、`backend` ✓（08:53:13→09:02:59Z）、`images` ✓（09:03:07→09:05:25Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:4580a4cb51b7d0eb324a92a4d240409e092866eb` → `sha256:1f2ea379783498d0b398dd0dc4aa99bfd64fdcab018072ab0fddccddff4ad8c0`；`ghcr.io/alfredchaos/super-atoms-sandbox:4580a4cb51b7d0eb324a92a4d240409e092866eb` → `sha256:7c39e8e14a4c9ec0997147319b2a68527a6e8c8c283754210b938cf202764347`；两包匿名 token 流程 manifest 拉取均 **HTTP 200**（无凭据直连为 401） |
+| 清单差异 | 相对上一线上 `502c14d`：`deploy/k8s/`、`alembic/`、`.github/`、`Dockerfile` 无改动 → 无需新迁移；apply 时 `configmap/web-config unchanged`、`networkpolicy/builder-sandbox-deny-all configured`（其余网络策略/Namespace/Service/PVC/Ingress/Job 均 unchanged），仅三个 Deployment 镜像 tag 更新为 `4580a4c…`；未修改任何 Secret |
+
+### 16.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w4fix-20261228T085419Z.dump`（`pg_dump -Fc -d super_atoms`，**1,227,186 B**，`sha256:07855ef94740d1546193e7243a90bc6b436754beef27690cceed0cb5364a2836`，权限 600）；备份前 `alembic_version=0002_idempotency_keys` |
+| 迁移 Job | 先 `delete job migrate` 再用 `4580a4c…` 镜像重建；`job/migrate` **Complete 1/1**（pod `migrate-t2qwz`，09:05:49Z 启动，11s）；日志 `alembic: head; procrastinate: already-present`；迁移后 `alembic_version=0002_idempotency_keys`（无 schema 变更） |
+| apply 清单 | `kubectl kustomize deploy/k8s` 以 `4580a4c…` 替换 `__IMAGE_TAG__` 渲染后 apply（约 09:06:02Z）：`deployment.apps/{web,worker,builder-sandbox} configured`，其余资源 `unchanged`（deny-all 报 configured） |
+| Rollout | `rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功；新 Pod 均于 2026-12-28T09:06:05Z 创建，旧 Pod 已全部终止；三个 Deployment 均 1/1 Ready |
+| 最终 Pod（2026-12-28T09:10:29Z） | `web-84685d85c-mw6dd`、`worker-5cf79dfcc5-dg4tw`、`builder-sandbox-5485d7cc68-7c6f6` 均 **Running 1/1、RESTARTS 0、Starting 09:06:05Z**，镜像 tag 均为 `4580a4cb51b7d0eb324a92a4d240409e092866eb`；`migrate-t2qwz` Completed |
+| worker 环境 | `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`、`DATA_DIR=/data`；ConfigMap `web-config` 生效值 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800` |
+| 沙箱内部 | `builder-sandbox` 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` 经 Service `builder-sandbox:8080/healthz` **200** |
+
+### 16.3 线上冒烟（只读，无 LLM）
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<脱敏>","adapter":"openai_like","default_model":"deepseek-v4.1-flash"}}`（`system_provider` **ok**） |
+| 首页 `/` | **200** `text/html; charset=utf-8` 601 B，`<title>Super Atoms</title>`，入口 bundle `/assets/index-7FJjpGWQ.js` |
+| Worker 日志（启动 09:06:07Z，`worker_id=10`，观察至 09:10:29Z，6 分钟窗口） | 51 行：`Traceback`=**0**、`KeyError`=**0**、`"level":"ERROR"`=**0**、`Attempt to overwrite`=**0**；`schedule_scan_periodic[780]/[782]/[784]/[786]`、`dispatch_outbox_periodic[781]/[783]/[785]/[788]`、`watchdog_tick_periodic[787]` 均 `Success` |
+| DB `procrastinate_jobs`（只读复核） | id `780..788` 全部 `succeeded`（`worker_id=10`）；`id >= 779` 新增 `failed` = **0**；`alembic_version=0002_idempotency_keys` |
+| Web 日志（新 Pod，6 分钟窗口） | 89 行：`Traceback`=**0**、`"level":"ERROR"`=**0**、`Logging error`=**0** |
+
+### 16.4 未决项与回滚
+
+- **本次无阻塞项**：CI/镜像/迁移/rollout/冒烟全部通过；未改 Secret，未触发真实 LLM，未改 DB 业务数据。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份在 bangkok `~/backups/super-atoms-pre-w4fix-20261228T085419Z.dump`，建议纳入轮转。
+- **回滚参考**：上一线上版本 SHA `502c14da0ccb303faa92c8829ad3118837d23995`（部署前集群正在运行的镜像）；本次无 schema 变更（仍 `0002_idempotency_keys`），按 §9 镜像回滚（`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:502c14d…`，worker/sandbox 同步替换并 `rollout status`）；备份见 §16.2。
+

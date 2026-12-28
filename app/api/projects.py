@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
-import re
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_owner_token_hash, get_project_or_404, parse_uuid
@@ -33,6 +33,7 @@ from app.domain.models import (
     Request,
     Version,
 )
+from app.domain.publishing import validate_slug
 from app.domain.serialize import (
     iso,
     project_dict,
@@ -43,26 +44,6 @@ from app.domain.workspace import create_project, set_default_project
 
 router = APIRouter(tags=["projects"])
 
-SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,22}[a-z0-9]$")
-RESERVED_SLUGS = frozenset(
-    {
-        "www",
-        "app",
-        "api",
-        "admin",
-        "super-atoms",
-        "auth",
-        "docs",
-        "help",
-        "status",
-        "assets",
-        "static",
-        "cdn",
-        "mail",
-        "preview",
-        "pv",
-    }
-)
 READONLY_PROJECT_FIELDS = ("key", "is_default", "head_version_id", "published_version_id")
 
 
@@ -87,13 +68,6 @@ def _decode_cursor(cursor: str | None) -> int:
         return offset
     except Exception as exc:
         raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
-
-
-def _validate_slug(value: str) -> None:
-    if not SLUG_RE.fullmatch(value):
-        raise AppError("invalid_slug", "Invalid project slug", status_code=422)
-    if value in RESERVED_SLUGS or value.startswith("pv-"):
-        raise AppError("slug_reserved", "Project slug is reserved", status_code=422)
 
 
 @router.get(
@@ -240,7 +214,7 @@ def patch_project(
         slug = payload.slug
         if not isinstance(slug, str) or not slug:
             raise AppError("invalid_slug", "Invalid project slug", status_code=422)
-        _validate_slug(slug)
+        validate_slug(slug)
         if project.published_at is not None and slug != project.slug:
             raise AppError(
                 "slug_locked",
@@ -282,7 +256,13 @@ def patch_project(
                 },
             )
         )
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise AppError(
+                "slug_taken", "Project slug is already taken", status_code=409
+            ) from exc
     return project_dict(session, project, settings)
 
 

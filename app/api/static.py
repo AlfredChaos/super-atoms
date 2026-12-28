@@ -113,12 +113,17 @@ def _looks_like_file(path: str) -> bool:
     return "." in last_segment and last_segment not in {".", ".."}
 
 
-def _media_type(path: Path) -> str:
-    suffix = path.suffix.lower()
+def media_type_for_name(name: str) -> str:
+    """Guess a Content-Type from a file name or relative path."""
+    suffix = Path(name).suffix.lower()
     if suffix in _MIME_OVERRIDES:
         return _MIME_OVERRIDES[suffix]
-    guessed, _ = mimetypes.guess_type(path.name)
+    guessed, _ = mimetypes.guess_type(name)
     return guessed or "application/octet-stream"
+
+
+def _media_type(path: Path) -> str:
+    return media_type_for_name(path.name)
 
 
 class FrontendStaticMiddleware:

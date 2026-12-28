@@ -87,6 +87,12 @@ def test_static_disabled_when_frontend_dist_dir_unset(
         "/api/requests/{request_id}",
         "/api/requests/{request_id}/respond",
         "/api/projects/{project_id}/events",
+        "/api/projects/{project_id}/versions/{version_id}/preview-link",
+        "/api/projects/{project_id}/publish",
+        "/api/projects/{project_id}/unpublish",
+        "/api/apps/{namespace}/state",
+        "/api/apps/{namespace}/state/batch",
+        "/api/apps/{namespace}/state/{key}",
     }
 
 
@@ -224,6 +230,12 @@ def test_protected_paths_are_not_hijacked_by_static_fallback(
         "/api/requests/{request_id}",
         "/api/requests/{request_id}/respond",
         "/api/projects/{project_id}/events",
+        "/api/projects/{project_id}/versions/{version_id}/preview-link",
+        "/api/projects/{project_id}/publish",
+        "/api/projects/{project_id}/unpublish",
+        "/api/apps/{namespace}/state",
+        "/api/apps/{namespace}/state/batch",
+        "/api/apps/{namespace}/state/{key}",
     }
 
         for docs_path in ("/docs", "/redoc"):
@@ -365,6 +377,12 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/requests/{request_id}",
         "/api/requests/{request_id}/respond",
         "/api/projects/{project_id}/events",
+        "/api/projects/{project_id}/versions/{version_id}/preview-link",
+        "/api/projects/{project_id}/publish",
+        "/api/projects/{project_id}/unpublish",
+        "/api/apps/{namespace}/state",
+        "/api/apps/{namespace}/state/batch",
+        "/api/apps/{namespace}/state/{key}",
     }
 
     env = os.environ.copy()
@@ -402,4 +420,10 @@ def test_openapi_export_still_works_with_static_enabled(
         "/api/requests/{request_id}",
         "/api/requests/{request_id}/respond",
         "/api/projects/{project_id}/events",
+        "/api/projects/{project_id}/versions/{version_id}/preview-link",
+        "/api/projects/{project_id}/publish",
+        "/api/projects/{project_id}/unpublish",
+        "/api/apps/{namespace}/state",
+        "/api/apps/{namespace}/state/batch",
+        "/api/apps/{namespace}/state/{key}",
     }

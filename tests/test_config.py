@@ -109,3 +109,20 @@ print("ok")
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip().endswith("ok")
+
+
+def test_public_app_domain_default_env_and_empty_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
+    monkeypatch.delenv("PUBLIC_APP_DOMAIN", raising=False)
+    assert Settings(_env_file=None).public_app_domain == "alfred-develop.online"
+
+    monkeypatch.setenv("PUBLIC_APP_DOMAIN", " Apps.Example.COM. ")
+    assert Settings(_env_file=None).public_app_domain == "apps.example.com"
+
+    for blank in ("", "   "):
+        monkeypatch.setenv("PUBLIC_APP_DOMAIN", blank)
+        with pytest.raises(ValidationError) as excinfo:
+            Settings(_env_file=None)
+        assert "PUBLIC_APP_DOMAIN must not be empty" in str(excinfo.value)

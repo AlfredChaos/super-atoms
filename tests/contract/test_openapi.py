@@ -33,6 +33,12 @@ EXPECTED_OPERATIONS = {
     "/api/requests/{request_id}": {"get"},
     "/api/requests/{request_id}/respond": {"post"},
     "/api/projects/{project_id}/events": {"get"},
+    "/api/projects/{project_id}/versions/{version_id}/preview-link": {"post", "delete"},
+    "/api/projects/{project_id}/publish": {"get", "post"},
+    "/api/projects/{project_id}/unpublish": {"post"},
+    "/api/apps/{namespace}/state": {"get"},
+    "/api/apps/{namespace}/state/batch": {"post"},
+    "/api/apps/{namespace}/state/{key}": {"get", "put", "delete"},
 }
 EXPECTED_PATHS = set(EXPECTED_OPERATIONS)
 AGENTOS_ROUTE_FRAGMENTS = (

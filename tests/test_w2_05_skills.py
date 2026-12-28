@@ -248,7 +248,11 @@ def test_skill_install_snapshots_commit_sha_license_and_is_idempotent(
         listed = client.get("/api/skills/installed", headers=headers)
         assert listed.status_code == 200
         slugs = [item["slug"] for item in listed.json()["items"]]
-        assert slugs == ["atomsdb-client", "frontend-design-review"]
+        expected_slugs = sorted(
+            {skill.slug for skill in discover_builtin_skills()}
+            | {"frontend-design-review"}
+        )
+        assert slugs == expected_slugs
 
         detail_meta = client.get(f"/api/skills/installed/{skill_id}", headers=headers)
         assert detail_meta.status_code == 200

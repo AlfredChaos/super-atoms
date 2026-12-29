@@ -16,6 +16,7 @@
   "description": "负责检索、读取项目文件、编写页面与样式，并跑构建；不负责最终验收与部署。",
   "avatar": "open-bot-avatar:nova",
   "instructions": "你是 Nova……",
+  "soul": "说话简洁、先给结论再给依据，遇到不确定主动标注。",
   "model_config": {"provider_config_id": null, "model": null, "params": {}},
   "effective_model": {"provider_id": "sys_...", "adapter": "deepseek", "model": "deepseek-chat", "source": "system_default"},
   "tools_whitelist": ["file.list", "file.read", "file.write", "file.delete"],
@@ -27,7 +28,8 @@
 }
 ```
 
-- `key ∈ {milo, nova, pip, scout}`（项目级克隆保留模板 key）；`name`/`role`/`tools_whitelist` 只读；`instructions` 可改；`model_config` 可改。
+- `key ∈ {milo, nova, pip, scout}`（项目级克隆保留模板 key）；`name`/`role`/`tools_whitelist` 只读；`instructions`、`soul` 可改；`model_config` 可改。
+- `soul`：人设（Soul），字符串，默认 `""`（≤4000 字符）；每次 run 组装系统提示词时，若 `soul` 非空，会作为 `## 人设（Soul）\n{soul}` 拼在 `instructions` 之后、角色/工具说明之前；对 Milo/Nova/Pip/Scout 均生效，仅影响后续 run。
 - `model_config`：`provider_config_id`（可空）与 `model`（可空）；都为空时按解析顺序使用 owner 默认 → system default；`effective_model` 只读展示实际解析结果；`source ∈ {agent_config, owner_default, system_default}`（无可用时返回 null 和问题标记？运行时才出 system_problem；API 返回 `null`）。
 - `tools_whitelist` 为该 Agent 允许的内置工具名（Nova：文件工具；Pip：只读校验；Scout：research 等）；任意自定义 shell/任意工具不可用。
 - `skills` 与 `tool_grants` 展开在 `GET /agents/{id}`；列表接口可返回摘要（不带完整 grants）。
@@ -72,11 +74,13 @@
 ```json
 {
   "instructions": "新的系统提示词……",
+  "soul": "新的角色人设……",
   "model_config": {"provider_config_id": "pc_...", "model": "deepseek-chat", "params": {}}
 }
 ```
 
 - `instructions`：≤32,000 字符；非空；只影响后续 run。
+- `soul`：字符串，≤4000 字符，可为空字符串（清空人设）；非字符串或超长返回 **422 `invalid_agent`**（`details.field="soul"`）；只影响后续 run。
 - `model_config`：可传 `{provider_config_id, model, params}`；`provider_config_id` 必须属于当前 owner 或为 system 可见 Provider（kind=llm）且 enabled；`model` 为空则用 provider 的 `default_model`；`params` 为对象（上限 4KB）；不可在此写入 API key。
 - 不允许改 `key`、`name`、`role`、`tools_whitelist`、`revision`（传入 422 `readonly_field` 或忽略？本契约规定拒绝 422）。
 - 成功：`revision += 1`，更新 `updated_at`，写 `agent.updated` 事件（项目 SSE）；返回完整 Agent。运行中的 Ticket 继续使用旧缓存快照直到下次 run；新 run 用新 revision。
@@ -221,6 +225,7 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
   - 只读字段（`key`/`name`/`role`/`description`/`avatar`/`tools_whitelist`/`revision`/`skills`/`tool_grants` 等）传入返回 **422 `readonly_field`**；`api_key` 返回 **422 `invalid_api_key_ref`**；`model_config` 中出现明文 key 或未知字段返回 **422 `invalid_agent`**。
   - `model_config.provider_config_id` 不存在/跨 owner/非 llm/禁用均返回 **422 `invalid_agent`**（`details.reason` 为 `provider_not_found` / `provider_kind_invalid` / `provider_disabled`）。
   - `instructions` 空白或超过 32,000 字符返回 **422 `invalid_agent`**；空 body 返回 **422 `invalid_agent`**。
+  - `soul` 非字符串或超过 4000 字符返回 **422 `invalid_agent`**；空字符串合法（清空 Soul）；成功时 `changed` 含 `"soul"`。
   - 成功 `revision += 1`，同事务写 `project_events(type=agent.updated, data={agent_id, revision, changed[]})`。
 - `PUT /api/agents/{agent_id}/skills`：
   - `skill_ids` 去重后超过 20 个返回 **422 `validation_error`**（`details.max=20`）；任一技能不属于当前 owner 或不存在返回 **422 `skill_not_installed`**（不区分跨 owner 与不存在，防止枚举）。

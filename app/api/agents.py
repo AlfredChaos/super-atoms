@@ -124,6 +124,8 @@ def patch_agent(
         instructions=payload.instructions,
         model_config_provided="agent_model_config" in fields,
         model_config=payload.agent_model_config,
+        soul_provided="soul" in fields,
+        soul=payload.soul,
     )
     session.commit()
     return agent_dict(session, agent, owner_token_hash)

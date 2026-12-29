@@ -30,7 +30,7 @@
 }
 ```
 
-- `status ∈ {draft, verified, failed}`；`number` 项目内递增，展示为 V1/V2…；`branch` 逻辑标签（ADR-0015；非真实 git 分支）；`source_type ∈ {chat, issue, restore, system}`；`restored_from_version_id` 仅恢复产生；`pages` 为构建发现的路由（P0 至少 `[{"path":"/"}]`）；`preview_url` 仅 `verified` 且 `preview_enabled=true` 时非空。
+- `status ∈ {draft, verified, failed}`；`number` 项目内递增，展示为 V1/V2…；`branch` 逻辑标签（ADR-0015；非真实 git 分支）；`source_type ∈ {chat, issue, restore, system, manual_edit}`；`restored_from_version_id` 仅恢复产生；`pages` 为构建发现的路由（P0 至少 `[{"path":"/"}]`）；`preview_url` 仅 `verified` 且 `preview_enabled=true` 时非空。
 
 ### VersionDetail（在 Summary 基础上增加）
 
@@ -111,6 +111,59 @@
 
 - 不存在的版本/路径 404 `file_not_found`；非文本文件（若构建产物含二进制）返回 415 `binary_file`（版本文件树只存文本源文件，dist 产物在 artifacts，不通过本 API 读取）。
 - 版本 `draft` 也可读取（停止保留的草稿供查看）；不可发布/预览。
+
+### `PUT /api/versions/{version_id}/files/{path}`
+
+保存编辑器内容：不原地修改源版本，而是**创建一个新 Version（draft）**并交给 worker 构建 + 硬规则 + Pip 验收（供 VSCode 式编辑器保存；W8）。`path` 需 URL 编码（含 `/`）。
+
+**请求**
+
+```json
+{"content": "export default function App() { return <main>Hello</main> }"}
+```
+
+可选请求头 `Idempotency-Key`：同一 owner + 路由 + key 在 24h 内重放时返回首次成功的 **201** 响应体，不重复创建版本。
+
+**校验与错误**
+
+- 版本不存在或不属于当前 owner → **404 `version_not_found`**（不区分跨 owner）。
+- `path` 未通过安全路径校验（空、绝对路径、`..`、反斜杠、NUL）→ **422 `invalid_file_path`**；`path` 不在 `version.files` 中或不是文本 → **404 `file_not_found`**。
+- `content` 非字符串、缺省、含 NUL 或非法 UTF-8 → **422 `invalid_file_content`**；UTF-8 字节数 > 256KB（`262144`）→ **413 `file_too_large`**。
+- 源版本正在构建（最新 `Build.status ∈ {pending, running}`、源版本关联活跃 Ticket、或源版本本身就是进行中的 `manual_edit` draft）→ **409 `version_building`**。
+- 同一项目已有进行中的手动编辑构建（存在 `source_type="manual_edit"` 且 `status="draft"` 的版本）→ **409 `edit_in_progress`**（`details.version_id` 指向进行中的版本；项目级串行）。
+- 所有校验通过后，按项目 advisory lock 串行分配 `number = max+1`。
+
+**行为**
+
+- 创建新版本：`status="draft"`、`number=max+1`、`parent_version_id=源版本`、`branch=源版本.branch`、`source_type="manual_edit"`、`source_id=null`、`summary="手动编辑：{path}"`、`conversation_id` 取源版本会话（无则项目最早会话/空）；复制源版本 `files` 并替换 `path` 内容；复制 `entry_file`/`pages`；**不复制 artifacts**、`eval_score`/`eval_detail`/`verified_at` 为空、`preview_slug=null`。`projects.published_version_id` 不变。
+- 同事务写 `version.created` 事件；随后 enqueue worker 任务 `build_version`（manual_edit 模式，无 `build_id`/`ticket_id`）：`build_version` 构建 + 验证 → 硬规则 + Pip judge → 成功 `verified` / 失败 `failed`。
+- 验收成功：`version.status="verified"`、写 `version.updated`；更新会话 `current_version_id/current_branch`（写 `conversation.updated`）；若 `branch == project.default_branch` 更新 `projects.head_version_id`（写 `project.updated`）；**不改 `published_version_id`**。
+- 验收失败：`version.status="failed"`、写 `version.updated`；`eval_detail.error={code, message}` 与 `eval_detail.failures[]` 记录失败原因，`builds.error` 保留构建/验证错误；会话/项目 head/发布指针不变。
+- 客户端可订阅 SSE：`version.created`（新 draft 摘要）、`build.updated`（pending/running/passed/failed 与 error）、`version.updated`（draft 开始/verified/failed 摘要）；`run.step`/`bot.status` 记录 Pip 构建与验收步骤。收到后重取 `GET /api/versions/{id}` 或版本列表；不要用事件推断指针。
+
+**201 响应**
+
+```json
+{
+  "version": {
+    "id": "v_...",
+    "project_id": "9d1e...",
+    "number": 3,
+    "status": "draft",
+    "branch": "main",
+    "parent_version_id": "v_2...",
+    "source_type": "manual_edit",
+    "summary": "手动编辑：src/App.tsx",
+    "file_count": 6,
+    "total_bytes": 12345,
+    "build": null
+  },
+  "build": null
+}
+```
+
+- `version` 为 VersionDetail（含 Summary 全字段）；`build` 当前为 `null`（构建由 worker 异步启动，后续通过 `GET /api/versions/{id}` 或 `build.updated` 观察）。
+- 失败不会返回 4xx；版本进入 `failed` 由 worker 落库，重试由用户再次保存生成新版本。
 
 ### `GET /api/versions/{version_id}/diff`
 

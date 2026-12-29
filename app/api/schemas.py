@@ -621,6 +621,17 @@ class VersionFileOut(BaseModel):
     language: str
 
 
+class EditVersionFileRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: Any = None
+
+
+class VersionEditResponse(BaseModel):
+    version: VersionDetailOut
+    build: VersionBuildOut | None = None
+
+
 class VersionDiffFileOut(BaseModel):
     path: str
     status: str

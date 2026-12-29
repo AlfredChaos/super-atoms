@@ -6,7 +6,9 @@
 - ``cancel_ticket(ticket_id, project_id, conversation_id)`` — STOP finalize
 - ``retry_card_action(card_id, retry_target, project_id)`` — retry dispatch
 - ``build_version(version_id, build_id=None, ticket_id=None, assignment_id=None)``
-  — builder-sandbox build/verify + builds/artifacts persistence (S1-05)
+  — builder-sandbox build/verify + builds/artifacts persistence (S1-05); for a
+  queued manual-edit draft (no build_id/ticket_id) it also runs hard rules +
+  Pip judge + finalize verified/failed (W8)
 - ``run_eval(run_id)`` — Eval 2.0 suite run (mock or resolved Provider, W2-06)
 - ``auto_name(project_id, conversation_id)`` — async project/conversation naming (W5-D)
 """
@@ -177,6 +179,26 @@ def build_version(
     assignment_id: str | None = None,
 ) -> str:
     from app.worker.version_pipeline import build_version as run_build
+    from app.worker.version_pipeline import (
+        evaluate_manual_edit_version,
+        is_manual_edit_draft,
+    )
+
+    if build_id is None and ticket_id is None and is_manual_edit_draft(version_id):
+        edit_outcome = evaluate_manual_edit_version(version_id=version_id)
+        logger.info(
+            "build_version completed (manual edit)",
+            extra={
+                "action": "build_version_completed",
+                "task": "build_version",
+                "mode": "manual_edit",
+                "job_id": _job_id(context),
+                "version_id": version_id,
+                "status": edit_outcome.get("status"),
+                "verdict": edit_outcome.get("verdict"),
+            },
+        )
+        return f"build_version:{version_id}:manual_edit:{edit_outcome.get('status')}"
 
     outcome = run_build(
         version_id=version_id,

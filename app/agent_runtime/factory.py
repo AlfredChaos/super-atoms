@@ -28,6 +28,7 @@ from app.agent_runtime.models import (
     required_capabilities_for_agent,
     resolve_provider,
 )
+from app.agent_runtime.prompts import soul_section
 from app.agent_runtime.skills import SafeSkills, build_safe_skills
 
 FILE_WHITELIST_TOOLS = frozenset(
@@ -62,13 +63,16 @@ def canonical_model_config(model_config: Any) -> str:
 
 
 def compose_instructions(definition: Any) -> str:
-    """Compose project instructions + role/tool/environment notes."""
+    """Compose project instructions + Soul persona + role/tool/environment notes."""
     base = str(definition_field(definition, "instructions", "") or "").strip()
     role = str(definition_field(definition, "role", "") or "").strip()
     whitelist = list(definition_field(definition, "tools_whitelist", []) or [])
     sections: list[str] = []
     if base:
         sections.append(base)
+    soul_text = soul_section(definition_field(definition, "soul", ""))
+    if soul_text:
+        sections.append(soul_text)
     if role:
         sections.append(f"角色：{role}")
     tools_text = ", ".join(sorted(whitelist)) if whitelist else "无"
@@ -117,6 +121,7 @@ def cache_key(
     parts: list[str] = [
         str(definition_field(definition, "id", "")),
         str(definition_field(definition, "revision", 0)),
+        str(definition_field(definition, "soul", "") or ""),
         canonical_model_config(definition_field(definition, "model_config", {})),
         ",".join(
             sorted(

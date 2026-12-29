@@ -635,6 +635,7 @@ def _build_milo_snapshot(
             "role": milo.role,
             "description": milo.description,
             "instructions": milo.instructions,
+            "soul": str(getattr(milo, "soul", "") or ""),
             "model_config": (
                 dict(milo.model_config) if isinstance(milo.model_config, dict) else {}
             ),
@@ -1051,7 +1052,8 @@ def _stream_milo_reply(
             "role": milo_doc.get("role") or "",
             "description": milo_doc.get("description") or "",
             "instructions": build_milo_chat_instructions(
-                milo_doc.get("instructions")
+                milo_doc.get("instructions"),
+                soul=milo_doc.get("soul"),
             ),
             "model_config": dict(milo_doc.get("model_config") or {}),
             "tools_whitelist": list(MILO_TOOL_NAMES),

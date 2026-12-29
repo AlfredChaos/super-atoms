@@ -306,6 +306,9 @@ class AgentDefinition(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("''"))
     avatar: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("''"))
     instructions: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("''"))
+    soul: Mapped[str] = mapped_column(
+        Text, nullable=False, default="", server_default=sa_text("''")
+    )
     model_config: Mapped[Any] = mapped_column(
         JSONB,
         nullable=False,
@@ -821,7 +824,11 @@ class Version(Base):
         UniqueConstraint("project_id", "number", name="uq_versions_project_number"),
         CheckConstraint(_in("status", ("draft", "verified", "failed")), name="status_valid"),
         CheckConstraint(
-            _in("source_type", ("chat", "issue", "restore", "system")), name="source_type_valid"
+            _in(
+                "source_type",
+                ("chat", "issue", "restore", "system", "manual_edit"),
+            ),
+            name="source_type_valid",
         ),
         Index("ix_versions_project_number", "project_id", "number"),
         Index("ix_versions_project_branch", "project_id", "branch"),

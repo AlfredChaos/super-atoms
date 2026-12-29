@@ -22,6 +22,7 @@ from app.domain.providers import compute_effective_model, find_visible_provider
 from app.domain.serialize import iso
 
 MAX_INSTRUCTIONS_CHARS = 32_000
+MAX_SOUL_CHARS = 4_000
 MAX_MODEL_PARAMS_BYTES = 4 * 1024
 MAX_AGENT_SKILLS = 20
 _SECRET_PARAM_KEYS = frozenset(
@@ -137,6 +138,7 @@ def agent_dict(
         "description": agent.description,
         "avatar": agent.avatar,
         "instructions": agent.instructions,
+        "soul": str(getattr(agent, "soul", "") or ""),
         "model_config": _model_config_dict(agent),
         "effective_model": compute_effective_model(
             session, owner_token_hash, agent.model_config
@@ -169,6 +171,18 @@ def validate_agent_instructions(value: Any) -> str:
             "instructions",
             f"instructions must be at most {MAX_INSTRUCTIONS_CHARS} characters",
             max_chars=MAX_INSTRUCTIONS_CHARS,
+        )
+    return value
+
+
+def validate_agent_soul(value: Any) -> str:
+    if not isinstance(value, str):
+        raise _invalid_agent("soul", "soul must be a string")
+    if len(value) > MAX_SOUL_CHARS:
+        raise _invalid_agent(
+            "soul",
+            f"soul must be at most {MAX_SOUL_CHARS} characters",
+            max_chars=MAX_SOUL_CHARS,
         )
     return value
 
@@ -302,18 +316,23 @@ def update_agent_config(
     instructions: Any,
     model_config_provided: bool,
     model_config: Any,
+    soul_provided: bool = False,
+    soul: Any = None,
 ) -> list[str]:
     changed: list[str] = []
     new_instructions: str | None = None
     new_model_config: dict[str, Any] | None = None
+    new_soul: str | None = None
     if instructions_provided:
         new_instructions = validate_agent_instructions(instructions)
     if model_config_provided:
         new_model_config = validate_agent_model_config(session, owner_token_hash, model_config)
-    if not instructions_provided and not model_config_provided:
+    if soul_provided:
+        new_soul = validate_agent_soul(soul)
+    if not instructions_provided and not model_config_provided and not soul_provided:
         raise AppError(
             "invalid_agent",
-            "At least one of instructions or model_config is required",
+            "At least one of instructions, model_config or soul is required",
             status_code=422,
         )
     if new_instructions is not None:
@@ -322,6 +341,9 @@ def update_agent_config(
     if new_model_config is not None:
         agent.model_config = new_model_config
         changed.append("model_config")
+    if new_soul is not None:
+        agent.soul = new_soul
+        changed.append("soul")
     agent.revision = int(agent.revision) + 1
     agent.updated_at = now_utc()
     session.flush()

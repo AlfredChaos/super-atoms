@@ -334,7 +334,7 @@ const CONFIG_PROVIDERS = [
   },
 ];
 
-function configAgentSeed(id, key, name, role, description, avatar, instructions, toolsWhitelist, revision) {
+function configAgentSeed(id, key, name, role, description, avatar, instructions, soul, toolsWhitelist, revision) {
   return {
     id,
     project_id: "p_demo",
@@ -344,6 +344,7 @@ function configAgentSeed(id, key, name, role, description, avatar, instructions,
     description,
     avatar,
     instructions,
+    soul,
     model_config: { provider_config_id: null, model: null, params: {} },
     tools_whitelist: toolsWhitelist,
     revision,
@@ -392,10 +393,10 @@ function configSeedSkill(id, catalogId, slug, name, description, sourceType, sou
 const configState = {
   agents: new Map(
     [
-      configAgentSeed("a_milo", "milo", "Milo", "管家 · 默认接待", "负责接待、澄清需求并把任务调度给其他 Bot。", "open-bot-avatar:chat", "你是 Milo，负责接待、澄清需求，并按需调度 Nova / Pip / Scout。", ["file.list", "file.read"], 3),
-      configAgentSeed("a_nova", "nova", "Nova", "编码 · 页面与文件", "负责检索、读取项目文件、编写页面与样式，并跑构建。", "open-bot-avatar:lightbulb", "你是 Nova，负责检索项目文件、编写页面与样式，并执行构建。", ["file.list", "file.read", "file.write", "file.delete"], 2),
-      configAgentSeed("a_pip", "pip", "Pip", "质检 · 验收与部署", "负责验收与部署前检查。", "open-bot-avatar:barbell", "你是 Pip，负责验收与部署前检查。", ["file.read"], 1),
-      configAgentSeed("a_scout", "scout", "Scout", "调研", "负责资料检索、事实核对与参考整理；默认没有连接器特权。", "open-bot-avatar:sprout", "你是 Scout，负责调研与资料核对；需要连接器时必须由 owner 显式授权。", ["research"], 1),
+      configAgentSeed("a_milo", "milo", "Milo", "管家 · 默认接待", "负责接待、澄清需求并把任务调度给其他 Bot。", "open-bot-avatar:chat", "你是 Milo，负责接待、澄清需求，并按需调度 Nova / Pip / Scout。", "温和、可靠、说话简洁；先复述目标与约束，不确定时只问一个最小问题。", ["file.list", "file.read"], 3),
+      configAgentSeed("a_nova", "nova", "Nova", "编码 · 页面与文件", "负责检索、读取项目文件、编写页面与样式，并跑构建。", "open-bot-avatar:lightbulb", "你是 Nova，负责检索项目文件、编写页面与样式，并执行构建。", "专注、直接、不怕细节；只改与任务有关的最小范围，交付前自己先跑构建。", ["file.list", "file.read", "file.write", "file.delete"], 2),
+      configAgentSeed("a_pip", "pip", "Pip", "质检 · 验收与部署", "负责验收与部署前检查。", "open-bot-avatar:barbell", "你是 Pip，负责验收与部署前检查。", "严格、克制、对失败零容忍；逐项核对验收清单，失败就如实报告阻塞项。", ["file.read"], 1),
+      configAgentSeed("a_scout", "scout", "Scout", "调研", "负责资料检索、事实核对与参考整理；默认没有连接器特权。", "open-bot-avatar:sprout", "你是 Scout，负责调研与资料核对；需要连接器时必须由 owner 显式授权。", "好奇、审慎、重证据；优先一手来源，输出对比摘要与可执行的参考要点。", ["research"], 1),
     ].map((agent) => [agent.id, agent]),
   ),
   providers: CONFIG_PROVIDERS,
@@ -4360,10 +4361,21 @@ async function handleConfigApi(req, res, url) {
         return true;
       }
       const hasInstructions = Object.prototype.hasOwnProperty.call(body, "instructions");
+      const hasSoul = Object.prototype.hasOwnProperty.call(body, "soul");
       const hasModelConfig = Object.prototype.hasOwnProperty.call(body, "model_config");
-      if (!hasInstructions && !hasModelConfig) {
-        sendError(res, 422, "invalid_agent", "At least one of instructions or model_config is required");
+      if (!hasInstructions && !hasSoul && !hasModelConfig) {
+        sendError(res, 422, "invalid_agent", "At least one of instructions, soul or model_config is required");
         return true;
+      }
+      if (hasSoul) {
+        if (typeof body.soul !== "string") {
+          sendError(res, 422, "invalid_agent", "soul must be a string");
+          return true;
+        }
+        if (body.soul.length > 4000) {
+          sendError(res, 422, "invalid_agent", "soul is too long");
+          return true;
+        }
       }
       if (hasInstructions) {
         if (typeof body.instructions !== "string" || !body.instructions.trim()) {
@@ -4415,6 +4427,10 @@ async function handleConfigApi(req, res, url) {
       if (hasInstructions) {
         agent.instructions = body.instructions;
         changed.push("instructions");
+      }
+      if (hasSoul) {
+        agent.soul = body.soul;
+        changed.push("soul");
       }
       if (nextModelConfig) {
         agent.model_config = nextModelConfig;

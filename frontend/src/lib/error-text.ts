@@ -31,7 +31,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   forbidden: "没有权限执行该操作。",
   agent_not_found: "智能体不存在或已被移除。",
   readonly_field: "这些字段是只读的，不能修改。",
-  invalid_agent: "智能体配置不合法：请检查系统提示词与模型配置（模型参数需为 ≤4KB 的 JSON 对象，且不能包含密钥字段）。",
+  invalid_agent: "智能体配置不合法：请检查系统提示词、Soul（最多 4000 字符）与模型配置（模型参数需为 ≤4KB 的 JSON 对象，且不能包含密钥字段）。",
   invalid_api_key_ref: "不接受明文 API key；这里只使用运维配置的 Secret 引用名，不会显示或保存密钥。",
   skill_not_installed: "该技能尚未安装到你的技能库，请先到技能市场安装后再绑定。",
   skill_not_found: "技能目录中找不到该技能。",

@@ -74,6 +74,7 @@ export const MILO_AGENT: Agent = {
   description: "负责接待、澄清需求并把任务调度给其他 Bot。",
   avatar: "open-bot-avatar:chat",
   instructions: "你是 Milo，负责接待与调度。",
+  soul: "温和、可靠、说话简洁；先复述目标与约束。",
   model_config: { provider_config_id: null, model: null, params: {} },
   effective_model: {
     provider_id: "sys_deepseek",
@@ -98,6 +99,7 @@ export const NOVA_AGENT: Agent = {
   description: "负责检索、读取项目文件、编写页面与样式，并跑构建。",
   avatar: "open-bot-avatar:lightbulb",
   instructions: "你是 Nova，负责编写页面与样式。",
+  soul: "专注、直接、不怕细节。",
   tools_whitelist: ["file.list", "file.read", "file.write", "file.delete"],
   revision: 2,
   effective_model: {

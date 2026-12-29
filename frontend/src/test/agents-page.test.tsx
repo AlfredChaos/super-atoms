@@ -1,13 +1,14 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import AgentDetailPage from "@/pages/AgentDetailPage";
 import AgentsPage from "@/pages/AgentsPage";
 import { createQueryClient } from "@/lib/query-client";
 import { qk } from "@/lib/query-keys";
 import { useProjectEvents } from "@/lib/sse-store";
-import type { Agent, ToolGrant } from "@/lib/types";
+import type { Agent, OwnerSkill, ToolGrant } from "@/lib/types";
 import { SESSION } from "./fixtures";
 import { chooseSelectOption, openSelect } from "./select-helpers";
 import {
@@ -23,6 +24,7 @@ import { apiError, fetchCalls, installFetch, jsonResponse, type MockRequest } fr
 
 interface AgentsMockState {
   agents: Agent[];
+  skills?: OwnerSkill[];
   patchError?: (request: MockRequest) => Response | undefined;
   skillsError?: (request: MockRequest) => Response | undefined;
   grantsError?: (request: MockRequest) => Response | undefined;
@@ -49,6 +51,7 @@ function effectiveFor(agent: Agent): Agent["effective_model"] {
 }
 
 function installAgentsApi(state: AgentsMockState) {
+  const skillList = state.skills ?? OWNER_SKILLS;
   return installFetch((request) => {
     const { method, path } = request;
     if (method === "GET" && path === "/api/projects/demo/agents") {
@@ -83,6 +86,15 @@ function installAgentsApi(state: AgentsMockState) {
         }
         agent.instructions = body.instructions;
       }
+      if ("soul" in body) {
+        if (typeof body.soul !== "string") {
+          return apiError(422, "invalid_agent", "soul must be a string");
+        }
+        if (body.soul.length > 4000) {
+          return apiError(422, "invalid_agent", "soul is too long");
+        }
+        agent.soul = body.soul;
+      }
       if ("model_config" in body) {
         const config = body.model_config as Agent["model_config"];
         agent.model_config = {
@@ -104,10 +116,10 @@ function installAgentsApi(state: AgentsMockState) {
       if (!agent) return apiError(404, "agent_not_found");
       const body = (request.body ?? {}) as { skill_ids?: string[] };
       const ids = body.skill_ids ?? [];
-      const missing = ids.filter((id) => !OWNER_SKILLS.some((skill) => skill.id === id));
+      const missing = ids.filter((id) => !skillList.some((skill) => skill.id === id));
       if (missing.length > 0) return apiError(422, "skill_not_installed");
       const items = ids.map((id) => {
-        const skill = OWNER_SKILLS.find((entry) => entry.id === id)!;
+        const skill = skillList.find((entry) => entry.id === id)!;
         return { owner_skill_id: skill.id, slug: skill.slug, name: skill.name };
       });
       agent.skills = items;
@@ -149,7 +161,7 @@ function installAgentsApi(state: AgentsMockState) {
       });
     }
     if (method === "GET" && path === "/api/skills/installed") {
-      return jsonResponse({ items: OWNER_SKILLS });
+      return jsonResponse({ items: skillList });
     }
     if (method === "GET" && path === "/api/connectors/accounts") {
       return jsonResponse({ items: CONNECTOR_ACCOUNTS });
@@ -161,7 +173,7 @@ function installAgentsApi(state: AgentsMockState) {
   });
 }
 
-function renderAgentsPage(state?: Partial<AgentsMockState>) {
+function renderAgentsPage(state?: Partial<AgentsMockState>, initialEntry = "/agents") {
   const mockState: AgentsMockState = {
     agents: structuredClone(AGENT_LIST),
     ...state,
@@ -171,12 +183,44 @@ function renderAgentsPage(state?: Partial<AgentsMockState>) {
   queryClient.setQueryData(qk.session, SESSION);
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={["/agents"]}>
-        <AgentsPage />
+      <MemoryRouter initialEntries={[initialEntry]}>
+        <Routes>
+          <Route path="/agents" element={<AgentsPage />} />
+          <Route path="/agents/:id" element={<AgentDetailPage />} />
+        </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
   );
   return { fetchMock, state: mockState, ...view };
+}
+
+function makeSkill(index: number): OwnerSkill {
+  return {
+    id: `os_skill_${index}`,
+    catalog_id: `sk_skill_${index}`,
+    slug: `skill-${index}`,
+    name: `Skill ${String(index).padStart(2, "0")}`,
+    description: `第 ${index} 个技能`,
+    source_type: index % 2 === 0 ? "official" : "community",
+    source: { type: "builtin" },
+    content_sha256: "a".repeat(64),
+    license: null,
+    file_count: 1,
+    total_bytes: 100,
+    files: [{ path: "SKILL.md", bytes: 100, sha256: "b".repeat(64) }],
+    installed_at: "2026-12-28T04:00:00Z",
+    updated_at: "2026-12-28T04:00:00Z",
+  };
+}
+
+function patchCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchCalls(fetchMock).filter(([, init]) => init.method === "PATCH");
+}
+
+function putSkillCalls(fetchMock: ReturnType<typeof vi.fn>) {
+  return fetchCalls(fetchMock).filter(
+    ([url, init]) => url === "/api/agents/a_milo/skills" && init.method === "PUT",
+  );
 }
 
 afterEach(() => {
@@ -185,142 +229,141 @@ afterEach(() => {
 });
 
 describe("AgentsPage", () => {
-  it("renders the four-bot roster, disabled readonly fields and effective model, and switches agents", async () => {
+  it("renders the four-bot 2x2 grid and opens the trimmed detail page", async () => {
     renderAgentsPage();
 
     expect(await screen.findByTestId("agents-page")).toBeInTheDocument();
-    expect(await screen.findByTestId("agent-list-item-milo")).toBeInTheDocument();
+    expect(await screen.findByTestId("agent-card-milo")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-grid")).toHaveClass("md:grid-cols-2");
     for (const key of ["milo", "nova", "pip", "scout"]) {
-      expect(screen.getByTestId(`agent-list-item-${key}`)).toBeInTheDocument();
+      expect(screen.getByTestId(`agent-card-${key}`)).toBeInTheDocument();
     }
-    expect(within(screen.getByTestId("agent-list-item-milo")).getByText("管家 · 接待、调度、汇总")).toBeInTheDocument();
-    expect(within(screen.getByTestId("agent-list-item-nova")).getByText("编码 · 页面与文件")).toBeInTheDocument();
-    expect(within(screen.getByTestId("agent-list-item-milo")).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "milo");
-    expect(within(screen.getByTestId("agent-list-item-nova")).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "nova");
+    const miloCard = screen.getByTestId("agent-card-milo");
+    expect(within(miloCard).getByText("管家 · 接待、调度、汇总")).toBeInTheDocument();
+    expect(within(miloCard).getByText("默认接待")).toBeInTheDocument();
+    expect(within(miloCard).getByText("技能 0")).toBeInTheDocument();
+    expect(within(miloCard).getByTestId("bot-avatar")).toHaveAttribute("data-agent", "milo");
+    expect(within(screen.getByTestId("agent-card-nova")).getByText("按需调度")).toBeInTheDocument();
 
+    fireEvent.click(screen.getByTestId("agent-card-milo"));
+    expect(await screen.findByTestId("agent-detail-page")).toBeInTheDocument();
     const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
     await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
 
-    expect(screen.queryByLabelText("只读字段 key")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("只读字段 name")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("只读字段 role")).not.toBeInTheDocument();
-    expect(screen.queryByLabelText("只读字段 description")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByText("高级 · 系统字段"));
-    expect(screen.getByTestId("agent-key")).toHaveTextContent("milo");
-    expect(screen.getByTestId("agent-revision")).toHaveTextContent("3");
+    // Old system fields, effective model and advanced params blocks are gone.
+    expect(screen.queryByTestId("agent-advanced-system")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-effective-model-section")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-advanced-params")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("模型参数")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-key")).not.toBeInTheDocument();
 
-    expect(await screen.findByTestId("effective-model-name")).toHaveTextContent("deepseek-chat");
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("跟随系统默认");
+    expect(screen.getByTestId("agent-soul-section")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-instructions-section")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-skills-section")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-grants-section")).toBeInTheDocument();
 
-    // System provider is shown as a read-only option and exposes only the secret ref name.
-    const providerSelect = screen.getByLabelText("模型 Provider");
-    const providerListbox = openSelect(providerSelect);
+    const soul = screen.getByLabelText("Soul") as HTMLTextAreaElement;
+    expect(soul.value).toBe("温和、可靠、说话简洁；先复述目标与约束。");
+    expect(screen.getByTestId("soul-counter")).toHaveTextContent("/ 4,000 字");
+    expect(screen.getByTestId("agent-soul-section")).toHaveTextContent(
+      "人设会拼在系统提示词最前面：你是 Milo，{人设}。",
+    );
+
+    // System provider stays a read-only option and exposes its name + adapter type only.
+    const providerListbox = openSelect(screen.getByLabelText("模型 Provider"));
     const systemProviderOption = within(providerListbox).getByRole("option", {
       name: /DeepSeek.*deepseek.*系统/,
     });
     expect(systemProviderOption).toBeInTheDocument();
     fireEvent.click(systemProviderOption);
     expect(await screen.findByTestId("selected-provider-meta")).toHaveTextContent("系统 Provider · 只读");
-    expect(screen.getByTestId("selected-provider-meta")).toHaveTextContent("DEEPSEEK_API_KEY");
+    expect(screen.getByTestId("selected-provider-meta")).toHaveTextContent("deepseek");
     expect(screen.getByTestId("selected-provider-meta")).not.toHaveTextContent("sk-");
 
-    // Switch to Nova: detail panel remounts with Nova's saved model and skill binding.
-    fireEvent.click(screen.getByTestId("agent-list-item-nova"));
-    expect(await screen.findByTestId("effective-model-name")).toHaveTextContent("gpt-4.1-mini");
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("智能体配置");
+    // Back to the grid and open Nova: prompt/soul/bound skill all reflect Nova.
+    fireEvent.click(screen.getByText("← 全部智能体"));
+    fireEvent.click(await screen.findByTestId("agent-card-nova"));
     await waitFor(() =>
       expect((screen.getByLabelText("系统提示词") as HTMLTextAreaElement).value).toBe(
         "你是 Nova，负责编写页面与样式。",
       ),
     );
-    const reactSkill = (await screen.findByLabelText("绑定技能 React Vite Starter")) as HTMLInputElement;
-    expect(reactSkill.checked).toBe(true);
+    expect((screen.getByLabelText("Soul") as HTMLTextAreaElement).value).toBe("专注、直接、不怕细节。");
+    const boundSkill = await screen.findByTestId("bound-skill-os_react");
+    expect(boundSkill).toHaveTextContent("React Vite Starter");
+    expect(boundSkill).toHaveTextContent("内置");
+    expect(screen.getByTestId("skills-bound-count")).toHaveTextContent("已绑定 1 / 20");
   });
 
-  it("saves instructions and model_config via PATCH and refreshes effective_model/revision", async () => {
-    const { fetchMock } = renderAgentsPage();
+  it("saves Soul via PATCH, validates the 4000-char limit locally and surfaces 422 errors", async () => {
+    const { fetchMock, state } = renderAgentsPage(undefined, "/agents/a_milo");
+    await screen.findByLabelText("Soul");
+    const soul = screen.getByLabelText("Soul") as HTMLTextAreaElement;
 
-    const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
-    await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
-    fireEvent.change(instructions, { target: { value: "你是 Milo，新的系统提示词。" } });
-
-    chooseSelectOption(screen.getByLabelText("模型 Provider"), /My OpenAI-compatible/);
-    fireEvent.change(screen.getByLabelText("模型名"), { target: { value: "gpt-4.1-mini" } });
-    fireEvent.change(screen.getByLabelText("模型参数"), {
-      target: { value: '{"temperature": 0.2, "nested": {"a": 1}}' },
-    });
-
-    const saveButton = screen.getByTestId("save-agent-config") as HTMLButtonElement;
-    expect(saveButton).toBeEnabled();
-    fireEvent.click(saveButton);
-
-    const success = await screen.findByTestId("agent-config-success");
-    expect(success).toHaveTextContent("已保存");
-
-    const patchCall = fetchCalls(fetchMock).find(
-      ([url, init]) => url === "/api/agents/a_milo" && init.method === "PATCH",
-    );
-    expect(patchCall).toBeTruthy();
-    const body = JSON.parse(patchCall![1].body as string) as Record<string, unknown>;
-    expect(body).toEqual({
-      instructions: "你是 Milo，新的系统提示词。",
-      model_config: {
-        provider_config_id: "pc_custom",
-        model: "gpt-4.1-mini",
-        params: { temperature: 0.2, nested: { a: 1 } },
-      },
-    });
-    for (const readonly of ["key", "name", "role", "description", "avatar", "tools_whitelist", "revision"]) {
-      expect(body).not.toHaveProperty(readonly);
-    }
-
-    await waitFor(() => expect(screen.getByTestId("effective-model-name")).toHaveTextContent("gpt-4.1-mini"));
-    expect(screen.getByTestId("effective-model-source")).toHaveTextContent("智能体配置");
-    await waitFor(() => expect(screen.getByTestId("agent-revision")).toHaveTextContent("4"));
-  });
-
-  it("validates params locally (JSON object, no secret keys) and surfaces readable 422/403 API errors", async () => {
-    const { fetchMock, state } = renderAgentsPage();
-    const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
-    await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
-
-    // Invalid JSON is rejected before any request.
-    fireEvent.change(screen.getByLabelText("模型参数"), { target: { value: "{not-json" } });
-    fireEvent.change(instructions, { target: { value: "改动提示词" } });
+    fireEvent.change(soul, { target: { value: "新的 Soul 人设：简洁、直接。" } });
+    expect(screen.getByTestId("config-dirty-indicator")).toHaveTextContent("未保存");
     fireEvent.click(screen.getByTestId("save-agent-config"));
-    expect(await screen.findByTestId("params-error")).toHaveTextContent("合法的 JSON 对象");
-    expect(
-      fetchCalls(fetchMock).filter(([, init]) => init.method === "PATCH"),
-    ).toHaveLength(0);
+    expect(await screen.findByTestId("agent-config-success")).toHaveTextContent("已保存");
+    expect(screen.queryByTestId("config-dirty-indicator")).not.toBeInTheDocument();
 
-    // Secret key in params is rejected locally.
-    fireEvent.change(screen.getByLabelText("模型参数"), {
-      target: { value: '{"api_key": "sk-should-not-send"}' },
-    });
-    expect(await screen.findByTestId("params-error")).toHaveTextContent("不能包含 api_key");
-    fireEvent.click(screen.getByTestId("save-agent-config"));
-    expect(
-      fetchCalls(fetchMock).filter(([, init]) => init.method === "PATCH"),
-    ).toHaveLength(0);
+    const patchCall = patchCalls(fetchMock)[0];
+    expect(patchCall?.[0]).toBe("/api/agents/a_milo");
+    expect(JSON.parse(patchCall![1].body as string)).toEqual({ soul: "新的 Soul 人设：简洁、直接。" });
 
-    // Empty instructions rejected locally.
-    fireEvent.change(screen.getByLabelText("模型参数"), { target: { value: "{}" } });
-    fireEvent.change(instructions, { target: { value: "   " } });
+    // Persona template chip fills the Soul field.
+    fireEvent.click(screen.getByTestId("soul-template-尖锐评审"));
+    expect(soul.value).toContain("敏锐、克制");
+
+    // Over 4000 chars is rejected locally before any request.
+    const callsBefore = patchCalls(fetchMock).length;
+    fireEvent.change(soul, { target: { value: "x".repeat(4001) } });
+    expect(screen.getByTestId("soul-counter")).toHaveTextContent("4,001");
     fireEvent.click(screen.getByTestId("save-agent-config"));
-    expect(await screen.findByTestId("agent-config-error")).toHaveTextContent("系统提示词不能为空");
-    expect(
-      fetchCalls(fetchMock).filter(([, init]) => init.method === "PATCH"),
-    ).toHaveLength(0);
+    expect(await screen.findByTestId("agent-config-error")).toHaveTextContent("不能超过 4,000 个字符");
+    expect(patchCalls(fetchMock)).toHaveLength(callsBefore);
 
     // Backend 422 invalid_agent is readable and shows the code.
-    fireEvent.change(instructions, { target: { value: "合法改动" } });
-    state.patchError = () => apiError(422, "invalid_agent", "provider disabled");
+    fireEvent.change(soul, { target: { value: "再改一次" } });
+    state.patchError = () => apiError(422, "invalid_agent", "soul is too long");
     fireEvent.click(screen.getByTestId("save-agent-config"));
     const errorBanner = await screen.findByTestId("agent-config-error");
     expect(errorBanner).toHaveTextContent("智能体配置不合法");
     expect(errorBanner).toHaveTextContent("invalid_agent");
+  });
+
+  it("saves instructions and model together via PATCH, preserving existing model params", async () => {
+    const agents = structuredClone(AGENT_LIST);
+    agents[0].model_config.params = { temperature: 0.2 };
+    const { fetchMock, state } = renderAgentsPage({ agents }, "/agents/a_milo");
+
+    const instructions = (await screen.findByLabelText("系统提示词")) as HTMLTextAreaElement;
+    await waitFor(() => expect(instructions.value).toBe("你是 Milo，负责接待与调度。"));
+    fireEvent.change(instructions, { target: { value: "你是 Milo，新的系统提示词。" } });
+    chooseSelectOption(screen.getByLabelText("模型 Provider"), /My OpenAI-compatible/);
+    fireEvent.change(screen.getByLabelText("模型名"), { target: { value: "gpt-4.1-mini" } });
+    fireEvent.click(screen.getByTestId("save-agent-config"));
+    expect(await screen.findByTestId("agent-config-success")).toHaveTextContent("已保存");
+
+    expect(JSON.parse(patchCalls(fetchMock)[0][1].body as string)).toEqual({
+      instructions: "你是 Milo，新的系统提示词。",
+      model_config: {
+        provider_config_id: "pc_custom",
+        model: "gpt-4.1-mini",
+        params: { temperature: 0.2 },
+      },
+    });
+    expect(await screen.findByTestId("selected-provider-meta")).toHaveTextContent("My OpenAI-compatible");
+    expect(screen.getByTestId("selected-provider-meta")).toHaveTextContent("openai_like");
+
+    // Empty instructions rejected locally.
+    const callsBefore = patchCalls(fetchMock).length;
+    fireEvent.change(instructions, { target: { value: "   " } });
+    fireEvent.click(screen.getByTestId("save-agent-config"));
+    expect(await screen.findByTestId("agent-config-error")).toHaveTextContent("系统提示词不能为空");
+    expect(patchCalls(fetchMock)).toHaveLength(callsBefore);
 
     // Backend 403 is readable.
+    fireEvent.change(instructions, { target: { value: "合法改动" } });
     state.patchError = () => apiError(403, "forbidden", "forbidden");
     fireEvent.click(screen.getByTestId("save-agent-config"));
     await waitFor(() =>
@@ -328,35 +371,104 @@ describe("AgentsPage", () => {
     );
   });
 
-  it("saves skill bindings via PUT and surfaces 422 skill_not_installed", async () => {
-    const { fetchMock, state } = renderAgentsPage();
-    await screen.findByLabelText("系统提示词");
+  it("searches installed skills in-card, toggles via PUT, removes chips, and surfaces 422", async () => {
+    const { fetchMock, state } = renderAgentsPage(undefined, "/agents/a_milo");
+    await screen.findByLabelText("Soul");
 
-    const reactSkill = (await screen.findByLabelText("绑定技能 React Vite Starter")) as HTMLInputElement;
-    await waitFor(() => expect(reactSkill).toBeInTheDocument());
-    fireEvent.click(reactSkill);
-    expect(screen.getByTestId("save-agent-skills")).toBeEnabled();
-    fireEvent.click(screen.getByTestId("save-agent-skills"));
+    expect(await screen.findByTestId("bound-skills-empty")).toBeInTheDocument();
+    const search = screen.getByRole("combobox", { name: "搜索技能" });
+    fireEvent.focus(search);
+    const listbox = await screen.findByRole("listbox", { name: "已安装技能" });
+    expect(screen.getByText("共 2 个")).toBeInTheDocument();
 
+    // Search filters installed skills by name/description.
+    fireEvent.change(search, { target: { value: "sql" } });
+    const sqlOption = within(listbox).getByTestId("skill-option-os_sql");
+    expect(sqlOption).toBeInTheDocument();
+    expect(within(listbox).queryByTestId("skill-option-os_react")).not.toBeInTheDocument();
+
+    fireEvent.click(sqlOption);
     expect(await screen.findByTestId("agent-skills-success")).toHaveTextContent("已保存");
-    const putCall = fetchCalls(fetchMock).find(
-      ([url, init]) => url === "/api/agents/a_milo/skills" && init.method === "PUT",
-    );
-    expect(putCall).toBeTruthy();
-    expect(JSON.parse(putCall![1].body as string)).toEqual({ skill_ids: ["os_react"] });
+    expect(JSON.parse(putSkillCalls(fetchMock)[0][1].body as string)).toEqual({
+      skill_ids: ["os_sql"],
+    });
+    const bound = await screen.findByTestId("bound-skill-os_sql");
+    expect(bound).toHaveTextContent("SQL Analytics");
+    expect(bound).toHaveTextContent("社区");
+    expect(screen.getByTestId("skills-bound-count")).toHaveTextContent("已绑定 1 / 20");
 
-    // Backend 422 skill_not_installed is readable.
-    const sqlSkill = screen.getByLabelText("绑定技能 SQL Analytics");
-    fireEvent.click(sqlSkill);
+    // Escape closes the listbox; Backspace with an empty query removes the last chip.
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "已安装技能" })).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    fireEvent.keyDown(search, { key: "Backspace" });
+    await waitFor(() => expect(screen.getByTestId("bound-skills-empty")).toBeInTheDocument());
+    expect(JSON.parse(putSkillCalls(fetchMock)[1][1].body as string)).toEqual({ skill_ids: [] });
+
+    // Selecting another skill via keyboard Enter works on the active option.
+    fireEvent.focus(search);
+    fireEvent.change(search, { target: { value: "react" } });
+    fireEvent.keyDown(search, { key: "Enter" });
+    await screen.findByTestId("bound-skill-os_react");
+
+    // Backend 422 skill_not_installed is readable and the chip list stays unchanged.
     state.skillsError = () => apiError(422, "skill_not_installed");
-    fireEvent.click(screen.getByTestId("save-agent-skills"));
+    fireEvent.change(search, { target: { value: "sql" } });
+    fireEvent.click(within(screen.getByRole("listbox")).getByTestId("skill-option-os_sql"));
     const error = await screen.findByTestId("agent-skills-error");
     expect(error).toHaveTextContent("尚未安装到你的技能库");
     expect(error).toHaveTextContent("skill_not_installed");
+    expect(screen.queryByTestId("bound-skill-os_sql")).not.toBeInTheDocument();
+  });
+
+  it("disables new picks once 20 skills are bound and shows the limit hint", async () => {
+    const skills = Array.from({ length: 21 }, (_, index) => makeSkill(index + 1));
+    const agents = structuredClone(AGENT_LIST);
+    agents[0].skills = skills.slice(0, 20).map((skill) => ({
+      owner_skill_id: skill.id,
+      slug: skill.slug,
+      name: skill.name,
+    }));
+    const { fetchMock } = renderAgentsPage({ agents, skills }, "/agents/a_milo");
+    await screen.findByLabelText("Soul");
+
+    expect(await screen.findByTestId("skills-bound-count")).toHaveTextContent("已绑定 20 / 20");
+    const search = screen.getByRole("combobox", { name: "搜索技能" });
+    fireEvent.focus(search);
+    const listbox = await screen.findByRole("listbox", { name: "已安装技能" });
+    expect(within(listbox).getByTestId("skill-picker-limit")).toHaveTextContent(
+      "最多绑定 20 个技能，先移除一个再添加",
+    );
+
+    const skill21 = within(listbox).getByTestId("skill-option-os_skill_21");
+    expect(skill21).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(skill21);
+    expect(putSkillCalls(fetchMock)).toHaveLength(0);
+
+    // Unbind one chip, then the 21st skill becomes selectable.
+    fireEvent.click(screen.getByTestId("remove-skill-os_skill_1"));
+    await waitFor(() =>
+      expect(screen.getByTestId("skills-bound-count")).toHaveTextContent("已绑定 19 / 20"),
+    );
+    expect(within(listbox).queryByTestId("skill-picker-limit")).not.toBeInTheDocument();
+    expect(within(listbox).getByTestId("skill-option-os_skill_21")).toHaveAttribute(
+      "aria-disabled",
+      "false",
+    );
+    fireEvent.click(within(listbox).getByTestId("skill-option-os_skill_21"));
+    await waitFor(() =>
+      expect(screen.getByTestId("skills-bound-count")).toHaveTextContent("已绑定 20 / 20"),
+    );
+
+    const lastPut = putSkillCalls(fetchMock)[putSkillCalls(fetchMock).length - 1];
+    const body = JSON.parse(lastPut[1].body as string) as { skill_ids: string[] };
+    expect(body.skill_ids).toHaveLength(20);
+    expect(body.skill_ids).toContain("os_skill_21");
+    expect(body.skill_ids).not.toContain("os_skill_1");
   });
 
   it("adds connector and media grants, sends write_policy/enabled, and validates default-deny", async () => {
-    const { fetchMock, state } = renderAgentsPage();
+    const { fetchMock, state } = renderAgentsPage(undefined, "/agents/a_milo");
     await screen.findByLabelText("系统提示词");
 
     expect(await screen.findByTestId("grants-default-deny-note")).toHaveTextContent("默认拒绝");
@@ -427,13 +539,13 @@ describe("AgentsPage", () => {
     expect(error).toHaveTextContent("invalid_grant");
   });
 
-  it("reflects live bot.status in the agent list avatars", async () => {
+  it("reflects live bot.status in the agent card avatars", async () => {
     const projectId = SESSION.default_project_id ?? "";
     expect(projectId).not.toBe("");
     useProjectEvents.getState().resetForProject(projectId);
     renderAgentsPage();
-    const novaItem = await screen.findByTestId("agent-list-item-nova");
-    const avatar = within(novaItem).getByTestId("bot-avatar");
+    const novaCard = await screen.findByTestId("agent-card-nova");
+    const avatar = within(novaCard).getByTestId("bot-avatar");
     expect(avatar).toHaveAttribute("data-state", "idle");
 
     const event = (seq: number, status: string) => ({

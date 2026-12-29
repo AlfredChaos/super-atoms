@@ -1,0 +1,57 @@
+{
+  "viewport": "1440x900",
+  "baseUrl": "http://127.0.0.1:5181",
+  "shots": [
+    {
+      "name": "agents-list",
+      "file": "agents-list.png",
+      "path": "/agents"
+    },
+    {
+      "name": "agent-milo-default",
+      "file": "agent-milo-default.png",
+      "path": "/agents/a_milo"
+    },
+    {
+      "name": "agent-nova-default",
+      "file": "agent-nova-default.png",
+      "path": "/agents/a_nova"
+    },
+    {
+      "name": "agent-pip-default",
+      "file": "agent-pip-default.png",
+      "path": "/agents/a_pip"
+    },
+    {
+      "name": "agent-scout-default",
+      "file": "agent-scout-default.png",
+      "path": "/agents/a_scout"
+    },
+    {
+      "name": "soul-edit",
+      "file": "soul-edit.png",
+      "path": "/agents/a_milo"
+    },
+    {
+      "name": "soul-saved",
+      "file": "soul-saved.png",
+      "path": "/agents/a_milo"
+    },
+    {
+      "name": "skill-picker-open",
+      "file": "skill-picker-open.png",
+      "path": "/agents/a_milo"
+    },
+    {
+      "name": "skill-picker-search",
+      "file": "skill-picker-search.png",
+      "path": "/agents/a_milo"
+    },
+    {
+      "name": "skills-bound",
+      "file": "skills-bound.png",
+      "path": "/agents/a_milo"
+    }
+  ],
+  "consoleErrors": []
+}

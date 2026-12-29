@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { Link } from "react-router-dom";
 
-import { AgentDetailPanel } from "@/components/config/AgentDetail";
 import { BotAvatar } from "@/components/BotAvatar";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
@@ -10,8 +9,8 @@ import { useSession } from "@/lib/queries";
 import { useProjectEvents } from "@/lib/sse-store";
 
 /**
- * `/agents`: project agent roster (Milo / Nova / Pip / Scout) + configuration
- * detail panel (instructions, model_config, skills binding, tool grants).
+ * `/agents`: 2x2 grid of the project's fixed team (Milo / Nova / Pip / Scout).
+ * Each card links to `/agents/:id` for Soul, prompt, model and skill binding.
  */
 export default function AgentsPage() {
   const session = useSession();
@@ -19,15 +18,16 @@ export default function AgentsPage() {
   const agentsQuery = useProjectAgents(projectId);
   const agents = agentsQuery.data ?? [];
   const bots = useProjectEvents((state) => state.bots);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = agents.find((agent) => agent.id === selectedId) ?? agents[0] ?? null;
 
   return (
     <div data-testid="agents-page" className="scrollbar-thin h-full w-full overflow-y-auto bg-background">
-      <div className="mx-auto max-w-[1120px] px-4 py-5 sm:px-6 sm:py-8">
+      <div className="mx-auto max-w-[1120px] px-4 pb-12 pt-5 sm:px-6 sm:pt-8 lg:px-10">
         <div className="mb-5">
-          <h1 className="text-xl font-semibold tracking-tight">智能体</h1>
-          <p className="mt-1 text-sm text-body">4 个固定成员</p>
+          <p className="font-mono text-[10px] uppercase tracking-[.14em] text-[#B04619]">AGENTS</p>
+          <h1 className="mt-1 text-[27px] font-extrabold leading-[1.15] tracking-[-.022em]">智能体</h1>
+          <p className="mt-1.5 max-w-[64ch] text-[13px] leading-[1.65] text-body">
+            Super Atoms 的固定班底。点击任意智能体，配置它的 Soul、系统提示词、模型与技能。
+          </p>
         </div>
 
         {!projectId ? (
@@ -46,60 +46,58 @@ export default function AgentsPage() {
             description="系统会自动创建 Milo / Nova / Pip / Scout 四个成员。"
           />
         ) : (
-          <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
-            <nav aria-label="智能体列表" className="space-y-2">
-              {agents.map((agent) => {
-                const profile = botProfileFor(agent.key);
-                const active = selected?.id === agent.id;
-                const needsModel = !agent.effective_model;
-                const role = normalizedBotId(agent.key) ? profile.role : agent.role;
-                return (
-                  <button
-                    key={agent.id}
-                    type="button"
-                    data-testid={`agent-list-item-${agent.key}`}
-                    aria-pressed={active}
-                    onClick={() => setSelectedId(agent.id)}
-                    className={
-                      active
-                        ? "flex w-full items-start gap-3 rounded-xl border border-primary/40 bg-card p-3 text-left shadow-sm"
-                        : "flex w-full items-start gap-3 rounded-xl border border-border bg-card p-3 text-left transition-colors hover:bg-muted/40"
-                    }
-                  >
+          <div data-testid="agent-grid" className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {agents.map((agent) => {
+              const profile = botProfileFor(agent.key);
+              const lead = normalizedBotId(agent.key) === "milo";
+              const role = normalizedBotId(agent.key) ? profile.role : agent.role;
+              return (
+                <Link
+                  key={agent.id}
+                  to={`/agents/${agent.id}`}
+                  data-testid={`agent-card-${agent.key}`}
+                  className="group flex flex-col gap-2.5 rounded-[16px] border border-card-border bg-card p-4 pb-3.5 shadow-[0_8px_22px_rgba(104,62,38,.05)] transition duration-200 hover:-translate-y-px hover:border-[#E2D0BE] hover:shadow-[0_12px_28px_rgba(104,62,38,.09)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  <span className="flex items-start gap-2.5">
                     <BotAvatar
                       agent={profile.id}
                       state={bots[agent.key] ?? "idle"}
-                      size={44}
+                      size={38}
                       label={`${agent.name} avatar`}
                     />
                     <span className="min-w-0 flex-1">
-                      <span className="flex items-center justify-between gap-2">
-                        <span className="truncate text-sm font-semibold text-foreground">{agent.name}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="truncate text-[15px] font-bold tracking-[-.01em] text-foreground">
+                          {agent.name}
+                        </span>
                         <span
-                          role="status"
-                          aria-label={needsModel ? "未配置模型" : "已就绪"}
-                          title={needsModel ? "未配置模型" : "已就绪"}
-                          className={`size-2 shrink-0 rounded-full ${
-                            needsModel ? "bg-destructive" : "bg-success"
-                          }`}
-                        />
+                          className={
+                            lead
+                              ? "ml-auto shrink-0 rounded-full bg-[#FBEDE1] px-2 py-0.5 font-mono text-[9px] tracking-[.04em] text-[#B04619]"
+                              : "ml-auto shrink-0 rounded-full bg-black/[.05] px-2 py-0.5 font-mono text-[9px] tracking-[.04em] text-muted-foreground"
+                          }
+                        >
+                          {lead ? "默认接待" : "按需调度"}
+                        </span>
                       </span>
-                      <span className="mt-0.5 block text-[11px] text-muted-foreground">{role}</span>
+                      <span className="mt-0.5 block truncate text-[10.5px] text-muted-foreground">{role}</span>
                     </span>
-                  </button>
-                );
-              })}
-            </nav>
-
-            <div className="min-w-0">
-              {selected && (
-                <AgentDetailPanel
-                  key={selected.id}
-                  agentId={selected.id}
-                  projectId={projectId}
-                />
-              )}
-            </div>
+                  </span>
+                  <p className="min-h-10 text-xs leading-[1.65] text-body">{agent.description}</p>
+                  <span className="mt-auto flex flex-wrap items-center gap-1.5 border-t border-dashed border-border pt-2.5">
+                    <span className="rounded-full bg-black/[.045] px-2 py-0.5 text-[10px] text-muted-foreground">
+                      技能 {agent.skills.length}
+                    </span>
+                    <span className="rounded-full bg-black/[.045] px-2 py-0.5 text-[10px] text-muted-foreground">
+                      模型 {agent.effective_model?.adapter ?? "未配置"}
+                    </span>
+                    <span className="ml-auto font-mono text-[10px] text-muted-foreground transition-colors group-hover:text-[#B04619]">
+                      配置 →
+                    </span>
+                  </span>
+                </Link>
+              );
+            })}
           </div>
         )}
       </div>

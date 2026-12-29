@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 - Chinese copy keeps its native punctuation.
 """W2-01 Issue event loop tests: Fast Path Ticket creation, aggregation, Milo Issue, SSE."""
 
 from __future__ import annotations
@@ -281,7 +282,7 @@ def test_issue_fast_path_ticket_aggregation_and_ignored_reasons(
         failed_detail = client.get(
             f"/api/issues/{failed_issue['id']}", headers=headers
         ).json()
-        assert failed_detail["status"] == "in_progress"
+        assert failed_detail["status"] == "todo"
         assert failed_detail["completed_at"] is None
         assert failed_detail["tickets"][0]["stage"] == "failed"
 
@@ -317,7 +318,7 @@ def test_issue_fast_path_ticket_aggregation_and_ignored_reasons(
         stopped_detail = client.get(
             f"/api/issues/{stopped_issue['id']}", headers=headers
         ).json()
-        assert stopped_detail["status"] == "in_progress"
+        assert stopped_detail["status"] == "todo"
         assert stopped_detail["completed_at"] is None
         assert stopped_detail["tickets"][0]["stage"] == "done"
         assert stopped_detail["tickets"][0]["outcome"] == "stopped"
@@ -563,6 +564,16 @@ def test_milo_chat_and_home_accept_creates_issue(
     monkeypatch.setattr("app.api.issues._enqueue_process_inbox", lambda **_: None)
     monkeypatch.setattr("app.api.messages._enqueue_process_inbox", lambda **_: None)
     monkeypatch.setattr("app.api.home._enqueue_process_inbox", lambda **_: None)
+    from app.domain.home_router import HomeRouteDecision
+
+    def _route_to_default(_session, *, default_project, **_kwargs):
+        return HomeRouteDecision(
+            target="existing_project",
+            project_id=str(default_project.id),
+            reason="测试：路由到默认项目",
+        )
+
+    monkeypatch.setattr("app.api.home._route_home_message", _route_to_default)
 
     with TestClient(create_app()) as client:
         bootstrap_body, cookie_pair = bootstrap_cookie(client)

@@ -504,7 +504,8 @@ class Decision(Base):
     __table_args__ = (
         CheckConstraint(_in("mode", ("observe", "auto")), name="mode_valid"),
         CheckConstraint(
-            _in("outcome", ("accept", "ignore", "stop", "would_accept")), name="outcome_valid"
+            _in("outcome", ("accept", "ignore", "stop", "would_accept", "clarify")),
+            name="outcome_valid",
         ),
         Index("ix_decisions_project_created_at", "project_id", "created_at"),
     )

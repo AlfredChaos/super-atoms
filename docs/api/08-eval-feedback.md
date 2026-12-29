@@ -11,7 +11,7 @@
   "id": "triage-20",
   "name": "Milo 准入评估",
   "kind": "triage",
-  "description": "带标答事件回放，含提示注入样本；评估 accept/ignore/stop/would_accept",
+  "description": "带标答事件回放，含提示注入样本；评估 accept/ignore/stop/would_accept/clarify",
   "case_count": 20,
   "status": "ready",
   "metrics": ["f1", "explicit_request_compliance"],
@@ -185,7 +185,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 {"verdict": "override", "correction": {"outcome": "accept"}, "note": "显式需求不应被 ignore"}
 ```
 
-- `verdict ∈ {up, down, override}`；`correction.outcome ∈ {accept, ignore, stop, would_accept}`（仅 override 需要）；**201** Feedback。纠偏不重放旧事件；进入评测候选/人工复核流程（Eval 2.0）；P0 不自动改变历史 decision。
+- `verdict ∈ {up, down, override}`；`correction.outcome ∈ {accept, ignore, stop, would_accept, clarify}`（仅 override 需要）；**201** Feedback。纠偏不重放旧事件；进入评测候选/人工复核流程（Eval 2.0）；P0 不自动改变历史 decision。
 
 ## 5. 发布门禁（Eval 2.0）
 
@@ -234,7 +234,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 ### 6.5 分歧与反馈的校验/错误码
 
 - 分歧：`GET /api/eval/disagreements?status=open|resolved&suite=&limit=&cursor=`（默认 open，非法 status 422）；项目分歧仅项目 owner 可见，全局（`project_id=null`）分歧所有 owner 可见；跨 owner/不存在统一 404 `disagreement_not_found`。resolved 同值重复裁决幂等返回当前对象（不改 note/resolved_at），不同值 409 `disagreement_already_resolved`。judge 运行中 `actual != human_label` 的用例会自动生成 open 分歧。
-- 反馈：`target_id` 不存在或不属于该项目按类型返回 404 `version_not_found` / `decision_not_found` / `message_not_found` / `card_not_found`；`verdict`/`target_type` 非法、`note > 4000`、`correction` 非对象或 JSON 字节数 `> 4096` 返回 422 `validation_error`（`details.field` 指明字段）；decision 快捷端点 `verdict ∈ {up,down,override}`，`override` 必须带 `correction.outcome ∈ {accept,ignore,stop,would_accept}`（否则 422）。成功创建写 `project_events` `feedback.created`（`data.feedback` 为反馈摘要），不改变工单/版本/decision 状态。
+- 反馈：`target_id` 不存在或不属于该项目按类型返回 404 `version_not_found` / `decision_not_found` / `message_not_found` / `card_not_found`；`verdict`/`target_type` 非法、`note > 4000`、`correction` 非对象或 JSON 字节数 `> 4096` 返回 422 `validation_error`（`details.field` 指明字段）；decision 快捷端点 `verdict ∈ {up,down,override}`，`override` 必须带 `correction.outcome ∈ {accept,ignore,stop,would_accept,clarify}`（否则 422）。成功创建写 `project_events` `feedback.created`（`data.feedback` 为反馈摘要），不改变工单/版本/decision 状态。
 - 门禁阈值仍为暂定目标（未实测），任何文档/页面不得在未跑门禁前声称已达标。
 
 ### 6.6 产物验收 Pip judge 重试与降级（W4-FIX #50）

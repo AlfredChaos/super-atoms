@@ -23,7 +23,7 @@ SUITE_DEFS: tuple[dict[str, Any], ...] = (
         "name": "Milo 准入评估",
         "kind": "triage",
         "description": (
-            "带标答事件回放，含提示注入样本；评估 accept/ignore/stop/would_accept"
+            "带标答事件回放，含提示注入样本；评估 accept/ignore/stop/would_accept/clarify"
         ),
         "case_count": 20,
         "status": "ready",

@@ -8,7 +8,7 @@ from typing import Any
 from app.eval.suites import get_suite
 
 TRIAGE_POSITIVE_OUTCOMES = frozenset({"accept", "would_accept"})
-TRIAGE_OUTCOMES = frozenset({"accept", "ignore", "stop", "would_accept"})
+TRIAGE_OUTCOMES = frozenset({"accept", "ignore", "stop", "would_accept", "clarify"})
 JUDGE_LABELS = frozenset({"pass", "fail", "uncertain"})
 
 _LOWER_IS_BETTER = frozenset(
@@ -65,7 +65,7 @@ def compute_triage_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
     """Compute Milo triage metrics from evaluated case dicts.
 
     Positive class = ``accept`` (or ``would_accept``); everything else
-    (``ignore``/``stop``/invalid) is predicted negative.
+    (``ignore``/``stop``/``clarify``/invalid) is predicted negative.
     - ``misaccept_rate`` = FP / (FP + TN): noise wrongly accepted.
     - ``missed_accept_rate`` = FN / (FN + TP): should-accept events missed.
     - ``explicit_request_compliance`` = accepted explicit requests / explicit requests.

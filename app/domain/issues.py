@@ -691,6 +691,10 @@ def sync_issue_status_for_ticket(session: Session, ticket: Ticket) -> Issue | No
         )
         if delivered is not None:
             target = "in_review"
+        elif issue.status == "in_progress":
+            # Failed/cancelled tickets release the Issue back to todo; done and
+            # in_review are never downgraded.
+            target = "todo"
     if target is None or target == issue.status:
         return issue
     now = _now()

@@ -53,6 +53,9 @@ DEFAULT_ACCEPT_REPLY = "收到，我来安排处理。"
 DEFAULT_SMALL_TALK_REPLY = (
     "你好，我是 Milo。告诉我你想做什么产品或要改什么，我来安排团队处理。"
 )
+DEFAULT_CLARIFY_REPLY = (
+    "为了做对，我想先确认一下：你希望它主要解决什么问题？"
+)
 # Only used when the configured LLM genuinely fails; never a normal reply template.
 MILO_UNAVAILABLE_REPLY = "抱歉，我这次没能生成回复，模型服务暂时不可用。请稍后重试。"
 
@@ -329,6 +332,8 @@ def _resolve_chat_reply(*, explicit: bool, outcome: str, reply: str | None) -> s
         return DEFAULT_ACCEPT_REPLY
     if outcome in ("ignore", "would_accept"):
         return DEFAULT_SMALL_TALK_REPLY
+    if outcome == "clarify":
+        return DEFAULT_CLARIFY_REPLY
     return None
 
 

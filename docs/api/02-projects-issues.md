@@ -262,6 +262,8 @@ Body `{"content": "..."}`；≤64 KB；返回更新后的文件；记录事件 `
 
 ### `PATCH /api/issues/{issue_id}`
 
+> 人类验收确认：工单交付后 Issue 为 `in_review`；owner 明确验收后通过 `PATCH /api/issues/{id} {"status":"done"}` 置 `done`（写 `completed_at` 与 `issue.updated` 事件）。
+
 允许修改：`title`、`description`、`priority`、`status`、`assignee_type`、`assignee_agent_id`、`labels`、`estimate`、`branch`、`acceptance_checklist`。不允许直接改 `project_id`、`number`、`key`、`source_ticket_id`。
 - 分配/改派给 Agent：若依赖完成且无活跃 Ticket 且未暂停 → 写 `inbox_events(source=issue)`；若已有活跃 Ticket → 不重复派发（更新字段，等待当前完成或由 owner 后续派发）。
 - 状态改为 `done`：设置 `completed_at`；触发所有以它为依赖的 Issue 的依赖就绪检查（满足则写 `inbox_events(source=dependency)`）。
@@ -287,8 +289,8 @@ Body `{"depends_on_issue_id": "i_..."}`；校验同项目、非自环、加入�
 
 ### 边界说明
 
-- **自动派发事件**：创建 Issue 分配 Agent 且依赖全部完成、项目未暂停时写 `inbox_events(source=issue)` 并发 `issue.dispatched`；PATCH 改派给 Agent 同样自动派发（已有活跃 Ticket 不重复）；依赖变为 `done` 时，若依赖方为 `todo`、已分配 Agent、全部依赖完成且无活跃 Ticket，写 `inbox_events(source=dependency)`；删除最后一条未完成依赖同样触发 `source=dependency`。以上事件由 Fast Path 确定性建 Ticket（`ticket.issue_id`），不经 Milo LLM。
-- **状态汇总**：关联 Ticket 活跃（queued/working/awaiting_answer/awaiting_review）→ Issue `in_progress`；关联 Ticket `stage=done` 且 `outcome=delivered` → `in_review`；`failed`/`stopped` 不自动推进；只有 owner PATCH `status=done` 或领域服务验收才写 `done` 与 `completed_at`。
+- **自动派发事件**：创建 Issue 分配 Agent 且依赖全部完成、项目未暂停时写 `inbox_events(source=issue)` 并发 `issue.dispatched`；PATCH 改派给 Agent 同样自动派发（已有活跃 Ticket 不重复）；Milo 的 `create_issue` 工具在 `assignee` 为 Agent 且无未完成依赖时同样自动派发并触发 `process_inbox`；依赖变为 `done` 时，若依赖方为 `todo`、已分配 Agent、全部依赖完成且无活跃 Ticket，写 `inbox_events(source=dependency)`；删除最后一条未完成依赖同样触发 `source=dependency`。以上事件由 Fast Path 确定性建 Ticket（`ticket.issue_id`），不经 Milo LLM。
+- **状态汇总**：关联 Ticket 活跃（queued/working/awaiting_answer/awaiting_review）→ Issue `in_progress`；关联 Ticket `stage=done` 且 `outcome=delivered` → `in_review`；`failed`/`stopped` 且无其他活跃/交付工单时，若 Issue 当前为 `in_progress` 则回退 `todo` 并记 `issue.updated`（`done` 永不降级，`in_review` 不回退）；只有 owner PATCH `status=done` 或领域服务验收才写 `done` 与 `completed_at`。
 - **没有 Issue 删除接口**（P0）；工作项通过状态流转到 `done` 保留审计；需要归档可作为 P1。
 - **没有 Issue 评论 API**（P1）；`issue comments` 不在原型/本轮范围。
 - Issue 的 `branch` 用于新版本生成（ADR-0015）；若为空，版本落在会话当前分支。

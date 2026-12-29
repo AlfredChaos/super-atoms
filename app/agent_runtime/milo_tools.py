@@ -461,6 +461,7 @@ def create_issue(
     description: str = "",
     priority: str = "medium",
     stage: str = "todo",
+    assignee: str = "none",
 ) -> dict[str, Any]:
     """Create an Issue in a project owned by the current owner.
 
@@ -470,6 +471,7 @@ def create_issue(
         description: Issue details / acceptance context.
         priority: low, medium or high.
         stage: Initial Issue status (todo, in_progress, in_review, done); defaults to todo.
+        assignee: "none" (default), "owner", or a project agent key/id (e.g. nova).
     """
     ctx, error = _context_session()
     if ctx is None:
@@ -481,11 +483,13 @@ def create_issue(
     priority_value = (
         priority.strip() if isinstance(priority, str) else str(priority or "medium")
     )
+    dispatch_event_id: str | None = None
     try:
         from app.core.db import session_scope
         from app.domain.issues import (
             ISSUE_STATUSES,
             issue_event_summary,
+            maybe_dispatch_issue,
             patch_issue,
         )
         from app.domain.issues import create_issue as domain_create_issue
@@ -499,13 +503,19 @@ def create_issue(
             project = _find_project(session, ctx, project_value)
             if project is None:
                 return _error("project_not_found", "Project was not found.")
+            assignee_type, assignee_agent_id = _resolve_assignee(
+                session, project, assignee
+            )
             issue, _dispatch_event_id = domain_create_issue(
                 session,
                 project,
                 title=title,
                 description=description or "",
                 priority=priority_value,
+                assignee_type=assignee_type,
+                assignee_agent_id=assignee_agent_id,
                 source="chat",
+                auto_dispatch=False,
             )
             if stage_value != "todo":
                 issue, _events = patch_issue(
@@ -515,14 +525,32 @@ def create_issue(
                     data={"status": stage_value},
                     fields_set={"status"},
                 )
+            dispatch_event_id = maybe_dispatch_issue(
+                session,
+                project,
+                issue,
+                source="issue",
+                allow_statuses=("todo", "in_progress"),
+                dedupe_key=f"issue:{issue.id}:created",
+            )
             summary = issue_event_summary(session, issue)
             project_id_text = str(project.id)
             session.flush()
+        if dispatch_event_id is not None:
+            try:
+                from app.worker.tasks import enqueue_process_inbox
+
+                enqueue_process_inbox(inbox_event_id=dispatch_event_id)
+            except Exception as exc:
+                logger.warning(
+                    "milo create_issue enqueue failed: %s", type(exc).__name__
+                )
         return _ok(
             issue=summary,
             issue_id=summary["id"],
             key=summary["key"],
             project_id=project_id_text,
+            dispatched=dispatch_event_id is not None,
         )
     except Exception as exc:
         logger.warning("milo create_issue failed: %s", type(exc).__name__)
@@ -1267,6 +1295,7 @@ def update_issue(
         and assignee is None
     ):
         return _error("validation_error", "At least one Issue field must be provided.")
+    event_ids: list[str] = []
     try:
         from app.core.db import session_scope
         from app.domain.issues import issue_detail_dict, patch_issue
@@ -1306,12 +1335,22 @@ def update_issue(
                 data["assignee_type"] = assignee_type
                 data["assignee_agent_id"] = assignee_agent_id
                 fields_set.update({"assignee_type", "assignee_agent_id"})
-            issue, _events = patch_issue(
+            issue, event_ids = patch_issue(
                 session, project, issue, data=data, fields_set=fields_set
             )
             detail = issue_detail_dict(session, issue)
             detail["acceptance"] = list(detail.get("acceptance_checklist") or [])
             session.flush()
+        if event_ids:
+            try:
+                from app.worker.tasks import enqueue_process_inbox
+
+                for event_id in event_ids:
+                    enqueue_process_inbox(inbox_event_id=event_id)
+            except Exception as exc:
+                logger.warning(
+                    "milo update_issue enqueue failed: %s", type(exc).__name__
+                )
         return _ok(
             issue=detail,
             issue_id=detail["id"],
@@ -1542,6 +1581,7 @@ def make_milo_tools() -> list[Any]:
         description: str = "",
         priority: str = "medium",
         stage: str = "todo",
+        assignee: str = "none",
     ) -> str:
         """Create an Issue in a project owned by the current owner.
 
@@ -1551,8 +1591,11 @@ def make_milo_tools() -> list[Any]:
             description: Issue details.
             priority: low, medium or high.
             stage: Initial Issue status (todo, in_progress, in_review, done).
+            assignee: "none", "owner", or a project agent key/id (e.g. nova).
         """
-        return _dump(create_issue(project_id, title, description, priority, stage))
+        return _dump(
+            create_issue(project_id, title, description, priority, stage, assignee)
+        )
 
     @tool(name="add_issue_dependency")
     def add_issue_dependency_tool(

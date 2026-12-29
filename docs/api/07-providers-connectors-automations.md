@@ -433,7 +433,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 }
 ```
 
-`outcome ∈ {accept, ignore, stop, would_accept}`；`mode ∈ {observe, auto}`。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`）。
+`outcome ∈ {accept, ignore, stop, would_accept, clarify}`；`mode ∈ {observe, auto}`。`clarify` 表示请求太含糊，不接单、不建 Issue/Ticket，在回复中提出 1–3 个澄清问题。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`，`correction.outcome` 同枚举）。
 
 ## 6. 相关限制与未在本版
 - 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。

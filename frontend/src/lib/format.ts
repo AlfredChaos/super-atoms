@@ -99,6 +99,7 @@ export const CARD_STATE_LABELS: Record<string, string> = {
 
 export const VERSION_STATUS_LABELS: Record<string, string> = {
   draft: "草稿",
+  building: "构建中",
   verified: "已验证",
   failed: "失败",
 };

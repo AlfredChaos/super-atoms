@@ -1,4 +1,4 @@
-import { apiFetch, getJson, patchJson, postJson } from "@/lib/api";
+import { apiFetch, getJson, patchJson, postJson, putJson } from "@/lib/api";
 import type {
   AssetListResponse,
   AssetMutationResponse,
@@ -12,6 +12,7 @@ import type {
   CanvasViewportResponse,
   GenerateAssetBody,
   VersionDiffResponse,
+  VersionEditResponse,
   VersionFileContent,
   VersionFilesResponse,
 } from "@/lib/workspace-types";
@@ -140,6 +141,17 @@ export function getVersionFiles(versionId: string): Promise<VersionFilesResponse
 export function getVersionFile(versionId: string, path: string): Promise<VersionFileContent> {
   return getJson<VersionFileContent>(
     `/api/versions/${encodeURIComponent(versionId)}/files/${encodeURIComponent(path)}`,
+  );
+}
+
+export function saveVersionFile(
+  versionId: string,
+  path: string,
+  content: string,
+): Promise<VersionEditResponse> {
+  return putJson<VersionEditResponse>(
+    `/api/versions/${encodeURIComponent(versionId)}/files/${encodeURIComponent(path)}`,
+    { content },
   );
 }
 

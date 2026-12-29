@@ -521,7 +521,7 @@ export interface StopResponse {
 /* Versions, preview, publish (docs/api/05)                            */
 /* ------------------------------------------------------------------ */
 
-export type VersionStatus = "draft" | "verified" | "failed";
+export type VersionStatus = "draft" | "building" | "verified" | "failed";
 
 export interface VersionPage {
   path: string;

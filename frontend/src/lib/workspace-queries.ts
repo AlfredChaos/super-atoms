@@ -1,11 +1,14 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
+import { upsertVersionInCache } from "@/lib/cache-updates";
 import { qk } from "@/lib/query-keys";
+import type { VersionDetail } from "@/lib/types";
 import type {
   Asset,
   AssetMutationResponse,
   GenerateAssetBody,
   VersionDiffResponse,
+  VersionEditResponse,
   VersionFileContent,
   VersionFilesResponse,
 } from "@/lib/workspace-types";
@@ -16,6 +19,7 @@ import {
   getVersionFile,
   getVersionFiles,
   retryAsset,
+  saveVersionFile,
   uploadProjectAsset,
 } from "@/lib/workspace-contract";
 
@@ -50,6 +54,36 @@ export function useVersionFile(
     queryFn: () => getVersionFile(versionId as string, path as string),
     enabled: Boolean(versionId && path) && enabled,
     staleTime: Infinity,
+  });
+}
+
+/**
+ * Save an edited file: creates a new V+1 version asynchronously. On success the
+ * new version is merged into the versions list/detail caches and project
+ * overview queries are invalidated so the UI switches to the new version.
+ */
+export function useSaveVersionFile() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    VersionEditResponse,
+    Error,
+    { projectId: string; versionId: string; path: string; content: string }
+  >({
+    mutationFn: ({ versionId, path, content }) => saveVersionFile(versionId, path, content),
+    onSuccess: (response, { projectId }) => {
+      const version = response.version;
+      if (version?.id) {
+        upsertVersionInCache(queryClient, projectId, version);
+        const detail = queryClient.getQueryData<VersionDetail>(qk.version(version.id));
+        if (detail) {
+          queryClient.setQueryData<VersionDetail>(qk.version(version.id), { ...detail, ...version });
+        }
+        void queryClient.invalidateQueries({ queryKey: qk.version(version.id) });
+      }
+      void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.projectDetail(projectId) });
+    },
   });
 }
 

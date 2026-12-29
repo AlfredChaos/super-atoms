@@ -2230,6 +2230,7 @@ const workspaceApi = createWorkspaceApi({
   now,
   uid,
   parseBodyId,
+  previewOrigin: PREVIEW_ORIGIN,
 });
 
 async function handleApi(req, res, url) {

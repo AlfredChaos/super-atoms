@@ -5,6 +5,8 @@
  * workspace tabs; pure types only, erased at build time.
  */
 
+import type { VersionDetail, VersionSummary } from "@/lib/types";
+
 export interface CanvasViewport {
   x: number;
   y: number;
@@ -204,4 +206,16 @@ export interface VersionDiffResponse {
   additions: number;
   deletions: number;
   truncated?: boolean;
+}
+
+/**
+ * `PUT /api/versions/{version_id}/files/{path}` creates a new V+1 version
+ * (independent of the source version) and builds it asynchronously.
+ * Response is 201/202 `{version, ...}`; the new version may still be building.
+ */
+export interface VersionEditResponse {
+  version: VersionSummary & Partial<VersionDetail>;
+  source_version_id?: string;
+  path?: string;
+  build_job_id?: string;
 }

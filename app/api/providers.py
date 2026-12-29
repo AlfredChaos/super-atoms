@@ -85,7 +85,7 @@ def list_secret_refs(
     owner_token_hash: str = Depends(get_owner_token_hash),
 ) -> dict:
     del owner_token_hash
-    return {"items": secret_ref_items(get_settings())}
+    return {"items": secret_ref_items(get_settings(), scope="owner")}
 
 
 @router.post(

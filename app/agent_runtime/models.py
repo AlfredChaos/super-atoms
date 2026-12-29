@@ -300,14 +300,27 @@ def resolve_provider(
 def resolve_secret(
     api_key_ref: str,
     env: Mapping[str, str] | None = None,
+    *,
+    scope: str = "system",
 ) -> str:
     """Read a provider secret from the environment (or settings fallback).
 
-    Only the secret *reference* name is ever reported on failure.
+    Owner-scoped providers are checked against the owner secret allowlist and
+    never fall back to operator/system environment secrets. Only the secret
+    *reference* name is ever reported on failure.
     """
+    if scope == "owner":
+        from app.domain.providers import owner_secret_ref_allowed
+
+        if not owner_secret_ref_allowed(api_key_ref):
+            raise ProviderResolutionError(
+                "provider_key_missing",
+                f"Secret ref {api_key_ref} is not available to owner-scoped providers.",
+                api_key_ref=api_key_ref,
+            )
     source: Mapping[str, str] = env if env is not None else os.environ
     value = source.get(api_key_ref)
-    if not value:
+    if not value and scope != "owner":
         try:
             from app.core.config import get_settings
 
@@ -446,7 +459,36 @@ def build_model(
             adapter=adapter,
         )
 
-    key = resolve_secret(str(provider.api_key_ref), env=env)
+    if adapter == "openai_like" and not getattr(provider, "base_url", None):
+        raise ProviderResolutionError(
+            "provider_config_invalid",
+            "openai_like providers require base_url.",
+            provider_config_id=provider_id,
+        )
+    if adapter not in AGNO_ADAPTERS and adapter != "openai_like":
+        raise ProviderResolutionError(
+            "provider_adapter_unsupported",
+            f"Adapter {adapter!r} is not registered.",
+            provider_config_id=provider_id,
+            adapter=adapter,
+        )
+
+    provider_scope = str(getattr(provider, "scope", "system") or "system")
+    if provider_scope == "owner" and getattr(provider, "base_url", None):
+        from app.core.errors import AppError
+        from app.domain.providers import validate_base_url
+
+        try:
+            validate_base_url(provider.base_url, required=False, scope="owner")
+        except AppError as exc:
+            raise ProviderResolutionError(
+                "provider_config_invalid",
+                exc.message,
+                provider_config_id=provider_id,
+                adapter=adapter,
+            ) from exc
+
+    key = resolve_secret(str(provider.api_key_ref), env=env, scope=provider_scope)
     prepared_params, header_scrub = _prepare_header_params(
         resolved.params, provider_id=provider_id, adapter=adapter
     )

@@ -1542,7 +1542,12 @@ class AgentRuntime:
         secrets: list[str] = []
         if resolved is not None:
             with contextlib.suppress(Exception):
-                secrets.append(resolve_secret(resolved.api_key_ref))
+                secrets.append(
+                    resolve_secret(
+                        resolved.api_key_ref,
+                        scope=str(getattr(resolved.provider, "scope", "system") or "system"),
+                    )
+                )
         return scrub_secrets(str(text), secrets)
 
 

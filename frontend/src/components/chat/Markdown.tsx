@@ -89,7 +89,12 @@ const MARKDOWN_COMPONENTS: Components = {
   td: ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
   img: ({ src, alt }) =>
     typeof src === "string" ? (
-      <img src={src} alt={alt ?? ""} className="my-2 max-w-full rounded-lg border border-border" />
+      <img
+        src={src}
+        alt={alt ?? ""}
+        referrerPolicy="no-referrer"
+        className="my-2 max-w-full rounded-lg border border-border"
+      />
     ) : null,
 };
 

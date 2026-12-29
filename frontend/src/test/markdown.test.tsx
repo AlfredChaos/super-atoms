@@ -55,6 +55,14 @@ describe("Markdown chat renderer", () => {
     expect(link).toHaveAttribute("rel", "noopener noreferrer");
   });
 
+  it("renders markdown images without a referrer", () => {
+    render(<Markdown content={"![diagram](https://cdn.example.com/diagram.png)"} />);
+
+    const image = screen.getByRole("img", { name: "diagram" });
+    expect(image).toHaveAttribute("src", "https://cdn.example.com/diagram.png");
+    expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+  });
+
   it("does not render or execute raw HTML", () => {
     render(
       <Markdown

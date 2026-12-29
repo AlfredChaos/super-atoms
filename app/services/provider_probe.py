@@ -9,7 +9,6 @@ or ``app.agent_runtime`` at startup.
 from __future__ import annotations
 
 import asyncio
-import os
 from typing import Any
 
 from app.domain.models import ProviderConfig
@@ -72,11 +71,20 @@ def probe_provider(
     from app.agent_runtime.models import (
         ProviderResolutionError,
         ResolvedProvider,
+        resolve_secret,
         test_connection,
     )
 
-    raw_secret = os.environ.get(str(provider.api_key_ref))
-    secrets = [raw_secret] if raw_secret else []
+    secrets: list[str] = []
+    try:
+        raw_secret = resolve_secret(
+            str(provider.api_key_ref),
+            scope=str(getattr(provider, "scope", "system") or "system"),
+        )
+    except ProviderResolutionError:
+        raw_secret = None
+    if raw_secret:
+        secrets.append(raw_secret)
     # Build a ResolvedProvider directly from this row: the caller already
     # validated ownership/visibility, and layer-0 session lookup is unnecessary.
 

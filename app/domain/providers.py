@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import socket
 import uuid
 from copy import deepcopy
 from typing import Any
@@ -214,6 +216,16 @@ BASE_SECRET_REFS: tuple[str, ...] = (
     "GROQ_API_KEY",
     "MISTRAL_API_KEY",
 )
+_BLOCKED_OWNER_HOSTNAMES = frozenset(
+    {
+        "localhost",
+        "localhost.localdomain",
+        "metadata",
+        "metadata.google.internal",
+        "instance-data",
+    }
+)
+_BLOCKED_OWNER_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".home.arpa")
 _SECRET_PARAM_KEYS = frozenset(
     {"api_key", "apikey", "api-key", "authorization", "secret", "password"}
 )
@@ -224,26 +236,14 @@ MAX_CAPABILITIES = 16
 
 
 def _provider_validation_error(
-    field: str, message: str, **details: Any
+    field: str, message: str, *, code: str = "validation_error", **details: Any
 ) -> AppError:
     return AppError(
-        "validation_error",
+        code,
         message,
         status_code=422,
         details={"field": field, **details},
     )
-
-
-def allowed_secret_ref_names(settings: Settings | None = None) -> list[str]:
-    active = settings or get_settings()
-    names: list[str] = []
-    system_ref = (active.system_llm_api_key_ref or "").strip()
-    if system_ref:
-        names.append(system_ref)
-    for ref in BASE_SECRET_REFS:
-        if ref not in names:
-            names.append(ref)
-    return names
 
 
 def _secret_ref_configured(ref: str, settings: Settings) -> bool:
@@ -253,7 +253,56 @@ def _secret_ref_configured(ref: str, settings: Settings) -> bool:
     return bool(value and value.strip())
 
 
-def secret_ref_items(settings: Settings | None = None) -> list[dict[str, Any]]:
+def allowed_secret_ref_names(
+    settings: Settings | None = None, *, scope: str = "owner"
+) -> list[str]:
+    """Secret reference names an owner/system provider may use.
+
+    Owner scope never exposes operator/system secrets: the configured system
+    ref, ``SYSTEM_LLM_API_KEY``, and any ``BASE_SECRET_REFS`` entry currently
+    provided by the process environment are excluded. System seed rows keep
+    operating on the full operator allowlist.
+    """
+    active = settings or get_settings()
+    system_ref = (active.system_llm_api_key_ref or "").strip()
+    candidates: list[str] = []
+    if system_ref:
+        candidates.append(system_ref)
+    for ref in BASE_SECRET_REFS:
+        if ref not in candidates:
+            candidates.append(ref)
+    if scope == "system":
+        return candidates
+    if scope != "owner":
+        raise ValueError(f"unsupported secret scope: {scope!r}")
+    owner_names: list[str] = []
+    for ref in candidates:
+        if ref == system_ref or ref == "SYSTEM_LLM_API_KEY":
+            continue
+        if _secret_ref_configured(ref, active):
+            continue
+        owner_names.append(ref)
+    return owner_names
+
+
+def owner_secret_ref_allowed(ref: str, settings: Settings | None = None) -> bool:
+    """Runtime guard: owner providers may never resolve operator env secrets."""
+    if not ref:
+        return False
+    if settings is None:
+        try:
+            settings = get_settings()
+        except Exception:
+            return False
+    system_ref = (settings.system_llm_api_key_ref or "").strip()
+    if ref == system_ref or ref in BASE_SECRET_REFS:
+        return False
+    return ref in allowed_secret_ref_names(settings, scope="owner")
+
+
+def secret_ref_items(
+    settings: Settings | None = None, *, scope: str = "owner"
+) -> list[dict[str, Any]]:
     active = settings or get_settings()
     return [
         {
@@ -261,15 +310,15 @@ def secret_ref_items(settings: Settings | None = None) -> list[dict[str, Any]]:
             "configured": _secret_ref_configured(ref, active),
             "kind": "llm",
         }
-        for ref in allowed_secret_ref_names(active)
+        for ref in allowed_secret_ref_names(active, scope=scope)
     ]
 
 
-def validate_api_key_ref(value: Any) -> str:
+def validate_api_key_ref(value: Any, *, scope: str = "owner") -> str:
     if not isinstance(value, str) or not value.strip():
         raise _provider_validation_error("api_key_ref", "api_key_ref is required")
     ref = value.strip()
-    if ref not in allowed_secret_ref_names():
+    if ref not in allowed_secret_ref_names(scope=scope):
         # Never echo the offending value: it might be a pasted plaintext secret.
         raise AppError(
             "invalid_api_key_ref",
@@ -311,29 +360,91 @@ def validate_params(value: Any, *, field: str = "params") -> dict[str, Any]:
     return dict(value)
 
 
-def validate_base_url(value: Any, *, required: bool, field: str = "base_url") -> str | None:
+def _ip_is_public(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return bool(
+        address.is_global
+        and not address.is_private
+        and not address.is_loopback
+        and not address.is_link_local
+        and not address.is_multicast
+        and not address.is_reserved
+        and not address.is_unspecified
+        and not getattr(address, "is_site_local", False)
+    )
+
+
+def _invalid_base_url(field: str, message: str) -> AppError:
+    return _provider_validation_error(field, message, code="invalid_base_url")
+
+
+def _validate_owner_base_url_target(parsed: Any, field: str) -> None:
+    raw_host = (parsed.hostname or "").strip()
+    if not raw_host:
+        raise _invalid_base_url(field, f"{field} must be a valid http(s) URL")
+    if "%" in raw_host:
+        raise _invalid_base_url(field, f"{field} host is not allowed")
+    host = raw_host.rstrip(".").lower()
+    try:
+        literal = ipaddress.ip_address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        if not _ip_is_public(literal):
+            raise _invalid_base_url(field, f"{field} must not target a private or reserved address")
+        return
+    if host in _BLOCKED_OWNER_HOSTNAMES or host.endswith(_BLOCKED_OWNER_HOST_SUFFIXES):
+        raise _invalid_base_url(field, f"{field} host is not allowed for owner providers")
+    try:
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise _invalid_base_url(field, f"{field} contains an invalid port") from exc
+    try:
+        addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except (socket.gaierror, UnicodeError, OSError):
+        # Unresolvable hosts cannot be connected to; allow creation but the
+        # runtime re-validates before any outbound request.
+        return
+    for info in addresses:
+        raw_addr = str(info[4][0]).split("%", 1)[0]
+        try:
+            address = ipaddress.ip_address(raw_addr)
+        except ValueError:
+            continue
+        if not _ip_is_public(address):
+            raise _invalid_base_url(
+                field, f"{field} must not resolve to a private or reserved address"
+            )
+
+
+def validate_base_url(
+    value: Any, *, required: bool, field: str = "base_url", scope: str = "owner"
+) -> str | None:
     if value is None:
         if required:
-            raise _provider_validation_error(field, "openai_like providers require base_url")
+            raise _invalid_base_url(field, "openai_like providers require base_url")
         return None
     if not isinstance(value, str):
-        raise _provider_validation_error(field, f"{field} must be a string")
+        raise _invalid_base_url(field, f"{field} must be a string")
     trimmed = value.strip()
     if not trimmed:
         if required:
-            raise _provider_validation_error(field, "openai_like providers require base_url")
+            raise _invalid_base_url(field, "openai_like providers require base_url")
         return None
     if len(trimmed) > 500:
-        raise _provider_validation_error(field, f"{field} exceeds 500 characters")
+        raise _invalid_base_url(field, f"{field} exceeds 500 characters")
     parsed = urlsplit(trimmed)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        raise _provider_validation_error(field, f"{field} must be a valid http(s) URL")
+        raise _invalid_base_url(field, f"{field} must be a valid http(s) URL")
     if parsed.username or parsed.password:
-        raise _provider_validation_error(field, f"{field} must not contain credentials")
+        raise _invalid_base_url(field, f"{field} must not contain credentials")
     if parsed.scheme == "http" and parsed.hostname.lower() not in _LOCAL_HOSTS:
-        raise _provider_validation_error(
+        raise _invalid_base_url(
             field, f"{field} must use https (http is only allowed for localhost)"
         )
+    if scope == "owner":
+        _validate_owner_base_url_target(parsed, field)
     return trimmed
 
 
@@ -383,6 +494,7 @@ def validate_provider_fields(
     params: Any,
     capabilities: Any,
     enabled: Any,
+    scope: str = "owner",
 ) -> dict[str, Any]:
     if kind not in ("llm", "media"):
         raise _provider_validation_error("kind", "kind must be llm or media")
@@ -402,7 +514,9 @@ def validate_provider_fields(
             "default_model", "default_model must be 1-200 characters"
         )
     normalized_base_url = validate_base_url(
-        base_url, required=(kind == "llm" and adapter_name == "openai_like")
+        base_url,
+        required=(kind == "llm" and adapter_name == "openai_like"),
+        scope=scope,
     )
     if kind == "media" and adapter_name == "mock" and (
         api_key_ref is None or (isinstance(api_key_ref, str) and not api_key_ref.strip())
@@ -411,7 +525,7 @@ def validate_provider_fields(
         # omitted/empty reference (W2-N1). Real adapters still require one.
         normalized_ref = ""
     else:
-        normalized_ref = validate_api_key_ref(api_key_ref)
+        normalized_ref = validate_api_key_ref(api_key_ref, scope=scope)
     normalized_params = validate_params(params)
     normalized_capabilities = validate_capabilities(capabilities, kind=kind)
     if not isinstance(enabled, bool):

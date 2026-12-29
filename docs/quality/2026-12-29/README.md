@@ -2,6 +2,8 @@
 
 > **这是什么**：W10 阶段（2026-12-29）对 `main@f69bf9f` 做的独立质量审计与回归证据索引。每份报告独立成文，结论与证据以原文为准。
 > **基线**：审计基于 `main` @ `f69bf9f`；修复已合入 `main@21f6652`（总览与遗留清单见 [`SUMMARY.md`](SUMMARY.md)）。
+>
+> **部署状态**：W10 修复（含 #106 W10-FIX-A 安全修复）已于 2026-12-29 11:44 UTC 上线 `main@1ba2633`（Bangkok；部署记录见 [`../../implementation/deploy-log.md`](../../implementation/deploy-log.md) §25）。
 > **文档地图**：见 [`../../README.md`](../../README.md)。
 
 ## 1. 报告一览

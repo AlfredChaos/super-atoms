@@ -755,3 +755,56 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **回滚参考**：上一线上 SHA `1e74bd8b669f1a08c307681a712aaf4cd2212f27`（§23）。数据库已前进到 `0007_milo_clarify_outcome`（扩展 `ck_decisions_outcome_valid` 允许 `clarify`），按 §9 只前进不回退；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:1e74bd8b669f1a08c307681a712aaf4cd2212f27`，`deploy/worker` 同镜像，`rollout status`；`builder-sandbox` 本次未动（仍为 `1e74bd8`），无需回滚；ConfigMap 回退：`kubectl -n super-atoms edit cm web-config` 删除 `CONNECTOR_PROVIDER`（或改为 `"mock"`，旧镜像忽略该键），随后 `rollout restart deploy/web deploy/worker`；`deploy/k8s/web.yaml`、`worker.yaml` 中的 `composio-credentials` 引用是仓库变更，旧镜像忽略该环境变量，无需删除 Secret；数据备份见 §24.2。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w9-20261229T024307Z.dump`，建议纳入轮转。
 
+## 25. W10 安全热修上线记录（1ba2633，2026-12-29）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要、非敏感配置键值与 HTTP/日志计数结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未触发真实 LLM、未创建/删除业务数据。
+>
+> **安全事件说明（F-01）**：上一线上版本 `fc27a49`（§24）存在 owner/system secret scope 混用——匿名 `GET /api/providers/secret-refs` 会暴露 `SYSTEM_LLM_API_KEY`，且 owner Provider 可用该系统 key + 任意 https `base_url` 调用 `/test`，导致真实 DeepSeek Key 存在被发往攻击者服务器的风险。本次 `1ba2633` 关闭该风险：`secret-refs` 仅返回 owner 自有 ref（均 `configured:false`）；owner Provider 拒绝 `SYSTEM_LLM_API_KEY`（422 `invalid_api_key_ref`）；owner `base_url` 拒绝私网/回环/元数据地址（422 `invalid_base_url`）。**明文 Key 在线上暴露窗口为 2026-12-29 02:55Z（部署 fc27a49）至本次部署 2026-12-29 11:44Z；建议轮换 DeepSeek Key（更新 `llm-credentials/SYSTEM_LLM_API_KEY`），本次未改 Secret。**
+
+### 25.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `1ba26330da62c2a9e59b55bf869aa77e368066b5`（W10 全部修复：#106 W10-FIX-A 安全——owner/system secret scope 分离 + owner `base_url` SSRF 校验 + webhook 时间戳 + Dashboard 响应头；#107 可靠性、#108 状态/完整性、#109 沙箱/基础设施加固 + SSE 重连、#110 文档/OpenAPI 契约、#102 冗余削减、W10 UX/性能；无新 Alembic 迁移，head 仍 `0007_milo_clarify_outcome`） |
+| main push CI | [`52458321279`](https://github.com/AlfredChaos/super-atoms/actions/runs/52458321279)（`push`，结论 **success**）：`frontend` ✓、`backend` ✓、`sandbox` ✓，`images` 按设计 skipped |
+| 按需发布 run | [`52511748817`](https://github.com/AlfredChaos/super-atoms/actions/runs/52511748817)（`workflow_dispatch`，`publish_images=true`，`ref=main`，created 11:33:42Z → completed 11:43:52Z，结论 **success**）：`frontend` ✓（11:33:50→11:34:44Z）、`sandbox` ✓（11:33:49→11:35:37Z）、`backend` ✓（11:33:49→11:41:41Z）、`images` ✓（11:41:47→11:43:52Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:1ba26330da62c2a9e59b55bf869aa77e368066b5` → `sha256:87fb3de3142053a1eb542ef3cf139afce028baecd84f22834340996b79d4dece`；`ghcr.io/alfredchaos/super-atoms-sandbox:1ba26330da62c2a9e59b55bf869aa77e368066b5` → `sha256:eb72f263107b0ecbe3eaf6992492e7271c3b2a69f3e10beb0e49c75a221b2bd7`；两包 token 流程 manifest GET 均 **HTTP 200** |
+| 清单差异（相对上一线上 `fc27a49`） | `alembic/`：无新迁移（head 仍 `0007_milo_clarify_outcome`）；`deploy/k8s/backup-cronjob.yaml` 新增（PVC `backups` 5Gi + CronJob `pg-backup` 每日 02:17 UTC，`postgres:16-alpine`，保留 7 天）；`kustomization.yaml` 加入该文件；`sandbox.yaml` 加固（pod `securityContext`：`runAsNonRoot`/uid 10001/`fsGroup`/`seccompProfile: RuntimeDefault`，initContainer `seed-npm-cache`，`emptyDir` 卷 `tmp`、`npm-cache`）；`web.yaml`（`automountServiceAccountToken: false`，readinessProbe 由 `/health/live` 切 `/health/ready`）；`worker.yaml`（`automountServiceAccountToken: false`）；`migrate-job.yaml`（`automountServiceAccountToken: false`，移除 `llm-credentials` 引用）；`ingress.yaml` 仅注释更新；`configmap.yaml` 无变更 |
+
+### 25.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w10-20261229T113454Z.dump`（`kubectl -n infra exec postgres-0 -- pg_dump -Fc -d super_atoms`，**5,577,885 B**，`sha256:2391fb4f1c9f0ee25753443e1d142371eeaa95238ab8eba117e9ac8c9dbf69e1`，权限 600）；备份前 `alembic_version=0007_milo_clarify_outcome` |
+| ConfigMap 部署前 diff | 用 `kubectl kustomize deploy/k8s` 渲染（`__IMAGE_TAG__`→`1ba2633…`）后与线上 `web-config` 对比：均为 **31** 键，**零差异**（`CONNECTOR_PROVIDER=composio`、`SYSTEM_LLM_*`、`DEMO_SHARED_OWNER=true`、`DEMO_TOOLS_ENABLED=false`、`DEMO_*_TOKEN_BUDGET`、`RATE_LIMIT_*` 均保持）；apply 结果 `configmap/web-config unchanged` |
+| 迁移 Job | 先 `kubectl -n super-atoms delete job migrate` 再用 `1ba2633…` 镜像重建（Job manifest 取自渲染后的 kustomize）；pod `migrate-psplh` **Complete 1/1**（11s）；日志：`alembic: head; procrastinate: already-present`（**no-op**，无新迁移）；迁移后 `alembic_version=0007_milo_clarify_outcome` |
+| 部署方式 | 上传渲染后的完整 kustomize `/tmp/w10-super-atoms.yaml` 并 apply：`persistentvolumeclaim/backups created`、`cronjob.batch/pg-backup created`、`deployment.apps/{web,worker,builder-sandbox} configured`、`networkpolicy/builder-sandbox-deny-all configured`；`namespace`/`configmap`/`service`×2/`pvc data`/`job migrate`/`ingress`/`networkpolicy allow-worker` 均 `unchanged`；`rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（新 Pod 创建约 11:44:28Z，旧 Pod 全部终止） |
+| 最终 Pod（11:45:00Z） | `web-54d8fc867f-4mpxc`、`worker-55bbd55798-h8pbr`、`builder-sandbox-5466fdbff9-v4xb9` 均 **Running 1/1、RESTARTS 0**；web/worker 镜像 tag `1ba2633…`、sandbox `1ba2633…`；`migrate-psplh` Completed |
+| 沙箱内部 | 新 Pod 内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；pod `securityContext` 含 `fsGroup/runAsGroup/runAsUser=10001`、`runAsNonRoot=true`、`seccompProfile=RuntimeDefault`；容器日志 `builder-sandbox listening on 0.0.0.0:8080`；`COMPOSIO_API_KEY` 未设置 |
+| 运行时环境核对 | web：`CONNECTOR_PROVIDER=composio`、`COMPOSIO_API_KEY` 存在（长度 23，不打印）；sandbox 无 `COMPOSIO_API_KEY`；Secret 未改/未读取值 |
+| 定时备份资源 | `cronjob/pg-backup` 已创建（`17 2 * * *`，SUSPEND=False，尚无 LAST SCHEDULE）；`pvc/backups` 创建后状态 `Pending`（`local-path` 的 WaitForFirstConsumer，待首次 CronJob Pod 调度绑定，需观察） |
+
+### 25.3 线上冒烟与安全回归
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** |
+| `/health/ready` | **200** `checks` 全 `ok`（`database`/`migrations`/`system_provider`/`asset_store`），`system_default.adapter=openai_like`、`default_model=deepseek-flash` |
+| 首页 `/` | **200** `text/html`，514 B；入口 bundle 由 `index-vVveqCMT.js` 变为 **`/assets/index-eiVR6eTw.js`**，CSS 由 `index-BDwgU87l.css` 变为 `index-CLibdYLN.css`；新 JS **200** 466,061 B `text/javascript` |
+| 共享演示身份 | `POST /api/session/bootstrap` **200**；带 Cookie `GET /api/session` **200**：`authenticated=true`、`project_count=5`、`system_provider_ok=true`、`features.demo_shared_owner=true` |
+| **安全回归 1：`GET /api/providers/secret-refs`** | **200**，`items` 为 7 个 owner ref（`DEEPSEEK_API_KEY`、`OPENAI_API_KEY`、`OPENROUTER_API_KEY`、`ANTHROPIC_API_KEY`、`GOOGLE_API_KEY`、`GROQ_API_KEY`、`MISTRAL_API_KEY`），全部 `configured:false`；**不含 `SYSTEM_LLM_API_KEY`**，无任何 `configured:true` 运维 ref |
+| **安全回归 2：`POST /api/providers` + `api_key_ref=SYSTEM_LLM_API_KEY`** | 任务指定载荷（`kind=llm`、`adapter=openai_like`、`label=probe`、`base_url=https://example.com/v1`、`api_key_ref=SYSTEM_LLM_API_KEY`、`default_model=x`、`capabilities={}`）→ **422 `invalid_api_key_ref`**；未创建任何 provider |
+| **安全回归 3：owner `base_url` SSRF** | `http://127.0.0.1:8000/v1` → **422 `invalid_base_url`**（`must not target a private or reserved address`）；`https://169.254.169.254/latest` → **422 `invalid_base_url`**；均未创建 provider |
+| 安全回归后状态 | `GET /api/providers?kind=llm` 仅系统只读条目（`scope=system`、`api_key_ref=SYSTEM_LLM_API_KEY`）与 `system_default_provider_id`，无 owner probe 残留 |
+| Worker 日志（新 pod，`worker_id=19`，2 分钟窗口至 11:45:00Z） | 37 行：`Traceback`=**0**、`crashed`=**0**、`KeyError`=**0**、`level=ERROR`=**0** |
+| 周期任务（DB `procrastinate_jobs`） | `worker_id=19` 共 **5** 个任务全部 `succeeded`（failed=**0**）：`recover_stalled_jobs_periodic`×2（4366、4369）、`schedule_scan_periodic`（4367）、`watchdog_tick_periodic`（4368）、`dispatch_outbox_periodic`（4370，`dispatched=0`）；`alembic_version=0007_milo_clarify_outcome` |
+| Web 日志（新 pod，2 分钟窗口） | 56 行：`Traceback`=**0**、`level=ERROR`=**0**、`Logging error`=**0** |
+
+### 25.4 未决项与回滚
+
+- **本次无阻塞项**：按需发布 / 备份 / 迁移 no-op / 全量 apply / 三个 Deployment rollout / 冒烟与安全回归全部通过；未修改 Secret、未调用真实 LLM、未创建业务数据。
+- **必须跟进（安全）**：**明文 Key 在线上暴露窗口为 2026-12-29 02:55Z 部署 fc27a49 至 2026-12-29 11:44Z 本次部署；建议轮换 DeepSeek Key**（更新 `super-atoms/llm-credentials` 的 `SYSTEM_LLM_API_KEY` 并滚动重启 web/worker；本次按约束未改 Secret）。
+- **待观察**：`pvc/backups` 在 apply 后为 `Pending`（`local-path` WaitForFirstConsumer），首次 `pg-backup` CronJob（02:17 UTC）调度后应 Bound；届时核对首份 dump 与保留策略。
+- **回滚参考**：上一线上 SHA `fc27a49…`（§24）。数据库无 schema 变化（仍 `0007_milo_clarify_outcome`），无需回退迁移；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:fc27a498de10ae2998c435fa153979e7e4310126`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 回 `ghcr.io/alfredchaos/super-atoms-sandbox:fc27a498de10ae2998c435fa153979e7e4310126`，随后 `rollout status`；新增 `pvc/backups` 与 `cronjob/pg-backup` 可保留（回滚镜像不影响）或 `kubectl -n super-atoms delete cronjob pg-backup pvc backups`；**注意：回滚到 `fc27a49` 会重新打开 F-01（SYSTEM_LLM_API_KEY 外带风险），非必要不回滚**；数据备份见 §25.2。
+- **已知限制**：§7 SRE 待办中 PG 定时备份已由本次部署的 `pg-backup` CronJob（同节点 PVC，非离节点灾备）覆盖首版；#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w10-20261229T113454Z.dump`，建议纳入轮转。
+

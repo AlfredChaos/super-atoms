@@ -4,6 +4,17 @@
 
 Super Atoms 把「一句话生成应用 → 预览 → 迭代 → 发布」做成产品闭环，底层用常驻运行时的五个原语（Inbox / Timers / Memory / Permissions / Outbox）和 Router/Worker 分工来组织 Agent 协作，并用 Eval 2.0 同时评测生成产物和平台内部 Agent。
 
+## 演示截图
+
+> 截图取自共享演示 Owner 的真实数据（「山野咖啡」项目与真实 Composio 连接器目录），已脱敏：不含账号、密钥、Cookie 或生产域名。
+
+| 首页 | Issues 依赖图 |
+| --- | --- |
+| ![首页](docs/images/home.png)<br>一句话描述想做的产品，由 Milo 接待、拆解并路由到项目与团队。 | ![Issues 依赖图](docs/images/issues-dag.png)<br>依赖 DAG 展示分层、并行与阻塞关系，可在看板与依赖图之间切换。 |
+| **工作台 · 概览**<br>![工作台概览](docs/images/workspace-overview.png)<br>对话、团队分工、当前版本与 Git 历史同屏。 | **工作台 · 内嵌预览**<br>![工作台预览](docs/images/workspace-preview.png)<br>在独立子域内嵌预览真实应用，支持桌面/移动视口切换与版本发布。 |
+| **工作台 · World Canvas**<br>![World Canvas](docs/images/workspace-canvas.png)<br>把 Agent、版本与需求节点铺在无限画布上，可拖拽、缩放与查看。 | **工作台 · 文件**<br>![工作台文件](docs/images/workspace-files.png)<br>内置类 VSCode 编辑器：文件树、代码/Diff 切换与构建自检状态。 |
+| **智能体 · Soul 人设**<br>![Agent Soul 人设](docs/images/agent-soul.png)<br>编辑 Agent 的 Soul、系统提示词、模型来源与技能绑定。 | **连接器 · Composio**<br>![连接器](docs/images/connectors.png)<br>Gmail / Google Calendar / Slack 真实连接器，读写工具分权且写操作需审批。 |
+
 ## 核心能力
 
 | 能力 | 说明 |
@@ -12,7 +23,7 @@ Super Atoms 把「一句话生成应用 → 预览 → 迭代 → 发布」做�
 | **Alive** | 浏览器关闭后仍可由定时任务、Webhook 或 Inbox 事件唤醒；策略（observe/auto）、四文件记忆、Outbox 通知与 Ticket 全程可审计。 |
 | **Team** | Milo（接待/路由）、Nova（构建）、Pip（验证）、Scout（调研）四个 Agent 模板 + 动态头像；按项目为 Agent 授予连接器权限。 |
 | **Trust** | Eval 2.0：产物评测与 Agent 评测，带门禁、报告、分歧记录和人工反馈；未运行的检查显示 `unknown`，不伪造通过。 |
-| **Connect** | owner 级连接器账号 + 每 Agent 工具授权；写操作默认审批；支持 Composio Session MCP（当前默认 mock provider）。 |
+| **Connect** | owner 级连接器账号 + 每 Agent 工具授权；写操作默认审批；支持 Composio Session MCP（线上真实连接器，本地/测试可用 mock provider）。 |
 
 ## 架构概览
 
@@ -168,7 +179,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 | [`docs/api/README.md`](docs/api/README.md) | API 契约 v1.0 总览与分册索引 |
 | [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0020 |
 | [`docs/engineering/README.md`](docs/engineering/README.md) | 工程深潜：上下文与记忆、生命周期状态机、幂等、提示词/Skills/连接器、World Canvas 与 AIGC、Super-agent 架构 |
-| [`docs/retrospective.md`](docs/retrospective.md) | 项目复盘：笔试要求核对、五维自评、时间线、后续优先级与风险 |
+| [`docs/retrospective.md`](docs/retrospective.md) | 项目复盘：五维自评、时间线、工程取舍、后续优先级与风险 |
 | [`docs/video-proposal.md`](docs/video-proposal.md) | 演示视频提案：方案对比、分镜脚本、录制清单与关键画面 |
 | [`docs/implementation/README.md`](docs/implementation/README.md) | 实施计划、切片清单、spike 报告与门禁证据索引 |
 | [`docs/demo-script.md`](docs/demo-script.md) | 5 分钟演示脚本与录屏大纲 |
@@ -184,7 +195,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 
 - **无登录与账号体系**：首次访问即创建匿名 owner；访问控制依赖匿名 owner Cookie、Host 隔离与 owner 维度校验，尚未实现登录、团队、组织与计费。
 - **真实 LLM 生成依赖外部 Provider**：仓库不内置 API Key；未配置或额度不足时会显式报错，不会伪造成功。mock Eval 不调用真实模型。
-- **连接器默认 mock**：真实 Composio OAuth / MCP 需要配置 `COMPOSIO_*` 并在真实环境验证；未配置时返回 `connector_unavailable`。
+- **连接器依赖 Composio 配置**：线上已接入真实 Composio（`CONNECTOR_PROVIDER=composio`，OAuth + Session MCP）；未配置 `COMPOSIO_API_KEY` 时返回 `connector_unavailable`，本地开发与测试可使用 mock provider。
 - **AIGC 媒体为 mock adapter**：图片/视频占位并标记 `is_mock=true`，真实厂商适配与内容安全未接入。
 - **无产品级限流与配额强制**：仅具备工程性请求大小/数量上限与 HMAC/Origin 校验；对外公开部署前需自行补充网关限流、账号与配额控制。
 - **部分外部副作用未验证**：真实 GitHub 技能安装、外部消息发送等受网络与 API 限制，未在真实环境完整验证。

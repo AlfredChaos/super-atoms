@@ -1,14 +1,16 @@
-import dagre from "@dagrejs/dagre";
-
 import type { Issue, IssueDagEdge, IssueStatus } from "@/lib/types";
 
-export const DAG_NODE_WIDTH = 216;
-export const DAG_NODE_HEIGHT = 96;
-export const DAG_MARGIN_X = 28;
-export const DAG_MARGIN_TOP = 44;
-export const DAG_MARGIN_BOTTOM = 24;
-export const DAG_RANK_SEP = 72;
-export const DAG_NODE_SEP = 24;
+export const DAG_NODE_WIDTH = 164;
+export const DAG_NODE_HEIGHT = 92;
+export const DAG_CANVAS_WIDTH = 1036;
+export const DAG_CANVAS_MIN_WIDTH = 920;
+export const DAG_MARGIN_X = 8;
+export const DAG_MARGIN_TOP = 36;
+export const DAG_MARGIN_BOTTOM = 20;
+export const DAG_MIN_HEIGHT = 360;
+export const DAG_COLUMN_GAP_MIN = 24;
+export const DAG_ROW_GAP = 20;
+export const DAG_MAX_ROWS_PER_COLUMN = 3;
 
 export interface DagLayoutNode {
   id: string;
@@ -30,6 +32,7 @@ export interface DagLayoutEdge {
   source: string;
   target: string;
   hot: boolean;
+  done: boolean;
 }
 
 export interface DagLayer {
@@ -54,6 +57,8 @@ export interface IssueDagLayoutInput {
   issues: Issue[];
   edges?: IssueDagEdge[];
   layers?: string[][];
+  /** Target canvas width; columns spread across it so the graph fills the page. */
+  width?: number;
 }
 
 export function dagLayerLabel(index: number, count: number): string {
@@ -154,10 +159,20 @@ function normalizeLayers(
   return layers.filter((layer) => layer.length > 0);
 }
 
+function chunk<T>(items: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let index = 0; index < items.length; index += size) {
+    chunks.push(items.slice(index, index + size));
+  }
+  return chunks;
+}
+
 /**
- * Layered DAG layout (ADR-0011): @dagrejs/dagre positions nodes left-to-right
- * by dependency rank; each layer is rendered as a column of parallelizable
- * issues with a `L<n> · <count> 项可并发` header.
+ * Layered DAG layout: one column group per dependency layer, at most
+ * `DAG_MAX_ROWS_PER_COLUMN` nodes stacked per column (overflow wraps into a
+ * sibling column of the same layer). Columns spread across the target width so
+ * the canvas fills the page, and height stays bounded so bottom nodes are
+ * reachable by normal page scroll.
  */
 export function computeIssueDagLayout(input: IssueDagLayoutInput): IssueDagLayout {
   const issues = [...input.issues].sort((a, b) => a.number - b.number || a.id.localeCompare(b.id));
@@ -172,29 +187,58 @@ export function computeIssueDagLayout(input: IssueDagLayoutInput): IssueDagLayou
     for (const id of layer) layerIndexById.set(id, index);
   });
 
-  const graph = new dagre.graphlib.Graph();
-  graph.setGraph({
-    rankdir: "LR",
-    nodesep: DAG_NODE_SEP,
-    ranksep: DAG_RANK_SEP,
-    marginx: DAG_MARGIN_X,
-    marginy: DAG_MARGIN_TOP,
-  });
-  graph.setDefaultEdgeLabel(() => ({}));
+  const issueById = new Map(issues.map((issue) => [issue.id, issue]));
+  const columns: Array<{ layerIndex: number; ids: string[] }> = [];
+  for (let layerIndex = 0; layerIndex < layers.length; layerIndex += 1) {
+    for (const ids of chunk(layers[layerIndex], DAG_MAX_ROWS_PER_COLUMN)) {
+      columns.push({ layerIndex, ids });
+    }
+  }
 
-  for (const issue of issues) {
-    graph.setNode(issue.id, { width: DAG_NODE_WIDTH, height: DAG_NODE_HEIGHT });
-  }
-  for (const pair of pairs) {
-    graph.setEdge(pair.source, pair.target);
-  }
-  dagre.layout(graph);
+  const minWidth =
+    DAG_MARGIN_X * 2 +
+    columns.length * DAG_NODE_WIDTH +
+    Math.max(0, columns.length - 1) * DAG_COLUMN_GAP_MIN;
+  const targetWidth = Math.max(
+    input.width ?? DAG_CANVAS_WIDTH,
+    DAG_CANVAS_MIN_WIDTH,
+    minWidth,
+  );
+  const columnGap =
+    columns.length > 1
+      ? Math.max(
+          DAG_COLUMN_GAP_MIN,
+          (targetWidth - DAG_MARGIN_X * 2 - columns.length * DAG_NODE_WIDTH) /
+            (columns.length - 1),
+        )
+      : 0;
+
+  const maxRows = Math.max(...columns.map((column) => column.ids.length));
+  const fullHeight = maxRows * DAG_NODE_HEIGHT + Math.max(0, maxRows - 1) * DAG_ROW_GAP;
+  const height = Math.max(
+    DAG_MIN_HEIGHT,
+    DAG_MARGIN_TOP + fullHeight + DAG_MARGIN_BOTTOM,
+  );
+
+  const positionById = new Map<string, { x: number; y: number }>();
+  const layerStartX = new Map<number, number>();
+  columns.forEach((column, columnIndex) => {
+    const x = DAG_MARGIN_X + columnIndex * (DAG_NODE_WIDTH + columnGap);
+    if (!layerStartX.has(column.layerIndex)) layerStartX.set(column.layerIndex, x);
+    const columnHeight =
+      column.ids.length * DAG_NODE_HEIGHT + Math.max(0, column.ids.length - 1) * DAG_ROW_GAP;
+    const startY = DAG_MARGIN_TOP + (fullHeight - columnHeight) / 2;
+    column.ids.forEach((id, rowIndex) => {
+      positionById.set(id, {
+        x,
+        y: startY + rowIndex * (DAG_NODE_HEIGHT + DAG_ROW_GAP),
+      });
+    });
+  });
 
   const statusById = new Map(issues.map((issue) => [issue.id, issue.status]));
   const nodes: DagLayoutNode[] = issues.map((issue) => {
-    const position = graph.node(issue.id) as { x?: number; y?: number } | undefined;
-    const centerX = typeof position?.x === "number" ? position.x : DAG_MARGIN_X + DAG_NODE_WIDTH / 2;
-    const centerY = typeof position?.y === "number" ? position.y : DAG_MARGIN_TOP + DAG_NODE_HEIGHT / 2;
+    const position = positionById.get(issue.id) ?? { x: DAG_MARGIN_X, y: DAG_MARGIN_TOP };
     return {
       id: issue.id,
       key: issue.key,
@@ -203,15 +247,14 @@ export function computeIssueDagLayout(input: IssueDagLayoutInput): IssueDagLayou
       priority: issue.priority,
       blocked: issue.blocked,
       assignee: issue.assignee_agent_key ?? null,
-      x: Math.round(centerX - DAG_NODE_WIDTH / 2),
-      y: Math.round(centerY - DAG_NODE_HEIGHT / 2),
+      x: Math.round(position.x),
+      y: Math.round(position.y),
       width: DAG_NODE_WIDTH,
       height: DAG_NODE_HEIGHT,
       layerIndex: layerIndexById.get(issue.id) ?? 0,
     };
   });
 
-  const nodeById = new Map(nodes.map((node) => [node.id, node]));
   const edges: DagLayoutEdge[] = pairs.map((pair) => ({
     id: `${pair.source}->${pair.target}`,
     source: pair.source,
@@ -219,28 +262,21 @@ export function computeIssueDagLayout(input: IssueDagLayoutInput): IssueDagLayou
     hot:
       statusById.get(pair.source) === "in_progress" ||
       statusById.get(pair.target) === "in_progress",
+    done: statusById.get(pair.target) === "done",
   }));
 
   const dagLayers: DagLayer[] = layers.map((ids, index) => {
-    const layerNodes = ids
-      .map((id) => nodeById.get(id))
-      .filter((node): node is DagLayoutNode => Boolean(node));
-    const minX = Math.min(...layerNodes.map((node) => node.x));
+    const count = ids.filter((id) => issueById.has(id)).length;
     return {
       index,
-      label: dagLayerLabel(index, layerNodes.length),
+      label: dagLayerLabel(index, count),
       issueIds: ids,
-      count: layerNodes.length,
-      concurrent: layerNodes.length > 1,
-      x: Math.round(minX),
+      count,
+      concurrent: count > 1,
+      x: Math.round(layerStartX.get(index) ?? DAG_MARGIN_X),
       y: 10,
     };
   });
 
-  const maxRight = Math.max(...nodes.map((node) => node.x + node.width));
-  const maxBottom = Math.max(...nodes.map((node) => node.y + node.height));
-  const width = Math.max(maxRight + DAG_MARGIN_X, ...dagLayers.map((layer) => layer.x + 160));
-  const height = Math.max(maxBottom + DAG_MARGIN_BOTTOM, DAG_MARGIN_TOP + DAG_NODE_HEIGHT);
-
-  return { nodes, edges, layers: dagLayers, width, height };
+  return { nodes, edges, layers: dagLayers, width: Math.round(targetWidth), height: Math.round(height) };
 }

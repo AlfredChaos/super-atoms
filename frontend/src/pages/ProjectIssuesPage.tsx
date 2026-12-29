@@ -18,10 +18,7 @@ import {
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { describeError } from "@/lib/error-text";
-import {
-  countIssueDistribution,
-  type BoardDropTarget,
-} from "@/lib/issue-board";
+import type { BoardDropTarget } from "@/lib/issue-board";
 import {
   useMoveIssueStatus,
   useProject,
@@ -58,7 +55,6 @@ export default function ProjectIssuesPage() {
   const issues = issuesQuery.data ?? [];
   const agents = agentsQuery.data ?? [];
   const agentNames = new Map(agents.map((agent) => [agent.id, agent.name]));
-  const distribution = countIssueDistribution(issues);
 
   function handleMoveIssue(target: BoardDropTarget) {
     moveIssue.mutate({ issueId: target.issueId, status: target.toStatus });
@@ -81,7 +77,7 @@ export default function ProjectIssuesPage() {
         data-testid="project-issues-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
-        <div className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6">
+        <div className="mx-auto max-w-[1120px] px-4 py-8 sm:px-8 lg:px-10">
           <ErrorState
             title="项目加载失败"
             message={describeError(projectQuery.error)}
@@ -104,7 +100,7 @@ export default function ProjectIssuesPage() {
         data-testid="project-issues-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
-        <div className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6">
+        <div className="mx-auto max-w-[1120px] px-4 py-8 sm:px-8 lg:px-10">
           <EmptyState
             title="项目不存在"
             description="未找到该项目，可能已被移除或当前会话无权访问。"
@@ -126,19 +122,21 @@ export default function ProjectIssuesPage() {
       data-testid="project-issues-page"
       className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
     >
-      <div className="mx-auto max-w-[1280px] px-4 py-5 sm:px-6 sm:py-6">
+      <div className="mx-auto w-full max-w-[1120px] px-4 pt-6 pb-16 sm:px-8 lg:px-10 lg:pt-8 lg:pb-12">
         <nav
           aria-label="面包屑"
-          className="mb-3 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground"
+          className="mb-3.5 flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground"
         >
           <Link
             to="/projects"
-            className="inline-flex items-center gap-1 rounded-full px-2 py-1 transition-colors hover:bg-muted hover:text-foreground"
+            className="-ml-1.5 inline-flex items-center gap-1 rounded-[7px] px-[7px] py-[3px] transition-colors hover:bg-[#2A2320]/[0.06] hover:text-foreground"
           >
             <ArrowLeftIcon className="size-3" aria-hidden="true" />
             所有项目
           </Link>
-          <span aria-hidden="true">/</span>
+          <span aria-hidden="true" className="opacity-50">
+            /
+          </span>
           <Link
             to={`/projects/${project.id}`}
             data-testid="project-detail-link"
@@ -146,7 +144,9 @@ export default function ProjectIssuesPage() {
           >
             {name}
           </Link>
-          <span aria-hidden="true">/</span>
+          <span aria-hidden="true" className="opacity-50">
+            /
+          </span>
           <span className="text-foreground">Issues</span>
         </nav>
 
@@ -154,18 +154,18 @@ export default function ProjectIssuesPage() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="flex items-center gap-2 text-[22px] font-bold leading-tight tracking-tight text-foreground">
+                <h1 className="flex items-center gap-2 font-display text-[27px] leading-[1.15] font-extrabold tracking-[-0.022em] text-foreground">
                   <SquareKanbanIcon className="size-5 text-primary" aria-hidden="true" />
                   Issues
                 </h1>
                 <ProjectStatusPill status={project.status} />
                 <ProjectPriorityTag priority={project.priority} />
-                <span className="text-[11.5px] text-muted-foreground">
-                  {distribution.done}/{distribution.total} 已完成
-                </span>
               </div>
+              <p className="mt-1.5 max-w-[64ch] text-[13px] leading-[1.65] text-body">
+                {name}：按状态查看看板，或切换到依赖图查看分层、并行与阻塞关系。
+              </p>
             </div>
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 pt-1">
               <Button size="sm" variant="outline" asChild>
                 <Link to={`/projects/${project.id}/workspace`} data-testid="project-workspace-link">
                   打开工作台
@@ -197,16 +197,18 @@ export default function ProjectIssuesPage() {
         )}
 
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold tracking-tight">看板</h2>
-            <span className="font-mono text-[11px] text-muted-foreground">
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-[13px] leading-none font-bold tracking-[-0.01em] text-foreground">
+              {view === "board" ? "看板" : "依赖图"}
+            </h2>
+            <span className="font-mono text-[10px] text-muted-foreground">
               {issues.length} 个
             </span>
           </div>
           <div
             role="tablist"
             aria-label="Issue 视图"
-            className="flex items-center gap-1 rounded-full border border-border bg-card p-1"
+            className="inline-flex h-7 items-center rounded-full bg-[#2A2320]/[0.06] p-0.5"
           >
             <button
               type="button"
@@ -214,13 +216,13 @@ export default function ProjectIssuesPage() {
               aria-selected={view === "board"}
               onClick={() => setView("board")}
               className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs transition-colors",
+                "inline-flex h-6 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold transition-colors",
                 view === "board"
-                  ? "bg-secondary font-medium text-foreground"
+                  ? "bg-white text-foreground shadow-[0_1px_4px_rgba(90,55,30,0.14)]"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <SquareKanbanIcon className="size-3.5" aria-hidden="true" />
+              <SquareKanbanIcon className="size-3" aria-hidden="true" />
               看板
             </button>
             <button
@@ -229,13 +231,13 @@ export default function ProjectIssuesPage() {
               aria-selected={view === "dag"}
               onClick={() => setView("dag")}
               className={cn(
-                "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs transition-colors",
+                "inline-flex h-6 items-center gap-1 rounded-full px-3 text-[11.5px] font-semibold transition-colors",
                 view === "dag"
-                  ? "bg-secondary font-medium text-foreground"
+                  ? "bg-white text-foreground shadow-[0_1px_4px_rgba(90,55,30,0.14)]"
                   : "text-muted-foreground hover:text-foreground",
               )}
             >
-              <NetworkIcon className="size-3.5" aria-hidden="true" />
+              <NetworkIcon className="size-3" aria-hidden="true" />
               依赖图
             </button>
           </div>
@@ -315,7 +317,6 @@ export default function ProjectIssuesPage() {
           key={selectedIssueId}
           projectId={projectId}
           issueId={selectedIssueId}
-          issues={issues.length > 0 ? issues : (dagQuery.data?.items ?? [])}
           agents={agents}
           onClose={() => setSelectedIssueId(null)}
         />

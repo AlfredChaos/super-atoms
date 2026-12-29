@@ -71,6 +71,22 @@
     --panel: #FFFFFF;
     --panel2: #F8F3ED;
     --line: #EDE5DC;
+    /* Semantic radius/shadow tokens for project pages (Muse §0). The Tailwind
+       radius scale stays untouched so buttons/dialogs outside these pages keep
+       their existing geometry. */
+    --radius-panel: 20px;
+    --radius-card: 16px;
+    --radius-card-sm: 14px;
+    --radius-node: 12px;
+    --radius-cell: 10px;
+    --radius-chip: 6px;
+    --shadow-row: 0 4px 14px rgba(104, 62, 38, 0.035);
+    --shadow-row-hover: 0 10px 24px rgba(104, 62, 38, 0.08);
+    --shadow-card: 0 4px 12px rgba(104, 62, 38, 0.045);
+    --shadow-card-hover: 0 9px 20px rgba(104, 62, 38, 0.09);
+    --shadow-panel: 0 10px 28px rgba(104, 62, 38, 0.06);
+    --hairline: #EDE4DA;
+    --paper-2: #F8F3ED;
     --ink: #2A2320;
     --body: #5D534D;
     --muted: #70665D;

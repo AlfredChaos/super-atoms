@@ -120,6 +120,27 @@ describe("computeIssueDagLayout", () => {
     expect(layout.nodes).toHaveLength(2);
   });
 
+  it("wraps layers with more than 3 nodes into sibling sub-columns and keeps height bounded", () => {
+    const nodes = Array.from({ length: 7 }, (_, index) => makeIssue(`i_${index + 1}`, index + 1));
+    const layout = computeIssueDagLayout({
+      issues: nodes,
+      layers: [nodes.map((node) => node.id)],
+      width: 1036,
+    });
+    expect(layout.nodes).toHaveLength(7);
+    const xs = [...new Set(layout.nodes.map((node) => node.x))].sort((a, b) => a - b);
+    expect(xs).toHaveLength(3);
+    for (const x of xs) {
+      expect(layout.nodes.filter((node) => node.x === x).length).toBeLessThanOrEqual(3);
+    }
+    expect(layout.height).toBeLessThanOrEqual(400);
+    expect(layout.width).toBeGreaterThanOrEqual(1036);
+    for (const node of layout.nodes) {
+      expect(node.y).toBeGreaterThanOrEqual(0);
+      expect(node.y + node.height).toBeLessThanOrEqual(layout.height);
+    }
+  });
+
   it("returns an empty layout for no issues", () => {
     expect(computeIssueDagLayout({ issues: [] })).toEqual({
       nodes: [],

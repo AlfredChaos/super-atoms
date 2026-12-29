@@ -1,0 +1,85 @@
+{
+  "base": "http://127.0.0.1:4173",
+  "project": "p_fcff775cd718",
+  "shots": [
+    "01-projects-1440x900.png",
+    "02-project-detail-1440x900.png",
+    "03-issues-board-1440x900.png",
+    "04-issue-drawer-1440x900.png",
+    "05-issues-dag-full-1440x900.png",
+    "06-issues-dag-scroll-1440x900.png",
+    "01-projects-390x844.png",
+    "02-project-detail-390x844.png",
+    "03-issues-board-390x844.png",
+    "04-issue-drawer-390x844.png",
+    "05-issues-dag-full-390x844.png",
+    "06-issues-dag-scroll-390x844.png"
+  ],
+  "console": [],
+  "checks": {
+    "list": {
+      "rowRadius": "16px",
+      "rowShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(104, 62, 38, 0.035) 0px 4px 14px 0px",
+      "rowPadding": "13px 16px",
+      "headerColumns": "468px 78px 86px 104px 96px 116px",
+      "subtitle": "所有产品项目：状态、优先级、负责人、时间与 Issue 进度。点进任意项目查看 Issues 看板与依赖图。"
+    },
+    "detail": {
+      "statCount": 6,
+      "statRadius": "10px",
+      "statBg": "oklab(0.263024 0.00857387 0.00844814 / 0.03)",
+      "gridCols": "341.328px 341.328px 341.344px",
+      "backgroundRadius": "16px"
+    },
+    "board": {
+      "columnRadius": "16px",
+      "columnBg": "rgb(248, 243, 237)",
+      "columnBorder": "0px",
+      "columnPadding": "10px",
+      "cardRadius": "14px",
+      "cardShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(104, 62, 38, 0.043) 0px 4px 12px 0px"
+    },
+    "drawer": {
+      "width": 400,
+      "height": 900,
+      "bg": "rgb(255, 255, 255)",
+      "boxShadow": "rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 0px 0px, rgba(60, 40, 20, 0.14) -22px 0px 60px 0px",
+      "hasScrim": false,
+      "scrollHeight": 843,
+      "clientHeight": 843
+    },
+    "dag": {
+      "dagWidth": 1040,
+      "dagRadius": "18px",
+      "canvasWidth": 1006,
+      "canvasHeight": 360,
+      "nodeCount": 8,
+      "nodeHeight": 92,
+      "nodeRadius": "100%",
+      "layerLabels": [
+        "L1 · 2 项可并发",
+        "L2 · 1 项",
+        "L3 · 2 项可并发",
+        "L4 · 2 项可并发",
+        "L5 · 1 项"
+      ],
+      "lastNodeBottomDoc": 407.234375,
+      "viewportHeight": 900,
+      "pageScrollHeight": 900
+    },
+    "dagScroll_1440x900": {
+      "top": 315.234375,
+      "bottom": 407.234375,
+      "viewportHeight": 900,
+      "visible": true,
+      "scrollY": 0
+    },
+    "dagScroll_390x844": {
+      "top": 468.171875,
+      "bottom": 560.171875,
+      "viewportHeight": 844,
+      "visible": true,
+      "scrollY": 0
+    }
+  }
+}

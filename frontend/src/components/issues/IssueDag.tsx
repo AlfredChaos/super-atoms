@@ -1,6 +1,5 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Background,
   Handle,
   MarkerType,
   Position,
@@ -10,12 +9,31 @@ import {
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { CircleAlertIcon } from "lucide-react";
+import { CircleAlertIcon, UserIcon } from "lucide-react";
 import { cn } from "cn";
 
-import { ISSUE_PRIORITY_LABELS, ISSUE_STATUS_LABELS } from "@/lib/issue-board";
-import { computeIssueDagLayout, type IssueDagLayoutInput } from "@/lib/issue-dag";
-import type { Issue, IssueDagEdge, IssuePriority, IssueStatus } from "@/lib/types";
+import { BotAvatar } from "@/components/BotAvatar";
+import { IssuePriorityTag } from "@/components/issues/IssueBoard";
+import { ISSUE_STATUS_LABELS, assigneeLabel } from "@/lib/issue-board";
+import {
+  DAG_CANVAS_WIDTH,
+  computeIssueDagLayout,
+  type IssueDagLayoutInput,
+} from "@/lib/issue-dag";
+import type {
+  Issue,
+  IssueAssigneeType,
+  IssueDagEdge,
+  IssuePriority,
+  IssueStatus,
+} from "@/lib/types";
+
+const STATUS_DOT: Record<IssueStatus, string> = {
+  todo: "#B9ADA0",
+  in_progress: "#B04619",
+  in_review: "#B5852E",
+  done: "#2A6E52",
+};
 
 interface IssueNodeData extends Record<string, unknown> {
   issueId: string;
@@ -24,10 +42,46 @@ interface IssueNodeData extends Record<string, unknown> {
   status: IssueStatus;
   priority: IssuePriority;
   blocked: boolean;
-  activeTicketId: string | null;
+  assigneeType: IssueAssigneeType;
+  assigneeKey: string | null;
+  assigneeName: string;
+  estimate: number | null;
+  depsCount: number;
 }
 
 type IssueFlowNode = Node<IssueNodeData, "issue">;
+
+function DagAssignee({
+  type,
+  agentKey,
+  name,
+}: {
+  type: IssueAssigneeType;
+  agentKey: string | null;
+  name: string;
+}) {
+  if (type === "agent" && agentKey) {
+    return <BotAvatar agent={agentKey} size={16} label={`${name} avatar`} className="shrink-0" />;
+  }
+  if (type === "owner") {
+    return (
+      <span
+        className="grid size-4 shrink-0 place-items-center rounded-full bg-[#EEE9E3] font-display text-[7.5px] font-bold text-primary"
+        aria-hidden="true"
+      >
+        {name.trim().charAt(0) || "O"}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="grid size-4 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+      aria-hidden="true"
+    >
+      <UserIcon className="size-2.5" />
+    </span>
+  );
+}
 
 function IssueNodeView({ data, selected }: NodeProps<IssueFlowNode>) {
   const statusLabel = ISSUE_STATUS_LABELS[data.status] ?? data.status;
@@ -35,8 +89,8 @@ function IssueNodeView({ data, selected }: NodeProps<IssueFlowNode>) {
   return (
     <div
       className={cn(
-        "flex h-full w-full flex-col gap-1.5 rounded-xl border bg-card p-2.5 text-left shadow-sm",
-        data.status === "in_progress" && "border-primary/60 ring-1 ring-primary/25",
+        "flex h-full w-full flex-col gap-[5px] rounded-[12px] border border-[#EDE4DA] bg-white px-[10px] pt-[9px] pb-[8px] text-left shadow-[0_6px_16px_rgba(104,62,38,0.06)] transition-[transform,box-shadow,border-color] duration-150 hover:-translate-y-px hover:border-[#E2D0BE] hover:shadow-[0_10px_22px_rgba(104,62,38,0.10)]",
+        data.status === "in_progress" && "border-[#D9A98F] ring-1 ring-[#B04619]/15",
         data.status === "done" && "opacity-80",
         showBlocked && "border-destructive/40",
         selected && "ring-2 ring-ring",
@@ -49,37 +103,38 @@ function IssueNodeView({ data, selected }: NodeProps<IssueFlowNode>) {
         position={Position.Left}
         className="!size-1.5 !border-0 !bg-transparent !opacity-0"
       />
-      <div className="flex items-center justify-between gap-1">
-        <span className="font-mono text-[10px] text-muted-foreground">{data.issueKey}</span>
-        <span className="flex items-center gap-1">
-          {showBlocked && (
-            <CircleAlertIcon className="size-3 text-destructive" aria-hidden="true" />
-          )}
-          <span
-            className={cn(
-              "rounded-full px-1.5 py-0.5 text-[9.5px] font-medium",
-              data.status === "done"
-                ? "bg-success-soft text-success"
-                : data.status === "in_progress"
-                  ? "bg-primary/10 text-primary"
-                  : "bg-secondary text-muted-foreground",
-            )}
-          >
-            {statusLabel}
-          </span>
-        </span>
+      <div className="flex items-center gap-1.5 font-mono text-[9px] text-muted-foreground">
+        <span
+          className="size-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: STATUS_DOT[data.status] }}
+          aria-hidden="true"
+        />
+        <span>{data.issueKey}</span>
+        {showBlocked && (
+          <CircleAlertIcon className="size-2.5 shrink-0 text-destructive" aria-hidden="true" />
+        )}
+        <span className="sr-only">{statusLabel}</span>
+        <IssuePriorityTag priority={data.priority} className="ml-auto text-[9px]" />
       </div>
-      <span className="line-clamp-2 text-[12px] font-medium leading-snug text-foreground">
+      <span
+        title={data.title}
+        className={cn(
+          "line-clamp-2 text-[11.5px] leading-[1.4] font-semibold text-foreground",
+          data.status === "done" && "text-body",
+        )}
+      >
         {data.title}
       </span>
-      <span className="mt-auto flex items-center justify-between text-[10px] text-muted-foreground">
-        <span>优先级 {ISSUE_PRIORITY_LABELS[data.priority] ?? data.priority}</span>
-        {data.activeTicketId && (
-          <span className="font-mono" title="活跃 Ticket">
-            ticket
-          </span>
+      <div className="mt-auto flex min-w-0 items-center gap-1 text-[9px] text-muted-foreground">
+        <DagAssignee type={data.assigneeType} agentKey={data.assigneeKey} name={data.assigneeName} />
+        <span className="max-w-[46px] truncate">{data.assigneeName}</span>
+        {data.estimate !== null && data.estimate !== undefined && (
+          <span className="font-mono">{data.estimate} pt</span>
         )}
-      </span>
+        <span className="ml-auto font-mono whitespace-nowrap">
+          {data.depsCount > 0 ? `依赖 ${data.depsCount}` : "无前置"}
+        </span>
+      </div>
       <Handle
         type="source"
         position={Position.Right}
@@ -98,53 +153,83 @@ export interface IssueDagProps {
   onOpenIssue: (issueId: string) => void;
 }
 
-/** Dependency DAG: @dagrejs/dagre layered layout rendered with React Flow. */
+/** Dependency DAG: layered columns (max 3 rows per column, overflow wraps) rendered with React Flow. */
 export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDagProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const [canvasWidth, setCanvasWidth] = useState(DAG_CANVAS_WIDTH);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    function measure() {
+      const width = Math.floor(element?.getBoundingClientRect().width ?? 0);
+      if (width > 0) setCanvasWidth(width);
+    }
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
   const layout = useMemo(
     () =>
       computeIssueDagLayout({
         issues,
         edges,
         layers,
+        width: canvasWidth,
       } satisfies IssueDagLayoutInput),
-    [issues, edges, layers],
+    [issues, edges, layers, canvasWidth],
   );
+
+  const issueById = useMemo(() => new Map(issues.map((issue) => [issue.id, issue])), [issues]);
 
   const flowNodes = useMemo<IssueFlowNode[]>(
     () =>
-      layout.nodes.map((node) => ({
-        id: node.id,
-        type: "issue",
-        position: { x: node.x, y: node.y },
-        width: node.width,
-        height: node.height,
-        data: {
-          issueId: node.id,
-          issueKey: node.key,
-          title: node.title,
-          status: node.status,
-          priority: node.priority,
-          blocked: node.blocked,
-          activeTicketId:
-            issues.find((issue) => issue.id === node.id)?.active_ticket_id ?? null,
-        },
-      })),
-    [layout.nodes, issues],
+      layout.nodes.map((node) => {
+        const issue = issueById.get(node.id);
+        return {
+          id: node.id,
+          type: "issue",
+          position: { x: node.x, y: node.y },
+          width: node.width,
+          height: node.height,
+          data: {
+            issueId: node.id,
+            issueKey: node.key,
+            title: node.title,
+            status: node.status,
+            priority: node.priority,
+            blocked: node.blocked,
+            assigneeType: issue?.assignee_type ?? "none",
+            assigneeKey: issue?.assignee_agent_key ?? null,
+            assigneeName: issue ? assigneeLabel(issue) : "未分配",
+            estimate: issue?.estimate ?? null,
+            depsCount: issue?.depends_on?.length ?? 0,
+          },
+        };
+      }),
+    [layout.nodes, issueById],
   );
 
   const flowEdges = useMemo<Edge[]>(
     () =>
       layout.edges.map((edge) => {
-        const color = edge.hot ? "#b04619" : "#c9b9a9";
+        const color = edge.hot ? "#BB7A5A" : edge.done ? "#D8CCBF" : "#C9B9A9";
         return {
           id: edge.id,
           source: edge.source,
           target: edge.target,
           type: "smoothstep",
           animated: false,
-          style: { stroke: color, strokeWidth: edge.hot ? 2 : 1.5 },
-          markerEnd: { type: MarkerType.ArrowClosed, color, width: 18, height: 18 },
-          data: { hot: edge.hot },
+          style: {
+            stroke: color,
+            strokeWidth: 1.5,
+            strokeDasharray: edge.done && !edge.hot ? "4 4" : undefined,
+          },
+          markerEnd: { type: MarkerType.ArrowClosed, color, width: 16, height: 16 },
+          data: { hot: edge.hot, done: edge.done },
         };
       }),
     [layout.edges],
@@ -153,7 +238,7 @@ export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDa
   if (layout.nodes.length === 0) {
     return (
       <div
-        className="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground"
+        className="rounded-[18px] border border-dashed border-[#EDE4DA] bg-white p-8 text-center text-xs text-muted-foreground"
         data-testid="issues-dag-empty"
       >
         暂无 Issue，创建后即可查看依赖分层。
@@ -161,41 +246,64 @@ export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDa
     );
   }
 
+  const maxConcurrent = Math.max(...layout.layers.map((layer) => layer.count), 0);
+
   return (
-    <div className="rounded-xl border border-border bg-card" data-testid="issues-dag">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
+    <div
+      className="rounded-[18px] border border-[#EDE4DA] bg-white px-4 pt-3.5 pb-[18px] shadow-[0_10px_28px_rgba(104,62,38,0.06)]"
+      data-testid="issues-dag"
+    >
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[11px] text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-5 bg-primary" />
-            依赖边（进行中高亮）
+            <i className="inline-block w-[22px] border-t-[1.5px] border-[#C9B9A9]" aria-hidden="true" />
+            箭头 = 前置依赖
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-0.5 w-5 bg-border" />
-            已完成依赖
+            <i
+              className="inline-block w-[22px] border-t-[1.5px] border-dashed border-[#C9B9A9]"
+              aria-hidden="true"
+            />
+            虚线 = 已完成
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <i
+              className="inline-block size-2 rounded-[2px] border border-[#2A6E52]/40 bg-[#E7F3EC]"
+              aria-hidden="true"
+            />
+            同列 = 可并发
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <i
+              className="inline-block size-2 rounded-[2px] border border-primary/55 bg-primary/25"
+              aria-hidden="true"
+            />
+            当前进行中
           </span>
         </div>
-        <span className="text-[11px] text-muted-foreground">
-          共 {layout.layers.length} 层 · {layout.nodes.length} 个 Issue
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {issues.length} 个 Issue · {layout.layers.length} 层依赖 · 最多 {maxConcurrent} 项可并发
         </span>
       </div>
-      <div className="scrollbar-thin overflow-auto">
+      <div ref={scrollRef} className="scrollbar-thin overflow-x-auto pb-1">
         <div
           className="relative"
-          style={{ width: layout.width, height: layout.height }}
+          style={{ width: layout.width, height: layout.height, minHeight: 360 }}
           data-testid="issues-dag-canvas"
         >
           {layout.layers.map((layer) => (
             <div
               key={layer.index}
               data-testid="dag-layer-label"
-              className="pointer-events-none absolute flex items-center gap-1.5 whitespace-nowrap font-mono text-[10px] text-muted-foreground"
+              className="pointer-events-none absolute flex items-center gap-1.5 font-mono text-[9.5px] tracking-[0.04em] whitespace-nowrap text-muted-foreground"
               style={{ left: layer.x, top: layer.y }}
             >
               <span
                 className={cn(
                   "inline-block size-1.5 rounded-full",
-                  layer.concurrent ? "bg-success" : "bg-muted-foreground/50",
+                  layer.concurrent ? "bg-[#2A6E52]/55" : "bg-muted-foreground/35",
                 )}
+                aria-hidden="true"
               />
               <span>{layer.label}</span>
             </div>
@@ -216,14 +324,11 @@ export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDa
             proOptions={{ hideAttribution: true }}
             style={{ width: layout.width, height: layout.height }}
             data-testid="issues-dag-flow"
-          >
-            <Background gap={18} size={1} color="#e5ded6" />
-          </ReactFlow>
+          />
         </div>
       </div>
-      <div className="border-t border-border px-3 py-2 text-[11px] text-muted-foreground">
-        每列一层 · 层内 Issue 可并发（{layout.layers.map((layer) => layer.label).join(" / ")}
-        ）· 点击节点查看详情
+      <div className="mt-1 text-[11px] text-muted-foreground">
+        每列一层 · 层内最多 3 行，超过自动换子列 · 点击节点查看详情
       </div>
     </div>
   );

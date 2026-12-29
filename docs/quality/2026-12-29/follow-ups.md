@@ -13,8 +13,8 @@
 | 影响范围 | 真实值仅 `SYSTEM_LLM_API_KEY`；`COMPOSIO_API_KEY` / `GITHUB_TOKEN` 等不在 owner 可引用名单（DB `provider_configs` 仅 1 条 system 默认 DeepSeek）。 |
 | 利用痕迹 | DB `provider_configs` 无 owner 行；web 日志窗口内 `/api/providers*` 仅 GET、无 POST/PUT/PATCH/DELETE。**无证据表明被利用，但不能排除**；建议轮换 DeepSeek key。 |
 | 修复（代码） | `#106 W10-FIX-A`（`1bbf21a`，已合入 main `1ba2633`）：owner/system secret scope 分离（owner 不可引用 `SYSTEM_LLM_API_KEY` 与 `BASE_SECRET_REFS` 运维 ref）、owner `base_url` SSRF 校验（loopback/私网/metadata/DNS 解析）、`tests/test_w10_fix_security.py` 15 项回归。 |
-| 修复（部署） | main `1ba2633` 紧急部署 Bangkok：镜像构建 → 备份 → rollout（web/worker/builder-sandbox）→ 复核 `GET /api/providers/secret-refs` 不再含 `SYSTEM_LLM_API_KEY`、`POST /api/providers` 用该 ref 返回 422 —— 状态见 `docs/implementation/deploy-log.md` §25 与 issue #111。 |
-| 后续动作 | ① 轮换线上 DeepSeek key（`llm-credentials` Secret）并重新注入；② `WEBHOOK_SECRET_KEY` 纳入 Secret（见 P1-1）；③ 长期：给匿名/共享演示环境加访问控制，避免公开可写 demo。 |
+| 修复（部署） | **已于 2026-12-29 11:44Z 上线 `main@1ba2633`（Bangkok；`deploy-log.md` §25、issue #111）**。实测复核：`GET /api/providers/secret-refs` 不再含 `SYSTEM_LLM_API_KEY`（7 项 owner ref 全部 `configured=false`）；`POST /api/providers` 用该 ref 返回 **422 `invalid_api_key_ref`**；`base_url` 指向 loopback / 169.254.169.254 均 **422 `invalid_base_url`**，未创建 probe provider；`/health/ready` ok；新 bundle `index-eiVR6eTW.js`；sandbox 新 securityContext + initContainer 且无 `COMPOSIO_API_KEY`；worker_id=19 周期任务 5 成功/0 失败、日志 0 ERROR/Traceback。 |
+| 后续动作 | ① **轮换线上 DeepSeek key**（需 Alfred 在 DeepSeek console 操作，再更新 `llm-credentials` Secret）；② `WEBHOOK_SECRET_KEY` 纳入 Secret（见 P1-1）；③ 长期：给匿名/共享演示环境加访问控制，避免公开可写 demo。 |
 
 ## 1. P1（应尽快：安全、数据正确性、可靠性）
 
@@ -24,7 +24,7 @@
 | P1-2 | owner 没有自己的密钥存储 | FIX-A 后 owner Provider 只能引用「未配置」的非运维 ref（运行期 `provider_key_missing`）；要支持自带模型 key 需真正的 owner secret store | F-01 修复副作用 | 设计 owner secret store（加密存储/按 owner 隔离），或系统代理 endpoint 白名单；补迁移与 API | L |
 | P1-3 | 沙箱隔离不彻底 | S-01 只做构建期静态拦截，同 uid 同进程仍可访问 `/tmp/build` 兄弟目录；WebSocket 仅静态校验；Pod 加固 manifest 未部署验证 | S-01、FIX-D 残余 | 每请求 Pod / 独立 uid / gVisor/nsjail；部署后验证 sandbox Pod securityContext | L |
 | P1-4 | 多副本前提失效 | 限流、事件锁、SSE 槽位、run 并发信号量均为**进程内**；扩到多副本会 N× 限流并绕过 run 准入（ticket 级 run claim 已 DB 化） | HA-01/19/36 | 限流/锁/槽位迁到 DB 或 Redis；加副本=2 集成测试 | M |
-| P1-5 | 自动备份未落地 | `backup-cronjob.yaml` 仅 manifest 未 apply；PVC 节点本地无离节点副本；共享演示 owner 公开可写，误删不可恢复 | I-02、FIX-D 未完成部分 | apply CronJob 并验证首次备份；离节点副本 + 恢复演练；纳入部署检查 | S |
+| P1-5 | 自动备份未落地 | `backup-cronjob.yaml` 已随 `1ba2633` 部署（`pvc/backups` + `cronjob/pg-backup`，deploy-log §25）；**首次运行（02:17 UTC）与 PVC 绑定待验证**；PVC 节点本地无离节点副本 | I-02、FIX-D 未完成部分 | 验证首次备份成功；离节点副本 + 恢复演练；纳入部署检查 | S |
 | P1-6 | 孤儿 inbox 事件停在 `received` | 非 transactional outbox；`_enqueue_*` 失败只 warning；`recover_stalled_jobs` 只覆盖 `doing` job | FIX-B 残余、F-03 | 周期重扫 `received` 事件 + 指标；回归测试 | S |
 | P1-7 | TLA+ 规格陈旧 / 缺模型 | `HitlResume.tla`（缺 watchdog failed、两步 STOP）、`PublishPointer.tla`（缺 failed 版本/preview link）未刷新；Version/Build 管线与 Idempotency 无模型；CI 未跑 TLC | `03-formal-gaps.md` | 刷新 2 个规格 + 新增 2 个模型；CI 跑 TLC（或 nightly） | M |
 | P1-8 | 锁序不一致可致 40P01 死锁 | `restore_version` 与 manual edit 落库路径锁序相反 | F-08 | 统一锁获取顺序（先 version 后 project 等）并加并发回归测试 | S |

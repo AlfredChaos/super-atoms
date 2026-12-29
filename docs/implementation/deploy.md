@@ -1033,3 +1033,50 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **回滚参考**：上一线上 SHA `db80abd371295c2233ad90d567fb7f9b82ac4c67`（§21）。schema 未变更（仍 `0004_platform_limits`），无需回退迁移；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:db80abd…`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 回 `ghcr.io/alfredchaos/super-atoms-sandbox:db80abd…`，随后 `rollout status`；ConfigMap/Secret 本次无改动无需回退；数据备份见 §22.2。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w7-p2-20261228T184517Z.dump`，建议纳入轮转。
 
+## 23. W8 全量上线记录（1e74bd8，2026-12-29）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要、非敏感配置键值与 HTTP/日志计数结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。全程未修改 Secret、未改 ConfigMap/Ingress/Service/PVC/NetworkPolicy、未删除演示数据、未调用真实 LLM。
+
+### 23.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `1e74bd8b669f1a08c307681a712aaf4cd2212f27`（W8 五片：合并 #85 `w8-a` 工作台/首页/画布/右栏 Muse 规格、#86 `w8-b` 项目三页+看板+DAG+Issue 抽屉、#87 `w8-c` Soul 人设后端 + 手动文件编辑 API；新增迁移 `0005_agent_soul` 与 `0006_manual_edit_source_type`） |
+| main push CI | [`52421792009`](https://github.com/AlfredChaos/super-atoms/actions/runs/52421792009)（`push`，2026-12-29T01:02:26Z → 01:08:54Z，结论 **success**）：`frontend` ✓（01:02:49→01:03:30Z）、`sandbox` ✓（01:02:49→01:04:50Z）、`backend` ✓（01:02:56→01:08:54Z），`images` 按设计 skipped |
+| 按需发布 run | [`52422746230`](https://github.com/AlfredChaos/super-atoms/actions/runs/52422746230)（`workflow_dispatch`，`publish_images=true`，`ref=main`，created 01:09:13Z；**attempt 2 结论 success**）：**attempt 1** `frontend` ✓（01:09:35→01:10:19Z）、`sandbox` ✓（01:09:35→01:11:21Z）、`backend` ✗（01:09:22→01:18:56Z，`tests/test_w3_security_webhooks_injection.py::test_webhook_signature_timestamp_disabled_and_rotation` 第 110 行 `assert 202 == 401`），`images` skipped；**attempt 2**（`gh run rerun --failed`，同 SHA、无代码改动）：`backend` ✓（01:19:40→01:29:01Z）、`images` ✓（01:29:08→01:30:36Z），`frontend`/`sandbox` 复用 attempt 1 结果。失败原因：该测试是既有的秒边界竞态——`now = int(time.time())` 后发 3 个请求，服务端用 `int(current.timestamp())` 判 `abs(diff) > 300`；若期间秒数进位，`now+301` 的实际差值降为 300 而返回 202。该测试与 `app/domain/webhooks.py` 均不在 `f7d57c6..1e74bd8` 改动范围内，同 SHA 的 push CI 通过；未修改代码或测试。 |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:1e74bd8b669f1a08c307681a712aaf4cd2212f27` → `sha256:3ec478c74d52f0fb8abb78240a17399eab4a718740e2117665abb1ddb95ac4b8`；`ghcr.io/alfredchaos/super-atoms-sandbox:1e74bd8b669f1a08c307681a712aaf4cd2212f27` → `sha256:0ab8b0b0a45c574c5e73073385e0cf28c70697234f5148e66f524ba7a9466a6e`；两包 token 流程 manifest GET 均 **HTTP 200** |
+| 清单差异（相对上一线上 `f7d57c6`） | `alembic/versions/` 新增 `0005_agent_soul.py`、`0006_manual_edit_source_type.py`（head 由 `0004_platform_limits` 前进到 `0006_manual_edit_source_type`）；`deploy/k8s/` 无变更；本次仅重建 migrate Job 并 `kubectl set image` 更新三个 Deployment |
+
+### 23.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| 部署前数据库备份 | 第一次（迁移前，01:04:04Z）：bangkok `~/backups/super-atoms-pre-w8-20261229T010404Z.dump`（**3,598,300 B**，`sha256:e772bb088b99759ba2141b5bdb840a36956c183a89848c34b1554d6bf372660e`，权限 600）；迁移前最新一次（01:31:00Z）：`~/backups/super-atoms-pre-w8-migrate-20261229T013100Z.dump`（**3,600,448 B**，`sha256:680b3169b6a093d9d0c1c3b67477073113f9ed3fab4bcbba9d0cdfe7c854c183`，权限 600）；均为 `pg_dump -Fc -d super_atoms`；备份前 `alembic_version=0004_platform_limits` |
+| 迁移 Job | 先 `kubectl -n super-atoms delete job migrate` 再用 `1e74bd8…` 镜像重建（Job manifest 取自 `kubectl kustomize deploy/k8s` 渲染后替换 `__IMAGE_TAG__`）；pod `migrate-dhfxw` **Complete 1/1**（11s）；日志：`Running upgrade 0004_platform_limits -> 0005_agent_soul, agent soul persona field` → `Running upgrade 0005_agent_soul -> 0006_manual_edit_source_type, allow manual_edit version source_type` → `alembic: head; procrastinate: already-present` |
+| 迁移后 schema 核对 | `alembic_version=0006_manual_edit_source_type`；`agent_definitions.soul` 列存在（`text NOT NULL DEFAULT ''`，注意 Soul 列落在 `agent_definitions` 表而非独立的 `agents` 表）；`ck_versions_source_type_valid` 为 `CHECK (source_type = ANY (ARRAY['chat','issue','restore','system','manual_edit']))` |
+| 部署方式 | `kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:1e74bd8…`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 为 `ghcr.io/alfredchaos/super-atoms-sandbox:1e74bd8…`；`rollout status deploy/web deploy/worker deploy/builder-sandbox --timeout=300s` 全部成功（新 Pod 创建约 01:31:29Z，旧 Pod 全部终止） |
+| 最终 Pod（01:33:52Z） | `web-66c4c4f66d-khknd`、`worker-84f7ccdf9b-5qzls`、`builder-sandbox-c59f6c9f5-qj6sk` 均 **Running 1/1、RESTARTS 0**，镜像 tag 均为 `1e74bd8…`；`migrate-dhfxw` Completed |
+| 沙箱内部 | 容器内 `/healthz` **200** `{"status":"ok","runtime":"node","chromium":"ok"}`；`worker` 经 Service `builder-sandbox:8080/healthz` **200** |
+| ConfigMap / Secret | 未修改。ConfigMap `web-config` 仍 30 键，关键项保持 `SYSTEM_LLM_ADAPTER=openai_like`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`、`DEMO_SHARED_OWNER=true`、`DEMO_DAILY_TOKEN_BUDGET=40000000`、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`、`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`；Secret 未读取/未改 |
+
+### 23.3 线上冒烟（只读，无 LLM）
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
+| `/health/ready` | **200** `{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"<脱敏>","adapter":"openai_like","default_model":"deepseek-flash"}}` |
+| 首页 `/` | **200** `text/html; charset=utf-8`，514 B；入口 bundle 由 `index-GB48gVAn.js` 变为 **`/assets/index-Cx_KLSpL.js`**，CSS 由 `index-BJv6rRmQ.css` 变为 `index-CqPtfh2f.css`；新 JS **200** 458,952 B `text/javascript; charset=utf-8` |
+| 页面路由 | `/projects`、`/settings`、`/skills`、`/console` 均 **200** `text/html; charset=utf-8` |
+| `/api/session`（无 Cookie） | **200**（`DEMO_SHARED_OWNER=true` 下按共享演示身份解析） |
+| 共享演示身份 | `POST /api/session/bootstrap` **200**（既有共享 owner 复用，未新建）；带 Cookie `GET /api/session` **200**：`authenticated=true`、`project_count=2`、`system_provider_ok=true`、`features.demo_shared_owner=true`、`limits.quota_enforcement=enforced`；两个既有演示项目（`SA`/`P01`）保留，未删除/未修改演示数据 |
+| Worker 日志（新 pod 启动 01:31:31Z，`worker_id=17`，观察至 01:33:52Z） | 2 分钟窗口 31 行：`Traceback`=**0**、`crashed`=**0**、`KeyError`=**0**、`level=ERROR`=**0** |
+| 周期任务（DB `procrastinate_jobs`） | `worker_id=17` 共 4 个任务全部 `succeeded`（failed=**0**），id `2983..2986`：`schedule_scan_periodic` 2（2983、2985）、`dispatch_outbox_periodic` 2（2984、2986），结果均为 0 创建/0 派发；`watchdog_tick_periodic` 为 `*/5` 定时，启动窗口内未到点（最近一次 id 2979 状态 `succeeded`，由旧 worker 执行）；`alembic_version=0006_manual_edit_source_type` |
+| Web 日志（新 pod，01:31:20→01:33:52Z） | 71 行：`Traceback`=**0**、`level=ERROR`=**0**、`Logging error`=**0** |
+
+### 23.4 未决项与回滚
+
+- **本次无阻塞项**：push CI / 按需发布（attempt 2）/ 备份 / 迁移（0004→0006）/ rollout / 冒烟全部通过；未改 Secret、未改 ConfigMap、未改演示数据、未触发真实 LLM。
+- **已知 CI 脆弱点（非本分支回归）**：`tests/test_w3_security_webhooks_injection.py::test_webhook_signature_timestamp_disabled_and_rotation` 的 `now+301` 断言受秒边界截断影响偶发 202 而非 401；本次以同 SHA 重跑通过，后续如需根治应把测试时间戳改用 `now ± 360` 或冻结时钟（不在本次发布范围）。
+- **回滚参考**：上一线上 SHA `f7d57c6b611ef81b98fab61695f984db559e24ed`（§22）。数据库已前进到 `0006_manual_edit_source_type`（新增 `agent_definitions.soul` 列、扩展 `versions.source_type` CHECK 约束），按 §9 只前进不回退；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:f7d57c6b611ef81b98fab61695f984db559e24ed`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 回 `ghcr.io/alfredchaos/super-atoms-sandbox:f7d57c6b611ef81b98fab61695f984db559e24ed`，随后 `rollout status`；ConfigMap/Secret 本次无改动无需回退；数据备份见 §23.2。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w8-20261229T010404Z.dump` 与 `super-atoms-pre-w8-migrate-20261229T013100Z.dump`，建议纳入轮转。
+

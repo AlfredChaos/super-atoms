@@ -1,13 +1,16 @@
-import { lazy, Suspense, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDownIcon,
   FileCodeIcon,
   GitCompareIcon,
+  XIcon,
 } from "lucide-react";
 import { cn } from "cn";
 
 import { FileTree } from "@/components/ai-elements/file-tree";
 import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { describeBuildError, describeWorkspaceError, formatUnknownValue } from "@/lib/workspace-errors";
 import {
@@ -16,10 +19,17 @@ import {
   defaultDiffAgainst,
   defaultFileForVersion,
   diffAgainstOptions,
+  fileNameForPath,
 } from "@/lib/files";
 import { formatDuration, VERDICT_LABELS, VERSION_STATUS_LABELS } from "@/lib/format";
+import { qk } from "@/lib/query-keys";
 import { useProject, useVersion, useVersions } from "@/lib/queries";
-import { useVersionDiff, useVersionFile, useVersionFiles } from "@/lib/workspace-queries";
+import {
+  useSaveVersionFile,
+  useVersionDiff,
+  useVersionFile,
+  useVersionFiles,
+} from "@/lib/workspace-queries";
 import type { VersionDetail, VersionSummary } from "@/lib/types";
 // CodeMirror 6 and @codemirror/merge are heavy; keep them out of the FilesTab
 // shell chunk and load each viewer only when its mode is actually opened.
@@ -54,6 +64,10 @@ export default function FilesTab({ projectId }: FilesTabProps) {
   const versionsQuery = useVersions(projectId);
   const versions = useMemo(() => versionsQuery.data ?? [], [versionsQuery.data]);
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [awaitingVersionId, setAwaitingVersionId] = useState<string | null>(null);
+  const [hasUnsavedDrafts, setHasUnsavedDrafts] = useState(false);
+  const [pendingVersionId, setPendingVersionId] = useState<string | null>(null);
 
   const fallbackId = useMemo(() => {
     const headId = projectQuery.data?.head_version_id ?? null;
@@ -66,6 +80,45 @@ export default function FilesTab({ projectId }: FilesTabProps) {
       ? selectedVersionId
       : fallbackId;
   const selectedVersion = versions.find((version) => version.id === selectedId) ?? null;
+
+  // After an edit creates a new version, refresh until the async build/eval
+  // finishes (SSE `version.updated` may also flip it to verified first).
+  useEffect(() => {
+    if (!awaitingVersionId) return;
+    const awaiting = versions.find((version) => version.id === awaitingVersionId);
+    if (!awaiting) return;
+    if (awaiting.status === "verified" || awaiting.status === "failed") {
+      setAwaitingVersionId(null);
+      setNotice(
+        awaiting.status === "verified"
+          ? `新版本 V${awaiting.number} 已构建完成并通过验证，可以预览。`
+          : `新版本 V${awaiting.number} 构建或验证失败，请查看「构建与验收」。`,
+      );
+    }
+  }, [awaitingVersionId, versions]);
+
+  function handleFileSaved(savedVersion: VersionSummary) {
+    setSelectedVersionId(savedVersion.id);
+    setAwaitingVersionId(
+      savedVersion.status === "verified" || savedVersion.status === "failed"
+        ? null
+        : savedVersion.id,
+    );
+    setNotice(
+      savedVersion.status === "failed"
+        ? `已保存，新版本 V${savedVersion.number} 构建失败，请查看「构建与验收」。`
+        : `已保存，正在构建新版本（V${savedVersion.number}）…`,
+    );
+  }
+
+  function handleVersionSelect(nextId: string) {
+    if (nextId === selectedId) return;
+    if (hasUnsavedDrafts) {
+      setPendingVersionId(nextId);
+      return;
+    }
+    setSelectedVersionId(nextId);
+  }
 
   if (versionsQuery.isLoading) {
     return <LoadingState label="正在加载版本列表…" className="min-h-60" />;
@@ -96,7 +149,7 @@ export default function FilesTab({ projectId }: FilesTabProps) {
               aria-label="选择版本"
               className="h-7 w-auto max-w-[200px] text-xs font-semibold"
               value={selectedId ?? ""}
-              onChange={setSelectedVersionId}
+              onChange={handleVersionSelect}
             >
               {versions.map((version) => (
                 <option key={version.id} value={version.id}>
@@ -126,12 +179,67 @@ export default function FilesTab({ projectId }: FilesTabProps) {
               </span>
             )}
           </div>
+          {notice && (
+            <div
+              role="status"
+              data-testid="files-save-notice"
+              className="ux-toast mx-3 mb-2 flex items-start gap-2 rounded-lg bg-success-soft px-2.5 py-1.5 text-xs text-success"
+            >
+              <span className="min-w-0 flex-1 break-words">{notice}</span>
+              <button
+                type="button"
+                aria-label="关闭保存提示"
+                data-testid="files-save-notice-close"
+                className="shrink-0 rounded p-0.5 hover:bg-success/10"
+                onClick={() => setNotice(null)}
+              >
+                <XIcon className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          {pendingVersionId && (
+            <div
+              role="alertdialog"
+              aria-label="切换版本前确认"
+              data-testid="version-unsaved-confirm"
+              className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-2.5 py-1.5 text-[11px] text-warning"
+            >
+              <span className="min-w-0 flex-1">
+                当前版本有未保存的修改，切换版本会放弃这些修改。
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="destructive"
+                data-testid="version-unsaved-discard"
+                onClick={() => {
+                  setSelectedVersionId(pendingVersionId);
+                  setPendingVersionId(null);
+                }}
+              >
+                放弃修改并切换
+              </Button>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                data-testid="version-unsaved-cancel"
+                onClick={() => setPendingVersionId(null)}
+              >
+                取消
+              </Button>
+            </div>
+          )}
           {selectedVersion && selectedId && (
             <FilesContent
               key={selectedId}
+              projectId={projectId}
               version={selectedVersion}
               versionId={selectedId}
               versions={versions}
+              polling={selectedId === awaitingVersionId}
+              onSaved={handleFileSaved}
+              onDirtyChange={setHasUnsavedDrafts}
             />
           )}
         </>
@@ -269,15 +377,28 @@ function BuildEvalSummary({
   );
 }
 
+type PendingAction =
+  | { kind: "select"; path: string }
+  | { kind: "close"; path: string };
+
 function FilesContent({
+  projectId,
   version,
   versionId,
   versions,
+  polling,
+  onSaved,
+  onDirtyChange,
 }: {
+  projectId: string;
   version: VersionSummary;
   versionId: string;
   versions: VersionSummary[];
+  polling: boolean;
+  onSaved: (version: VersionSummary) => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
+  const queryClient = useQueryClient();
   const detailQuery = useVersion(versionId);
   const filesQuery = useVersionFiles(versionId);
   const detail = detailQuery.data ?? null;
@@ -294,6 +415,12 @@ function FilesContent({
   const [autoOpenDismissed, setAutoOpenDismissed] = useState(false);
   const [againstOverride, setAgainstOverride] = useState<string | null>(null);
   const [buildDetailsOpen, setBuildDetailsOpen] = useState(false);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const saveMutation = useSaveVersionFile();
+  const saving = saveMutation.isPending;
+  const dirtyPaths = useMemo(() => new Set(Object.keys(drafts)), [drafts]);
 
   const openTabs = useMemo(() => {
     if (openTabsState.length > 0) return openTabsState;
@@ -311,6 +438,25 @@ function FilesContent({
     effectiveActivePath,
     mode === "code" && Boolean(effectiveActivePath),
   );
+  const activeBaseline = contentQuery.data?.content ?? null;
+  const activeDraft =
+    effectiveActivePath !== null ? drafts[effectiveActivePath] : undefined;
+  const editorValue = activeDraft !== undefined ? activeDraft : activeBaseline;
+
+  useEffect(() => {
+    onDirtyChange(Object.keys(drafts).length > 0);
+  }, [drafts, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  useEffect(() => {
+    if (!polling) return;
+    const timer = window.setInterval(() => {
+      void queryClient.invalidateQueries({ queryKey: qk.version(versionId), exact: true });
+      void queryClient.invalidateQueries({ queryKey: qk.versions(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [polling, projectId, queryClient, versionId]);
 
   const againstOptions = useMemo(
     () => diffAgainstOptions(versions, version),
@@ -353,6 +499,100 @@ function FilesContent({
         setActivePath(next[Math.min(Math.max(index, 0), next.length - 1)] ?? null);
       }
     }
+  }
+
+  function requestOpenFile(path: string) {
+    if (path === effectiveActivePath) return;
+    if (effectiveActivePath && drafts[effectiveActivePath] !== undefined) {
+      setPendingAction({ kind: "select", path });
+      return;
+    }
+    openFile(path);
+  }
+
+  function requestCloseTab(path: string) {
+    if (drafts[path] !== undefined) {
+      setPendingAction({ kind: "close", path });
+      return;
+    }
+    closeTab(path);
+  }
+
+  function resolvePending(keepDraft: boolean) {
+    if (!pendingAction) return;
+    const action = pendingAction;
+    if (!keepDraft) {
+      const discardPath =
+        action.kind === "select" ? effectiveActivePath : action.path;
+      if (discardPath) {
+        setDrafts((previous) => {
+          if (!(discardPath in previous)) return previous;
+          const next = { ...previous };
+          delete next[discardPath];
+          return next;
+        });
+      }
+    }
+    if (action.kind === "select") openFile(action.path);
+    else closeTab(action.path);
+    setPendingAction(null);
+  }
+
+  function handleEditorChange(next: string) {
+    if (!effectiveActivePath) return;
+    const path = effectiveActivePath;
+    setDrafts((previous) => {
+      if (next === activeBaseline) {
+        if (!(path in previous)) return previous;
+        const nextDrafts = { ...previous };
+        delete nextDrafts[path];
+        return nextDrafts;
+      }
+      if (previous[path] === next) return previous;
+      return { ...previous, [path]: next };
+    });
+  }
+
+  function handleReset() {
+    if (!effectiveActivePath) return;
+    const path = effectiveActivePath;
+    setDrafts((previous) => {
+      if (!(path in previous)) return previous;
+      const next = { ...previous };
+      delete next[path];
+      return next;
+    });
+    setSaveError(null);
+  }
+
+  function handleSave() {
+    if (!effectiveActivePath || saving) return;
+    const path = effectiveActivePath;
+    const draft = drafts[path];
+    if (draft === undefined) return;
+    setSaveError(null);
+    saveMutation.mutate(
+      { projectId, versionId, path, content: draft },
+      {
+        onSuccess: (response) => {
+          const savedVersion = response.version;
+          if (savedVersion?.id) {
+            setDrafts((previous) => {
+              if (!(path in previous)) return previous;
+              const next = { ...previous };
+              delete next[path];
+              return next;
+            });
+            onSaved(savedVersion);
+          } else {
+            setSaveError("保存响应缺少新版本信息，请刷新后重试。");
+          }
+        },
+        onError: (error) => {
+          setSaveError(describeWorkspaceError(error, "保存失败，请重试"));
+        },
+      },
+    );
   }
 
   const rootLabel =
@@ -440,6 +680,48 @@ function FilesContent({
         ) : null}
       </div>
 
+      {pendingAction && (
+        <div
+          role="alertdialog"
+          aria-label="未保存修改确认"
+          data-testid="unsaved-confirm"
+          className="mx-3 mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning/30 bg-warning-soft px-2.5 py-1.5 text-[11px] text-warning"
+        >
+          <span className="min-w-0 flex-1">
+            「{fileNameForPath(pendingAction.kind === "select" ? (effectiveActivePath ?? pendingAction.path) : pendingAction.path)}」
+            有未保存的修改，
+            {pendingAction.kind === "select" ? "切换文件" : "关闭标签页"}前请确认。
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="unsaved-keep"
+            onClick={() => resolvePending(true)}
+          >
+            {pendingAction.kind === "select" ? "保留草稿并切换" : "保留草稿并关闭"}
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="destructive"
+            data-testid="unsaved-discard"
+            onClick={() => resolvePending(false)}
+          >
+            放弃修改
+          </Button>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            data-testid="unsaved-cancel"
+            onClick={() => setPendingAction(null)}
+          >
+            取消
+          </Button>
+        </div>
+      )}
+
       {filesQuery.isLoading ? (
         <LoadingState label="正在加载版本文件树…" className="min-h-52" />
       ) : filesQuery.error ? (
@@ -479,9 +761,17 @@ function FilesContent({
             <CodeViewer
               openTabs={openTabs}
               activePath={effectiveActivePath}
-              onSelectTab={openFile}
-              onCloseTab={closeTab}
-              content={contentQuery.data?.content ?? null}
+              onSelectTab={requestOpenFile}
+              onCloseTab={requestCloseTab}
+              content={activeBaseline}
+              value={editorValue}
+              dirtyPaths={dirtyPaths}
+              onChange={handleEditorChange}
+              onSave={handleSave}
+              onReset={handleReset}
+              saving={saving}
+              saveError={saveError}
+              onDismissSaveError={() => setSaveError(null)}
               loading={contentQuery.isLoading}
               error={
                 contentQuery.error ? describeWorkspaceError(contentQuery.error) : null
@@ -501,7 +791,7 @@ function FilesContent({
               <FileTree
                 nodes={tree}
                 selectedPath={effectiveActivePath ?? ""}
-                onSelect={openFile}
+                onSelect={requestOpenFile}
               />
             </div>
           </aside>

@@ -827,8 +827,11 @@ export function createWorkspaceApi({
   now,
   uid,
   parseBodyId,
+  previewOrigin = "",
 }) {
   const tokens = new Map();
+  const editLocks = new Set();
+  const EDIT_MAX_BYTES = 512 * 1024;
 
   function replyJson(res, status, body) {
     sendJson(res, status, body);
@@ -1514,6 +1517,132 @@ export function createWorkspaceApi({
         bytes: raw.length,
         sha256: sha256Hex(raw),
         language: languageForPath(path),
+      });
+    }
+
+    // PUT /api/versions/{version_id}/files/{path} — edit one file into a new
+    // V+1 version, then asynchronously "build + verify" it (mock timers).
+    if (match && method === "PUT") {
+      const version = findVersion(parseBodyId(match[1]));
+      if (!version) return replyError(res, 404, "version_not_found", "version not found");
+      let body;
+      try {
+        body = await readJson(req);
+      } catch {
+        return replyError(res, 413, "too_large", "payload too large");
+      }
+      const path = decodeURIComponent(match[2]);
+      if (typeof body?.content !== "string") {
+        return replyError(res, 422, "invalid_file", "content must be a string");
+      }
+      if (
+        !path ||
+        path.startsWith("/") ||
+        path.includes("\0") ||
+        path.split("/").some((segment) => segment === "" || segment === ".." || segment === ".")
+      ) {
+        return replyError(res, 422, "invalid_file", "invalid file path");
+      }
+      if (Buffer.byteLength(body.content, "utf8") > EDIT_MAX_BYTES) {
+        return replyError(res, 413, "too_large", "file content too large");
+      }
+      if (version.status === "building") {
+        return replyError(res, 409, "version_building", "version is still building");
+      }
+      if (editLocks.has(version.id)) {
+        return replyError(res, 409, "edit_in_progress", "an edit is already in progress for this version");
+      }
+      const files = filesForVersion(version);
+      if (!(path in files)) return replyError(res, 404, "file_not_found", "File not found");
+
+      const projectId = version.project_id;
+      const project = state.projects.get(projectId);
+      const projectVersions = state.versions.get(projectId) ?? [];
+      const nextNumber =
+        projectVersions.reduce((max, item) => Math.max(max, item.number ?? 0), 0) + 1;
+      const nextId = uid("v");
+      const buildId = uid("b");
+      const nextFiles = { ...files, [path]: body.content };
+      const stats = computeFileStats(nextFiles);
+      const newVersion = {
+        id: nextId,
+        project_id: projectId,
+        number: nextNumber,
+        status: "building",
+        branch: version.branch ?? project?.default_branch ?? "main",
+        parent_version_id: version.id,
+        restored_from_version_id: null,
+        source_type: "edit",
+        source_id: null,
+        ticket_id: null,
+        summary: `编辑 ${path}`,
+        entry_file: version.entry_file ?? "index.html",
+        pages: version.pages ? [...version.pages] : [{ path: "/", title: "首页" }],
+        eval_score: null,
+        preview_slug: null,
+        preview_url: null,
+        preview_enabled: false,
+        created_at: now(),
+        verified_at: null,
+        file_count: stats.file_count,
+        total_bytes: stats.total_bytes,
+        build: { id: buildId, status: "pending", duration_ms: null, error: null },
+        eval_detail: null,
+      };
+      state.versionFiles.set(nextId, nextFiles);
+      projectVersions.push(newVersion);
+      state.versions.set(projectId, projectVersions);
+      if (project) {
+        project.head_version_id = nextId;
+        project.updated_at = now();
+      }
+      editLocks.add(version.id);
+      emit(projectId, "version.created", { version: newVersion });
+
+      setTimeout(() => {
+        const current = findVersion(nextId);
+        if (!current) return;
+        current.build = { ...(current.build ?? {}), status: "running" };
+        emit(projectId, "build.updated", { version_id: nextId, build_id: buildId, status: "running" });
+        emit(projectId, "version.updated", { version: current });
+      }, 450);
+
+      setTimeout(() => {
+        editLocks.delete(version.id);
+        const current = findVersion(nextId);
+        if (!current) return;
+        const slug = `pv-${crypto.randomBytes(4).toString("hex")}`;
+        current.status = "verified";
+        current.verified_at = now();
+        current.preview_slug = slug;
+        current.preview_url = `${previewOrigin}/preview/${slug}/`;
+        current.preview_enabled = true;
+        current.eval_score = "5/5";
+        current.build = { id: buildId, status: "passed", duration_ms: 2400, error: null };
+        current.eval_detail = {
+          verdict: "pass",
+          hard_checks: { console_errors: 0, page_errors: 0, failed_requests: 0 },
+          checks: [
+            { item: "首页可访问且无 console error", result: "pass", evidence: "GET / 200；console_errors=0" },
+            { item: "编辑后页面渲染", result: "pass", evidence: `已写入 ${path}（mock 构建）` },
+            { item: "移动端布局", result: "pass", evidence: "390×844 无横向滚动" },
+          ],
+        };
+        emit(projectId, "build.updated", { version_id: nextId, build_id: buildId, status: "passed" });
+        emit(projectId, "version.updated", { version: current });
+        emit(projectId, "preview.updated", {
+          version_id: nextId,
+          preview_slug: current.preview_slug,
+          preview_url: current.preview_url,
+          preview_enabled: true,
+        });
+      }, 2400);
+
+      return replyJson(res, 202, {
+        version: newVersion,
+        source_version_id: version.id,
+        path,
+        build_job_id: buildId,
       });
     }
 

@@ -14,6 +14,10 @@ const WORKSPACE_ERROR_MESSAGES: Record<string, string> = {
   file_not_found: "文件不存在。",
   binary_file: "该文件不是可查看的文本源码（二进制文件不通过文件 API 提供）。",
   version_not_found: "版本不存在或已被移除。",
+  version_building: "版本仍在构建中，请等待构建完成后再编辑或重试。",
+  edit_in_progress: "当前版本已有保存操作正在进行，请稍后再试。",
+  too_large: "文件内容超过大小限制，无法保存。",
+  invalid_file: "文件路径或内容不合法，无法保存。",
 };
 
 function safeStringify(value: unknown): string | null {

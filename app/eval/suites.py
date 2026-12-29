@@ -125,10 +125,6 @@ SUITE_DEFS: tuple[dict[str, Any], ...] = (
 _SUITES_BY_ID: dict[str, dict[str, Any]] = {item["id"]: item for item in SUITE_DEFS}
 
 
-def suite_ids() -> list[str]:
-    return [item["id"] for item in SUITE_DEFS]
-
-
 def get_suite(suite_id: str) -> dict[str, Any] | None:
     return _SUITES_BY_ID.get(suite_id)
 
@@ -213,7 +209,3 @@ def dataset_cases(suite_id: str) -> list[dict[str, Any]]:
 
 def dataset_case_ids(suite_id: str) -> set[str]:
     return {str(case.get("id")) for case in dataset_cases(suite_id)}
-
-
-def dataset_counts(suite_id: str) -> dict[str, int]:
-    return {"case_count": len(dataset_cases(suite_id))}

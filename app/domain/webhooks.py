@@ -31,20 +31,13 @@ from app.domain.ids import parse_uuid
 from app.domain.inbox import ensure_inbox_created_event
 from app.domain.locks import lock_project
 from app.domain.models import InboxEvent, Project, WebhookEndpoint
-from app.domain.serialize import iso
+from app.domain.serialize import iso, normalize_utc
 
 MAX_WEBHOOK_LABEL = 120
 MAX_WEBHOOK_BODY_BYTES = 64 * 1024
 WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 WEBHOOK_TEXT_LIMIT = 4000
-
-
-def _now_utf(value: datetime | None = None) -> datetime:
-    current = value or datetime.now(UTC)
-    if current.tzinfo is None:
-        return current.replace(tzinfo=UTC)
-    return current.astimezone(UTC)
 
 
 def _master_key(settings: Settings | None = None) -> bytes:
@@ -274,7 +267,7 @@ def receive_webhook(
     if not endpoint.enabled:
         raise AppError("forbidden", "Webhook endpoint is disabled", status_code=403)
 
-    current = _now_utf(now)
+    current = normalize_utc(now)
     if not timestamp_header or not timestamp_header.strip():
         raise AppError(
             "webhook_timestamp_invalid",

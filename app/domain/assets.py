@@ -30,12 +30,11 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
-from app.domain.canvas import ensure_asset_node, remove_asset_node
+from app.domain.canvas import ensure_asset_node, remove_asset_node, validate_canvas_group
 from app.domain.events import append_event
 from app.domain.models import (
     Asset,
     AssetJob,
-    CanvasGroup,
     CanvasItem,
     Project,
     ProviderConfig,
@@ -95,27 +94,6 @@ MIME_EXT: dict[str, str] = {
     "text/plain": "txt",
     "text/markdown": "md",
 }
-EXT_MIME: dict[str, str] = {
-    "png": "image/png",
-    "jpg": "image/jpeg",
-    "jpeg": "image/jpeg",
-    "gif": "image/gif",
-    "webp": "image/webp",
-    "mp4": "video/mp4",
-    "webm": "video/webm",
-    "mp3": "audio/mpeg",
-    "wav": "audio/wav",
-    "txt": "text/plain",
-    "md": "text/markdown",
-    # Sandbox binary asset whitelist aliases.
-    "avif": "image/avif",
-    "ico": "image/x-icon",
-    "woff": "font/woff",
-    "woff2": "font/woff2",
-    "ttf": "font/ttf",
-    "otf": "font/otf",
-}
-
 # Extensions accepted by builder-sandbox ``assets[]``.
 BAKEABLE_MIMES: frozenset[str] = frozenset(
     {
@@ -1152,27 +1130,6 @@ def media_provider_is_mock(provider: ProviderConfig) -> bool:
 # --------------------------------------------------------------------------- #
 # Asset / job creation
 # --------------------------------------------------------------------------- #
-def _validate_group_id(
-    session: Session, project: Project, group_id: str | None
-) -> uuid.UUID | None:
-    if group_id is None or group_id == "":
-        return None
-    try:
-        parsed = uuid.UUID(str(group_id))
-    except (TypeError, ValueError) as exc:
-        raise AppError(
-            "canvas_group_not_found", "Canvas group not found", status_code=404
-        ) from exc
-    group = session.scalar(
-        select(CanvasGroup).where(
-            CanvasGroup.id == parsed, CanvasGroup.project_id == project.id
-        )
-    )
-    if group is None:
-        raise AppError("canvas_group_not_found", "Canvas group not found", status_code=404)
-    return parsed
-
-
 def create_uploaded_asset(
     session: Session,
     project: Project,
@@ -1192,7 +1149,7 @@ def create_uploaded_asset(
             details={"field": "purpose"},
         )
     normalized_mime = validate_upload(data, mime or "")
-    target_group = _validate_group_id(session, project, group_id)
+    target_group = validate_canvas_group(session, project, group_id)
     kind = kind_for_mime(normalized_mime)
     asset_id = uuid.uuid4()
     store = get_asset_store()
@@ -1289,7 +1246,7 @@ def create_generation(
             status_code=422,
             details={"field": "params"},
         )
-    target_group = _validate_group_id(session, project, group_id)
+    target_group = validate_canvas_group(session, project, group_id)
     provider = resolve_media_provider(
         session, owner_token_hash=owner_token_hash, provider_config_id=provider_config_id
     )

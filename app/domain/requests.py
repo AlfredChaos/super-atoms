@@ -19,8 +19,6 @@ from app.domain.models import Card, Policy, Project, Request
 from app.domain.serialize import card_dict, iso, public_request_payload, request_dict
 from app.domain.workspace import create_default_policy
 
-REQUEST_KINDS = ("approval", "question", "oauth")
-
 
 @dataclass
 class RequestRespondOutcome:

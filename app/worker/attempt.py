@@ -36,6 +36,7 @@ from app.core.ratelimit import (
     run_owner_key,
 )
 from app.domain.events import append_event
+from app.domain.ids import parse_uuid
 from app.domain.inbox import mark_follow_up_status, pending_follow_ups
 from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import (
@@ -92,15 +93,6 @@ logger = logging.getLogger("super_atoms.worker.attempt")
 # In-process admission slots for active agent runs (single worker replica today;
 # multi-replica path documented in docs/engineering/limits.md).
 _WORKER_RUN_LIMITER = ConcurrencyLimiter()
-
-
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
 
 
 DEFAULT_RUN_LEASE_SECONDS = 1800
@@ -221,7 +213,7 @@ def _reload_assignment(session: Session, assignment_id: uuid.UUID) -> Assignment
 
 
 def _reload_message(session: Session, message_id: Any) -> Message | None:
-    parsed = _parse_uuid(message_id)
+    parsed = parse_uuid(message_id)
     if parsed is None:
         return None
     return session.scalar(
@@ -241,7 +233,7 @@ def _runtime_meta(ticket: Ticket) -> dict[str, Any]:
 def _current_message_id(ticket: Ticket) -> uuid.UUID | None:
     runtime = _runtime_meta(ticket)
     raw = runtime.get("current_message_id") or mandate_of(ticket).get("message_id")
-    return _parse_uuid(raw)
+    return parse_uuid(raw)
 
 
 def _status_from_result(
@@ -864,7 +856,7 @@ def _drain_followups_and_finalize(
                     mark_attempt_done(session, ticket=ticket, assignment=assignment)
                     return "completed"
                 entry = pending[0]
-                entry_message_id = _parse_uuid(entry.get("message_id"))
+                entry_message_id = parse_uuid(entry.get("message_id"))
                 follow_message = _reload_message(session, entry_message_id)
                 if follow_message is None or follow_message.status == "cancelled":
                     mark_follow_up_status(ticket, entry.get("message_id"), "cancelled")
@@ -1041,7 +1033,7 @@ def _ticket_admission_context(
             return {"owner_token_hash": owner_hash, "runnable": False}
         mandate = mandate_of(ticket)
         raw_message_id = mandate.get("message_id")
-        message_uuid = _parse_uuid(raw_message_id)
+        message_uuid = parse_uuid(raw_message_id)
         if message_uuid is not None:
             message = session.get(Message, message_uuid)
             if message is not None and message.status in ("cancelled", "completed"):
@@ -1056,11 +1048,11 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
     ``RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS`` (queue backpressure, not a
     failure). Default limits are high enough for existing sequential tests.
     """
-    ticket_uuid = _parse_uuid(ticket_id_str)
+    ticket_uuid = parse_uuid(ticket_id_str)
     if ticket_uuid is None:
         return "invalid_ticket_id"
     config = load_rate_limit_config()
-    assignment_uuid = _parse_uuid(assignment_id_str)
+    assignment_uuid = parse_uuid(assignment_id_str)
     context = _ticket_admission_context(ticket_uuid, assignment_uuid)
     if context is None or not context["runnable"]:
         return _run_ticket_attempt(ticket_id_str, assignment_id_str)
@@ -1106,10 +1098,10 @@ def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None)
 
 
 def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None) -> str:
-    ticket_uuid = _parse_uuid(ticket_id_str)
+    ticket_uuid = parse_uuid(ticket_id_str)
     if ticket_uuid is None:
         return "invalid_ticket_id"
-    assignment_filter = _parse_uuid(assignment_id_str)
+    assignment_filter = parse_uuid(assignment_id_str)
     runtime = get_runtime()
     run_meta: dict[str, Any] | None = None
     stopped_refs: list[tuple[str, str | None]] = []
@@ -1325,7 +1317,7 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
 
 
 def resume_requirement(request_id_str: str) -> str:
-    request_uuid = _parse_uuid(request_id_str)
+    request_uuid = parse_uuid(request_id_str)
     if request_uuid is None:
         return "invalid_request_id"
     runtime = get_runtime()
@@ -1535,12 +1527,12 @@ def resume_requirement(request_id_str: str) -> str:
 
 def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) -> str:
     """Minimal S1-04 retry: re-queue failed ticket or failed inbox event."""
-    project_id = _parse_uuid(project_id_str)
+    project_id = parse_uuid(project_id_str)
     if project_id is None or not retry_target:
         return "ignored"
     target = retry_target.strip()
     if target.startswith("ticket:"):
-        ticket_uuid = _parse_uuid(target.split(":", 1)[1])
+        ticket_uuid = parse_uuid(target.split(":", 1)[1])
         if ticket_uuid is None:
             return "invalid_target"
         assignment_id: uuid.UUID | None = None
@@ -1568,7 +1560,7 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
             )
         return "requeued"
     if target.startswith("inbox:"):
-        event_uuid = _parse_uuid(target.split(":", 1)[1])
+        event_uuid = parse_uuid(target.split(":", 1)[1])
         if event_uuid is None:
             return "invalid_target"
         with session_scope() as session:
@@ -1633,7 +1625,7 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
                 mandate["runtime"] = runtime_meta
                 ticket.mandate = mandate
                 message_id = mandate.get("message_id")
-                parsed_message_id = _parse_uuid(message_id)
+                parsed_message_id = parse_uuid(message_id)
                 if parsed_message_id is not None:
                     message = session.scalar(
                         select(Message)
@@ -1677,9 +1669,9 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
 
 
 def cancel_ticket(ticket_id_str: str, project_id_str: str, conversation_id_str: str) -> str:
-    ticket_uuid = _parse_uuid(ticket_id_str)
-    project_uuid = _parse_uuid(project_id_str)
-    conversation_uuid = _parse_uuid(conversation_id_str)
+    ticket_uuid = parse_uuid(ticket_id_str)
+    project_uuid = parse_uuid(project_id_str)
+    conversation_uuid = parse_uuid(conversation_id_str)
     if ticket_uuid is None or project_uuid is None:
         return "invalid_id"
     refs: list[tuple[str, str | None]] = []

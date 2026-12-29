@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.events import append_event
+from app.domain.ids import parse_uuid
 from app.domain.locks import lock_project
 from app.domain.models import (
     AgentDefinition,
@@ -34,6 +35,7 @@ from app.domain.models import (
 )
 from app.domain.serialize import iso, ticket_summary
 from app.domain.tickets import ACTIVE_TICKET_STAGES, assignment_summary
+from app.domain.workspace import ensure_policy
 
 ISSUE_STATUSES = ("todo", "in_progress", "in_review", "done")
 ISSUE_PRIORITIES = ("low", "medium", "high")
@@ -76,17 +78,6 @@ ISSUE_EVENT_SUMMARY_FIELDS = (
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if value is None:
-        return None
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError, AttributeError):
-        return None
 
 
 def _validation_error(message: str, field: str | None = None) -> AppError:
@@ -427,7 +418,7 @@ def _validate_checklist(raw: Any) -> list[dict[str, Any]]:
 def _resolve_assignee_agent(
     session: Session, project_id: uuid.UUID, raw_agent_id: Any
 ) -> AgentDefinition:
-    parsed = _parse_uuid(raw_agent_id)
+    parsed = parse_uuid(raw_agent_id)
     if parsed is None:
         raise AppError(
             "invalid_assignee",
@@ -448,15 +439,6 @@ def _resolve_assignee_agent(
             status_code=422,
         )
     return agent
-
-
-def _ensure_policy(session: Session, project: Project) -> Policy:
-    policy = session.scalar(select(Policy).where(Policy.project_id == project.id))
-    if policy is not None:
-        return policy
-    from app.domain.workspace import create_default_policy
-
-    return create_default_policy(session, project)
 
 
 # ---------------------------------------------------------------------------
@@ -506,7 +488,7 @@ def _validate_depends_on_ids(
         raise _validation_error("depends_on must be an array", "depends_on")
     result: list[uuid.UUID] = []
     for raw in raw_ids:
-        parsed = _parse_uuid(raw)
+        parsed = parse_uuid(raw)
         if parsed is None:
             raise AppError(
                 "issue_not_in_project",
@@ -581,7 +563,7 @@ def maybe_dispatch_issue(
         return None
     if active_ticket_for_issue(session, issue.id) is not None:
         return None
-    policy = _ensure_policy(session, project)
+    policy = ensure_policy(session, project)
     if policy.paused:
         return None
     payload: dict[str, Any] = {
@@ -991,7 +973,7 @@ def add_dependency(
     session: Session, issue: Issue, depends_on_issue_id: Any
 ) -> Issue:
     lock_project(session, issue.project_id)
-    parsed = _parse_uuid(depends_on_issue_id)
+    parsed = parse_uuid(depends_on_issue_id)
     if parsed is None:
         raise AppError(
             "issue_not_in_project",
@@ -1044,7 +1026,7 @@ def add_dependency(
 def remove_dependency(
     session: Session, issue: Issue, depends_on_issue_id: Any
 ) -> tuple[Issue, str | None]:
-    parsed = _parse_uuid(depends_on_issue_id)
+    parsed = parse_uuid(depends_on_issue_id)
     edge: IssueDependency | None = None
     if parsed is not None:
         edge = session.scalar(
@@ -1151,7 +1133,7 @@ def dispatch_issue(
             "Issue already has an active ticket",
             status_code=409,
         )
-    policy = _ensure_policy(session, project)
+    policy = ensure_policy(session, project)
     if policy.paused:
         raise AppError("project_paused", "Project is paused", status_code=409)
     inbox = InboxEvent(
@@ -1217,7 +1199,7 @@ def process_issue_inbox_event(
 ) -> IssueEventOutcome:
     """Deterministically turn source=issue|dependency|manual into a Ticket."""
     payload = dict(event.payload) if isinstance(event.payload, dict) else {}
-    issue_uuid = _parse_uuid(payload.get("issue_id") or event.source_id)
+    issue_uuid = parse_uuid(payload.get("issue_id") or event.source_id)
     issue: Issue | None = None
     if issue_uuid is not None:
         issue = session.scalar(
@@ -1281,7 +1263,7 @@ def process_issue_inbox_event(
         return IssueEventOutcome(kind="ignored", reason="issue_has_active_ticket")
 
     conversation: Conversation | None = None
-    conversation_uuid = _parse_uuid(payload.get("conversation_id"))
+    conversation_uuid = parse_uuid(payload.get("conversation_id"))
     if conversation_uuid is not None:
         candidate = session.get(Conversation, conversation_uuid)
         if candidate is not None and candidate.project_id == event.project_id:

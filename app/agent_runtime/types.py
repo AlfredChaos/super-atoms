@@ -72,9 +72,6 @@ class RunResult:
     root: str | None = None
     raw_run_output: Any = field(default=None, repr=False)
 
-    def public_events(self) -> list[DomainEvent]:
-        return [event for event in self.events if not event.internal]
-
     def to_dict(self, *, include_events: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "run_id": self.run_id,

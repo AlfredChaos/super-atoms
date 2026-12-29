@@ -34,6 +34,7 @@ from app.agent_runtime.prompts import (
 )
 from app.core.db import session_scope
 from app.domain.events import append_event
+from app.domain.ids import parse_uuid
 from app.domain.models import Conversation, Issue, Message, Project, Ticket, Version
 from app.domain.serialize import conversation_dict
 from app.domain.templates import DEFAULT_PROJECT_NAME
@@ -47,15 +48,6 @@ MAX_CONVERSATION_TITLE_CHARS = 20
 
 _PROJECT_PLACEHOLDER_RE = re.compile(rf"^{re.escape(DEFAULT_PROJECT_NAME)}(?:\s+\d+)?$")
 _CONVERSATION_PLACEHOLDER_RE = re.compile(r"^(?:新会话(?:\s*\d+)?|主聊天)$")
-
-
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
 
 
 def is_default_project_name(name: str | None) -> bool:
@@ -197,11 +189,11 @@ def auto_name_project(
     Returns a short outcome string: ``renamed``, ``unchanged``, ``skipped``,
     ``failed``, ``not_found`` or ``invalid_project_id``.
     """
-    project_uuid = _parse_uuid(project_id)
+    project_uuid = parse_uuid(project_id)
     if project_uuid is None:
         return "invalid_project_id"
     conversation_uuid = (
-        _parse_uuid(conversation_id) if conversation_id is not None else None
+        parse_uuid(conversation_id) if conversation_id is not None else None
     )
 
     # Phase 1: short read transaction — decide what is still a placeholder and

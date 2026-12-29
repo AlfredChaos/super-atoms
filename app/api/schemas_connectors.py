@@ -13,18 +13,6 @@ class ConnectorConnectRequest(BaseModel):
     toolkit: str
 
 
-class ToolGrantInput(BaseModel):
-    model_config = ConfigDict(extra="ignore")
-
-    kind: str
-    connector_account_id: str | None = None
-    provider_config_id: str | None = None
-    toolkit: str | None = None
-    tools: list[str] = []
-    write_policy: str | None = None
-    enabled: bool = True
-
-
 class ToolGrantsPutRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 

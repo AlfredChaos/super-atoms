@@ -15,7 +15,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import inspect
-import logging
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -40,7 +39,6 @@ from app.agent_runtime.events import (
     summarize_requirements,
 )
 from app.agent_runtime.factory import (
-    ALLOWED_RUNTIME_TOOLS,
     AgentFactory,
     BuiltAgent,
     definition_field,
@@ -76,8 +74,7 @@ from app.agent_runtime.tools import (
     set_active_toolbox,
 )
 from app.agent_runtime.types import RequirementInfo, RunResult
-
-logger = logging.getLogger("super_atoms.agent_runtime")
+from app.domain.ids import parse_uuid
 
 _FILE_FUNCTION_NAMES = frozenset(FILE_TOOL_NAMES) | frozenset({"use_asset"})
 _PLACEHOLDER_MAP = {
@@ -114,29 +111,6 @@ class _PreparedRun:
     sessions_cleanup: list[Callable[[], None]] = field(default_factory=list)
     approved_writes: set[str] = field(default_factory=set)
     connectors_closed: bool = False
-
-
-def _maybe_uuid(value: Any) -> uuid.UUID | None:
-    if value is None or isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
-
-
-def _is_uuid_text(value: Any) -> bool:
-    try:
-        uuid.UUID(str(value))
-        return True
-    except (ValueError, TypeError):
-        return False
-
-
-async def _maybe_await(value: Any) -> Any:
-    if inspect.isawaitable(value):
-        return await value
-    return value
 
 
 class AgentRuntime:
@@ -353,16 +327,9 @@ class AgentRuntime:
             "agno_cancel_signalled": agno_cancelled,
         }
 
-    def request_cancel(self, run_id: str) -> None:
-        self.cancel(run_id)
-
     def is_cancel_requested(self, run_id: str) -> bool:
         with self._cancel_lock:
             return str(run_id) in self._cancel_requested
-
-    def clear_cancel(self, run_id: str) -> None:
-        with self._cancel_lock:
-            self._cancel_requested.discard(str(run_id))
 
     def clear_cache(self) -> None:
         self.agent_factory.clear_cache()
@@ -383,7 +350,7 @@ class AgentRuntime:
         if isinstance(agent_ref, AgentDefinition):
             definition: Any = agent_ref
         elif isinstance(agent_ref, (str, uuid.UUID)):
-            row = session.get(AgentDefinition, _maybe_uuid(agent_ref))
+            row = session.get(AgentDefinition, parse_uuid(agent_ref))
             if row is None:
                 raise RuntimeExecutionError(
                     "agent_not_found", "Agent definition was not found.", agent_id=str(agent_ref)
@@ -406,13 +373,13 @@ class AgentRuntime:
 
                     row = session.scalar(
                         select(AgentDefinition).where(
-                            AgentDefinition.project_id == _maybe_uuid(project_id),
+                            AgentDefinition.project_id == parse_uuid(project_id),
                             AgentDefinition.key == key,
                             AgentDefinition.is_template.is_(False),
                         )
                     )
                 elif agent_id:
-                    row = session.get(AgentDefinition, _maybe_uuid(agent_id))
+                    row = session.get(AgentDefinition, parse_uuid(agent_id))
                 else:
                     row = None
                 if row is None:
@@ -428,7 +395,7 @@ class AgentRuntime:
             if getattr(definition, "project_id", None):
                 project_id = str(definition.project_id)
             if owner_token_hash is None and project_id:
-                project = session.get(Project, _maybe_uuid(project_id))
+                project = session.get(Project, parse_uuid(project_id))
                 if project is not None:
                     owner_token_hash = project.owner_token_hash
         else:
@@ -436,7 +403,7 @@ class AgentRuntime:
             if definition.get("project_id"):
                 project_id = str(definition.get("project_id"))
             if owner_token_hash is None and project_id:
-                project = session.get(Project, _maybe_uuid(project_id))
+                project = session.get(Project, parse_uuid(project_id))
                 if project is not None:
                     owner_token_hash = project.owner_token_hash
         return definition, owner_token_hash, project_id
@@ -1544,7 +1511,3 @@ class AgentRuntime:
             with contextlib.suppress(Exception):
                 secrets.append(resolve_secret(resolved.api_key_ref))
         return scrub_secrets(str(text), secrets)
-
-
-def _placeholder_unused() -> Any:  # pragma: no cover - keeps imports explicit for linters
-    return ALLOWED_RUNTIME_TOOLS

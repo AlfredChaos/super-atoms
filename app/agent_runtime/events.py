@@ -12,8 +12,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from app.agent_runtime.recording import summarize_payload
-
 
 @dataclass
 class DomainEvent:
@@ -260,17 +258,3 @@ class RunEventMapper:
             out.append(self._bot("blocked"))
             out.append(self._step(title="运行失败", status="failed", detail=detail))
         return out
-
-
-def summarize_tool_for_audit(tool: Any) -> dict[str, Any]:
-    """Small tool summary used by tests / diagnostics."""
-    return {
-        "tool_name": getattr(tool, "tool_name", None),
-        "tool_call_id": getattr(tool, "tool_call_id", None),
-        "requires_confirmation": getattr(tool, "requires_confirmation", None),
-        "confirmed": getattr(tool, "confirmed", None),
-        "result_summary": summarize_payload(getattr(tool, "result", None))
-        if getattr(tool, "result", None) is not None
-        else None,
-        "tool_call_error": getattr(tool, "tool_call_error", None),
-    }

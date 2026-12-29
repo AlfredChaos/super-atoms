@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, or_, select, tuple_, update
@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.domain.events import append_event
 from app.domain.idempotency import (
-    IDEMPOTENCY_TTL_HOURS,
     IdempotencyRequest,
     ensure_idempotency_match,
+    is_fresh,
 )
 from app.domain.ids import parse_uuid
 from app.domain.locks import lock_conversation, lock_idempotency
@@ -139,12 +139,6 @@ def _queue_state(session: Session, conversation_id: uuid.UUID) -> tuple[int, int
     return int(row[0] or 0), int(row[1] or 0) + 1
 
 
-def _is_fresh(created_at: datetime, now: datetime) -> bool:
-    if created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=UTC)
-    return created_at > now - timedelta(hours=IDEMPOTENCY_TTL_HOURS)
-
-
 def enqueue_message(
     session: Session,
     conversation: Conversation,
@@ -178,7 +172,7 @@ def enqueue_message(
             )
             .with_for_update()
         )
-        if existing is not None and _is_fresh(existing.created_at, now):
+        if existing is not None and is_fresh(existing.created_at, now):
             ensure_idempotency_match(existing, idempotency)
             return EnqueueOutcome(
                 message=None,

@@ -110,21 +110,6 @@ class ResolvedProvider:
     def base_url(self) -> str | None:
         return self.provider.base_url
 
-    def public_dict(self) -> dict[str, Any]:
-        return {
-            "provider_id": self.provider_id,
-            "provider_config_id": self.provider_id,
-            "scope": self.provider.scope,
-            "source": self.source,
-            "adapter": self.adapter,
-            "model": self.model,
-            "base_url": self.provider.base_url,
-            "api_key_ref": self.api_key_ref,
-            "capabilities": dict(self.capabilities),
-            "required_capabilities": list(self.required_capabilities),
-            "params": dict(self.params),
-        }
-
 
 def _model_config_parts(model_config: Any) -> tuple[str | None, str | None, dict[str, Any]]:
     if model_config is None:

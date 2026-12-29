@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import logging
 import time
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -25,13 +24,14 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
+from app.domain.ids import parse_uuid
 from app.domain.models import Policy
+from app.domain.serialize import normalize_utc
 
 logger = logging.getLogger("super_atoms.token_usage")
 
 GLOBAL_SCOPE = "global"
 OWNER_SCOPE = "owner"
-GLOBAL_SUBJECT = "*"
 
 
 @dataclass(frozen=True)
@@ -77,32 +77,16 @@ class TokenBudgetExceeded(Exception):
         )
 
 
-def _normalize_utc(now: datetime | None) -> datetime:
-    current = now or datetime.now(UTC)
-    if current.tzinfo is None:
-        return current.replace(tzinfo=UTC)
-    return current.astimezone(UTC)
-
-
 def utc_day(now: datetime | None = None) -> date:
     """Return the UTC calendar day used for daily budgets."""
-    return _normalize_utc(now).date()
+    return normalize_utc(now).date()
 
 
 def seconds_until_utc_midnight(now: datetime | None = None) -> int:
     """Seconds until the next UTC day starts (minimum 1 for Retry-After)."""
-    current = _normalize_utc(now)
+    current = normalize_utc(now)
     midnight = datetime.combine(current.date() + timedelta(days=1), datetime.min.time(), tzinfo=UTC)
     return max(1, int((midnight - current).total_seconds()))
-
-
-def _coerce_uuid(value: Any) -> uuid.UUID | None:
-    if value is None or isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
 
 
 def resolve_owner_daily_budget(
@@ -117,7 +101,7 @@ def resolve_owner_daily_budget(
     process default ``DEMO_DAILY_TOKEN_BUDGET`` applies. ``0`` disables the
     check for that source (documented as "unlimited").
     """
-    parsed = _coerce_uuid(project_id)
+    parsed = parse_uuid(project_id)
     if parsed is not None:
         policy = session.scalar(select(Policy).where(Policy.project_id == parsed))
         if policy is not None and policy.daily_token_budget is not None:

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
-
 from fastapi import Depends, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -11,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
+from app.domain.ids import parse_uuid
 from app.domain.models import (
     Card,
     Conversation,
@@ -23,15 +22,9 @@ from app.domain.templates import FEATURES_BASE, LIMITS
 from app.domain.workspace import (
     OWNER_COOKIE_NAME,
     demo_shared_owner_token_hash,
+    get_project_for_owner,
     hash_owner_token,
 )
-
-
-def parse_uuid(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, AttributeError, TypeError):
-        return None
 
 
 def authenticate_owner(request: Request, session: Session) -> str:
@@ -63,18 +56,7 @@ def get_owner_token_hash(
 def get_project_or_404(
     session: Session, owner_token_hash: str, project_id: str
 ) -> Project:
-    parsed = parse_uuid(project_id)
-    if parsed is None:
-        raise AppError("project_not_found", "Project not found", status_code=404)
-    project = session.scalar(
-        select(Project).where(
-            Project.id == parsed,
-            Project.owner_token_hash == owner_token_hash,
-        )
-    )
-    if project is None:
-        raise AppError("project_not_found", "Project not found", status_code=404)
-    return project
+    return get_project_for_owner(session, owner_token_hash, project_id)
 
 
 def get_conversation_or_404(

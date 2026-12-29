@@ -34,7 +34,6 @@ const DIST_KEYS = ['file_count', 'files', 'total_bytes'];
 const FILE_KEYS = ['content', 'encoding', 'path'];
 const VERIFY_KEYS = ['console_errors', 'dom', 'failed_requests', 'page_errors', 'screenshot_png_base64'];
 const DOM_KEYS = ['text_excerpt', 'title'];
-const ERROR_KEYS = ['code', 'message'];
 const ERROR_KEYS_WITH_DETAILS = ['code', 'details', 'message'];
 
 function dirSize(dir) {

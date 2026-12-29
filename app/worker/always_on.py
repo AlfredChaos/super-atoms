@@ -15,6 +15,7 @@ from typing import Any
 from procrastinate import JobContext
 
 from app.worker.app import get_worker_app
+from app.worker.common import context_job_id
 
 logger = logging.getLogger("super_atoms.worker.always_on")
 
@@ -244,11 +245,6 @@ def look_around_all(*, limit: int = 200) -> dict[str, Any]:
     return {"created": len(card_ids), "card_ids": card_ids}
 
 
-def _job_id(context: JobContext | None) -> int | None:
-    job = getattr(context, "job", None)
-    return getattr(job, "id", None)
-
-
 _LOG_RECORD_RESERVED = frozenset(
     {
         "name",
@@ -283,7 +279,7 @@ def _log_extra(
 ) -> dict[str, Any]:
     # Logging rejects extra keys that overwrite LogRecord attributes; the
     # outcome's business ``created`` counter is emitted as ``created_count``.
-    extra: dict[str, Any] = {"action": action, "job_id": _job_id(context)}
+    extra: dict[str, Any] = {"action": action, "job_id": context_job_id(context)}
     for key, value in outcome.items():
         if key == "created":
             extra["created_count"] = value

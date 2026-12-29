@@ -21,7 +21,7 @@ from app.eval.metrics import (
     compute_judge_metrics,
     compute_triage_metrics,
 )
-from app.eval.suites import dataset_case_ids, dataset_cases, require_suite
+from app.eval.suites import dataset_cases, require_suite
 
 MOCK_PROVIDER = "mock"
 MOCK_MODEL = "deterministic-rules-v1"
@@ -512,21 +512,3 @@ def run_suite(
         "cases": evaluated,
         "disagreements": disagreements,
     }
-
-
-def validate_sample_ids(suite_id: str, sample_ids: list[str]) -> list[str]:
-    """Validate/dedupe sample_ids for a ready suite; raises ValueError on bad input."""
-    known = dataset_case_ids(suite_id)
-    if not sample_ids:
-        raise ValueError("sample_ids must not be empty")
-    deduped: list[str] = []
-    unknown: list[str] = []
-    for raw in sample_ids:
-        item = str(raw)
-        if item not in known:
-            unknown.append(item)
-        elif item not in deduped:
-            deduped.append(item)
-    if unknown:
-        raise ValueError("unknown sample_ids: " + ", ".join(unknown[:5]))
-    return deduped

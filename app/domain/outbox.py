@@ -20,17 +20,11 @@ from app.core.errors import AppError
 from app.domain.events import append_event
 from app.domain.models import OutboxMessage
 from app.domain.pagination import decode_cursor, encode_cursor
-from app.domain.serialize import iso
+from app.domain.serialize import iso, normalize_utc
 
 OUTBOX_CHANNELS = ("ui", "email", "composio")
 OUTBOX_STATUSES = ("pending", "sent", "failed")
 MAX_OUTBOX_PAYLOAD_BYTES = 64 * 1024
-
-
-def _normalize_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def outbox_dict(message: OutboxMessage) -> dict[str, Any]:
@@ -173,7 +167,7 @@ def list_outbox_messages(
     if has_more and items:
         oldest = items[-1]
         next_cursor = encode_cursor(
-            {"t": _normalize_utc(oldest.created_at).isoformat(), "i": str(oldest.id)}
+            {"t": normalize_utc(oldest.created_at).isoformat(), "i": str(oldest.id)}
         )
     return items, next_cursor
 

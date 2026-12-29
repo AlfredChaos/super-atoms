@@ -15,6 +15,7 @@ from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.events import append_event
 from app.domain.host import app_url, preview_url_for_version
+from app.domain.ids import parse_uuid
 from app.domain.models import Project, Version
 from app.domain.serialize import iso
 from app.domain.versions import version_summary
@@ -212,13 +213,6 @@ def publish_status(session: Session, project: Project, settings: Settings) -> di
 # --------------------------------------------------------------------------- #
 # Publish / unpublish
 # --------------------------------------------------------------------------- #
-def _parse_uuid(value: str) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, AttributeError, TypeError):
-        return None
-
-
 def _lock_project(session: Session, project: Project) -> Project:
     return session.execute(
         select(Project)
@@ -249,7 +243,7 @@ def _select_publish_version(
     session: Session, project: Project, version_id: str | None
 ) -> Version:
     if version_id is not None:
-        parsed = _parse_uuid(version_id)
+        parsed = parse_uuid(version_id)
         if parsed is None:
             raise AppError("version_not_found", "Version not found", status_code=404)
         version = session.get(Version, parsed)

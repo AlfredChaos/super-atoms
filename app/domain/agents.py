@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import uuid
 from typing import Any
 
 from sqlalchemy import delete, select
@@ -11,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.events import append_event, now_utc
+from app.domain.ids import parse_uuid
 from app.domain.models import (
     AgentDefinition,
     AgentSkillBinding,
@@ -30,19 +30,10 @@ _SECRET_PARAM_KEYS = frozenset(
 )
 
 
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        return uuid.UUID(value)
-    except (ValueError, AttributeError, TypeError):
-        return None
-
-
 def get_agent_or_404(
     session: Session, owner_token_hash: str, agent_id: str
 ) -> AgentDefinition:
-    parsed = _parse_uuid(agent_id)
+    parsed = parse_uuid(agent_id)
     if parsed is None:
         raise AppError("agent_not_found", "Agent not found", status_code=404)
     agent = session.scalar(
@@ -223,7 +214,7 @@ def validate_agent_model_config(
                 "model_config.provider_config_id",
                 "provider_config_id must be a provider id string",
             )
-        parsed = _parse_uuid(raw_provider_id)
+        parsed = parse_uuid(raw_provider_id)
         provider: ProviderConfig | None = None
         if parsed is not None:
             provider = find_visible_provider(session, owner_token_hash, raw_provider_id)
@@ -389,7 +380,7 @@ def set_agent_skills(
 
     resolved: list[OwnerSkill] = []
     for raw_id in deduped:
-        parsed = _parse_uuid(raw_id)
+        parsed = parse_uuid(raw_id)
         row = None
         if parsed is not None:
             row = session.scalar(

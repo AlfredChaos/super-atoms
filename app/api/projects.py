@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
@@ -25,6 +23,7 @@ from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.models import Conversation, Project, ProjectEvent
 from app.domain.overview import build_project_overview
+from app.domain.pagination import decode_offset, encode_offset
 from app.domain.publishing import validate_slug
 from app.domain.serialize import (
     progress_from_columns,
@@ -40,25 +39,6 @@ READONLY_PROJECT_FIELDS = ("key", "is_default", "head_version_id", "published_ve
 
 def _now() -> datetime:
     return datetime.now(UTC)
-
-
-def _encode_cursor(offset: int) -> str:
-    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii")
-
-
-def _decode_cursor(cursor: str | None) -> int:
-    if not cursor:
-        return 0
-    try:
-        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
-        payload = json.loads(raw)
-        offset = int(payload["offset"])
-        if offset < 0:
-            raise ValueError
-        return offset
-    except Exception as exc:
-        raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
 
 
 @router.get(
@@ -78,7 +58,7 @@ def list_projects(
 ) -> dict:
     settings = get_settings()
     bounded_limit = min(max(limit, 1), 200)
-    offset = _decode_cursor(cursor)
+    offset = decode_offset(cursor)
 
     query = project_with_progress_select().where(
         Project.owner_token_hash == owner_token_hash
@@ -109,7 +89,7 @@ def list_projects(
             )
             for row in items
         ],
-        "next_cursor": _encode_cursor(offset + bounded_limit) if has_more else None,
+        "next_cursor": encode_offset(offset + bounded_limit) if has_more else None,
     }
 
 

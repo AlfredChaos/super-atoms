@@ -156,22 +156,6 @@ def emit_version_created(
     )
 
 
-def update_version_files(
-    session: Session,
-    version: Version,
-    files: dict[str, str],
-    *,
-    conversation_id: Any | None = None,
-    ticket_id: Any | None = None,
-) -> None:
-    version.files = dict(files)
-    version.updated_at = datetime.now(UTC)
-    session.flush()
-    emit_version_updated(
-        session, version, conversation_id=conversation_id, ticket_id=ticket_id
-    )
-
-
 # --------------------------------------------------------------------------- #
 # Cards
 # --------------------------------------------------------------------------- #

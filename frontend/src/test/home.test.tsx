@@ -75,10 +75,18 @@ describe("HomePage", () => {
 
     expect(await screen.findByTestId("home-page")).toBeInTheDocument();
     expect(await screen.findByText("不与 Bug 鏖战，只与创意同行")).toBeInTheDocument();
-    expect(await screen.findByText("默认项目：山野咖啡 · 品牌官网", { exact: false })).toBeInTheDocument();
+    expect(await screen.findByText("由 Milo 接待")).toBeInTheDocument();
+    expect(screen.queryByText(/默认项目/)).not.toBeInTheDocument();
+    const greeterAvatar = screen
+      .getByTestId("home-greeter")
+      .querySelector("[data-testid='bot-avatar']");
+    expect(greeterAvatar).toHaveAttribute("data-agent", "milo");
+    expect(screen.getByTestId("home-title")).toHaveClass("sm:text-[36px]", "font-extrabold");
+    expect(screen.getByTestId("home-composer")).toHaveClass("rounded-[22px]");
 
     const send = screen.getByRole("button", { name: "发送需求" });
     expect(send).toBeDisabled();
+    expect(send.className).toContain("disabled:opacity-100");
     // Character counter is intentionally not rendered (limit stays enforced invisibly).
     expect(screen.queryByText(/^\d+\/\d+$/)).not.toBeInTheDocument();
     expect((screen.getByLabelText("描述你想做的产品") as HTMLTextAreaElement).maxLength).toBe(

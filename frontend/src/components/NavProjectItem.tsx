@@ -3,6 +3,7 @@ import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { cn } from "cn";
 
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { pickDefaultConversation } from "@/lib/conversation";
 import { newIdempotencyKey } from "@/lib/contract";
 import { describeError } from "@/lib/error-text";
@@ -64,20 +65,30 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
   if (collapsed) {
     return (
       <div data-project-id={project.id} data-testid={`nav-project-${project.id}`}>
-        <Link
-          to={projectPath}
-          aria-label={label}
-          title={`${label} · ${countLabel}`}
-          aria-current={activeProject ? "page" : undefined}
-          className={cn(
-            "mx-auto flex size-8 items-center justify-center rounded-lg text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-            activeProject
-              ? "bg-secondary text-foreground"
-              : "text-body hover:bg-muted hover:text-foreground",
-          )}
-        >
-          {label.trim().charAt(0) || "项"}
-        </Link>
+        <TooltipProvider delayDuration={0}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Link
+                to={projectPath}
+                aria-label={label}
+                title={`${label} · ${countLabel}`}
+                aria-current={activeProject ? "page" : undefined}
+                className={cn(
+                  "mx-auto flex size-8 items-center justify-center rounded-lg text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  activeProject
+                    ? "bg-secondary text-foreground"
+                    : "text-body hover:bg-muted hover:text-foreground",
+                )}
+              >
+                {label.trim().charAt(0) || "项"}
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent side="right" sideOffset={8} className="max-w-[240px]">
+              <span className="font-medium">{label}</span>
+              <span className="text-background/70">· {countLabel}</span>
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
       </div>
     );
   }

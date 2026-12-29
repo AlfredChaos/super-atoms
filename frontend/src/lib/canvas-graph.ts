@@ -65,6 +65,106 @@ export interface CanvasPosition {
   y: number;
 }
 
+const LAYOUT_OVERLAP_MARGIN = 16;
+const LAYOUT_PACK_GAP = 24;
+const LAYOUT_PACK_ROW_WIDTH = 960;
+const LAYOUT_START_X = 40;
+const NODE_LAYOUT_ORDER: Record<string, number> = {
+  bot: 0,
+  version: 1,
+  preview: 2,
+  card: 3,
+  asset: 4,
+};
+
+interface LayoutRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+function rectsOverlap(a: LayoutRect, b: LayoutRect): boolean {
+  return (
+    a.x < b.x + b.width + LAYOUT_OVERLAP_MARGIN &&
+    a.x + a.width + LAYOUT_OVERLAP_MARGIN > b.x &&
+    a.y < b.y + b.height + LAYOUT_OVERLAP_MARGIN &&
+    a.y + a.height + LAYOUT_OVERLAP_MARGIN > b.y
+  );
+}
+
+/**
+ * Server auto-nodes (versions/cards) all arrive at the same anchor coordinates
+ * and would stack on top of each other. Keep explicit user positions untouched;
+ * only nodes that collide with an earlier node/group are packed below the bot
+ * dock in a deterministic row grid so every node stays visible and clickable.
+ */
+export function resolveCanvasNodeLayout(
+  nodes: CanvasNode[],
+  groups: CanvasSnapshot["groups"],
+): CanvasNode[] {
+  if (nodes.length === 0) return nodes;
+  const ordered = [...nodes].sort((a, b) => {
+    const byType =
+      (NODE_LAYOUT_ORDER[a.item_type] ?? 9) - (NODE_LAYOUT_ORDER[b.item_type] ?? 9);
+    if (byType !== 0) return byType;
+    if (a.z_index !== b.z_index) return a.z_index - b.z_index;
+    const byCreated = (a.created_at ?? "").localeCompare(b.created_at ?? "");
+    if (byCreated !== 0) return byCreated;
+    return a.id.localeCompare(b.id);
+  });
+  const groupRects = groups.map((group) => ({
+    id: group.id,
+    x: group.x,
+    y: group.y,
+    width: group.width,
+    height: group.height,
+  }));
+  const placed: Array<{ groupId: string | null; rect: LayoutRect }> = [];
+  const bots = nodes.filter((node) => node.item_type === "bot");
+  let cursorX = LAYOUT_START_X;
+  let cursorY = bots.length > 0 ? Math.max(...bots.map((node) => node.y + node.height)) + 40 : 20;
+  let rowHeight = 0;
+
+  const collides = (rect: LayoutRect, groupId: string | null): boolean =>
+    placed.some((item) => rectsOverlap(rect, item.rect)) ||
+    groupRects.some((group) => group.id !== groupId && rectsOverlap(rect, group));
+
+  const takeSlot = (width: number, height: number, groupId: string | null): LayoutRect => {
+    for (let attempt = 0; attempt < 400; attempt += 1) {
+      if (cursorX + width > LAYOUT_PACK_ROW_WIDTH && cursorX > LAYOUT_START_X) {
+        cursorY += rowHeight + LAYOUT_PACK_GAP;
+        cursorX = LAYOUT_START_X;
+        rowHeight = 0;
+      }
+      const candidate = { x: cursorX, y: cursorY, width, height };
+      cursorX += width + LAYOUT_PACK_GAP;
+      rowHeight = Math.max(rowHeight, height);
+      if (!collides(candidate, groupId)) return candidate;
+    }
+    const fallback = { x: LAYOUT_START_X, y: cursorY + rowHeight + LAYOUT_PACK_GAP, width, height };
+    cursorX = LAYOUT_START_X + width + LAYOUT_PACK_GAP;
+    rowHeight = height;
+    return fallback;
+  };
+
+  const positioned = new Map<string, CanvasNode>();
+  for (const node of ordered) {
+    const groupId = node.group_id ?? null;
+    const rect = { x: node.x, y: node.y, width: node.width, height: node.height };
+    const anchored = node.item_type === "bot" || Boolean(groupId);
+    if (anchored || !collides(rect, groupId)) {
+      placed.push({ groupId, rect });
+      positioned.set(node.id, node);
+      continue;
+    }
+    const slot = takeSlot(node.width, node.height, groupId);
+    placed.push({ groupId, rect: slot });
+    positioned.set(node.id, { ...node, x: slot.x, y: slot.y });
+  }
+  return nodes.map((node) => positioned.get(node.id) ?? node);
+}
+
 /**
  * Project the canvas snapshot into renderable graph nodes/groups/edges, with
  * optimistic pending positions overlaid on the server snapshot. Derived edges
@@ -79,7 +179,10 @@ export function buildCanvasGraph(
   if (!snapshot) {
     return { nodes: [], groups: [], edges: [], unresolvedEdgeCount: 0 };
   }
-  const nodes: CanvasGraphNode[] = snapshot.nodes.map((node) => {
+  const nodes: CanvasGraphNode[] = resolveCanvasNodeLayout(
+    snapshot.nodes,
+    snapshot.groups,
+  ).map((node) => {
     const pending = pendingNodes[node.id];
     return {
       id: node.id,

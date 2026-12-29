@@ -1,0 +1,246 @@
+{
+  "metrics": {
+    "home": {
+      "composerWidth": 760,
+      "composerRadius": "22px",
+      "titleFontSize": "36px",
+      "titleFontWeight": "800",
+      "titleLineHeight": "42.48px",
+      "titleLetterSpacing": "-1.008px",
+      "innerWidth": 760,
+      "sendDisabled": true,
+      "sendOpacity": "1",
+      "greeterText": "由 Milo 接待",
+      "hasDefaultProjectText": false,
+      "avatarAgent": "milo"
+    },
+    "overview": {
+      "gitRows": 3,
+      "rowHeights": [
+        30,
+        30,
+        30
+      ],
+      "lanes": [
+        "side",
+        "side",
+        "main"
+      ],
+      "currentRows": [
+        "true",
+        "false",
+        "false"
+      ],
+      "hasCurve": true,
+      "legend": "GIT 树 · 附近提交 | feat/booking-form | V3 · 把主色换成陶土橙，预约按钮改成「预约到店」，其他保持不变。 | 已验证 | 父版本 V2 | HEAD | 20:15 | V2 · 新增到店预约表单与周末早午餐分类 | 已验证 | 父版本 V1 | 20:11 | V1 · 初始化山野咖啡官网与菜单展示 | 已验证 | 20:02 | main | feat/booking-form",
+      "recentVisible": true
+    },
+    "teamDialog": {
+      "dialogVisible": true,
+      "miloChecked": true,
+      "miloDisabled": true,
+      "checkboxes": [
+        {
+          "testid": "team-agent-milo",
+          "checked": true,
+          "disabled": true
+        },
+        {
+          "testid": "team-agent-nova",
+          "checked": true,
+          "disabled": false
+        },
+        {
+          "testid": "team-agent-pip",
+          "checked": true,
+          "disabled": false
+        },
+        {
+          "testid": "team-agent-scout",
+          "checked": true,
+          "disabled": false
+        }
+      ],
+      "text": "团队配置 | 选择参与本会话的智能体；Milo 固定参与，不可取消。 | Milo | 管家 · 接待、调度、汇总 | 固定 | Nova | 编码 · 页面与文件 | Pip | 质检 · 验收与部署 | Scout | 调研 · 资料与参考 | 取消 | 保存"
+    },
+    "preview": {
+      "stage": {
+        "x": 915,
+        "y": 136,
+        "w": 511,
+        "h": 750,
+        "radius": "16px",
+        "bg": "rgb(255, 255, 255)"
+      },
+      "frame": {
+        "w": 509,
+        "h": 714,
+        "radius": "0px",
+        "border": "0px"
+      },
+      "iframe": {
+        "x": 916,
+        "y": 171,
+        "w": 509,
+        "h": 714,
+        "src": "http://127.0.0.1:8797/preview/pv-demo0002d4e5f/"
+      },
+      "topGap": 0,
+      "bottomGap": 0,
+      "leftGap": 0,
+      "rightGap": 0,
+      "versionLabel": "V2 · 已验证",
+      "chromeText": "127.0.0.1:8797 / 首页 | LIVE",
+      "hasNewTab": true,
+      "hasRefresh": true,
+      "hasPublishSmall": true
+    },
+    "canvas": {
+      "flow": {
+        "x": 901,
+        "y": 98,
+        "w": 539,
+        "h": 775
+      },
+      "nodeCount": 12,
+      "kinds": {
+        "version": 2,
+        "bot": 4,
+        "asset": 1,
+        "card": 4,
+        "preview": 1
+      },
+      "visibleCount": 12,
+      "overlaps": [],
+      "nodes": [
+        {
+          "id": "cn_0d19c23a6a94",
+          "kind": "version",
+          "x": 901,
+          "y": 345,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_36b2b4a967df",
+          "kind": "bot",
+          "x": 1272,
+          "y": 271,
+          "w": 111,
+          "h": 49,
+          "visible": true
+        },
+        {
+          "id": "cn_83f9204e9623",
+          "kind": "version",
+          "x": 1027,
+          "y": 345,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_93336d47498c",
+          "kind": "bot",
+          "x": 1148,
+          "y": 271,
+          "w": 111,
+          "h": 49,
+          "visible": true
+        },
+        {
+          "id": "cn_ac1109fd5ba4",
+          "kind": "bot",
+          "x": 1025,
+          "y": 271,
+          "w": 111,
+          "h": 49,
+          "visible": true
+        },
+        {
+          "id": "cn_e3d8540afa5e",
+          "kind": "bot",
+          "x": 901,
+          "y": 271,
+          "w": 111,
+          "h": 49,
+          "visible": true
+        },
+        {
+          "id": "cn_demo_asset",
+          "kind": "asset",
+          "x": 913,
+          "y": 454,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_5e4f99839b10",
+          "kind": "card",
+          "x": 901,
+          "y": 631,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_61e27434f896",
+          "kind": "card",
+          "x": 1027,
+          "y": 631,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_9a53e06ef14e",
+          "kind": "card",
+          "x": 1153,
+          "y": 631,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        },
+        {
+          "id": "cn_b02a69eb03e9",
+          "kind": "preview",
+          "x": 1316,
+          "y": 447,
+          "w": 124,
+          "h": 87,
+          "visible": true
+        },
+        {
+          "id": "cn_eb9a784f5f30",
+          "kind": "card",
+          "x": 1279,
+          "y": 631,
+          "w": 111,
+          "h": 68,
+          "visible": true
+        }
+      ],
+      "zoomLabel": "62%",
+      "viewportStyle": "transform: translate(-24.7248px, 161.268px) scale(0.618119);"
+    },
+    "collapsed": {
+      "chatWidth": 1208,
+      "chatDataWidth": "full",
+      "timelineInnerWidth": 1134,
+      "timelineContentWidth": 1134,
+      "composerInnerWidth": 1164,
+      "timelineInnerHas640Cap": false,
+      "composerInnerHas640Cap": false,
+      "expand": {
+        "w": "28px",
+        "h": "28px",
+        "bg": "rgba(0, 0, 0, 0)",
+        "border": "0px",
+        "shadow": "none"
+      }
+    }
+  },
+  "errors": []
+}

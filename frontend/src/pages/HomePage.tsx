@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, XIcon } from "lucide-react";
 
+import { BotAvatar } from "@/components/BotAvatar";
 import { ErrorState, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
@@ -167,19 +168,25 @@ export default function HomePage() {
       data-testid="home-page"
       className="scrollbar-thin flex h-full min-h-0 w-full flex-col items-center justify-center overflow-y-auto bg-background px-4 py-8 sm:px-6 sm:py-10"
     >
-      <div className="w-full max-w-[720px]">
+      <div className="w-full max-w-[760px]">
         <p className="text-center text-[11px] font-medium tracking-[0.18em] text-muted-foreground">
           SUPER ATOMS · 新访免登录
         </p>
-        <h1 className="mt-3 text-center text-[26px] font-semibold leading-tight tracking-tight text-foreground sm:text-[34px]">
+        <h1
+          data-testid="home-title"
+          className="mt-3 text-center text-[28px] font-extrabold leading-[1.18] tracking-[-0.028em] text-foreground sm:text-[36px]"
+        >
           不与 Bug 鏖战，只与创意同行
         </h1>
         <p className="mt-2 text-center text-sm text-body">
           从需求到可运行代码，Milo 帮你持续迭代，让你的想法真正落地
         </p>
 
-        <form onSubmit={handleSubmit} className="mt-7">
-          <div className="rounded-2xl border border-border bg-card p-4 shadow-sm transition-colors focus-within:border-ring">
+        <form onSubmit={handleSubmit} className="mt-[26px]">
+          <div
+            data-testid="home-composer"
+            className="rounded-[22px] border border-[#EDE4DA] bg-card p-[17px_16px_12px_19px] shadow-[0_16px_40px_rgba(104,62,38,0.09)] transition-colors focus-within:border-ring focus-within:shadow-[0_18px_44px_rgba(104,62,38,0.12)]"
+          >
             <label htmlFor="home-prompt" className="sr-only">
               描述你想做的产品
             </label>
@@ -196,11 +203,15 @@ export default function HomePage() {
               }}
               onKeyDown={handleKeyDown}
               placeholder="描述你想做的产品，比如「做一个山野咖啡的品牌官网，安静、自然、有质感」…"
-              className="w-full resize-none bg-transparent text-sm leading-relaxed text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-70"
+              className="min-h-[78px] w-full resize-none bg-transparent text-[15px] leading-[1.65] text-foreground outline-none placeholder:text-muted-foreground disabled:opacity-70"
             />
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-muted-foreground">
-                由 Milo 接待 · 默认项目：{home?.default_project?.name ?? "未命名项目"}
+            <div className="mt-3.5 flex flex-wrap items-center gap-2.5">
+              <span
+                data-testid="home-greeter"
+                className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-body"
+              >
+                <BotAvatar agent="milo" size={19} label="Milo avatar" />
+                由 Milo 接待
               </span>
               <span className="ml-auto flex items-center gap-2">
                 <button
@@ -217,7 +228,7 @@ export default function HomePage() {
                   size="icon"
                   aria-label="发送需求"
                   disabled={!prompt.trim() || sending}
-                  className="rounded-full"
+                  className="rounded-full disabled:opacity-100"
                 >
                   {sending ? (
                     <span

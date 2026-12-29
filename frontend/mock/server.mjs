@@ -2928,6 +2928,71 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, conversation);
   }
 
+  match = pathname.match(/^\/api\/conversations\/([^/]+)\/team$/);
+  if (match) {
+    const cid = parseBodyId(match[1]);
+    const conversation = state.conversations.get(cid);
+    if (!conversation) return sendError(res, 404, "conversation_not_found", "conversation not found");
+    const bots = state.botStates.get(conversation.project_id) ?? {};
+    const teamView = () =>
+      (conversation.team ?? [])
+        .map((member) => {
+          const agent =
+            PROJECT_AGENTS.find((item) => item.id === (member.agent_id ?? `a_${member.key}`)) ??
+            PROJECT_AGENTS.find((item) => item.key === member.key);
+          if (!agent) return null;
+          return {
+            id: agent.id,
+            project_id: conversation.project_id,
+            key: agent.key,
+            name: member.name ?? agent.name,
+            role: member.role ?? agent.role,
+            avatar: agent.avatar,
+            status: bots[agent.key] ?? "idle",
+            schedulable: true,
+          };
+        })
+        .filter(Boolean);
+    if (method === "GET") {
+      return sendJson(res, 200, { items: teamView() });
+    }
+    if (method === "PUT") {
+      const body = await readJson(req);
+      if (
+        !Array.isArray(body.agent_ids) ||
+        body.agent_ids.some((id) => typeof id !== "string")
+      ) {
+        return sendError(res, 422, "validation_error", "agent_ids must be an array of strings");
+      }
+      const requested = new Set(body.agent_ids);
+      requested.add("a_milo");
+      const ordered = PROJECT_AGENTS.filter((agent) => requested.has(agent.id));
+      if (ordered.length !== requested.size) {
+        return sendError(res, 422, "invalid_agent", "agent id is not part of this project");
+      }
+      conversation.team = ordered.map((agent) => ({
+        agent_id: agent.id,
+        key: agent.key,
+        name: agent.name,
+        role: agent.role,
+        schedulable: true,
+      }));
+      conversation.updated_at = now();
+      emit(
+        conversation.project_id,
+        "conversation.team.updated",
+        {
+          conversation_id: cid,
+          agent_ids: ordered.map((agent) => agent.id),
+          team: conversation.team,
+          summary: "更新会话团队",
+        },
+        { conversation_id: cid },
+      );
+      return sendJson(res, 200, { items: teamView() });
+    }
+  }
+
   match = pathname.match(/^\/api\/conversations\/([^/]+)\/messages$/);
   if (match && method === "GET") {
     const cid = parseBodyId(match[1]);

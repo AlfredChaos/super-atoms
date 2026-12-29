@@ -1,9 +1,11 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { GitBranchIcon } from "lucide-react";
 import { cn } from "cn";
 
 import { BotAvatar } from "@/components/BotAvatar";
 import { ErrorState, LoadingState } from "@/components/states";
+import { TeamConfigDialog } from "@/components/workspace/TeamConfigDialog";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import {
   avatarState,
@@ -115,20 +117,6 @@ function rosterFromOverview(
   });
 }
 
-function nodeDepth(node: VersionTreeNode, byId: Map<string, VersionTreeNode>): number {
-  let depth = 0;
-  let current: VersionTreeNode | undefined = node;
-  const seen = new Set<string>();
-  while (current?.parent_version_id && !seen.has(current.id)) {
-    seen.add(current.id);
-    const parent = byId.get(current.parent_version_id);
-    if (!parent) break;
-    depth += 1;
-    current = parent;
-  }
-  return depth;
-}
-
 const HUMAN_ACTIVITY_SUMMARIES: Record<string, string> = {
   "version.created": "新版本已创建",
   "version.verified": "版本通过自检",
@@ -185,27 +173,62 @@ function relativeUpdatedLabel(value: string | null | undefined): string | null {
   return `${formatDateTime(value)} 更新`;
 }
 
-function VersionLane({ current, side }: { current: boolean; side: boolean }) {
-  const hex = side ? "#B04619" : "#CBBBA9";
+type GitLane = "main" | "side";
+
+function gitLaneFor(node: VersionTreeNode, currentBranch: string): GitLane {
+  return node.branch && node.branch !== "main" && currentBranch !== "—" ? "side" : "main";
+}
+
+/** Prototype git row lane SVG (34×26): main x=10, side/current-branch x=24, curved fork. */
+function GitLaneSvg({
+  lane,
+  prevLane,
+  nextLane,
+  current,
+}: {
+  lane: GitLane;
+  prevLane: GitLane | null;
+  nextLane: GitLane | null;
+  current: boolean;
+}) {
+  const x = lane === "side" ? 24 : 10;
+  const nextX = nextLane === "side" ? 24 : 10;
+  const hex = lane === "side" ? "#B04619" : "#CBBBA9";
+  const opacity = lane === "side" ? 0.55 : 0.9;
   return (
     <svg
       viewBox="0 0 34 26"
-      className="mt-0.5 block h-[26px] w-[34px] shrink-0"
+      className="block h-[26px] w-[34px] shrink-0"
       aria-hidden="true"
     >
-      <path d="M10 0V26" stroke={hex} strokeWidth="1.5" opacity={side ? 0.55 : 0.9} />
+      {prevLane === lane ? (
+        <path d={`M${x} 0V26`} stroke={hex} strokeWidth="1.5" opacity={opacity} />
+      ) : prevLane ? (
+        <path d={`M${x} 0V13`} stroke={hex} strokeWidth="1.5" opacity={opacity} />
+      ) : null}
+      {nextLane === lane ? (
+        <path d={`M${x} 13V26`} stroke={hex} strokeWidth="1.5" opacity={opacity} />
+      ) : nextLane ? (
+        <path
+          d={`M${x} 13C${x} 20 ${nextX} 19 ${nextX} 26`}
+          stroke={hex}
+          strokeWidth="1.5"
+          fill="none"
+          opacity={opacity}
+        />
+      ) : null}
       {current ? (
         <>
-          <circle cx="10" cy="13" r="6.2" fill="none" stroke={hex} strokeWidth="1" opacity="0.32" />
-          <circle cx="10" cy="13" r="3.6" fill={hex} />
+          <circle cx={x} cy="13" r="6.2" fill="none" stroke="#B04619" strokeWidth="1" opacity="0.4" />
+          <circle cx={x} cy="13" r="3.6" fill="#B04619" />
         </>
       ) : (
         <circle
-          cx="10"
+          cx={x}
           cy="13"
           r="2.8"
           fill="#FFFFFF"
-          stroke={side ? "#C9A58F" : "#B9A895"}
+          stroke={lane === "side" ? "#C9A58F" : "#B9A895"}
           strokeWidth="1.6"
         />
       )}
@@ -226,6 +249,7 @@ export default function OverviewTab({
   const overviewQuery = useOverview(projectId, conversationId);
   const projectQuery = useProject(projectId);
   const bots = useProjectEvents((state) => state.bots);
+  const [teamDialogOpen, setTeamDialogOpen] = useState(false);
 
   if (overviewQuery.isLoading) {
     return <LoadingState label="正在加载项目概要…" className="min-h-60" />;
@@ -280,7 +304,7 @@ export default function OverviewTab({
   const recent = [...mergedActivity.values()];
   const roster = rosterFromOverview(overview.team, bots);
   const versionNodes = [...(overview.version_tree?.nodes ?? [])].sort(
-    (a, b) => a.number - b.number || a.id.localeCompare(b.id),
+    (a, b) => b.number - a.number || a.id.localeCompare(b.id),
   );
   const nodeById = new Map<string, VersionTreeNode>(
     versionNodes.map((node) => [node.id, node]),
@@ -314,13 +338,18 @@ export default function OverviewTab({
           <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.1em] text-muted-foreground">
             团队
           </span>
-          <Link
-            to="/agents"
+          <button
+            type="button"
             data-testid="team-config-link"
-            className="inline-flex h-6 shrink-0 items-center rounded-full border border-[#EDE4DA] bg-white px-2.5 text-[11px] font-semibold text-foreground transition-colors hover:border-[#E2D0BE] hover:bg-muted"
+            aria-haspopup="dialog"
+            aria-expanded={teamDialogOpen}
+            disabled={!conversationId}
+            title={conversationId ? "配置本会话团队" : "当前没有可配置的会话"}
+            onClick={() => setTeamDialogOpen(true)}
+            className="inline-flex h-6 shrink-0 items-center rounded-full border border-[#EDE4DA] bg-white px-2.5 text-[11px] font-semibold text-foreground transition-colors hover:border-[#E2D0BE] hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
             配置
-          </Link>
+          </button>
         </div>
         <ul className="flex flex-col gap-0.5">
           {roster.map((entry) => {
@@ -407,7 +436,10 @@ export default function OverviewTab({
         </div>
 
         {project?.description ? (
-          <p className="my-2 whitespace-pre-wrap break-words text-[11.5px] leading-[1.55] text-body">
+          <p
+            className="my-2 line-clamp-2 whitespace-pre-wrap break-words text-[11.5px] leading-[1.55] text-body"
+            title={project.description}
+          >
             {project.description}
           </p>
         ) : (
@@ -511,8 +543,7 @@ export default function OverviewTab({
                 data-testid="version-tree"
                 aria-label={`Git 树，当前分支 ${currentBranch}`}
               >
-                {versionNodes.map((node) => {
-                  const depth = nodeDepth(node, nodeById);
+                {versionNodes.map((node, index) => {
                   const isCurrent =
                     node.id === current?.version_id ||
                     (!current?.version_id && node.id === head?.id);
@@ -520,72 +551,86 @@ export default function OverviewTab({
                   const parent = node.parent_version_id
                     ? nodeById.get(node.parent_version_id)
                     : null;
-                  const side = Boolean(
-                    node.branch && currentBranch !== "—" && node.branch !== currentBranch,
-                  );
+                  const lane = gitLaneFor(node, currentBranch);
+                  const prevLane =
+                    index > 0 ? gitLaneFor(versionNodes[index - 1], currentBranch) : null;
+                  const nextLane =
+                    index < versionNodes.length - 1
+                      ? gitLaneFor(versionNodes[index + 1], currentBranch)
+                      : null;
+                  const message = `V${node.number} · ${node.summary ?? statusLabel}`;
                   return (
                     <li
                       key={node.id}
                       data-testid="version-node"
                       data-version-id={node.id}
                       data-current={isCurrent ? "true" : "false"}
-                      style={{ marginLeft: depth * 14 }}
-                      className="flex min-h-[27px] items-start gap-2 py-1 text-[11px] text-body"
+                      data-lane={lane}
+                      className={cn(
+                        "flex min-h-[30px] items-center gap-2 rounded-[8px] px-1 text-[11px] transition-colors hover:bg-[rgba(130,75,50,0.05)]",
+                        isCurrent ? "text-foreground" : "text-body",
+                      )}
                     >
-                      <VersionLane current={isCurrent} side={side} />
-                      <div className="min-w-0 flex-1 pt-0.5">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={cn(
-                              "min-w-0 truncate text-[11px]",
-                              isCurrent && "font-semibold text-foreground",
-                            )}
-                          >
-                            V{node.number} · {node.summary ?? statusLabel}
-                          </span>
-                          {isCurrent && (
-                            <span className="shrink-0 rounded-[4px] bg-[#FBEDE1] px-1.5 py-px font-mono text-[8px] uppercase tracking-[0.04em] text-primary">
-                              HEAD
-                            </span>
+                      <GitLaneSvg
+                        lane={lane}
+                        prevLane={prevLane}
+                        nextLane={nextLane}
+                        current={isCurrent}
+                      />
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "min-w-0 truncate text-[11px]",
+                            isCurrent && "font-semibold text-foreground",
                           )}
-                          <span className="ml-auto shrink-0 font-mono text-[9px] tabular-nums text-muted-foreground">
-                            {formatTime(node.created_at)}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px] text-muted-foreground">
-                          <span
+                          title={`${message}${parent ? ` · 父版本 V${parent.number}` : ""}`}
+                        >
+                          {message}
+                        </span>
+                        <span className="hidden shrink-0 items-center gap-1 text-[10px] text-muted-foreground sm:inline-flex">
+                          <i
                             className={cn(
-                              "rounded-full px-1.5 py-px text-[10px] font-medium",
+                              "size-[6px] rounded-full",
                               node.status === "verified"
-                                ? "bg-success-soft text-success"
+                                ? "bg-success"
                                 : node.status === "failed"
-                                  ? "bg-destructive/10 text-destructive"
-                                  : "bg-[#F4EEE7] text-muted-foreground",
+                                  ? "bg-[#B04619]"
+                                  : "bg-[#855800]",
                             )}
-                          >
-                            {statusLabel}
+                            aria-hidden="true"
+                          />
+                          {statusLabel}
+                        </span>
+                        {parent && (
+                          <span className="hidden shrink-0 text-[10px] text-muted-foreground md:inline">
+                            父版本 V{parent.number}
                           </span>
-                          {node.branch && <span className="font-mono">{node.branch}</span>}
-                          {parent && <span>父版本 V{parent.number}</span>}
-                          {isCurrent && <span className="text-primary">当前基线</span>}
-                        </div>
+                        )}
+                        {isCurrent && (
+                          <span className="shrink-0 rounded-[4px] bg-[#FBEDE1] px-1.5 py-px font-mono text-[8px] uppercase tracking-[0.04em] text-primary">
+                            HEAD
+                          </span>
+                        )}
                       </div>
+                      <time className="shrink-0 font-mono text-[9px] tabular-nums text-muted-foreground">
+                        {formatTime(node.created_at)}
+                      </time>
                     </li>
                   );
                 })}
               </ul>
-              <div className="mt-1.5 flex items-center gap-2.5 border-t border-dashed border-[#EDE4DA] pt-2 font-mono text-[9.5px] text-muted-foreground">
+              <div className="mt-1.5 flex items-center gap-2.5 border-t border-dashed border-[#EDE4DA] pt-[7px] font-mono text-[9.5px] text-muted-foreground">
                 <span>
                   <i
                     className="mr-1 inline-block size-[7px] rounded-full bg-[#CBBBA9]"
                     aria-hidden="true"
                   />
-                  main
+                  main{currentBranch === "main" ? "（当前）" : ""}
                 </span>
                 {currentBranch !== "—" && currentBranch !== "main" && (
                   <span className="font-medium text-primary">
                     <i
-                      className="mr-1 inline-block size-[7px] rounded-full bg-primary"
+                      className="mr-1 inline-block size-[7px] rounded-full bg-[#B04619]"
                       aria-hidden="true"
                     />
                     {currentBranch}
@@ -642,6 +687,15 @@ export default function OverviewTab({
           )}
         </div>
       </section>
+
+      {teamDialogOpen && conversationId && (
+        <TeamConfigDialog
+          projectId={projectId}
+          conversationId={conversationId}
+          currentTeam={overview.team}
+          onClose={() => setTeamDialogOpen(false)}
+        />
+      )}
     </div>
   );
 }

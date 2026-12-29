@@ -103,6 +103,8 @@ export interface ChatPaneProps {
   conversationId: string | null;
   onSelectConversation: (conversationId: string) => void;
   onOpenPreview: (versionId?: string | null) => void;
+  /** Right workspace pane collapsed: drop the 640px column cap and use full width. */
+  fullWidth?: boolean;
 }
 
 type TimelineEntry =
@@ -205,7 +207,13 @@ function conversationTabTitle(conversation: Conversation, messages: Message[]): 
 }
 
 /** Center chat column: conversation tabs, message flow, cards, run progress and composer. */
-export function ChatPane({ projectId, conversationId, onSelectConversation, onOpenPreview }: ChatPaneProps) {
+export function ChatPane({
+  projectId,
+  conversationId,
+  onSelectConversation,
+  onOpenPreview,
+  fullWidth = false,
+}: ChatPaneProps) {
   const queryClient = useQueryClient();
   const conversationsQuery = useConversations(projectId);
   const connection = useProjectEvents((state) => state.connection);
@@ -1302,6 +1310,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
     <section
       aria-label="聊天窗口"
       data-testid="chat-pane"
+      data-chat-width={fullWidth ? "full" : "contained"}
       className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-card"
     >
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-[#EDE4DA] bg-card px-3">
@@ -1398,7 +1407,13 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
         onScroll={handleTimelineScroll}
         className="scrollbar-thin min-h-0 flex-1 overflow-y-auto pb-1.5 pl-[26px] pr-[48px] pt-[18px]"
       >
-        <div className="mx-auto flex max-w-[640px] flex-col gap-4">
+        <div
+          data-testid="chat-timeline-inner"
+          className={cn(
+            "flex w-full flex-col gap-4",
+            !fullWidth && "mx-auto max-w-[640px]",
+          )}
+        >
           {messagesQuery.error && (
             <div
               role="alert"
@@ -1532,7 +1547,7 @@ export function ChatPane({ projectId, conversationId, onSelectConversation, onOp
       )}
 
       <footer className="shrink-0 px-[22px] pb-4 pt-1">
-        <div className="mx-auto max-w-[640px]">
+        <div data-testid="chat-composer-inner" className={cn(!fullWidth && "mx-auto max-w-[640px]")}>
           {notice && (
             <p
               role="status"

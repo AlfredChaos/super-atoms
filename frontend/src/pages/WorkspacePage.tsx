@@ -155,6 +155,7 @@ export default function WorkspacePage() {
       conversationId={conversationId}
       onSelectConversation={selectConversation}
       onOpenPreview={openPreview}
+      fullWidth={rightCollapsed}
     />
   );
   const workspacePane = (
@@ -291,7 +292,7 @@ export default function WorkspacePage() {
           title="展开侧栏"
           data-testid="workspace-expand-right"
           onClick={() => setRightPaneState("open")}
-          className="absolute right-2 top-2 z-20 flex size-8 items-center justify-center rounded-lg border border-border bg-card/90 text-muted-foreground shadow-sm outline-none backdrop-blur transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute right-2 top-2.5 z-20 flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <PanelRightGlyph className="size-4" />
         </button>

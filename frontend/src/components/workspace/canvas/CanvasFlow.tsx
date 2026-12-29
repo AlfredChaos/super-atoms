@@ -332,7 +332,8 @@ function CanvasFlowCanvas({
           onNodeDragStop={handleNodeDragStop}
           onNodeClick={handleNodeClick}
           onMoveEnd={handleMoveEnd}
-          defaultViewport={snapshot.viewport}
+          fitView
+          fitViewOptions={{ padding: 0.14 }}
           minZoom={CANVAS_ZOOM_MIN}
           maxZoom={CANVAS_ZOOM_MAX}
           nodesConnectable={false}

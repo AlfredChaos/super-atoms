@@ -30,17 +30,21 @@ from sqlalchemy.orm import Session
 
 from app.domain.events import append_event
 from app.domain.ids import parse_uuid
-from app.domain.models import Assignment, Card, Message, Request, Ticket
+from app.domain.inbox import MILO_UNAVAILABLE_REPLY
+from app.domain.models import Assignment, Card, InboxEvent, Message, Request, Ticket
 from app.domain.serialize import card_dict, request_dict, ticket_summary
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
     create_system_problem_card,
     fail_attempt,
     mandate_of,
+    stop_ticket,
 )
 
 DEFAULT_RUN_TIMEOUT_SECONDS = 1800
 DEFAULT_QUEUE_TIMEOUT_SECONDS = 900
+DEFAULT_PROCESSING_TIMEOUT_SECONDS = 1800
+AWAITING_USER_STAGES = ("awaiting_answer", "awaiting_review")
 
 
 def _env_seconds(name: str, default: int) -> int:
@@ -78,15 +82,24 @@ class WatchdogResult:
     failed_tickets: list[str] = field(default_factory=list)
     blocked_tickets: list[str] = field(default_factory=list)
     expired_requests: list[str] = field(default_factory=list)
+    stopped_tickets: list[str] = field(default_factory=list)
+    failed_messages: list[str] = field(default_factory=list)
+    failed_events: list[str] = field(default_factory=list)
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "failed_tickets": list(self.failed_tickets),
             "blocked_tickets": list(self.blocked_tickets),
             "expired_requests": list(self.expired_requests),
+            "stopped_tickets": list(self.stopped_tickets),
+            "failed_messages": list(self.failed_messages),
+            "failed_events": list(self.failed_events),
             "failed_count": len(self.failed_tickets),
             "blocked_count": len(self.blocked_tickets),
             "expired_request_count": len(self.expired_requests),
+            "stopped_count": len(self.stopped_tickets),
+            "failed_message_count": len(self.failed_messages),
+            "failed_event_count": len(self.failed_events),
         }
 
 
@@ -147,6 +160,27 @@ def _expire_requests(
         result.expired_requests.append(str(request.id))
 
 
+def _assignment_run_anchor(assignment: Assignment, ticket: Ticket) -> datetime:
+    """Latest run timer anchor: assignment start or last HITL resume time.
+
+    ``resume_requirement`` records ``runtime.resumed_at`` when a claimed request
+    continues a paused run; the watchdog must count the run timeout from that
+    resume instead of the original pre-pause ``started_at``.
+    """
+    anchor = _normalize_utc(assignment.started_at or assignment.created_at)
+    runtime = mandate_of(ticket).get("runtime")
+    if isinstance(runtime, dict):
+        raw = runtime.get("resumed_at")
+        if isinstance(raw, str):
+            try:
+                resumed = _normalize_utc(datetime.fromisoformat(raw))
+            except ValueError:
+                resumed = None
+            if resumed is not None and resumed > anchor:
+                anchor = resumed
+    return anchor
+
+
 def _fail_timed_out_assignments(
     session: Session,
     *,
@@ -183,7 +217,14 @@ def _fail_timed_out_assignments(
         )
         if ticket is None or ticket.stage in TERMINAL_TICKET_STAGES:
             continue
+        if ticket.stage in AWAITING_USER_STAGES:
+            # Waiting for an owner answer/approval is not a stuck run. The
+            # dedicated stale-awaiting-answer check handles resume timeouts.
+            continue
         if ticket.id in processed:
+            continue
+        if _assignment_run_anchor(assignment, ticket) > run_cutoff:
+            # A resumed run restarts the timeout window from resumed_at.
             continue
         processed.add(ticket.id)
         message = _message_for_ticket(session, ticket)
@@ -351,6 +392,12 @@ def _block_or_fail_stale_tickets(
         if ticket.id in already_processed or ticket.stage not in ("queued", "working"):
             continue
         message = _message_for_ticket(session, ticket)
+        if ticket.cancel_requested_at is not None:
+            # STOP was requested but watchdogs raced the cancel task: finish the
+            # stop instead of failing/blocking (and never clear the STOP flag).
+            stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
+            result.stopped_tickets.append(str(ticket.id))
+            continue
         if ticket.stage == "working":
             running = session.scalar(
                 select(Assignment.id)
@@ -397,7 +444,6 @@ def _block_or_fail_stale_tickets(
             assignment.updated_at = now
             session.flush()
         ticket.stage = "blocked"
-        ticket.cancel_requested_at = None
         ticket.updated_at = now
         session.flush()
         create_system_problem_card(
@@ -421,6 +467,102 @@ def _block_or_fail_stale_tickets(
         result.blocked_tickets.append(str(ticket.id))
 
 
+def _fail_stale_processing(
+    session: Session,
+    *,
+    now: datetime,
+    processing_cutoff: datetime,
+    project_id: uuid.UUID | None,
+    result: WatchdogResult,
+) -> None:
+    """Converge crashed Milo streaming replies and inbox events stuck processing.
+
+    A worker killed mid-stream leaves the bot ``messages`` row and/or the inbox
+    event in ``processing`` forever (no path re-finalizes them). Fail the row
+    (visible error + retryable system_problem card for the event) so the owner
+    can retry instead of seeing an endless typing indicator.
+    """
+    from app.domain.inbox import (
+        conversation_for_event,
+        fail_inbox_event,
+        finalize_milo_reply,
+        message_for_event,
+    )
+
+    message_query = select(Message).where(
+        Message.role == "bot",
+        Message.agent_key == "milo",
+        Message.status == "processing",
+        Message.updated_at <= processing_cutoff,
+    )
+    if project_id is not None:
+        message_query = message_query.where(Message.project_id == project_id)
+    stale_messages = list(
+        session.scalars(
+            message_query.with_for_update(skip_locked=True).execution_options(
+                populate_existing=True
+            )
+        ).all()
+    )
+    for reply in stale_messages:
+        if reply.status != "processing":
+            continue
+        content = (reply.content or "").strip() or MILO_UNAVAILABLE_REPLY
+        finalize_milo_reply(
+            session,
+            reply_id=reply.id,
+            content=content,
+            status="failed",
+            error={
+                "code": "watchdog_timeout",
+                "message": "Milo 回复生成超时，请重试",
+            },
+        )
+        append_event(
+            session,
+            reply.project_id,
+            "bot.status",
+            conversation_id=reply.conversation_id,
+            data={"agent_key": "milo", "status": "blocked", "ticket_id": None},
+        )
+        result.failed_messages.append(str(reply.id))
+
+    event_query = select(InboxEvent).where(
+        InboxEvent.status == "processing",
+        InboxEvent.received_at <= processing_cutoff,
+    )
+    if project_id is not None:
+        event_query = event_query.where(InboxEvent.project_id == project_id)
+    stale_events = list(
+        session.scalars(
+            event_query.with_for_update(skip_locked=True).execution_options(
+                populate_existing=True
+            )
+        ).all()
+    )
+    for event in stale_events:
+        if event.status != "processing":
+            continue
+        message = message_for_event(session, event)
+        conversation = conversation_for_event(session, event, message)
+        fail_inbox_event(
+            session,
+            event=event,
+            message=message,
+            conversation=conversation,
+            error_code="watchdog_timeout",
+            error_message="事件处理超时（Worker 可能已重启），请重试",
+        )
+        append_event(
+            session,
+            event.project_id,
+            "bot.status",
+            conversation_id=conversation.id if conversation is not None else None,
+            data={"agent_key": "milo", "status": "blocked", "ticket_id": None},
+        )
+        result.failed_events.append(str(event.id))
+
+
 def run_watchdog_tick(
     session: Session,
     *,
@@ -428,6 +570,7 @@ def run_watchdog_tick(
     project_id: uuid.UUID | None = None,
     run_timeout_seconds: int | None = None,
     queue_timeout_seconds: int | None = None,
+    processing_timeout_seconds: int | None = None,
 ) -> WatchdogResult:
     current = _normalize_utc(now)
     run_timeout = (
@@ -439,6 +582,13 @@ def run_watchdog_tick(
         int(queue_timeout_seconds)
         if queue_timeout_seconds is not None
         else _env_seconds("WATCHDOG_QUEUE_TIMEOUT_SECONDS", DEFAULT_QUEUE_TIMEOUT_SECONDS)
+    )
+    processing_timeout = (
+        int(processing_timeout_seconds)
+        if processing_timeout_seconds is not None
+        else _env_seconds(
+            "WATCHDOG_PROCESSING_TIMEOUT_SECONDS", DEFAULT_PROCESSING_TIMEOUT_SECONDS
+        )
     )
     result = WatchdogResult()
     _expire_requests(session, now=current, project_id=project_id, result=result)
@@ -464,6 +614,13 @@ def run_watchdog_tick(
         queue_cutoff=queue_cutoff,
         project_id=project_id,
         already_processed=processed,
+        result=result,
+    )
+    _fail_stale_processing(
+        session,
+        now=current,
+        processing_cutoff=current - timedelta(seconds=max(processing_timeout, 1)),
+        project_id=project_id,
         result=result,
     )
     return result

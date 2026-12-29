@@ -93,14 +93,16 @@ flowchart LR
 | 机制 | 实现 | 说明 |
 |---|---|---|
 | 消息入队 | 可选 `Idempotency-Key` + 会话锁 + 队列元数据 | 同一 key 重放不新建消息/Inbox 事件 |
-| `process_inbox` | 事件锁（进程内）+ 会话/项目 advisory lock + `FOR UPDATE` + 终态检查 | 重复投递返回 `idempotent`；同 thread 有活跃 Ticket 时写 `follow_ups` 而非新建 |
-| `run_ticket_attempt` | 只处理 `ticket.stage='queued'` 且存在 `queued/running` assignment；active-run 准入限流不足时**延迟重投**（不改状态、不出失败卡） | 重复 job 在终态/已运行时直接返回；暂停时 assignment 保持 `running`，恢复锚点是 `requests` |
+| 异常重试 | 幂等任务（`process_inbox`/`run_ticket_attempt`/`resume_requirement`/`cancel_ticket`/`build_version`/`retry_card_action`/`run_eval`/`asset_job`）配置 `RetryStrategy(max_attempts=3, wait=2, linear_wait=2)`（有界线性退避）；`auto_name` 显式 `retry=0` | 未知异常最多重试 3 次（2s/4s/6s），之后 job `failed`；任务重放读取 DB 当前状态 |
+| 停滞 job 回收 | `recover_stalled_jobs` 周期任务（每分钟）：Procrastinate `doing` job 的 worker 缺失或心跳超过 `WORKER_STALLED_JOB_TIMEOUT_SECONDS`（默认 60s）→ 重置 `todo` 并 `attempts+1`；超过 `WORKER_STALLED_JOB_MAX_ATTEMPTS`（默认 3）→ `failed` | 解决 SIGKILL 后 job 永停 `doing`；同 `queueing_lock` 已有 `todo` job 时跳过（不重复堆积） |
+| `process_inbox` | 事件锁（进程内）+ 会话/项目 advisory lock + `FOR UPDATE` + 终态检查；Milo 流式 `processing` 行超过 `MILO_REPLY_STALE_SECONDS`（默认 1800s）可被 `start_milo_reply` 重置重新生成 | 重复投递返回 `idempotent`；同 thread 有活跃 Ticket 时写 `follow_ups` 而非新建；崩溃遗留的 Bot `processing` 消息 / `processing` Inbox 事件由 watchdog 收敛为 `failed`（事件可重试） |
+| `run_ticket_attempt` | 只处理 `ticket.stage='queued'` 且存在 `queued/running` assignment；active-run 准入限流不足时**延迟重投**（不改状态、不出失败卡）；`working` 恢复路径同样先通过准入；DB run claim（`ticket.mandate.runtime.active_run` 含 `expires_at` 租约）有效时重复投递返回 `already_running`；立即入队带 per-ticket `queueing_lock` | 重复 job 在终态/已运行时返回；暂停时 assignment 保持 `running`，恢复锚点是 `requests`；`resume_requirement` 记录 `resumed_at` 刷新运行超时基准；`awaiting_answer/awaiting_review` 不被运行超时 watchdog 误杀 |
 | `resume_requirement` | 先事务性 claim 已回答请求（`resume_claim`），重复任务为空操作 | 过期的 `awaiting_answer` 由 watchdog 收敛 |
 | `cancel_ticket` | 幂等：终态直接返回；设置 `cancel_requested_at` + 取消 pending requests | — |
 | `build_version` | `build_id` 幂等（`pipeline.build_id` 写入 ticket mandate；重复调用同一 build 复用/返回已记录结果）；`builds.status` 只前进 pending→running→passed/failed | `MAX_REPAIR_ROUNDS = 2`；STOP 后不写 verified |
 | `manual_edit` 构建 | `versions.source_type=manual_edit` 且 `status=draft` 唯一进行中（`409 edit_in_progress`）；重复入队由 `version_is_building`/状态检查拦截 | 结果 `verified` 或 `failed`，不自动发布 |
 | `auto_name` | Procrastinate `retry=0` + per-project/conversation `queueing_lock` | 只在仍是占位名时写回；失败保留占位名，不覆盖手动改名 |
-| `asset_job` | 只领取 `queued` job；取消先于提交则取消胜出（不写 ready 资产、不留孤儿文件）；重试创建新 job（旧 job 保留 failed） | 上传处理与 AIGC 共用 `asset_jobs` |
+| `asset_job` | 只领取 `queued` job；`running` job 有租约（`ASSET_JOB_STALE_SECONDS` 默认 900s）：新鲜租约返回 `idempotent`，过期租约可回收重跑，超过 `ASSET_JOB_MAX_ATTEMPTS`（默认 3）标记 `failed`（`asset_job_abandoned`）；watchdog 扫描过期 `running` job 重新入队；取消先于提交则取消胜出（不写 ready 资产、不留孤儿文件）；重试创建新 job（旧 job 保留 failed） | 上传处理与 AIGC 共用 `asset_jobs`；phase 1 提交后崩溃不再永停 `running` |
 | 定时扫描 | `schedule:tick:{id}:{instant}` 唯一键 + 锁定 due 行 + 推进 `next_run_at` | 多 worker 并发只有一个成功写事件 |
 | 周期任务 | Procrastinate `procrastinate_periodic_defers` 唯一约束 `(task_name, periodic_id, defer_timestamp)` + `ON CONFLICT DO NOTHING` | 无需选主，多副本安全（`docs/implementation/spikes/T0-02.md`） |
 | Outbox | 只处理 `pending`；`ui` 消息提交即 `sent` 并写 `system.notice` 事件；`email/composio` 占位保持 `pending` | 重放 dispatch 不会二次发送 `ui` 通知 |
@@ -131,7 +133,7 @@ flowchart LR
 | 场景 | 语义 | 结果 |
 |---|---|---|
 | Web 写入后入队失败 | Web 事务已提交；`_enqueue_process_inbox` 捕获异常记 warning | 消息/事件留在 `queued/received`，由重试/用户再次触发或周期扫描兜底（**存在不自动重投的窗口**，见 §6） |
-| Worker 崩溃 | Procrastinate 至少一次重试；任务重新执行时读 DB 当前状态 | 已终态 → `idempotent`；未完成 → 继续/重跑；本地草稿文件在 `DATA_DIR`，状态以 `versions/builds` 为准 |
+| Worker 崩溃 | 有界异常重试（3 次）+ 每分钟 `recover_stalled_jobs` 回收心跳超时的 `doing` job；任务重新执行时读 DB 当前状态 | 已终态 → `idempotent`；未完成 → 继续/重跑；`run_ticket_attempt` 有 DB run claim/租约（有效时重复投递返回 `already_running`，过期可回收）；`asset_job` 过期 `running` 租约由重投或 watchdog 回收；Milo 流式 `processing` 行/事件与 `running` 资产任务由 watchdog 收敛；本地草稿文件在 `DATA_DIR`，状态以 `versions/builds` 为准 |
 | Agno run 成功后 Worker 崩溃 | assignment 可能停在 `running` | Watchdog 1800s 超时 → Ticket `failed` + 可重试 `system_problem` 卡；**不会自动判定为 delivered** |
 | 重复 STOP/取消 | 幂等，返回同一结果 | 消息/请求只取消一次 |
 | 并发回答同一 request | 行锁 + `answered` 检查 | 首个成功，其余相同答案 `idempotent=true`，不同答案 409 |
@@ -148,8 +150,8 @@ flowchart LR
 | `Idempotency-Key` 覆盖面有限 | 创建项目/Issue/Schedule/Webhook/资产/上传/发布/Canvas/技能安装等无入口幂等 | 多数靠唯一约束/状态幂等；创建类接口（Issue/项目/Schedule）重复点击仍可能产生两条记录。客户端可依赖瞬时禁用按钮，但服务端无硬保证 |
 | 派发幂等较早校验 | `POST /issues/{id}/dispatch` 带同 key 重放时，若 Issue 已有活跃 Ticket 会在幂等查找前返回 `409 issue_has_active_ticket`，拿不到首次 `event_id` | 先查 `dedupe_key` 再校验前置条件可改善；当前行为需在 API 文档标注 |
 | 过期键直接覆盖 | 24h 后同 key 复用旧请求的响应语义不是“拒绝”，而是“覆盖”；适合短期防重，不适合长期业务键 | 文档写明 TTL 语义；需要更强保证时用业务唯一键 |
-| 入队失败无自动重投 | Web 写库成功但 `_enqueue_*` 异常时任务可能缺失；`schedule_scan` 只扫定时表，不扫孤儿 `received` 事件 | 可加周期“孤儿事件扫描”；当前依赖日志告警与手工重试 |
-| 进程内限流/事件锁 | 多 worker 副本时 `_EVENT_LOCKS` 与并发信号量不共享；DB 级 `lock_run_admission` 仅保留未启用 | 扩展副本前必须先落地 DB 级准入与去重（见 [limits.md](limits.md) §7） |
+| 入队失败无自动重投 | Web 写库成功但 `_enqueue_*` 异常时任务可能缺失；`schedule_scan` 只扫定时表，不扫孤儿 `received` 事件 | `processing` 事件/消息已由 watchdog 收敛，但 `received` 孤儿仍无自动重扫；可加周期“孤儿事件扫描”，当前依赖日志告警与手工重试 |
+| 进程内限流/事件锁 | 多 worker 副本时 `_EVENT_LOCKS` 与并发信号量不共享；DB 级 `lock_run_admission` 仅保留未启用；每工单已有 DB run claim/cas 防重复 Nova run，但 owner/global 并发配额仍是进程内信号量 | 扩展副本前必须先落地 DB 级准入与去重（见 [limits.md](limits.md) §7） |
 | `build_id` 幂等边界 | 同 `build_id` 重复调用依赖 `builds.status` 与 pipeline 字段；跨 version 误用 `build_id` 返回 400 | 由 `version_pipeline.build_version` 校验；无外部 `Idempotency-Key` 头 |
 | Webhook 幂等口径 | 缺省 `X-Idempotency-Key` 时用 body hash + 300s 桶；相同 body 在相邻桶可能重复入站，在桶内会被吞 | 调用方应带 `X-Idempotency-Key` |
 | Issue 编号分配 | 项目行锁 + 唯一约束；并发安全，但锁粒度是项目行 | 可接受；高并发项目需基准测试 |
@@ -161,6 +163,6 @@ flowchart LR
 
 ## 7. 验证与证据
 
-- 单元/集成：`tests/test_s1_02*`（消息队列/幂等/停止）、`tests/test_w2_01_issues_api.py`（编号并发、依赖、派发幂等）、`tests/test_w2_03_webhooks.py`（HMAC/时间戳/去重/轮换/64KB）、`tests/test_w2_03_schedules.py`（到期去重/立即运行）、`tests/test_w2_02_canvas.py`（409/节点幂等）、`tests/test_w2_02_assets.py`（上传/AIGC 状态机）、`tests/w2` 系列（API 冒烟 80 项，见 [`../implementation/gate-w2.md`](../implementation/gate-w2.md)）。
+- 单元/集成：`tests/test_s1_02*`（消息队列/幂等/停止）；W10 可靠性回归：`tests/regressions/test_w10_reliability.py`（HITL 超时/恢复基准、任务重试与 stalled 回收、流式/资产崩溃恢复、run claim、准入与重试锁、STOP 收尾、记忆注入）、`tests/test_w2_01_issues_api.py`（编号并发、依赖、派发幂等）、`tests/test_w2_03_webhooks.py`（HMAC/时间戳/去重/轮换/64KB）、`tests/test_w2_03_schedules.py`（到期去重/立即运行）、`tests/test_w2_02_canvas.py`（409/节点幂等）、`tests/test_w2_02_assets.py`（上传/AIGC 状态机）、`tests/w2` 系列（API 冒烟 80 项，见 [`../implementation/gate-w2.md`](../implementation/gate-w2.md)）。
 - 形式化：`formal/README.md` 的 `ConversationQueue`、`HitlResume`、`PublishPointer` 三个 TLC 模型覆盖队列串行、暂停恢复一次性、发布指针单写；状态空间与假设见 [`quality.md`](quality.md)。
 - 生产/本地栈证据：[`../implementation/gate-final.md`](../implementation/gate-final.md)（publish-atomsdb 12/12、跨刷新持久、未批准写入=0 的相关测试）；未验证项：真实多 worker 副本并发、真实 HITL 浏览器恢复、真实 Composio 写操作重试。

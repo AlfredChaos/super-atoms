@@ -1,15 +1,16 @@
 """W10-5 characterization tests for known open gaps (docs/retrospective.md §5.1).
 
-Each test states the *desired* guard and is marked ``xfail(strict=True)`` while
-the product code still allows the gap: when the gap is fixed the test XPASSes
-and fails loudly so the marker gets removed. Product code is intentionally not
-modified by W10-5.
+Each test states the *desired* guard. Tests marked ``xfail(strict=True)`` pin
+gaps that are still open: when the gap is fixed the test XPASSes and fails
+loudly so the marker gets removed (the memory-notes test below was fixed by
+W10-FIX-B and is now a regular passing regression test).
 
 Covered findings:
 * §5.1 #3 — Milo's ``update_issue`` tool can move an Issue straight to done
   without an explicit owner acceptance.
 * §5.1 #1 — project memory notes (``notes`` file) are never passed into Milo's
-  decision/chat prompts, so ``remember`` facts are invisible to the model.
+  decision/chat prompts, so ``remember`` facts are invisible to the model
+  (fixed in W10-FIX-B: notes are injected with an 8000-char cap).
 * §5.1 #7 — ``POST /api/issues/{id}/dispatch`` checks preconditions before the
   Idempotency-Key lookup, so a retry after a ticket exists returns 409 instead
   of replaying the original 202 event.
@@ -128,10 +129,6 @@ def test_milo_update_issue_cannot_mark_issue_done(migrated_db: str) -> None:
     ) == [("todo",)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="retrospective §5.1 #1: project memory notes are not injected into Milo prompts",
-)
 def test_milo_prompts_include_project_memory_notes(
     migrated_db: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

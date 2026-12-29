@@ -152,6 +152,7 @@
 - retry 只从 `failed/blocked` 出发，清 `outcome` 与 `cancel_requested_at`，`attempt` 单调 +1（`RetryOnlyFromFailedOrBlocked` / `RetryIncrementsAttemptAndClearsStop` / `AttemptMonotonic`）。
 - 抽象：`MaxAttempts=2` 仅为状态空间边界，生产 `reset_ticket_for_retry` **无重试上限**；`awaiting_review` 枚举保留但当前无代码写入；watchdog 超时以动作启用表示，不建模真实时间。
 - 已知边界：`WatchdogBlock` 会清 `cancel_requested_at`（与代码一致），因此在模型里「先请求 STOP、再被 watchdog 标 blocked」会让 STOP 标志丢失；`cancel_ticket` 任务随后仍会 `stop_ticket`，但该竞态未被模型当作活性承诺。
+- **W10-FIX-B 代码同步说明（未改 TLA）**：代码现已改为 ① `_fail_timed_out_assignments` 跳过 `awaiting_answer/awaiting_review`（等待用户不是卡住），运行超时按 `max(assignment.started_at, ticket.mandate.runtime.resumed_at)` 计时；② `_block_or_fail_stale_tickets` 遇到 `cancel_requested_at` 直接走 `stop_ticket`（`done+stopped`，不再清 STOP 标记或标 `blocked/failed`）；③ 新增 DB run claim/租约与 `already_running` 短路。`TicketLifecycle.tla` 的 `WatchdogBlock`/`Retry` 动作仍按旧边界建模（未枚举 `awaiting_answer` skip 与 `resume` 计时），因此「STOP 后 watchdog 标 blocked」是该模型的已知旧边界，不再对应现实现；模型的不变式（`DoneNeverUndone`/`RetryOnlyFromFailedOrBlocked` 等）不放宽。
 
 ### 5. IssueDag 要点
 

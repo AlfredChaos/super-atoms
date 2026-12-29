@@ -8,9 +8,10 @@ conversation/project locked transaction.
 
 from __future__ import annotations
 
+import os
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select
@@ -58,6 +59,20 @@ DEFAULT_CLARIFY_REPLY = (
 )
 # Only used when the configured LLM genuinely fails; never a normal reply template.
 MILO_UNAVAILABLE_REPLY = "抱歉，我这次没能生成回复，模型服务暂时不可用。请稍后重试。"
+DEFAULT_MILO_REPLY_STALE_SECONDS = 1800
+
+
+def _milo_reply_stale_seconds() -> int:
+    """Stale ``processing`` threshold for Milo streaming replies (env override)."""
+    raw = os.environ.get("MILO_REPLY_STALE_SECONDS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return DEFAULT_MILO_REPLY_STALE_SECONDS
 
 
 @dataclass
@@ -386,8 +401,15 @@ def start_milo_reply(
             .execution_options(populate_existing=True)
         )
         current = locked if locked is not None else existing
-        if current.status in ("completed", "processing"):
+        if current.status == "completed":
             return current, "skip"
+        if current.status == "processing":
+            updated_at = current.updated_at
+            if updated_at is not None and updated_at.tzinfo is None:
+                updated_at = updated_at.replace(tzinfo=UTC)
+            stale_after = timedelta(seconds=_milo_reply_stale_seconds())
+            if updated_at is not None and now - updated_at < stale_after:
+                return current, "skip"
         current.status = "processing"
         current.content = ""
         current.error = None

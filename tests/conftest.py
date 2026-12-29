@@ -148,6 +148,17 @@ def provider_configured(migrated_db: str, monkeypatch: pytest.MonkeyPatch) -> It
     """Database at head plus an idempotently seeded system default LLM provider."""
     monkeypatch.setenv("SYSTEM_LLM_API_KEY", "sk-test-provider-secret-1234567890")
     monkeypatch.setenv("SYSTEM_LLM_API_KEY_REF", "SYSTEM_LLM_API_KEY")
+    # Keep owner-visible secret refs deterministic regardless of the host env.
+    for ref in (
+        "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "MISTRAL_API_KEY",
+    ):
+        monkeypatch.delenv(ref, raising=False)
     from app.core.config import reset_settings_cache
 
     reset_settings_cache()

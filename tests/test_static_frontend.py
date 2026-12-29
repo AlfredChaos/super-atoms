@@ -212,9 +212,16 @@ def test_root_and_static_assets_have_correct_content_and_mime(
         assert index.status_code == 200
         assert index.headers["content-type"].startswith("text/html")
         assert index.headers.get("X-Request-Id")
-        assert index.headers["content-security-policy"] == (
-            "script-src 'self' https://static.cloudflareinsights.com"
-        )
+        csp = index.headers["content-security-policy"]
+        assert "default-src 'self'" in csp
+        assert "script-src 'self' https://static.cloudflareinsights.com" in csp
+        assert "img-src 'self' data: blob:" in csp
+        assert "connect-src 'self'" in csp
+        assert "object-src 'none'" in csp
+        assert "base-uri 'self'" in csp
+        assert "frame-ancestors 'none'" in csp
+        assert index.headers["x-content-type-options"] == "nosniff"
+        assert index.headers["referrer-policy"] == "no-referrer"
         assert SPA_SENTINEL in index.text
 
         explicit_index = client.get("/index.html")

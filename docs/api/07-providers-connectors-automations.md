@@ -27,7 +27,8 @@
 ```
 
 - `kind ∈ {llm, media}`；`scope ∈ {system, owner}`；`system` 配置只读（`read_only:true`），由启动/迁移从环境变量 seed（ADR-0016）；`media` 的 capabilities 示例 `{"image": true, "video": true}`。
-- `api_key_ref` 是**运维 Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。`kind=media` 且 `adapter=mock` 时 `api_key_ref` 可省略或为空字符串（mock 不调用任何 Provider secret，响应返回 `""`）；LLM 与真实媒体 adapter 仍必须提供白名单内的引用名。
+- `api_key_ref` 是**Secret 引用名**，不是 key 本身；API 不返回明文 key，也不接受 `api_key` 字段（P0）。owner scope 只能引用 owner 可见的引用名（见 `GET /api/providers/secret-refs`），不能引用 `SYSTEM_LLM_API_KEY`、配置的系统 ref 或任何当前由环境提供的运维 Secret；system scope（seed 行）仍可使用运维 Secret。`adapter`：LLM 用 Agno 原生适配名或 `openai_like`（OpenAI-compatible；需 `base_url`）；媒体用 `mock`/验收阶段真实 adapter。`kind=media` 且 `adapter=mock` 时 `api_key_ref` 可省略或为空字符串（mock 不调用任何 Provider secret，响应返回 `""`）；LLM 与真实媒体 adapter 仍必须提供白名单内的引用名。
+- owner scope 的 `base_url` 只接受公网目标：校验拒绝 loopback、私网（`10/8`、`172.16/12`、`192.168/16`）、链路本地/云元数据（`169.254.169.254`、`fe80::/10`）、保留/多播/未指定地址（`0.0.0.0`、`::1`、`fc00::/7` 等）以及解析后落入这些地址的主机名；非本地 `http` 仍被拒绝（仅 https）。私网/loopback/元数据等拒绝返回 **422 `invalid_base_url`**。运行时构建模型前会再次校验 owner Provider 的目标地址与密钥引用。
 - 解析顺序（服务端 `agent_runtime/models.py`）：Agent `model_config.provider_config_id` → owner 该 kind 默认 → system 该 kind 默认 → 错误 `provider_not_configured`。`GET /api/providers` 中 system 条目对 owner 只读可见。
 - `params` 可包含 `extra_headers` 或 `default_headers`（值均为字符串的对象），构建模型时传给 Agno 适配器；字符串值 `"!uuidgen"` 会替换为每进程复用的 UUID4（数据库/响应中仍是字面量，进程重启后变化）。敏感头（`Authorization`、`API-Key`、`Cookie` 等）被拒绝，密钥只能通过 `api_key_ref`/Secret 提供；system 默认 Provider 的 `extra_headers` 来自 `SYSTEM_LLM_EXTRA_HEADERS`（JSON 对象，详见 `docs/implementation/deploy.md` §3.1）。
 
@@ -46,13 +47,13 @@
 
 ### `GET /api/providers/secret-refs`
 
-返回运维允许 owner 引用的 Secret 名称（不返回值）：
+返回 owner scope 允许引用的 Secret 名称（不返回值）。owner 视角**不暴露**系统/运维 Secret：`SYSTEM_LLM_API_KEY`、配置的系统 ref 以及任何当前由环境提供的 `BASE_SECRET_REFS` 均被排除：
 
 ```json
-{"items":[{"ref":"DEEPSEEK_API_KEY","configured":true,"kind":"llm"},{"ref":"OPENAI_API_KEY","configured":false,"kind":"llm"}]}
+{"items":[{"ref":"OPENAI_API_KEY","configured":false,"kind":"llm"},{"ref":"DEEPSEEK_API_KEY","configured":false,"kind":"llm"}]}
 ```
 
-`configured:false` 的 ref 可用于创建配置但运行会失败（不推荐）；至少系统默认已配置。
+`configured:false` 的 ref 可用于创建配置但运行会失败（不推荐）；owner 不可读取服务端环境中的运维密钥，系统默认 Provider 仍由 system scope 使用运维 Secret。
 
 ### `POST /api/providers`
 
@@ -72,7 +73,7 @@
 }
 ```
 
-- `kind` 默认 `llm`；`label` 1–80；`adapter` 必填；`openai_like` 需要 `base_url`（https 或本地白名单）；`api_key_ref` 必须在 `/secret-refs` 中（`kind=media` 且 `adapter=mock` 可省略或传空字符串，其它情况必填）；`default_model` 必填；`capabilities` 缺省按 adapter 默认，但必须显式声明 `tool_calling` 与 `structured_output`（系统默认必须两者 true；owner 配置不满足则运行前拒绝）；`params` ≤4KB。
+- `kind` 默认 `llm`；`label` 1–80；`adapter` 必填；`openai_like` 需要 `base_url`（owner scope 仅 https 公网目标；loopback/私网/链路本地/元数据/保留地址返回 **422 `invalid_base_url`**）；`api_key_ref` 必须在 `/secret-refs` 返回的 owner allowlist 中（不能引用 `SYSTEM_LLM_API_KEY` 或环境提供的运维 ref，否则 **422 `invalid_api_key_ref`**；`kind=media` 且 `adapter=mock` 可省略或传空字符串，其它情况必填）；`default_model` 必填；`capabilities` 缺省按 adapter 默认，但必须显式声明 `tool_calling` 与 `structured_output`（系统默认必须两者 true；owner 配置不满足则运行前拒绝）；`params` ≤4KB。
 - **201** ProviderConfig（`scope:"owner"`, `read_only:false`, `is_default:false`）。
 
 ### `GET /api/providers/{provider_id}`
@@ -452,9 +453,10 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 ## 6. W2-05 Provider 实现补充
 
-- `GET /api/providers/secret-refs` 返回运维允许的 Secret 名称白名单（`SYSTEM_LLM_API_KEY` + 常见 LLM 供应商环境变量名），`configured` 仅表示当前进程环境是否设置了该变量；**不返回任何值**。
-- `POST/PATCH /api/providers` 对 `api_key` 字段与不在白名单中的 `api_key_ref` 返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；其他字段（label/base_url/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。`api_key_ref` 缺失/为空仅对 `kind=media` + `adapter=mock` 放行（存储为 `""`）；LLM 与真实 adapter 缺失/为空返回 **422 `validation_error`**（`details.field=api_key_ref`）。
-  - LLM `adapter` 支持 Agno 原生适配名（`deepseek`/`openrouter`/`openai`/`anthropic`/`google`/`gemini`/`groq`/`mistral`/`ollama`）与 `openai_like`（必须提供 `base_url`，非本地地址强制 https）；媒体支持 `mock`。
+- `GET /api/providers/secret-refs` 返回 owner 允许引用的 Secret 名称白名单（常见 LLM 供应商环境变量名，但排除 `SYSTEM_LLM_API_KEY`、配置的系统 ref 及当前环境已提供值的运维 ref），`configured` 仅表示当前进程环境是否设置了该变量（owner 视角下恒为 `false` 或未列出）；**不返回任何值**。
+- `POST/PATCH /api/providers` 对 `api_key` 字段与不在 owner 白名单中的 `api_key_ref`（含 `SYSTEM_LLM_API_KEY` 等运维 Secret）返回 **422 `invalid_api_key_ref`**，错误响应不回显提交值；`base_url` 校验失败（含 owner SSRF 拒绝：loopback/私网/链路本地/元数据/保留地址）返回 **422 `invalid_base_url`**；其他字段（label/adapter/default_model/params/capabilities/enabled）校验失败返回 **422 `validation_error`**（`details.field` 指明字段）。`api_key_ref` 缺失/为空仅对 `kind=media` + `adapter=mock` 放行（存储为 `""`）；LLM 与真实 adapter 缺失/为空返回 **422 `validation_error`**（`details.field=api_key_ref`）。
+  - LLM `adapter` 支持 Agno 原生适配名（`deepseek`/`openrouter`/`openai`/`anthropic`/`google`/`gemini`/`groq`/`mistral`/`ollama`）与 `openai_like`（必须提供 `base_url`；owner scope 仅允许 https 公网目标，非本地 `http` 与私网/loopback/元数据地址均拒绝）；媒体支持 `mock`。
+  - 运行时防御：`resolve_secret(scope="owner")` 只按 owner 白名单解析且不回落读取 `os.environ` 中的系统密钥；`build_model` 对 owner Provider 再次校验 `base_url`（DNS 解析校验在创建与构建两处执行；DNS 重绑定残余风险见安全评审）。
   - `capabilities` 缺省按 adapter 默认值；显式提供时必须声明布尔 `tool_calling` 与 `structured_output`（LLM）。`params` ≤4KB 且不得包含 API key/secret 字段。
 - `PATCH /api/providers/{provider_id}` 传入 `kind`/`scope`/`adapter`/`id`/`is_default`/`read_only` 返回 **422 `readonly_field`**；system scope 一律 **403 `system_provider_read_only`**。
 - `DELETE /api/providers/{provider_id}` 被引用（任一 owner Agent 的 `model_config.provider_config_id`、任一 owner Agent 的 media `agent_tool_grants`、或 owner 默认）返回 **409 `provider_in_use`**，`details.reasons` 列出原因；system scope **403**。

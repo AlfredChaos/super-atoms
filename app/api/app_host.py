@@ -66,12 +66,27 @@ def clear_app_asset_cache() -> None:
         _DIST_GZIP_CACHE.clear()
 
 
-DASHBOARD_CSP = "script-src 'self' https://static.cloudflareinsights.com"
+DASHBOARD_CSP = (
+    "default-src 'self'; "
+    "script-src 'self' https://static.cloudflareinsights.com; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self' blob:; "
+    "font-src 'self' data:; "
+    "connect-src 'self' https://cloudflareinsights.com https://*.cloudflareinsights.com; "
+    "object-src 'none'; "
+    "base-uri 'self'; "
+    "frame-ancestors 'none'"
+)
 
 
 def dashboard_security_headers() -> dict[str, str]:
-    """Dashboard CSP: allows the Cloudflare Insights beacon script only."""
-    return {"content-security-policy": DASHBOARD_CSP}
+    """Dashboard CSP + baseline hardening headers (Cloudflare Insights allowed)."""
+    return {
+        "content-security-policy": DASHBOARD_CSP,
+        "x-content-type-options": "nosniff",
+        "referrer-policy": "no-referrer",
+    }
 
 
 def app_security_headers(settings: Settings) -> dict[str, str]:

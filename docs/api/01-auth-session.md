@@ -103,7 +103,7 @@
 
 - `POST /api/session/bootstrap` 总是指向同一个共享演示 owner（固定 `DEMO_SHARED_OWNER_TOKEN` 的 SHA-256），无论是否带 Cookie；旧 per-device Cookie 被忽略，不创建新 owner 行。
 - `GET /api/session` 等所有 owner 解析路径同样解析到共享 owner；因此没有 Cookie 或带旧 Cookie 也能读取同一工作区（前提是共享 owner 已 bootstrap，否则仍 401）。
-- 共享 owner 是普通 owner，项目/会话/资源过滤、Host、namespace、资产、SSE、eval、webhook 隔离逻辑全部不变。
+- 共享 owner 是普通 owner，项目/会话/资源过滤、Host、namespace、资产、SSE、eval、webhook 隔离逻辑全部不变；但它同样受「owner 不得引用系统/运维 Provider Secret、owner Provider `base_url` 不得指向 loopback/私网/元数据」约束（`SYSTEM_LLM_API_KEY` 与系统默认 Provider 仅由 system scope 使用）。
 - `features.demo_shared_owner`（bootstrap 与 `GET /api/session` 均返回）指示当前是否处于演示模式，供前端显示共享身份提示。
 - 代价：所有访客共享同一份可读写内容（无逐人隐私、无逐用户限流）。风险、备份与关闭方式见 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md) §3 与 ADR-0017。
 

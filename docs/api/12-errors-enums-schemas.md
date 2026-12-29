@@ -50,7 +50,7 @@
 | 400 | `invalid_oauth_callback` | OAuth JSON 回调缺少 code（`Accept: application/json` 时 `{ok:false,status:"error",error}`，非统一错误信封） |
 | 200 | `oauth_denied` / `oauth_failed` | OAuth 回调失败（非统一错误信封）：`{"ok":false,"status":"error","error":{"code":...}}`；Composio 回调 `status=failed`/缺 `connected_account_id`/账号非 `ACTIVE`/toolkit 不匹配返回 `oauth_failed`（W9-C） |
 | 401 | `unauthenticated` | 缺/无效 `sa_owner` Cookie（Owner API） |
-| 401 | `webhook_timestamp_invalid` | Webhook 时间戳缺失/偏差 >300s |
+| 401 | `webhook_timestamp_invalid` | Webhook 时间戳缺失/非数字/超长（>20 位）/偏差 >300s |
 | 401 | `webhook_signature_invalid` | Webhook HMAC 签名不匹配 |
 | 403 | `forbidden` | 跨 owner / 无权访问（部分场景统一 404 避免枚举） |
 | 403 | `invalid_origin` | 修改请求 Origin/Referer 不是工作台 |
@@ -91,6 +91,7 @@
 | 422 | `validation_error` / `empty_message` / `message_too_long` | 字段校验失败；内容为空/超长 |
 | 422 | `invalid_slug` / `slug_reserved` | slug 格式不合法 / 命中保留词 |
 | 422 | `invalid_attachment` / `invalid_assignee` / `invalid_grant` / `invalid_action` / `invalid_schedule` / `invalid_slug` / `invalid_skill` / `invalid_api_key_ref` / `invalid_agent` / `tool_not_allowed` / `skill_not_installed` | 领域参数/授权/技能/模型配置不合法 |
+| 422 | `invalid_base_url` | Provider `base_url` 不合法：需要 https、含凭据、超长，或 owner scope 指向 loopback/私网/链路本地/云元数据/保留地址（含解析后的主机名） |
 | 422 | `path_invalid` / `asset_not_bakeable` | 版本/Skills/资产目标路径不合法；资产类型不能烘焙进版本构建（`use_asset`） |
 | 422 | `invalid_file_path` / `invalid_file_content` | 手动编辑文件路径不安全（遍历/绝对路径/反斜杠/NUL）；文件内容非字符串/含 NUL/非法 UTF-8 |
 | 422 | `issue_not_assigned` / `issue_self_dependency` / `issue_not_in_project` / `issue_dependency_cycle` | Issue 派发/依赖不合法 |
@@ -210,6 +211,6 @@ payload 见 [10-events-sse.md](10-events-sse.md)。
 | 上传 | MIME 白名单；50MB 上限按部署（默认 25MB）；拒绝 SVG/HTML/JS；图片重编码/去 EXIF；媒体不入 PostgreSQL |
 | 画布 | `base_revision` 必填；item_type P0 5 种；node `(project_id,item_type,ref_id)` 唯一；坐标/宽高/缩放范围见 06 |
 | 版本/发布 | 只有 verified 版本可预览/发布/恢复/成为 head/current；发布要求 entry_route ∈ pages；slug 全局唯一且首次发布后锁定 |
-| 连接器/Provider | owner 账号 + 工具白名单；默认拒绝；写/付费工具默认审批；`api_key_ref` 仅引用运维 Secret；system provider 只读；无明文 key |
+| 连接器/Provider | owner 账号 + 工具白名单；默认拒绝；写/付费工具默认审批；`api_key_ref` 仅引用 owner 可见 Secret（禁止 `SYSTEM_LLM_API_KEY` 与环境提供的运维 ref）；owner `base_url` 拒绝 loopback/私网/链路本地/元数据（`invalid_base_url`）；system provider 只读；无明文 key |
 | 定时/Webhook | 仅 owner 可管理；Webhook 入站 HMAC + 时间戳 + 幂等；内容按不可信数据处理；不直接执行工具 |
 | Eval/反馈 | 目标必须属于项目/owner；suite 必须 ready；门禁阈值未实测前不得声称已达标 |

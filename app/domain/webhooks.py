@@ -36,6 +36,7 @@ from app.domain.serialize import iso
 MAX_WEBHOOK_LABEL = 120
 MAX_WEBHOOK_BODY_BYTES = 64 * 1024
 WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS = 300
+MAX_WEBHOOK_TIMESTAMP_LENGTH = 20
 MAX_IDEMPOTENCY_KEY_LENGTH = 128
 WEBHOOK_TEXT_LIMIT = 4000
 
@@ -282,13 +283,24 @@ def receive_webhook(
             status_code=401,
         )
     raw_timestamp = timestamp_header.strip()
-    if not raw_timestamp.isdigit():
+    if (
+        not raw_timestamp.isascii()
+        or not raw_timestamp.isdigit()
+        or len(raw_timestamp) > MAX_WEBHOOK_TIMESTAMP_LENGTH
+    ):
         raise AppError(
             "webhook_timestamp_invalid",
             "Invalid webhook timestamp",
             status_code=401,
         )
-    timestamp_seconds = int(raw_timestamp)
+    try:
+        timestamp_seconds = int(raw_timestamp)
+    except (TypeError, ValueError):
+        raise AppError(
+            "webhook_timestamp_invalid",
+            "Invalid webhook timestamp",
+            status_code=401,
+        ) from None
     if abs(int(current.timestamp()) - timestamp_seconds) > WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS:
         raise AppError(
             "webhook_timestamp_invalid",

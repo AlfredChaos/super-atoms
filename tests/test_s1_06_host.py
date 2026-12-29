@@ -675,9 +675,13 @@ def test_app_host_health_and_atomsdb_with_owner_cookie(
         dashboard_live = client.get("/health/live", headers=dashboard_headers)
         assert dashboard_live.status_code == 200
         assert dashboard_live.json() == {"status": "alive", "service": "super-atoms"}
-        assert dashboard_live.headers["content-security-policy"] == (
-            "script-src 'self' https://static.cloudflareinsights.com"
-        )
+        dashboard_csp = dashboard_live.headers["content-security-policy"]
+        assert "script-src 'self' https://static.cloudflareinsights.com" in dashboard_csp
+        assert "default-src 'self'" in dashboard_csp
+        assert "frame-ancestors 'none'" in dashboard_csp
+        assert "object-src 'none'" in dashboard_csp
+        assert dashboard_live.headers["x-content-type-options"] == "nosniff"
+        assert dashboard_live.headers["referrer-policy"] == "no-referrer"
         dashboard_ready = client.get("/health/ready", headers=dashboard_headers)
         assert dashboard_ready.status_code == 200, dashboard_ready.text
         assert dashboard_ready.json()["status"] == "ready"

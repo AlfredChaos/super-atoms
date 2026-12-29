@@ -55,7 +55,19 @@ def _system_provider(client: TestClient, headers: dict[str, str]) -> dict:
     return next(item for item in listed["items"] if item["scope"] == "system")
 
 
-def test_provider_secret_refs_and_create_validation(provider_configured: str) -> None:
+def test_provider_secret_refs_and_create_validation(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for ref in (
+        "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "GOOGLE_API_KEY",
+        "GROQ_API_KEY",
+        "MISTRAL_API_KEY",
+    ):
+        monkeypatch.delenv(ref, raising=False)
     with TestClient(create_app()) as client:
         _bootstrap_view, _cookie, headers = _bootstrap(client)
 
@@ -63,9 +75,10 @@ def test_provider_secret_refs_and_create_validation(provider_configured: str) ->
         assert refs.status_code == 200, refs.text
         assert SECRET not in refs.text
         by_ref = {item["ref"]: item for item in refs.json()["items"]}
-        assert by_ref["SYSTEM_LLM_API_KEY"]["configured"] is True
-        assert by_ref["SYSTEM_LLM_API_KEY"]["kind"] == "llm"
+        # Operator/system secret refs are not exposed or usable by owners.
+        assert "SYSTEM_LLM_API_KEY" not in by_ref
         assert by_ref["DEEPSEEK_API_KEY"]["configured"] is False
+        assert by_ref["DEEPSEEK_API_KEY"]["kind"] == "llm"
         assert "OPENAI_API_KEY" in by_ref
         assert all("value" not in item for item in refs.json()["items"])
 
@@ -105,11 +118,15 @@ def test_provider_secret_refs_and_create_validation(provider_configured: str) ->
 
         bad_cases = [
             (_owner_provider_payload(api_key_ref="NOT_ALLOWED_KEY"), "invalid_api_key_ref"),
-            (_owner_provider_payload(base_url=None), "validation_error"),
-            (_owner_provider_payload(base_url="http://api.example.com/v1"), "validation_error"),
+            (
+                _owner_provider_payload(api_key_ref="SYSTEM_LLM_API_KEY"),
+                "invalid_api_key_ref",
+            ),
+            (_owner_provider_payload(base_url=None), "invalid_base_url"),
+            (_owner_provider_payload(base_url="http://api.example.com/v1"), "invalid_base_url"),
             (
                 _owner_provider_payload(base_url="https://user:pass@api.example.com/v1"),
-                "validation_error",
+                "invalid_base_url",
             ),
             (_owner_provider_payload(adapter="unknown_adapter"), "validation_error"),
             (_owner_provider_payload(capabilities={"tool_calling": True}), "validation_error"),
@@ -140,7 +157,7 @@ def test_provider_secret_refs_and_create_validation(provider_configured: str) ->
             label="Native DeepSeek",
             adapter="deepseek",
             base_url=None,
-            api_key_ref="SYSTEM_LLM_API_KEY",
+            api_key_ref="OPENAI_API_KEY",
             default_model="deepseek-chat",
             capabilities=None,
         )
@@ -153,12 +170,18 @@ def test_provider_secret_refs_and_create_validation(provider_configured: str) ->
             "streaming": True,
             "vision": False,
         }
-        assert native["api_key_ref"] == "SYSTEM_LLM_API_KEY"
+        assert native["api_key_ref"] == "OPENAI_API_KEY"
         assert SECRET not in str(native)
 
-        # Local http base_url is allowed for openai_like.
-        local = _create_provider(client, headers, base_url="http://127.0.0.1:9999/v1")
-        assert local["base_url"] == "http://127.0.0.1:9999/v1"
+        # Owner providers reject loopback/private base_url targets (SSRF guard).
+        for blocked_url in ("http://127.0.0.1:9999/v1", "https://localhost/v1"):
+            blocked = client.post(
+                "/api/providers",
+                headers=headers,
+                json=_owner_provider_payload(base_url=blocked_url),
+            )
+            assert blocked.status_code == 422, (blocked_url, blocked.text)
+            assert blocked.json()["error"]["code"] == "invalid_base_url"
 
         fetched = client.get(f"/api/providers/{native['id']}", headers=headers)
         assert fetched.status_code == 200
@@ -565,12 +588,14 @@ def test_provider_test_endpoint_success_failure_and_no_secret_leak(
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with MockLLMServer() as mock_llm, TestClient(create_app()) as client:
         _bootstrap_view, _cookie, headers = _bootstrap(client)
-        provider = _create_provider(
-            client,
-            headers,
-            base_url=mock_llm.base_url,
-            api_key_ref="SYSTEM_LLM_API_KEY",
-            default_model="mock-model",
+        # Owner providers may not target loopback or use operator secrets; the
+        # system provider stays operable and points at the mock server here.
+        provider = _system_provider(client, headers)
+        execute(
+            provider_configured,
+            "UPDATE provider_configs SET adapter = 'openai_like', base_url = %s, "
+            "default_model = 'mock-model' WHERE id = %s",
+            (mock_llm.base_url, provider["id"]),
         )
 
         ok = client.post(f"/api/providers/{provider['id']}/test", headers=headers)
@@ -620,7 +645,7 @@ def test_provider_test_endpoint_success_failure_and_no_secret_leak(
             client,
             headers,
             label="No Key",
-            base_url=mock_llm.base_url,
+            base_url="https://api.example.com/v1",
             api_key_ref="OPENAI_API_KEY",
         )
         before_requests = len(mock_llm.state.requests)

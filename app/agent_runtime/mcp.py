@@ -89,7 +89,9 @@ def _make_header_provider(account: Any) -> Callable[..., dict[str, str]]:
 
                 settings = get_settings()
                 if settings.connector_provider == "composio" and settings.composio_api_key:
-                    headers["x-api-key"] = settings.composio_api_key.get_secret_value()
+                    key = settings.composio_api_key.get_secret_value().strip()
+                    if key:
+                        headers["x-api-key"] = key
             except Exception:
                 pass
         for key, value in extra_headers.items():
@@ -185,7 +187,7 @@ def build_mcp_tools_for_agent(
             if not (
                 settings.connector_provider == "composio"
                 and settings.composio_api_key is not None
-                and settings.composio_mcp_url_template
+                and settings.composio_api_key.get_secret_value().strip()
             ):
                 raise MCPConfigurationError(
                     "connector_unavailable",

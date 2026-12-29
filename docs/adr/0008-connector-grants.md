@@ -115,3 +115,11 @@ agent_tool_grants (
 - 审计 `tool_calls` 实际字段含 `tool_name, tool_kind(read|write), ok, arguments_summary, result_summary, error_summary, run_id, project_id, ticket_id, assignment_id, agent_definition_id, connector_account_id, decision`（摘要脱敏截断，不存完整敏感参数）。
 - `toolkits` 响应每项含 `available` 与 `is_mock`；`verify` 失败返回 `{ok:false, error:{code:"connector_auth_failed", message}}`（200）。
 
+## W9-C 实现补充（2026-12-29）
+
+- **真实 Composio 接入**：`CONNECTOR_PROVIDER=composio` + `COMPOSIO_API_KEY` 即可启用（`COMPOSIO_MCP_URL_TEMPLATE`/`COMPOSIO_OAUTH_URL_TEMPLATE` 废弃不再要求）；新增 `app/domain/composio_client.py`（标准库 `urllib`，base 可配 `COMPOSIO_API_BASE`，默认 `https://backend.composio.dev/api/v3.1`）。
+- **连接流程**：owner 稳定 Composio user id `sa-<owner_token_hash[:24]>`；`resolve_auth_config` 查/建 managed auth config（进程内缓存）；`POST /connected_accounts/link` 返回真实 `redirect_url` 作为 202 `auth_url`；pending 账号 `is_mock=false`，metadata 记 `composio_user_id/composio_slug/auth_config_id/link_token/connected_account_id`。
+- **回调**：`GET /api/connectors/oauth/callback` 新增 `connected_account_id` 与 `status` 参数；仅 `status=success` + `connected_account_id` 且 Composio 账号 `ACTIVE`、`toolkit.slug` 匹配时创建 Session MCP（必须传 `connected_accounts: {slug: [ca_id]}` 否则 MCP 找不到连接）并置 `connected`、`external_account_id=ca_...`、metadata `mcp_url/session_id`；失败/校验不过走 `_finish_oauth_failure`，不伪造 connected；Composio 上游失败统一 503 `connector_unavailable`（不泄漏 key）。
+- **卡片「已完成」**：`POST /api/requests/{id}/respond`（`action=complete`）对 Composio 账号按 metadata / `GET /connected_accounts?user_ids=...&toolkit_slugs=...` 找最新 ACTIVE 账号再建 Session；找不到返回 422 `connector_account_not_connected`。
+- **运行时 / 运维**：`build_mcp_tools_for_agent` 用 `metadata.mcp_url` + `x-api-key`（不再要求 URL 模板）；`verify_account` 做真实 MCP probe；`delete_account` best-effort 调 Composio `DELETE /connected_accounts/{id}`。部署：`configmap` 设 `CONNECTOR_PROVIDER: "composio"`，新增 Secret `composio-credentials`（仅挂 web/worker，不挂 sandbox），见 `docs/api/07` §9 与 `docs/implementation/deploy.md` §3.2。
+

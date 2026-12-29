@@ -48,6 +48,7 @@
 | 400 | `invalid_key` | app state key 非法 |
 | 400 | `invalid_oauth_state` | OAuth 回调 state 失效/被篡改 |
 | 400 | `invalid_oauth_callback` | OAuth JSON 回调缺少 code（`Accept: application/json` 时 `{ok:false,status:"error",error}`，非统一错误信封） |
+| 200 | `oauth_denied` / `oauth_failed` | OAuth 回调失败（非统一错误信封）：`{"ok":false,"status":"error","error":{"code":...}}`；Composio 回调 `status=failed`/缺 `connected_account_id`/账号非 `ACTIVE`/toolkit 不匹配返回 `oauth_failed`（W9-C） |
 | 401 | `unauthenticated` | 缺/无效 `sa_owner` Cookie（Owner API） |
 | 401 | `webhook_timestamp_invalid` | Webhook 时间戳缺失/偏差 >300s |
 | 401 | `webhook_signature_invalid` | Webhook HMAC 签名不匹配 |
@@ -93,7 +94,7 @@
 | 422 | `invalid_file_path` / `invalid_file_content` | 手动编辑文件路径不安全（遍历/绝对路径/反斜杠/NUL）；文件内容非字符串/含 NUL/非法 UTF-8 |
 | 422 | `issue_not_assigned` / `issue_self_dependency` / `issue_not_in_project` / `issue_dependency_cycle` | Issue 派发/依赖不合法 |
 | 422 | `branch_version_mismatch` / `readonly_field` / `card_action_not_supported` / `item_type_not_supported` | 分支与版本不一致/只读字段/卡片不支持动作/画布类型不支持 |
-| 422 | `connector_account_not_connected` / `unsupported_toolkit` | 连接器账号未连接/未知 toolkit |
+| 422 | `connector_account_not_connected` / `unsupported_toolkit` | 连接器账号未连接/未知 toolkit；W9-C 起 Composio 卡片「已完成」时找不到 ACTIVE connected account 也返回 `connector_account_not_connected`（不伪造 connected） |
 | 422 | `invalid_schedule` | cron/timezone 非法 |
 | 422 | `validation_error` | webhook / eval / 通用字段校验（同上，按端点 `details` 指明字段） |
 | 429 | `rate_limited` | 工程性限流：`/api/*` 通用 API、发消息、Webhook 入站、SSE 并发连接数超限；`details.scope ∈ {api_owner, api_ip, messages_owner, messages_conversation, webhook_endpoint, webhook_ip, sse_connections}`，`details` 含 `limit`、`window_seconds`、`retry_after_seconds`；响应头 `Retry-After`、`X-RateLimit-Limit/Remaining/Reset`（见 `docs/engineering/limits.md`） |
@@ -101,7 +102,7 @@
 | 429 | `global_token_budget_exceeded` | 全站当日（UTC）token 上限耗尽（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`details.scope=global_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
-| 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺失配置）、依赖不可用（含 `/health/ready` 503） |
+| 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺 `COMPOSIO_API_KEY` 或 Composio REST 网络/非 2xx 失败，W9-C）、依赖不可用（含 `/health/ready` 503） |
 
 > 契约：任何新错误码先在本表登记，再进入代码；错误文案不泄露密钥、内部路径/堆栈、其他租户信息。
 

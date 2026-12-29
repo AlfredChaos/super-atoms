@@ -10,6 +10,7 @@ connection.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
 import secrets
@@ -21,8 +22,9 @@ from urllib.parse import quote
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.errors import AppError
+from app.domain import composio_client
 from app.domain.connector_catalog import (
     MEDIA_TOOLS,
     TOOL_CATALOG,
@@ -59,6 +61,8 @@ _SENSITIVE_METADATA_KEYS = frozenset(
         "token",
         "secret",
         "mcp_url",
+        "session_id",
+        "link_token",
     }
 )
 
@@ -115,11 +119,11 @@ def tool_grant_dict(grant: AgentToolGrant) -> dict[str, Any]:
 # Toolkit catalog
 # ---------------------------------------------------------------------- #
 def composio_ready(settings: Settings) -> bool:
+    key = settings.composio_api_key
     return bool(
         settings.connector_provider == "composio"
-        and settings.composio_api_key is not None
-        and settings.composio_mcp_url_template
-        and settings.composio_oauth_url_template
+        and key is not None
+        and key.get_secret_value().strip()
     )
 
 
@@ -269,12 +273,18 @@ def connect_account(
     return 202, _create_oauth_connect(session, owner_token_hash, normalized, settings=settings)
 
 
-def _auth_url_for(settings: Settings, provider: str, toolkit: str, state: str) -> str:
-    if provider == "composio":
-        template = settings.composio_oauth_url_template or ""
-        return template.format(toolkit=toolkit, state=quote(state, safe=""), provider="composio")
+def _auth_url_for(settings: Settings, toolkit: str, state: str) -> str:
     base = settings.public_base_url.rstrip("/")
     return f"{base}/api/connectors/oauth/mock-authorize?state={quote(state, safe='')}"
+
+
+def _composio_user_id(owner_token_hash: str) -> str:
+    """Stable per-owner Composio user id; never the raw owner token/hash."""
+    return f"sa-{owner_token_hash[:24]}"
+
+
+def _composio_metadata(account: ConnectorAccount) -> dict[str, Any]:
+    return dict(account.metadata_json) if isinstance(account.metadata_json, dict) else {}
 
 
 def _create_oauth_connect(
@@ -310,6 +320,22 @@ def _create_oauth_connect(
         session.add(account)
         session.flush()
 
+    composio_meta: dict[str, Any] = {}
+    if provider == "composio":
+        composio_meta = {
+            "provider": "composio",
+            "toolkit": toolkit,
+            "composio_user_id": _composio_user_id(owner_token_hash),
+            "composio_slug": composio_client.toolkit_slug(toolkit),
+            "auth_config_id": composio_client.resolve_auth_config(settings, toolkit),
+        }
+        metadata = _composio_metadata(account)
+        metadata.update(composio_meta)
+        account.metadata_json = metadata
+        account.is_mock = False
+        account.updated_at = now
+        session.flush()
+
     nonce = secrets.token_urlsafe(24)
     # State lookup needs the request id -> create the request first with a
     # placeholder state hash, then sign it with the request id + nonce.
@@ -334,7 +360,27 @@ def _create_oauth_connect(
     state = f"{request.id}.{nonce}"
     state_hash = hashlib.sha256(state.encode("utf-8")).hexdigest()
     internal["oauth"]["state_hash"] = state_hash
-    auth_url = _auth_url_for(settings, provider, toolkit, state)
+    if provider == "composio":
+        base = settings.public_base_url.rstrip("/")
+        callback_url = f"{base}/api/connectors/oauth/callback?state={quote(state, safe='')}"
+        link = composio_client.create_connect_link(
+            settings,
+            toolkit=toolkit,
+            composio_user_id=str(composio_meta["composio_user_id"]),
+            callback_url=callback_url,
+        )
+        auth_url = str(link["redirect_url"])
+        metadata = _composio_metadata(account)
+        metadata["link_token"] = link.get("link_token")
+        if link.get("connected_account_id"):
+            metadata["connected_account_id"] = str(link["connected_account_id"])
+        if link.get("expires_at"):
+            metadata["link_expires_at"] = str(link["expires_at"])
+        account.metadata_json = metadata
+        account.updated_at = now
+        session.flush()
+    else:
+        auth_url = _auth_url_for(settings, toolkit, state)
     internal["oauth"]["auth_url"] = auth_url
     request.payload = {
         "title": f"完成 {TOOLKIT_DEFINITIONS[toolkit]['name']} 授权",
@@ -496,34 +542,10 @@ def _finish_oauth_failure(
     )
 
 
-def _finish_oauth_success(
-    session: Session,
-    request: Request,
-    account: ConnectorAccount,
-    oauth: dict[str, Any],
-    *,
-    settings: Settings,
+def _mark_oauth_completed(
+    session: Session, request: Request, account: ConnectorAccount, *, toolkit: str
 ) -> None:
     now = _now()
-    provider = str(oauth.get("provider") or settings.connector_provider)
-    toolkit = normalize_toolkit(str(oauth.get("toolkit") or account.toolkit))
-    if provider == "composio":
-        # Real token exchange / Composio connected-account creation is out of
-        # scope for this slice; never fake a real connection.
-        raise AppError(
-            "connector_unavailable",
-            "Real Composio OAuth exchange is not available in this build.",
-            status_code=503,
-        )
-    metadata = _mock_account_metadata(settings, toolkit)
-    metadata["provider"] = "mock"
-    account.status = "connected"
-    account.is_mock = True
-    account.toolkit = toolkit
-    account.metadata_json = metadata
-    account.external_account_id = f"mock_{toolkit}_{account.id.hex[:8]}"
-    account.display_name = f"mock.{toolkit}@example.com（mock）"
-    account.updated_at = now
     request.status = "answered"
     request.action = "complete"
     request.value = {"account_id": str(account.id), "toolkit": toolkit}
@@ -548,6 +570,311 @@ def _finish_oauth_success(
     )
 
 
+def _finish_oauth_success(
+    session: Session,
+    request: Request,
+    account: ConnectorAccount,
+    oauth: dict[str, Any],
+    *,
+    settings: Settings,
+) -> None:
+    toolkit = normalize_toolkit(str(oauth.get("toolkit") or account.toolkit))
+    now = _now()
+    metadata = _mock_account_metadata(settings, toolkit)
+    metadata["provider"] = "mock"
+    account.status = "connected"
+    account.is_mock = True
+    account.toolkit = toolkit
+    account.metadata_json = metadata
+    account.external_account_id = f"mock_{toolkit}_{account.id.hex[:8]}"
+    account.display_name = f"mock.{toolkit}@example.com（mock）"
+    account.updated_at = now
+    _mark_oauth_completed(session, request, account, toolkit=toolkit)
+
+
+def _verify_composio_connected_account(
+    settings: Settings, *, connected_account_id: str, expected_slug: str
+) -> str | None:
+    payload = composio_client.get_connected_account(settings, connected_account_id)
+    if composio_client.is_active_connected_account(payload, expected_slug=expected_slug):
+        return None
+    status = str(payload.get("status") or "").strip().upper()
+    if status != "ACTIVE":
+        return "connected_account_not_active"
+    return "toolkit_mismatch"
+
+
+def _activate_composio_account(
+    session: Session,
+    account: ConnectorAccount,
+    *,
+    toolkit: str,
+    connected_account_id: str,
+    settings: Settings,
+) -> None:
+    metadata = _composio_metadata(account)
+    composio_user_id = str(metadata.get("composio_user_id") or "")
+    if not composio_user_id:
+        raise AppError(
+            "connector_unavailable",
+            "Composio user mapping is missing for this connector account.",
+            status_code=503,
+            details={"provider": "composio", "toolkit": toolkit},
+        )
+    expected_slug = str(
+        metadata.get("composio_slug") or composio_client.toolkit_slug(toolkit)
+    )
+    tools = list(TOOL_CATALOG.get(toolkit, {}).keys())
+    session_info = composio_client.create_session(
+        settings,
+        toolkit=toolkit,
+        composio_user_id=composio_user_id,
+        connected_account_id=connected_account_id,
+        tools=tools,
+    )
+    metadata.pop("link_token", None)
+    metadata.pop("link_expires_at", None)
+    metadata.update(
+        {
+            "provider": "composio",
+            "toolkit": toolkit,
+            "composio_user_id": composio_user_id,
+            "composio_slug": expected_slug,
+            "connected_account_id": connected_account_id,
+            "session_id": session_info["session_id"],
+            "mcp_url": session_info["mcp_url"],
+        }
+    )
+    now = _now()
+    account.toolkit = toolkit
+    account.status = "connected"
+    account.is_mock = False
+    account.external_account_id = connected_account_id
+    account.display_name = f"{toolkit}@composio"
+    account.metadata_json = metadata
+    account.updated_at = now
+    session.flush()
+
+
+def _finish_composio_oauth_success(
+    session: Session,
+    request: Request,
+    account: ConnectorAccount,
+    *,
+    toolkit: str,
+    connected_account_id: str,
+    settings: Settings,
+) -> str | None:
+    metadata = _composio_metadata(account)
+    expected_slug = str(
+        metadata.get("composio_slug") or composio_client.toolkit_slug(toolkit)
+    )
+    problem = _verify_composio_connected_account(
+        settings,
+        connected_account_id=connected_account_id,
+        expected_slug=expected_slug,
+    )
+    if problem is not None:
+        return problem
+    _activate_composio_account(
+        session,
+        account,
+        toolkit=toolkit,
+        connected_account_id=connected_account_id,
+        settings=settings,
+    )
+    _mark_oauth_completed(session, request, account, toolkit=toolkit)
+    return None
+
+
+def _composio_callback_failure(
+    *,
+    toolkit: str,
+    error_code: str,
+    message: str,
+    wants_json: bool,
+    settings: Settings,
+) -> tuple[int, dict[str, Any] | str]:
+    if wants_json:
+        return 200, {
+            "ok": False,
+            "status": "error",
+            "error": {"code": error_code, "message": message},
+        }
+    return 302, f"{settings.public_base_url.rstrip('/')}/?connector={toolkit}&status=error"
+
+
+def _handle_composio_callback(
+    session: Session,
+    request: Request,
+    account: ConnectorAccount,
+    *,
+    toolkit: str,
+    connected_account_id: str | None,
+    status: str | None,
+    error: str | None,
+    wants_json: bool,
+    settings: Settings,
+) -> tuple[int, dict[str, Any] | str]:
+    if (
+        error
+        or str(status or "").strip().lower() != "success"
+        or not connected_account_id
+    ):
+        _finish_oauth_failure(
+            session,
+            request,
+            account,
+            error_code=str(error or status or "missing_connected_account")[:80],
+        )
+        session.commit()
+        if error:
+            return _composio_callback_failure(
+                toolkit=toolkit,
+                error_code="oauth_denied",
+                message="Connector authorization was not completed.",
+                wants_json=wants_json,
+                settings=settings,
+            )
+        return _composio_callback_failure(
+            toolkit=toolkit,
+            error_code="oauth_failed",
+            message="Composio authorization did not complete successfully.",
+            wants_json=wants_json,
+            settings=settings,
+        )
+    problem = _finish_composio_oauth_success(
+        session,
+        request,
+        account,
+        toolkit=toolkit,
+        connected_account_id=connected_account_id,
+        settings=settings,
+    )
+    if problem is not None:
+        _finish_oauth_failure(session, request, account, error_code=problem)
+        session.commit()
+        return _composio_callback_failure(
+            toolkit=toolkit,
+            error_code="oauth_failed",
+            message=f"Composio connected account was not activated ({problem}).",
+            wants_json=wants_json,
+            settings=settings,
+        )
+    session.commit()
+    if wants_json:
+        return 200, {"ok": True, "account": connector_account_dict(account)}
+    return 302, f"{settings.public_base_url.rstrip('/')}/?connector={toolkit}&status=connected"
+
+
+def _latest_active_composio_account(
+    settings: Settings, *, metadata: dict[str, Any], toolkit: str
+) -> str | None:
+    composio_user_id = str(metadata.get("composio_user_id") or "")
+    expected_slug = str(
+        metadata.get("composio_slug") or composio_client.toolkit_slug(toolkit)
+    )
+    stored_id = metadata.get("connected_account_id")
+    if stored_id:
+        try:
+            stored = composio_client.get_connected_account(settings, str(stored_id))
+        except AppError:
+            stored = None
+        if stored is not None and composio_client.is_active_connected_account(
+            stored, expected_slug=expected_slug
+        ):
+            return str(stored_id)
+    if not composio_user_id:
+        return None
+    accounts = composio_client.list_connected_accounts(
+        settings, composio_user_id=composio_user_id, toolkit=expected_slug
+    )
+    active = [
+        item
+        for item in accounts
+        if composio_client.is_active_connected_account(item, expected_slug=expected_slug)
+    ]
+    if not active:
+        return None
+    active.sort(
+        key=lambda item: (
+            str(item.get("created_at") or item.get("created") or ""),
+            str(item.get("id") or item.get("connected_account_id") or ""),
+        ),
+        reverse=True,
+    )
+    chosen = active[0]
+    chosen_id = chosen.get("id") or chosen.get("connected_account_id")
+    return str(chosen_id) if chosen_id else None
+
+
+def finalize_connector_oauth_request(
+    session: Session, request: Request, *, action: str, settings: Settings
+) -> None:
+    """Apply connector-side effects when an OAuth card is answered directly.
+
+    Composio accounts need an ACTIVE connected account plus a fresh Session MCP
+    before they can be marked ``connected``; when none exists the caller gets an
+    explicit error and nothing is faked.
+    """
+    if request.kind != OAUTH_KIND:
+        return
+    payload = request.payload if isinstance(request.payload, dict) else {}
+    internal = payload.get(INTERNAL_PAYLOAD_KEY)
+    oauth = internal.get("oauth") if isinstance(internal, dict) else None
+    oauth_dict = oauth if isinstance(oauth, dict) else {}
+    account_ref = payload.get("account_id") or oauth_dict.get("account_id")
+    account_uuid = _parse_uuid(account_ref)
+    account = session.get(ConnectorAccount, account_uuid) if account_uuid else None
+    if account is None:
+        return
+    metadata = _composio_metadata(account)
+    provider = str(oauth_dict.get("provider") or metadata.get("provider") or "")
+    if provider != "composio":
+        return
+    toolkit = normalize_toolkit(str(oauth_dict.get("toolkit") or account.toolkit))
+    if action == "cancel":
+        if account.status == "pending":
+            account.status = "error"
+            account.updated_at = _now()
+            session.flush()
+        return
+    if action != "complete":
+        return
+    if not composio_ready(settings):
+        raise AppError(
+            "connector_unavailable",
+            "Real Composio connectors are not configured on this deployment.",
+            status_code=503,
+            details={"provider": "composio", "toolkit": toolkit},
+        )
+    if account.status == "connected" and metadata.get("mcp_url"):
+        return
+    if not metadata.get("composio_user_id"):
+        metadata["composio_user_id"] = _composio_user_id(account.owner_token_hash)
+    if not metadata.get("composio_slug"):
+        metadata["composio_slug"] = composio_client.toolkit_slug(toolkit)
+    account.metadata_json = metadata
+    connected_account_id = _latest_active_composio_account(
+        settings, metadata=metadata, toolkit=toolkit
+    )
+    if connected_account_id is None:
+        raise AppError(
+            "connector_account_not_connected",
+            "No active Composio connection found for this toolkit; "
+            "complete the authorization link first.",
+            status_code=422,
+            details={"toolkit": toolkit},
+        )
+    _activate_composio_account(
+        session,
+        account,
+        toolkit=toolkit,
+        connected_account_id=connected_account_id,
+        settings=settings,
+    )
+
+
 def handle_oauth_callback(
     session: Session,
     *,
@@ -556,10 +883,25 @@ def handle_oauth_callback(
     error: str | None,
     wants_json: bool,
     settings: Settings,
+    connected_account_id: str | None = None,
+    status: str | None = None,
 ) -> tuple[int, dict[str, Any] | str]:
     """Process the provider redirect. Returns (status, json_body or redirect_url)."""
     request, account, oauth = _load_callback_request(session, state)
     toolkit = normalize_toolkit(str(oauth.get("toolkit") or account.toolkit))
+    provider = str(oauth.get("provider") or settings.connector_provider)
+    if provider == "composio":
+        return _handle_composio_callback(
+            session,
+            request,
+            account,
+            toolkit=toolkit,
+            connected_account_id=connected_account_id,
+            status=status,
+            error=error,
+            wants_json=wants_json,
+            settings=settings,
+        )
     if error:
         _finish_oauth_failure(session, request, account, error_code=str(error)[:80])
         session.commit()
@@ -630,8 +972,14 @@ def verify_account(
     token = metadata.get("session_token")
     if token:
         headers["x-mock-session"] = str(token)
-    if settings.connector_provider == "composio" and settings.composio_api_key:
-        headers["x-api-key"] = settings.composio_api_key.get_secret_value()
+    if (
+        not account.is_mock
+        and settings.connector_provider == "composio"
+        and settings.composio_api_key
+    ):
+        key = settings.composio_api_key.get_secret_value().strip()
+        if key:
+            headers["x-api-key"] = key
     from app.connector_probe import probe_mcp_endpoint
 
     ok, error_message = probe_mcp_endpoint(str(mcp_url), headers)
@@ -647,10 +995,32 @@ def verify_account(
     }
 
 
+def _cleanup_composio_account(account: ConnectorAccount, settings: Settings | None) -> None:
+    """Best-effort removal of the Composio-side connected account on delete."""
+    metadata = _composio_metadata(account)
+    if metadata.get("provider") != "composio":
+        return
+    connected_account_id = str(
+        account.external_account_id or metadata.get("connected_account_id") or ""
+    )
+    if not connected_account_id or connected_account_id.startswith("pending_"):
+        return
+    active_settings = settings or get_settings()
+    if not composio_ready(active_settings):
+        return
+    with contextlib.suppress(Exception):
+        composio_client.delete_connected_account(active_settings, connected_account_id)
+
+
 def delete_account(
-    session: Session, owner_token_hash: str, account_id: str
+    session: Session,
+    owner_token_hash: str,
+    account_id: str,
+    *,
+    settings: Settings | None = None,
 ) -> dict[str, Any]:
     account = get_account_or_404(session, owner_token_hash, account_id)
+    _cleanup_composio_account(account, settings)
     grants = list(
         session.scalars(
             select(AgentToolGrant).where(AgentToolGrant.connector_account_id == account.id)
@@ -976,9 +1346,11 @@ def replace_tool_grants(
 
 __all__ = [
     "MEDIA_TOOLS",
+    "composio_ready",
     "connect_account",
     "connector_account_dict",
     "delete_account",
+    "finalize_connector_oauth_request",
     "get_account_or_404",
     "get_agent_or_404",
     "handle_oauth_callback",

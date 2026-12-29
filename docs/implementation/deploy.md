@@ -63,6 +63,7 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `ASSET_STORE` | `local` | P0 本地资产存储（ADR-0010） |
 | `AGNO_TELEMETRY` | `false` | 强制关闭 Agno 遥测 |
 | `DEMO_TOOLS_ENABLED` | `false` | 生产关闭 mock 连接器/工具 |
+| `CONNECTOR_PROVIDER` | `composio` | W9-C：连接器通道走真实 Composio REST + Session MCP；`mock` 仅本地开发/测试。`COMPOSIO_MCP_URL_TEMPLATE`/`COMPOSIO_OAUTH_URL_TEMPLATE` 已废弃且不再需要 |
 | `DEMO_SHARED_OWNER` | `true` | W7-IDENTITY 演示共享身份模式（ADR-0017）：所有访客共享一个演示 owner，内容公开可读写；改回 `false` 并滚动重启即恢复每设备匿名隔离（见 [`docs/engineering/identity-and-isolation.md`](../engineering/identity-and-isolation.md) §3） |
 | `SYSTEM_LLM_ADAPTER` | `openai_like` | 系统默认 LLM adapter（当前渠道 DeepSeek 官方，OpenAI-compatible） |
 | `SYSTEM_LLM_MODEL` | `deepseek-flash` | 系统默认模型 |
@@ -80,10 +81,20 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 |---|---|---|---|
 | `db-credentials` | `DATABASE_URL` | web、worker、migrate | 形态 `postgresql://<user>:<pass>@postgres.infra.svc.cluster.local:5432/super_atoms`；只给业务 Pod，不挂 `infra/postgres-credentials` |
 | `llm-credentials` | `SYSTEM_LLM_API_KEY` | web、worker、migrate | 系统默认 LLM key；真实 key 不入镜像/ConfigMap/日志 |
+| `composio-credentials` | `COMPOSIO_API_KEY` | web、worker（**不挂 sandbox**） | W9-C：Composio API key（真实 key 只放 Secret；`CONNECTOR_PROVIDER=composio` 时 connect/callback/session/verify 都依赖它） |
 | `cloudflare-origin-tls` | `tls.crt`、`tls.key` | Ingress | 已存在（T0-04），不要提交值 |
 | `ghcr-pull`（可选） | — | 若 GHCR 包私有 | `kubernetes.io/dockerconfigjson`，见 §7 SRE 待办 |
 
-Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停在 `CreateContainerConfigError`（不会带着空配置启动）。因此首次部署前必须先由 SRE 创建 `db-credentials` 与 `llm-credentials`。
+Manifest 里 `secretRef` **不是 `optional`**：Secret 不存在时 Pod 会停在 `CreateContainerConfigError`（不会带着空配置启动）。因此首次部署前必须先由 SRE 创建 `db-credentials`、`llm-credentials` 与 `composio-credentials`（W9-C 起 `web.yaml`/`worker.yaml` 引用）。
+
+**连接器 Secret 创建（W9-C，值只从环境变量/stdin 写入，不落盘、不回显）**：
+
+```bash
+kubectl -n super-atoms create secret generic composio-credentials \
+  --from-literal=COMPOSIO_API_KEY="$COMPOSIO_API_KEY"
+```
+
+`composio-credentials` 不存在时 `web`/`worker` Pod 启动会停在 `CreateContainerConfigError`；`CONNECTOR_PROVIDER=composio` 而未注入 `COMPOSIO_API_KEY` 时连接器 API 返回 503 `connector_unavailable`（不会伪造 connected）。`builder-sandbox` 不挂载该 Secret。
 
 `builder-sandbox` 不挂载任何 Secret/ConfigMap。
 
@@ -172,7 +183,7 @@ done
 ### 5.1 一次性前置（SRE，见 §7）
 
 1. 建库 `super_atoms` 与专用角色；
-2. 创建 `super-atoms/db-credentials`、`super-atoms/llm-credentials`；
+2. 创建 `super-atoms/db-credentials`、`super-atoms/llm-credentials`、`super-atoms/composio-credentials`（W9-C 起 `web`/`worker` 引用，键 `COMPOSIO_API_KEY`）；
 3. 若 GHCR 包私有，创建 `super-atoms/ghcr-pull` 并在 Deployment 加 `imagePullSecrets`；
 4. 首次部署前备份现有 `hello-data`（若需要保留 T0-04 演示文件）并安排 PG/`DATA_DIR` 日常备份。
 
@@ -303,11 +314,13 @@ CREATE EXTENSION IF NOT EXISTS vector;
 SQL
 '
 
-# 3) 创建两个业务 Secret（值从环境变量读，不落盘）
+# 3) 创建业务 Secret（值从环境变量读，不落盘）
 kubectl -n super-atoms create secret generic db-credentials \
   --from-literal=DATABASE_URL="$DATABASE_URL"
 kubectl -n super-atoms create secret generic llm-credentials \
   --from-literal=SYSTEM_LLM_API_KEY="$SYSTEM_LLM_API_KEY"
+kubectl -n super-atoms create secret generic composio-credentials \
+  --from-literal=COMPOSIO_API_KEY="$COMPOSIO_API_KEY"
 
 # 4) 可选：GHCR 私有包拉取凭据
 kubectl -n super-atoms create secret docker-registry ghcr-pull \

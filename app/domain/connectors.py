@@ -34,6 +34,7 @@ from app.domain.connector_catalog import (
     supported_tool_names,
 )
 from app.domain.events import append_event
+from app.domain.ids import parse_uuid
 from app.domain.models import (
     AgentDefinition,
     AgentToolGrant,
@@ -155,13 +156,6 @@ def list_toolkits(settings: Settings) -> dict[str, Any]:
 # ---------------------------------------------------------------------- #
 # Accounts
 # ---------------------------------------------------------------------- #
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
 def list_accounts(session: Session, owner_token_hash: str) -> dict[str, Any]:
     rows = list(
         session.scalars(
@@ -176,7 +170,7 @@ def list_accounts(session: Session, owner_token_hash: str) -> dict[str, Any]:
 def get_account_or_404(
     session: Session, owner_token_hash: str, account_id: str
 ) -> ConnectorAccount:
-    parsed = _parse_uuid(account_id)
+    parsed = parse_uuid(account_id)
     account = (
         session.scalar(
             select(ConnectorAccount).where(
@@ -452,7 +446,7 @@ def _load_callback_request(
     if not state or "." not in state:
         raise _oauth_state_error()
     raw_request_id, _, _nonce = state.partition(".")
-    request_uuid = _parse_uuid(raw_request_id)
+    request_uuid = parse_uuid(raw_request_id)
     if request_uuid is None:
         raise _oauth_state_error()
     request = session.scalar(
@@ -494,7 +488,7 @@ def _load_callback_request(
                 )
             session.flush()
             raise _oauth_state_error()
-    account_uuid = _parse_uuid(oauth.get("account_id"))
+    account_uuid = parse_uuid(oauth.get("account_id"))
     account = session.get(ConnectorAccount, account_uuid) if account_uuid else None
     if account is None:
         raise _oauth_state_error()
@@ -824,7 +818,7 @@ def finalize_connector_oauth_request(
     oauth = internal.get("oauth") if isinstance(internal, dict) else None
     oauth_dict = oauth if isinstance(oauth, dict) else {}
     account_ref = payload.get("account_id") or oauth_dict.get("account_id")
-    account_uuid = _parse_uuid(account_ref)
+    account_uuid = parse_uuid(account_ref)
     account = session.get(ConnectorAccount, account_uuid) if account_uuid else None
     if account is None:
         return
@@ -1070,7 +1064,7 @@ def delete_account(
 def get_agent_or_404(
     session: Session, owner_token_hash: str, agent_id: str
 ) -> AgentDefinition:
-    parsed = _parse_uuid(agent_id)
+    parsed = parse_uuid(agent_id)
     agent = (
         session.scalar(
             select(AgentDefinition)
@@ -1187,7 +1181,7 @@ def _validate_and_normalize_grants(
                     "connector grants require connector_account_id",
                     field=f"grants[{position}].connector_account_id",
                 )
-            account_uuid = _parse_uuid(account_ref)
+            account_uuid = parse_uuid(account_ref)
             account = (
                 session.scalar(
                     select(ConnectorAccount).where(
@@ -1234,7 +1228,7 @@ def _validate_and_normalize_grants(
                     "media grants require provider_config_id",
                     field=f"grants[{position}].provider_config_id",
                 )
-            provider_uuid = _parse_uuid(provider_ref)
+            provider_uuid = parse_uuid(provider_ref)
             provider = (
                 session.scalar(
                     select(ProviderConfig).where(
@@ -1313,8 +1307,8 @@ def replace_tool_grants(
         grant = AgentToolGrant(
             agent_definition_id=agent.id,
             kind=entry["kind"],
-            connector_account_id=_parse_uuid(entry["connector_account_id"]),
-            provider_config_id=_parse_uuid(entry["provider_config_id"]),
+            connector_account_id=parse_uuid(entry["connector_account_id"]),
+            provider_config_id=parse_uuid(entry["provider_config_id"]),
             toolkit=entry["toolkit"],
             tools=entry["tools"],
             write_policy=entry["write_policy"],

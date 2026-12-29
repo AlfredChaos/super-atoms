@@ -32,7 +32,6 @@ from app.domain.models import (
 from app.domain.serialize import iso
 
 CANVAS_ITEM_TYPES = ("version", "preview", "card", "bot", "asset")
-DEFAULT_VIEWPORT: dict[str, float] = {"x": 0.0, "y": 0.0, "zoom": 1.0}
 MATERIAL_GROUP_LABEL = "素材"
 ACTIVE_TICKET_STAGES = ("queued", "working", "awaiting_answer", "awaiting_review", "blocked")
 
@@ -494,7 +493,7 @@ def _validate_ref(
     return parsed
 
 
-def _validate_group(
+def validate_canvas_group(
     session: Session, project: Project, group_id: Any
 ) -> uuid.UUID | None:
     if group_id is None or group_id == "":
@@ -549,7 +548,7 @@ def create_node(
     fw, fh = _validate_size(width, height)
     fz = _validate_z(z_index)
     fdata = _validate_data(data)
-    fgroup = _validate_group(session, locked, group_id)
+    fgroup = validate_canvas_group(session, locked, group_id)
 
     if item_type == "preview":
         existing_preview = session.scalar(
@@ -664,7 +663,7 @@ def patch_node(
     if "z_index" in updates:
         node.z_index = _validate_z(updates["z_index"])
     if "group_id" in updates:
-        node.group_id = _validate_group(session, locked, updates["group_id"])
+        node.group_id = validate_canvas_group(session, locked, updates["group_id"])
     if "data" in updates:
         node.data = _validate_data(updates["data"])
     node.updated_at = _now()

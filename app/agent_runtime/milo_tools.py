@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+
+from app.domain.ids import parse_uuid
 
 logger = logging.getLogger("super_atoms.agent_runtime.milo_tools")
 
@@ -149,17 +150,6 @@ def _fail(tool_name: str, exc: Exception, fallback: str) -> dict[str, Any]:
     return _error(str(code), str(message)[:500])
 
 
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    if value is None:
-        return None
-    try:
-        return uuid.UUID(str(value).strip())
-    except (ValueError, TypeError, AttributeError):
-        return None
-
-
 def _context_session() -> tuple[MiloToolContext | None, dict[str, Any] | None]:
     ctx = get_milo_context()
     if ctx is None or not ctx.owner_token_hash:
@@ -180,7 +170,7 @@ def _find_project(session: Any, ctx: MiloToolContext, raw_id: Any) -> Any:
     text = str(raw_id).strip()
     if not text:
         return None
-    parsed = _parse_uuid(text)
+    parsed = parse_uuid(text)
     if parsed is not None:
         project = session.scalar(
             select(Project).where(
@@ -203,7 +193,7 @@ def _find_issue(session: Any, ctx: MiloToolContext, raw_id: Any) -> Any:
 
     from app.domain.models import Issue, Project
 
-    parsed = _parse_uuid(raw_id)
+    parsed = parse_uuid(raw_id)
     if parsed is None:
         return None
     return session.scalar(
@@ -243,7 +233,7 @@ def _extended_project_payload(session: Any, project: Any, ctx: MiloToolContext) 
     payload["version_count"] = count_project_versions(session, project.id)
     conversation = None
     if ctx.conversation_id:
-        parsed = _parse_uuid(ctx.conversation_id)
+        parsed = parse_uuid(ctx.conversation_id)
         if parsed is not None:
             conversation = session.scalar(
                 select(Conversation).where(
@@ -346,7 +336,7 @@ def _resolve_assignee(session: Any, project: Any, raw: Any) -> tuple[str, str | 
         return "none", None
     if lowered == "owner":
         return "owner", None
-    parsed = _parse_uuid(text)
+    parsed = parse_uuid(text)
     agent = None
     if parsed is not None:
         agent = session.scalar(
@@ -856,7 +846,7 @@ def get_version(version_id: str) -> dict[str, Any]:
         from app.core.db import session_scope
         from app.domain.models import Project, Version
 
-        parsed = _parse_uuid(version_id)
+        parsed = parse_uuid(version_id)
         if parsed is None:
             return _error("version_not_found", "Version was not found.")
         with session_scope() as session:
@@ -906,7 +896,7 @@ def get_project_overview(project_id: str) -> dict[str, Any]:
                 return _error("project_not_found", "Project was not found.")
             conversation = None
             if ctx.conversation_id:
-                parsed = _parse_uuid(ctx.conversation_id)
+                parsed = parse_uuid(ctx.conversation_id)
                 if parsed is not None:
                     conversation = session.scalar(
                         select(Conversation).where(

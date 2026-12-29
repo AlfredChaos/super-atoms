@@ -33,6 +33,13 @@ def iso(value: datetime | None) -> str | None:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def normalize_utc(value: datetime | None = None) -> datetime:
+    current = value or datetime.now(UTC)
+    if current.tzinfo is None:
+        return current.replace(tzinfo=UTC)
+    return current.astimezone(UTC)
+
+
 def project_published_url(project: Project, settings: Settings) -> str | None:
     if project.published_version_id is None or not project.slug:
         return None

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import re
 import uuid
 from typing import Any
@@ -12,14 +11,17 @@ from app.agent_runtime.events import DomainEvent
 from app.core.db import session_scope
 from app.domain.events import append_event
 
-logger = logging.getLogger("super_atoms.worker.pipeline")
-
 _SECRET_PATTERN = re.compile(
     r"(sk-[A-Za-z0-9_\-]{6,}|Bearer\s+[A-Za-z0-9._\-]+|"
     r"(?:api[_-]?key|token|secret)\s*[:=]\s*\S+)",
     re.IGNORECASE,
 )
 _PUBLIC_RUNTIME_EVENTS = ("run.step", "bot.status")
+
+
+def context_job_id(context: Any) -> int | None:
+    job = getattr(context, "job", None)
+    return getattr(job, "id", None)
 
 
 def get_runtime() -> Any:

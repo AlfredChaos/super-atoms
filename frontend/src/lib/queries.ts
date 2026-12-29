@@ -17,13 +17,11 @@ import {
   upsertRequestInCache,
 } from "@/lib/cache-updates";
 import {
-  addIssueDependency,
   createConversation,
   createIssue,
   createPreviewLink,
   createProject,
   deleteMessage,
-  dispatchIssue,
   getCards,
   getConversations,
   getHome,
@@ -49,7 +47,6 @@ import {
   postMessage,
   publishProject,
   putConversationTeam,
-  removeIssueDependency,
   respondRequest,
   setDefaultProject,
   stopConversation,
@@ -69,7 +66,6 @@ import type {
   Card,
   Conversation,
   CreateProjectBody,
-  DispatchResponse,
   HomeData,
   HomeMessageResponse,
   Issue,
@@ -386,43 +382,6 @@ export function useMoveIssueStatus(projectId: string) {
       upsertIssueInCaches(queryClient, projectId, issue);
     },
     onSettled: (_data, _error, variables) => {
-      invalidateIssueQueries(queryClient, projectId, variables.issueId);
-    },
-  });
-}
-
-export function useAddIssueDependency(projectId: string) {
-  const queryClient = useQueryClient();
-  return useMutation<Issue, Error, { issueId: string; dependsOnIssueId: string }>({
-    mutationFn: ({ issueId, dependsOnIssueId }) => addIssueDependency(issueId, dependsOnIssueId),
-    onSuccess: (issue) => {
-      upsertIssueInCaches(queryClient, projectId, issue);
-      invalidateIssueQueries(queryClient, projectId);
-    },
-  });
-}
-
-export function useRemoveIssueDependency(projectId: string) {
-  const queryClient = useQueryClient();
-  return useMutation<Issue, Error, { issueId: string; dependsOnIssueId: string }>({
-    mutationFn: ({ issueId, dependsOnIssueId }) => removeIssueDependency(issueId, dependsOnIssueId),
-    onSuccess: (issue) => {
-      upsertIssueInCaches(queryClient, projectId, issue);
-      invalidateIssueQueries(queryClient, projectId);
-    },
-  });
-}
-
-export function useDispatchIssue(projectId: string) {
-  const queryClient = useQueryClient();
-  return useMutation<
-    DispatchResponse,
-    Error,
-    { issueId: string; instruction?: string; idempotencyKey?: string }
-  >({
-    mutationFn: ({ issueId, instruction, idempotencyKey }) =>
-      dispatchIssue(issueId, instruction ? { instruction } : {}, idempotencyKey),
-    onSuccess: (_response, variables) => {
       invalidateIssueQueries(queryClient, projectId, variables.issueId);
     },
   });

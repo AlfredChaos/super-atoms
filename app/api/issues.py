@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -40,6 +38,7 @@ from app.domain.issues import (
     remove_dependency,
 )
 from app.domain.models import Conversation, Issue, Project
+from app.domain.pagination import decode_offset, encode_offset
 
 router = APIRouter(tags=["issues"])
 
@@ -48,25 +47,6 @@ def _enqueue_process_inbox(*, inbox_event_id: str) -> None:
     from app.worker.tasks import enqueue_process_inbox
 
     enqueue_process_inbox(inbox_event_id=inbox_event_id)
-
-
-def _encode_cursor(offset: int) -> str:
-    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii")
-
-
-def _decode_cursor(cursor: str | None) -> int:
-    if not cursor:
-        return 0
-    try:
-        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
-        payload = json.loads(raw)
-        offset = int(payload["offset"])
-        if offset < 0:
-            raise ValueError
-        return offset
-    except Exception as exc:
-        raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
 
 
 def _get_issue_or_404(
@@ -161,7 +141,7 @@ def list_issues(
                 "validation_error", "Invalid assignee_agent_id filter", status_code=422
             )
     bounded_limit = min(max(limit, 1), 200)
-    offset = _decode_cursor(cursor)
+    offset = decode_offset(cursor)
 
     query = select(Issue).where(Issue.project_id == project.id)
     if status:
@@ -207,7 +187,7 @@ def list_issues(
     page = rows[:bounded_limit]
     return {
         "items": issue_dicts(session, page),
-        "next_cursor": _encode_cursor(offset + bounded_limit) if has_more else None,
+        "next_cursor": encode_offset(offset + bounded_limit) if has_more else None,
     }
 
 

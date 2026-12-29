@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
-
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,6 +29,7 @@ from app.domain.conversations import (
     set_team,
 )
 from app.domain.models import Conversation
+from app.domain.pagination import decode_offset, encode_offset
 from app.domain.serialize import (
     agent_summary_dict,
     batch_conversation_teams,
@@ -42,25 +40,6 @@ from app.domain.serialize import (
 router = APIRouter(tags=["conversations"])
 
 CONVERSATION_STATUSES = ("active", "archived")
-
-
-def _encode_offset(offset: int) -> str:
-    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii")
-
-
-def _decode_offset(cursor: str | None) -> int:
-    if not cursor:
-        return 0
-    try:
-        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
-        payload = json.loads(raw)
-        offset = int(payload["offset"])
-        if offset < 0:
-            raise ValueError
-        return offset
-    except Exception as exc:
-        raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
 
 
 @router.get(
@@ -86,7 +65,7 @@ def list_conversations(
             details={"field": "status"},
         )
     bounded = min(max(limit, 1), 200)
-    offset = _decode_offset(cursor)
+    offset = decode_offset(cursor)
 
     query = select(Conversation).where(Conversation.project_id == project.id)
     if status is not None:
@@ -117,7 +96,7 @@ def list_conversations(
             )
             for conversation in page
         ],
-        "next_cursor": _encode_offset(offset + bounded) if has_more else None,
+        "next_cursor": encode_offset(offset + bounded) if has_more else None,
     }
 
 

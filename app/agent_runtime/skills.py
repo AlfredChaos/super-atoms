@@ -23,12 +23,6 @@ __all__ = [
 ]
 
 
-def _skills_base_class() -> type:
-    from agno.skills import Skills
-
-    return Skills
-
-
 # Local import guard: agno is only imported when submodules are used.
 try:  # pragma: no cover - exercised by runtime tests
     from agno.skills import Skills as _SkillsBase

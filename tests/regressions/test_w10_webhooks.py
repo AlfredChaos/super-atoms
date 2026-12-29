@@ -112,7 +112,7 @@ def test_inbound_timestamp_window_exact_300s_boundary(
     from app.domain import webhooks as webhooks_domain
 
     # Freeze the server clock so the ±300s boundary is deterministic.
-    monkeypatch.setattr(webhooks_domain, "_now_utf", lambda _value=None: FIXED_NOW)
+    monkeypatch.setattr(webhooks_domain, "normalize_utc", lambda _value=None: FIXED_NOW)
     assert WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS == 300
     fixed_epoch = int(FIXED_NOW.timestamp())
 

@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -30,6 +29,7 @@ from app.domain.assets import (
     place_ready_asset,
     process_asset_bytes,
 )
+from app.domain.ids import parse_uuid
 from app.domain.models import Asset, AssetJob, ProviderConfig
 from app.worker.common import redact_text
 
@@ -69,15 +69,6 @@ class AssetJobError(Exception):
         super().__init__(message)
         self.code = code
         self.message = message
-
-
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
 
 
 def _mock_failure_requested(params: Any) -> bool:
@@ -155,7 +146,7 @@ def _generate(snapshot: dict[str, Any]) -> ProcessedAsset:
 
 def process_asset_job(job_id: str) -> str:
     """Process one asset job; safe to call repeatedly for the same job id."""
-    job_uuid = _parse_uuid(job_id)
+    job_uuid = parse_uuid(job_id)
     if job_uuid is None:
         return "invalid_job_id"
 

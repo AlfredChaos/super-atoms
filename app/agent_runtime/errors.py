@@ -49,10 +49,6 @@ class SkillMaterializationError(AgentRuntimeError):
     """A bound skill snapshot could not be materialized safely."""
 
 
-class SkillExecutionDisabledError(AgentRuntimeError):
-    """Script execution was requested for a materialized skill."""
-
-
 class MCPConfigurationError(AgentRuntimeError):
     """Connector grants/config or MCP lifecycle failure."""
 

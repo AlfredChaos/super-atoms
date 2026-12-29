@@ -24,18 +24,12 @@ from app.domain.ids import parse_uuid
 from app.domain.inbox import ensure_inbox_created_event
 from app.domain.models import InboxEvent, Project, Schedule
 from app.domain.pagination import decode_cursor, encode_cursor
-from app.domain.serialize import iso
+from app.domain.serialize import iso, normalize_utc
 
 MAX_SCHEDULE_NAME = 120
 MAX_SCHEDULE_INSTRUCTION = 4000
 MAX_PREVIEW_COUNT = 50
 SCHEDULE_PAGE_LIMIT = 200
-
-
-def _normalize_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def _validate_cron(raw: Any) -> str:
@@ -158,7 +152,7 @@ def _upcoming_runs(
 
 def next_run_after(cron: str, timezone: str, after: datetime | None = None) -> datetime:
     valid_cron, _tz_name, zone = validate_cron_timezone(cron, timezone)
-    base = _normalize_utc(after) if after is not None else datetime.now(UTC)
+    base = normalize_utc(after) if after is not None else datetime.now(UTC)
     return _upcoming_runs(valid_cron, zone, base, 1)[0]
 
 
@@ -171,7 +165,7 @@ def preview_next_runs(
 ) -> list[str]:
     valid_cron, _tz_name, zone = validate_cron_timezone(cron, timezone)
     bounded = min(max(int(count), 1), MAX_PREVIEW_COUNT)
-    base = _normalize_utc(after) if after is not None else datetime.now(UTC)
+    base = normalize_utc(after) if after is not None else datetime.now(UTC)
     runs = _upcoming_runs(valid_cron, zone, base, bounded)
     return [iso(run) or "" for run in runs]
 
@@ -244,7 +238,7 @@ def list_schedules(
     if has_more and items:
         oldest = items[-1]
         next_cursor = encode_cursor(
-            {"t": _normalize_utc(oldest.created_at).isoformat(), "i": str(oldest.id)}
+            {"t": normalize_utc(oldest.created_at).isoformat(), "i": str(oldest.id)}
         )
     return items, next_cursor
 
@@ -459,7 +453,7 @@ def scan_due_schedules(
     limit: int = 100,
 ) -> list[InboxEvent]:
     """Lock due schedules, write deduped schedule Inbox events and advance next_run_at."""
-    current = _normalize_utc(now) if now is not None else datetime.now(UTC)
+    current = normalize_utc(now) if now is not None else datetime.now(UTC)
     bounded = min(max(int(limit), 1), 500)
     schedules = list(
         session.scalars(
@@ -476,7 +470,7 @@ def scan_due_schedules(
     )
     events: list[InboxEvent] = []
     for schedule in schedules:
-        scheduled_for = _normalize_utc(schedule.next_run_at) if schedule.next_run_at else current
+        scheduled_for = normalize_utc(schedule.next_run_at) if schedule.next_run_at else current
         try:
             _tz_name, zone = _validate_timezone(schedule.timezone)
             dedupe_instant = _wall_dedupe_instant(scheduled_for, zone)

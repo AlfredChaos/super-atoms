@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
-import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.agent_runtime.models import ResolvedProvider
+from app.domain.ids import parse_uuid
 
 logger = logging.getLogger("super_atoms.agent_runtime.recording")
 
@@ -114,29 +114,6 @@ class MemoryToolCallRecorder:
         self.records.clear()
 
 
-@dataclass
-class MemoryLlmCallRecorder:
-    records: list[dict[str, Any]] = field(default_factory=list)
-
-    def record(self, record: dict[str, Any]) -> None:
-        self.records.append(record)
-
-    def for_run(self, run_id: str) -> list[dict[str, Any]]:
-        return [record for record in self.records if record.get("run_id") == run_id]
-
-    def clear(self) -> None:
-        self.records.clear()
-
-
-def _maybe_uuid(value: Any) -> uuid.UUID | None:
-    if value is None or isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
-
-
 class DbToolCallRecorder:
     """Writes ``tool_calls`` rows using a short-lived session per record."""
 
@@ -150,12 +127,12 @@ class DbToolCallRecorder:
             with self.session_factory() as session:
                 session.add(
                     ToolCall(
-                        project_id=_maybe_uuid(record.project_id),
-                        ticket_id=_maybe_uuid(record.ticket_id),
-                        assignment_id=_maybe_uuid(record.assignment_id),
+                        project_id=parse_uuid(record.project_id),
+                        ticket_id=parse_uuid(record.ticket_id),
+                        assignment_id=parse_uuid(record.assignment_id),
                         run_id=record.run_id,
-                        agent_definition_id=_maybe_uuid(record.agent_definition_id),
-                        connector_account_id=_maybe_uuid(record.connector_account_id),
+                        agent_definition_id=parse_uuid(record.agent_definition_id),
+                        connector_account_id=parse_uuid(record.connector_account_id),
                         toolkit=record.toolkit,
                         tool_name=record.tool_name,
                         tool_kind=record.tool_kind,
@@ -192,16 +169,16 @@ class DbLlmCallRecorder:
 
         try:
             with self.session_factory() as session:
-                project_id = _maybe_uuid(record.get("project_id"))
+                project_id = parse_uuid(record.get("project_id"))
                 tokens_in = int(record.get("tokens_in") or 0)
                 tokens_out = int(record.get("tokens_out") or 0)
                 session.add(
                     LlmCall(
                         project_id=project_id,
-                        ticket_id=_maybe_uuid(record.get("ticket_id")),
-                        assignment_id=_maybe_uuid(record.get("assignment_id")),
+                        ticket_id=parse_uuid(record.get("ticket_id")),
+                        assignment_id=parse_uuid(record.get("assignment_id")),
                         run_id=record.get("run_id"),
-                        provider_config_id=_maybe_uuid(record.get("provider_config_id")),
+                        provider_config_id=parse_uuid(record.get("provider_config_id")),
                         provider=record.get("provider"),
                         adapter=record.get("adapter") or "unknown",
                         model=record.get("model") or "unknown",

@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 import uuid
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import and_, or_, select
@@ -32,7 +32,7 @@ from app.domain.events import append_event
 from app.domain.ids import parse_uuid
 from app.domain.inbox import MILO_UNAVAILABLE_REPLY
 from app.domain.models import Assignment, Card, InboxEvent, Message, Request, Ticket
-from app.domain.serialize import card_dict, request_dict, ticket_summary
+from app.domain.serialize import card_dict, normalize_utc, request_dict, ticket_summary
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
     create_system_problem_card,
@@ -56,13 +56,6 @@ def _env_seconds(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
-
-
-def _normalize_utc(value: datetime | None) -> datetime:
-    current = value or datetime.now(UTC)
-    if current.tzinfo is None:
-        return current.replace(tzinfo=UTC)
-    return current.astimezone(UTC)
 
 
 def _message_for_ticket(session: Session, ticket: Ticket) -> Message | None:
@@ -167,13 +160,13 @@ def _assignment_run_anchor(assignment: Assignment, ticket: Ticket) -> datetime:
     continues a paused run; the watchdog must count the run timeout from that
     resume instead of the original pre-pause ``started_at``.
     """
-    anchor = _normalize_utc(assignment.started_at or assignment.created_at)
+    anchor = normalize_utc(assignment.started_at or assignment.created_at)
     runtime = mandate_of(ticket).get("runtime")
     if isinstance(runtime, dict):
         raw = runtime.get("resumed_at")
         if isinstance(raw, str):
             try:
-                resumed = _normalize_utc(datetime.fromisoformat(raw))
+                resumed = normalize_utc(datetime.fromisoformat(raw))
             except ValueError:
                 resumed = None
             if resumed is not None and resumed > anchor:
@@ -291,11 +284,11 @@ def _resume_stuck_anchor(session: Session, ticket: Ticket) -> datetime | None:
             raw_at = claim.get("at")
             if isinstance(raw_at, str):
                 try:
-                    anchor = _normalize_utc(datetime.fromisoformat(raw_at))
+                    anchor = normalize_utc(datetime.fromisoformat(raw_at))
                 except ValueError:
                     anchor = None
         if anchor is None:
-            anchor = _normalize_utc(
+            anchor = normalize_utc(
                 request.answered_at or request.updated_at or request.created_at
             )
         anchors.append(anchor)
@@ -572,7 +565,7 @@ def run_watchdog_tick(
     queue_timeout_seconds: int | None = None,
     processing_timeout_seconds: int | None = None,
 ) -> WatchdogResult:
-    current = _normalize_utc(now)
+    current = normalize_utc(now)
     run_timeout = (
         int(run_timeout_seconds)
         if run_timeout_seconds is not None

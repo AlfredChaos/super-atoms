@@ -30,6 +30,7 @@ from app.agent_runtime.prompts import (
 )
 from app.core.db import session_scope
 from app.domain.events import append_event
+from app.domain.ids import parse_uuid
 from app.domain.inbox import (
     DEFAULT_CLARIFY_REPLY,
     EXPLICIT_SOURCES,
@@ -40,7 +41,6 @@ from app.domain.inbox import (
     append_milo_reply_delta,
     conversation_for_event,
     ensure_inbox_created_event,
-    ensure_policy,
     existing_decision_for_event,
     existing_ticket_for_event,
     fail_inbox_event,
@@ -65,6 +65,7 @@ from app.domain.models import (
     Version,
 )
 from app.domain.token_usage import token_budget_error_for_project
+from app.domain.workspace import ensure_policy
 from app.worker.common import (
     EventPersister,
     error_from_result,
@@ -95,15 +96,6 @@ def _event_lock(event_id: str):
         yield
 
 
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
-
-
 def _enqueue_run_attempt(ticket_id: str, assignment_id: str | None) -> None:
     def _call() -> None:
         from app.worker import tasks
@@ -122,7 +114,7 @@ def _enqueue_run_attempt(ticket_id: str, assignment_id: str | None) -> None:
 
 
 def process_inbox_event(inbox_event_id: str) -> str:
-    event_uuid = _parse_uuid(inbox_event_id)
+    event_uuid = parse_uuid(inbox_event_id)
     if event_uuid is None:
         return "invalid_event_id"
     with session_scope() as session:
@@ -155,7 +147,7 @@ def process_inbox_event(inbox_event_id: str) -> str:
 
 def _process_issue_event(event_id: str) -> str:
     """Deterministic Fast Path for source=issue|dependency|manual (no Milo LLM)."""
-    event_uuid = _parse_uuid(event_id)
+    event_uuid = parse_uuid(event_id)
     if event_uuid is None:
         return "invalid_event_id"
     from app.domain.issues import process_issue_inbox_event
@@ -277,7 +269,7 @@ def _process_conversation_queue_locked(
 
 
 def _process_single_event(event_id: str) -> str:
-    event_uuid = _parse_uuid(event_id)
+    event_uuid = parse_uuid(event_id)
     if event_uuid is None:
         return "invalid_event_id"
     with _event_lock(str(event_uuid)):
@@ -827,9 +819,9 @@ def _fail_milo_reply_before_stream(
     message_text: str,
 ) -> None:
     """Create (processing) then fail the bot reply so the failure is visible."""
-    event_uuid = _parse_uuid(snapshot.get("event_id"))
-    message_id = _parse_uuid(snapshot.get("message_id"))
-    conversation_id = _parse_uuid(snapshot.get("conversation_id"))
+    event_uuid = parse_uuid(snapshot.get("event_id"))
+    message_id = parse_uuid(snapshot.get("message_id"))
+    conversation_id = parse_uuid(snapshot.get("conversation_id"))
     if event_uuid is None or message_id is None or conversation_id is None:
         return
     safe_code = (code or "milo_failed").strip()[:64] or "milo_failed"
@@ -892,8 +884,8 @@ def _maybe_enqueue_auto_name_after_milo_reply(
     """Name pure-tool conversations (no draft version) after Milo's first turn."""
     from app.worker.naming import is_default_conversation_title
 
-    project_uuid = _parse_uuid(project_id)
-    conversation_uuid = _parse_uuid(conversation_id)
+    project_uuid = parse_uuid(project_id)
+    conversation_uuid = parse_uuid(conversation_id)
     if project_uuid is None or conversation_uuid is None:
         return
     with session_scope() as session:
@@ -965,9 +957,9 @@ def _stream_milo_reply(
             },
         )
         return False, budget_error
-    event_uuid = _parse_uuid(snapshot.get("event_id"))
-    message_id = _parse_uuid(snapshot.get("message_id"))
-    conversation_id = _parse_uuid(snapshot.get("conversation_id"))
+    event_uuid = parse_uuid(snapshot.get("event_id"))
+    message_id = parse_uuid(snapshot.get("message_id"))
+    conversation_id = parse_uuid(snapshot.get("conversation_id"))
     if event_uuid is None or message_id is None or conversation_id is None:
         return True, None
     with session_scope() as session:

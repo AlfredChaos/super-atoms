@@ -20,7 +20,6 @@ from sqlalchemy.orm import Session
 from app.domain.events import append_event
 from app.domain.locks import lock_conversation
 from app.domain.models import (
-    SOURCES,
     AgentDefinition,
     Assignment,
     Card,
@@ -28,7 +27,6 @@ from app.domain.models import (
     Decision,
     InboxEvent,
     Message,
-    Policy,
     Project,
     Ticket,
 )
@@ -46,7 +44,6 @@ from app.domain.tickets import (
 )
 
 EXPLICIT_SOURCES = ("chat", "home")
-INFERRED_SOURCES = tuple(source for source in SOURCES if source not in EXPLICIT_SOURCES)
 TERMINAL_EVENT_STATUSES = ("processed", "ignored", "failed")
 PENDING_EVENT_STATUSES = ("received", "processing")
 MAX_DECISION_TEXT = 4000
@@ -194,15 +191,6 @@ def conversation_for_event(
             .limit(1)
         )
     return None
-
-
-def ensure_policy(session: Session, project: Project) -> Policy:
-    policy = session.scalar(select(Policy).where(Policy.project_id == project.id))
-    if policy is not None:
-        return policy
-    from app.domain.workspace import create_default_policy
-
-    return create_default_policy(session, project)
 
 
 def existing_decision_for_event(session: Session, event: InboxEvent) -> Decision | None:

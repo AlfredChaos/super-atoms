@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 _NAMESPACE_CONVERSATION = 1 << 61
 _NAMESPACE_IDEMPOTENCY = 2 << 61
 _NAMESPACE_PROJECT = 3 << 61
-_NAMESPACE_RUN_ADMISSION = 4 << 61
 _HASH_MASK = (1 << 61) - 1
 
 
@@ -59,12 +58,3 @@ def lock_idempotency(
 def lock_project(session: Session, project_id: uuid.UUID | str) -> None:
     """Serialize one-time project agent healing without deadlocking row updates."""
     _acquire(session, project_lock_key(project_id))
-
-
-def run_admission_lock_key() -> int:
-    return _NAMESPACE_RUN_ADMISSION | _hash61("run_admission")
-
-
-def lock_run_admission(session: Session) -> None:
-    """Reserved for multi-replica DB-backed active-run admission (docs/engineering/limits.md)."""
-    _acquire(session, run_admission_lock_key())

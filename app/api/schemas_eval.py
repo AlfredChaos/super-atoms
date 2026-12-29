@@ -94,12 +94,6 @@ class EvalRunCancelResponse(BaseModel):
     run: EvalRunOut
 
 
-class EvalRunReportOut(BaseModel):
-    run: EvalRunOut
-    cases: list[EvalCaseOut] = Field(default_factory=list)
-    markdown: str | None = None
-
-
 class GateStatusOut(BaseModel):
     name: str
     status: str

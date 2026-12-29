@@ -24,6 +24,7 @@ from app.domain.models import (
 )
 from app.domain.pagination import decode_cursor, encode_cursor
 from app.domain.serialize import iso
+from app.domain.workspace import get_project_for_owner
 from app.eval.metrics import evaluate_gates, suite_gate_status
 from app.eval.runner import MOCK_MODEL, MOCK_PROVIDER
 from app.eval.suites import (
@@ -261,23 +262,6 @@ def require_eval_run_writable(run: EvalRun, owner_token_hash: str) -> None:
     if owner_token_hash == EVAL_CLI_OWNER_TOKEN_HASH:
         return
     raise AppError("eval_run_not_found", "Eval run not found", status_code=404)
-
-
-def get_project_for_owner(
-    session: Session, owner_token_hash: str, project_id: str
-) -> Project:
-    parsed = parse_uuid(project_id)
-    if parsed is None:
-        raise AppError("project_not_found", "Project not found", status_code=404)
-    project = session.scalar(
-        select(Project).where(
-            Project.id == parsed,
-            Project.owner_token_hash == owner_token_hash,
-        )
-    )
-    if project is None:
-        raise AppError("project_not_found", "Project not found", status_code=404)
-    return project
 
 
 def _validate_sample_ids(suite_id: str, sample_ids: list[str] | None) -> list[str] | None:

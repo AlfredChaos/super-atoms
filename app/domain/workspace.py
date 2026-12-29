@@ -13,6 +13,8 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.errors import AppError
+from app.domain.ids import parse_uuid
 from app.domain.models import (
     AgentDefinition,
     ConnectorAccount,
@@ -67,6 +69,13 @@ def ensure_owner(session: Session, owner_token_hash: str) -> tuple[Owner, bool]:
     owner = lock_owner(session, owner_token_hash)
     assert owner is not None
     return owner, created
+
+
+def ensure_policy(session: Session, project: Project) -> Policy:
+    policy = session.scalar(select(Policy).where(Policy.project_id == project.id))
+    if policy is not None:
+        return policy
+    return create_default_policy(session, project)
 
 
 def create_default_policy(session: Session, project: Project) -> Policy:
@@ -267,6 +276,21 @@ def create_project(
 
     ensure_bot_nodes(session, project, agents)
     session.flush()
+    return project
+
+
+def get_project_for_owner(session: Session, owner_token_hash: str, project_id: str) -> Project:
+    parsed = parse_uuid(project_id)
+    if parsed is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
+    project = session.scalar(
+        select(Project).where(
+            Project.id == parsed,
+            Project.owner_token_hash == owner_token_hash,
+        )
+    )
+    if project is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
     return project
 
 

@@ -3,7 +3,6 @@ import type { QueryClient } from "@tanstack/react-query";
 import {
   appendMessageDeltaInCache,
   applyPublishStateToCache,
-  invalidateProjectSnapshots,
   patchProjectInCache,
   updateVersionPreviewInCache,
   upsertCardInCache,
@@ -307,12 +306,4 @@ export function applyProjectEventToCache(
     default:
       return;
   }
-}
-
-/** Resync helper shared by the SSE hook and gap recovery. */
-export async function resyncProjectSnapshots(
-  queryClient: QueryClient,
-  projectId: string,
-): Promise<void> {
-  await invalidateProjectSnapshots(queryClient, projectId);
 }

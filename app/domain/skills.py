@@ -53,10 +53,6 @@ class BuiltinSkill:
     category: str = "general"
 
 
-def _sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8")).hexdigest()
-
-
 def _parse_frontmatter(text: str) -> tuple[dict[str, str], str]:
     match = _FRONTMATTER_RE.match(text)
     if not match:
@@ -252,14 +248,10 @@ def install_builtin_skills(
 # Skill catalog, remote snapshot installation and owner skill APIs (W2-05)
 # ---------------------------------------------------------------------------
 
-CATALOG_ID_PREFIX = "sk_"
 MAX_SKILL_DIRS = ("references", "scripts")
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{7,64}$")
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _GITHUB_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-_SECRET_PARAM_KEYS = frozenset(
-    {"api_key", "apikey", "api-key", "authorization", "secret", "password"}
-)
 _MAX_JSON_BYTES = 2 * 1024 * 1024
 _FETCH_TIMEOUT_SECONDS = 10.0
 

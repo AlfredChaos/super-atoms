@@ -196,25 +196,6 @@ def load_app_dist_entry(
     return decoded, cache_key
 
 
-def load_app_dist(session: Any, version: Version) -> dict[str, bytes] | None:
-    """Return the decoded dist for the latest artifact of ``version``."""
-    meta = session.execute(
-        select(
-            Artifact.id,
-            Artifact.created_at,
-            Artifact.file_count,
-            Artifact.total_bytes,
-        )
-        .where(Artifact.version_id == version.id)
-        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
-        .limit(1)
-    ).first()
-    if meta is None:
-        return None
-    decoded, _cache_key = load_app_dist_entry(session, version, tuple(meta))
-    return decoded
-
-
 def _gzip_dist_body(
     body: bytes,
     *,

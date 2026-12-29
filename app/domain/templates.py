@@ -3,7 +3,6 @@
 # ruff: noqa: RUF001 - Chinese UI copy keeps its native punctuation.
 from __future__ import annotations
 
-from copy import deepcopy
 from typing import Any
 
 DEFAULT_PROJECT_KEY = "SA"
@@ -129,8 +128,3 @@ AGENT_TEMPLATES: tuple[dict[str, Any], ...] = (
 )
 
 TEMPLATES_BY_KEY: dict[str, dict[str, Any]] = {tpl["key"]: tpl for tpl in AGENT_TEMPLATES}
-
-
-def template_for(key: str) -> dict[str, Any]:
-    """Return a deep copy of a template so callers can safely mutate their copy."""
-    return deepcopy(TEMPLATES_BY_KEY[key])

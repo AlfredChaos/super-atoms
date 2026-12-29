@@ -8,7 +8,7 @@ flags survive across tasks. Workers can also construct their own
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -79,48 +79,3 @@ def run(
         event_callback=event_callback or event_sink,
         **kwargs,
     )
-
-
-def resume(
-    agent_ref: Any,
-    *,
-    run_id: str,
-    session_id: str,
-    requirements: Sequence[Any],
-    event_callback: Callable[[DomainEvent], Any] | None = None,
-    event_sink: Callable[[DomainEvent], Any] | None = None,
-    **kwargs: Any,
-) -> RunResult:
-    """Architecture 5.2.2 name: ``dispatch.continue_run``."""
-    return get_default_runtime().continue_run(
-        agent_ref,
-        run_id=run_id,
-        session_id=session_id,
-        requirements=requirements,
-        event_callback=event_callback or event_sink,
-        **kwargs,
-    )
-
-
-def resolve_effective_model(
-    session: Any, *, owner_token_hash: str | None, model_config: Mapping[str, Any] | None
-) -> dict[str, Any] | None:
-    """Effective model summary for API display (never raises; returns None on gap)."""
-    from app.agent_runtime.errors import ProviderResolutionError
-    from app.agent_runtime.models import resolve_provider
-
-    try:
-        resolved = resolve_provider(
-            session,
-            owner_token_hash=owner_token_hash,
-            model_config=model_config,
-            required_capabilities=(),
-        )
-    except ProviderResolutionError:
-        return None
-    return {
-        "provider_id": resolved.provider_id,
-        "adapter": resolved.adapter,
-        "model": resolved.model,
-        "source": resolved.source,
-    }

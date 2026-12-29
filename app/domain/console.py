@@ -36,6 +36,7 @@ from app.domain.serialize import (
     card_dict,
     iso,
     message_dict,
+    normalize_utc,
     request_dict,
 )
 from app.domain.tickets import (
@@ -55,13 +56,6 @@ TICKET_STAGES = (
 )
 TICKET_OUTCOMES = ("delivered", "stopped", "failed")
 EVIDENCE_EVENT_STATUSES = ("received", "processing", "processed", "ignored", "failed")
-REQUEST_CARD_KINDS = ("approval", "question", "connector_auth")
-
-
-def _normalize_utc(value: datetime) -> datetime:
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
 
 
 def inbox_event_dict(event: InboxEvent) -> dict[str, Any]:
@@ -159,7 +153,7 @@ def latest_assignments_for_tickets(
 
 
 def _encode_time_cursor(value: datetime, item_id: Any) -> str:
-    return encode_cursor({"t": _normalize_utc(value).isoformat(), "i": str(item_id)})
+    return encode_cursor({"t": normalize_utc(value).isoformat(), "i": str(item_id)})
 
 
 def _decode_time_cursor(cursor: str | None) -> tuple[datetime, uuid.UUID] | None:
@@ -454,7 +448,7 @@ def needs_you_payload(session: Session, project_id: uuid.UUID) -> dict[str, Any]
             "auth_url": auth_url,
             "created_at": iso(request.created_at),
         }
-        entries.append((_normalize_utc(request.created_at), item))
+        entries.append((normalize_utc(request.created_at), item))
 
     stuck_cards = list(
         session.scalars(
@@ -484,7 +478,7 @@ def needs_you_payload(session: Session, project_id: uuid.UUID) -> dict[str, Any]
             "auth_url": None,
             "created_at": iso(card.created_at),
         }
-        entries.append((_normalize_utc(card.created_at), item))
+        entries.append((normalize_utc(card.created_at), item))
 
     entries.sort(key=lambda pair: pair[0], reverse=True)
     items = [item for _created, item in entries]

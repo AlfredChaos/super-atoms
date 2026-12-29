@@ -26,6 +26,7 @@ from procrastinate.exceptions import AlreadyEnqueued
 from procrastinate.retry import RetryStrategy
 
 from app.worker.app import get_defer_app, get_worker_app
+from app.worker.common import context_job_id
 
 logger = logging.getLogger("super_atoms.worker.tasks")
 
@@ -84,11 +85,6 @@ def _ensure_defer_open() -> Any:
     return app
 
 
-def _job_id(context: JobContext | None) -> int | None:
-    job = getattr(context, "job", None)
-    return getattr(job, "id", None)
-
-
 @app.task(name="ping", pass_context=True)
 async def ping(context: JobContext, message: str = "pong", delay: float = 0.0) -> str:
     if delay > 0:
@@ -111,7 +107,7 @@ def process_inbox(context: JobContext, inbox_event_id: str) -> str:
         extra={
             "action": "process_inbox_completed",
             "task": "process_inbox",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "inbox_event_id": inbox_event_id,
             "outcome": outcome,
         },
@@ -133,7 +129,7 @@ def run_ticket_attempt(
         extra={
             "action": "run_ticket_attempt_completed",
             "task": "run_ticket_attempt",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "ticket_id": ticket_id,
             "assignment_id": assignment_id,
             "outcome": outcome,
@@ -152,7 +148,7 @@ def resume_requirement(context: JobContext, request_id: str) -> str:
         extra={
             "action": "resume_requirement_completed",
             "task": "resume_requirement",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "request_id": request_id,
             "outcome": outcome,
         },
@@ -175,7 +171,7 @@ def cancel_ticket(
         extra={
             "action": "cancel_ticket_completed",
             "task": "cancel_ticket",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "ticket_id": ticket_id,
             "outcome": outcome,
         },
@@ -205,7 +201,7 @@ def build_version(
                 "action": "build_version_completed",
                 "task": "build_version",
                 "mode": "manual_edit",
-                "job_id": _job_id(context),
+                "job_id": context_job_id(context),
                 "version_id": version_id,
                 "status": edit_outcome.get("status"),
                 "verdict": edit_outcome.get("verdict"),
@@ -224,7 +220,7 @@ def build_version(
         extra={
             "action": "build_version_completed",
             "task": "build_version",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "version_id": version_id,
             "build_id": outcome.build_id,
             "status": outcome.status,
@@ -248,7 +244,7 @@ def retry_card_action(
         extra={
             "action": "retry_card_action_completed",
             "task": "retry_card_action",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "card_id": card_id,
             "retry_target": retry_target,
             "outcome": outcome,
@@ -267,7 +263,7 @@ def run_eval(context: JobContext, run_id: str) -> str:
         extra={
             "action": "run_eval_completed",
             "task": "run_eval",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "run_id": run_id,
             "status": outcome.get("status"),
         },
@@ -285,7 +281,7 @@ def asset_job(context: JobContext, job_id: str) -> str:
         extra={
             "action": "asset_job_completed",
             "task": "asset_job",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "asset_job_id": job_id,
             "outcome": outcome,
         },
@@ -307,7 +303,7 @@ def auto_name(
         extra={
             "action": "auto_name_completed",
             "task": "auto_name",
-            "job_id": _job_id(context),
+            "job_id": context_job_id(context),
             "project_id": project_id,
             "conversation_id": conversation_id,
             "outcome": outcome,

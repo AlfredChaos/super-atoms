@@ -311,11 +311,6 @@ export function stepPhase(status: string | null | undefined): StepPhase {
   }
 }
 
-export function isActiveStepStatus(status: string | null | undefined): boolean {
-  const phase = stepPhase(status);
-  return phase === "working" || phase === "pending";
-}
-
 /** Terminal ticket phase used to stop stale working UI once a ticket is closed. */
 export function terminalTicketPhase(
   ticket: TicketTerminalSignal | null | undefined,

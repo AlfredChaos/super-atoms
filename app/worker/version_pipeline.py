@@ -40,6 +40,7 @@ from app.domain.builds import (
     mark_build_running,
     upsert_artifact,
 )
+from app.domain.ids import parse_uuid
 from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import (
     Assignment,
@@ -83,15 +84,6 @@ from app.worker.sandbox import (
 
 MAX_REPAIR_ROUNDS = 2
 MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
-
-
-def _parse_uuid(value: Any) -> uuid.UUID | None:
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (ValueError, TypeError):
-        return None
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:
@@ -253,7 +245,7 @@ def collect_draft_files(root: str | Path) -> dict[str, str]:
 
 
 def _baseline_for_parent(session: Session, project: Project, parent_id: Any) -> dict[str, str]:
-    parsed = _parse_uuid(parent_id)
+    parsed = parse_uuid(parent_id)
     if parsed is not None:
         parent = session.get(Version, parsed)
         if (
@@ -317,7 +309,7 @@ def ensure_draft_version(
     existing: Version | None = None
     raw_version_id = pipeline.get("version_id")
     if raw_version_id:
-        parsed = _parse_uuid(raw_version_id)
+        parsed = parse_uuid(raw_version_id)
         if parsed is not None:
             existing = session.get(Version, parsed)
     if (
@@ -441,7 +433,7 @@ def _build_outcome_from_existing(
 
 
 def _ticket_cancelled(session: Session, ticket_id: Any) -> bool:
-    ticket_uuid = _parse_uuid(ticket_id)
+    ticket_uuid = parse_uuid(ticket_id)
     if ticket_uuid is None:
         return False
     ticket = session.get(Ticket, ticket_uuid)
@@ -477,7 +469,7 @@ def build_version(
     client: Any | None = None,
 ) -> BuildOutcome:
     """Build + verify one version via builder-sandbox; idempotent per build_id."""
-    version_uuid = _parse_uuid(version_id)
+    version_uuid = parse_uuid(version_id)
     if version_uuid is None:
         return BuildOutcome(
             build_id=str(build_id or ""),
@@ -485,7 +477,7 @@ def build_version(
             build_status="failed",
             error={"code": "version_not_found", "message": "版本不存在"},
         )
-    build_uuid = _parse_uuid(build_id) if build_id is not None else None
+    build_uuid = parse_uuid(build_id) if build_id is not None else None
     if build_id is not None and build_uuid is None:
         return BuildOutcome(
             build_id=str(build_id),
@@ -1084,9 +1076,9 @@ def evaluate_version(
     root: str | None,
 ) -> EvaluationOutcome:
     """Sync draft files, build via sandbox, run Pip hard rules + LLM judge."""
-    ticket_uuid = _parse_uuid(ticket_id)
-    assignment_uuid = _parse_uuid(assignment_id)
-    version_uuid = _parse_uuid(version_id)
+    ticket_uuid = parse_uuid(ticket_id)
+    assignment_uuid = parse_uuid(assignment_id)
+    version_uuid = parse_uuid(version_id)
     if ticket_uuid is None or assignment_uuid is None or version_uuid is None:
         return EvaluationOutcome(
             verdict="fail",
@@ -1269,7 +1261,7 @@ def evaluate_version(
     with session_scope() as session:
         version_row = session.get(Version, version_uuid)
         build_row = (
-            session.get(Build, _parse_uuid(build_outcome.build_id))
+            session.get(Build, parse_uuid(build_outcome.build_id))
             if build_outcome is not None
             else None
         )
@@ -1528,7 +1520,7 @@ def evaluate_version(
 # Manual file edit pipeline (W8, docs/api/05 §2.1)
 # --------------------------------------------------------------------------- #
 def is_manual_edit_draft(version_id: Any) -> bool:
-    version_uuid = _parse_uuid(version_id)
+    version_uuid = parse_uuid(version_id)
     if version_uuid is None:
         return False
     with session_scope() as session:
@@ -1547,7 +1539,7 @@ def evaluate_manual_edit_version(
     runtime: Any | None = None,
 ) -> dict[str, Any]:
     """Build + hard rules + Pip judge + finalize a manual-edit draft version."""
-    version_uuid = _parse_uuid(version_id)
+    version_uuid = parse_uuid(version_id)
     if version_uuid is None:
         return {"status": "not_found", "version_id": str(version_id)}
 
@@ -1581,7 +1573,7 @@ def evaluate_manual_edit_version(
         owner_hash = project_row.owner_token_hash if project_row is not None else None
         build_row = None
         if build_outcome is not None:
-            build_row = session.get(Build, _parse_uuid(build_outcome.build_id))
+            build_row = session.get(Build, parse_uuid(build_outcome.build_id))
         if build_row is None:
             build_row = latest_build(session, version_row.id)
         artifact_row = latest_artifact(session, version_row.id)
@@ -1728,10 +1720,10 @@ def finalize_verified(
     version_id: Any,
     assessment: dict[str, Any],
 ) -> str:
-    ticket_uuid = _parse_uuid(ticket_id)
-    assignment_uuid = _parse_uuid(assignment_id)
-    message_uuid = _parse_uuid(message_id)
-    version_uuid = _parse_uuid(version_id)
+    ticket_uuid = parse_uuid(ticket_id)
+    assignment_uuid = parse_uuid(assignment_id)
+    message_uuid = parse_uuid(message_id)
+    version_uuid = parse_uuid(version_id)
     if ticket_uuid is None or version_uuid is None:
         return "not_found"
     with session_scope() as session:
@@ -1781,10 +1773,10 @@ def finalize_failed(
     error_code: str,
     error_message: str,
 ) -> str:
-    ticket_uuid = _parse_uuid(ticket_id)
-    assignment_uuid = _parse_uuid(assignment_id)
-    message_uuid = _parse_uuid(message_id)
-    version_uuid = _parse_uuid(version_id)
+    ticket_uuid = parse_uuid(ticket_id)
+    assignment_uuid = parse_uuid(assignment_id)
+    message_uuid = parse_uuid(message_id)
+    version_uuid = parse_uuid(version_id)
     if ticket_uuid is None:
         return "not_found"
     with session_scope() as session:
@@ -1820,7 +1812,7 @@ def finalize_failed(
 
 def stop_if_cancelled(ticket_id: Any, conversation_id: Any | None = None) -> str:
     """Finalize STOP if the ticket was cancel-requested; returns action."""
-    ticket_uuid = _parse_uuid(ticket_id)
+    ticket_uuid = parse_uuid(ticket_id)
     if ticket_uuid is None:
         return "not_found"
     with session_scope() as session:
@@ -1845,7 +1837,7 @@ def stop_if_cancelled(ticket_id: Any, conversation_id: Any | None = None) -> str
 
 def pipeline_snapshot(ticket_id: Any) -> dict[str, Any]:
     """Small standalone helper used by tests/W2 callers to inspect pipeline state."""
-    ticket_uuid = _parse_uuid(ticket_id)
+    ticket_uuid = parse_uuid(ticket_id)
     if ticket_uuid is None:
         return {}
     with session_scope() as session:

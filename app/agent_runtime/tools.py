@@ -36,8 +36,6 @@ FILE_TOOL_NAMES: dict[str, str] = {
     "file_write": "file.write",
     "file_delete": "file.delete",
 }
-ASSET_TOOL_NAMES: dict[str, str] = {"use_asset": "asset.use"}
-WHITELIST_TO_FUNCTION: dict[str, str] = {value: key for key, value in FILE_TOOL_NAMES.items()}
 
 
 @dataclass

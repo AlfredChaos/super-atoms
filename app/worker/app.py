@@ -46,9 +46,3 @@ def get_worker_app() -> App:
 @lru_cache(maxsize=1)
 def get_defer_app() -> App:
     return create_defer_app()
-
-
-def reset_worker_app() -> None:
-    """Clear the cached Procrastinate apps (tests)."""
-    get_worker_app.cache_clear()
-    get_defer_app.cache_clear()

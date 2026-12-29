@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-import json
-
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.orm import Session
 
@@ -21,6 +18,7 @@ from app.api.schemas_skills import (
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.models import SkillCatalog
+from app.domain.pagination import decode_offset, encode_offset
 from app.domain.skills import (
     default_skill_fetcher,
     delete_owner_skill,
@@ -42,25 +40,6 @@ def get_skill_fetcher():
     return default_skill_fetcher
 
 
-def _encode_cursor(offset: int) -> str:
-    raw = json.dumps({"offset": offset}, separators=(",", ":")).encode("utf-8")
-    return base64.urlsafe_b64encode(raw).decode("ascii")
-
-
-def _decode_cursor(cursor: str | None) -> int:
-    if not cursor:
-        return 0
-    try:
-        raw = base64.urlsafe_b64decode(cursor.encode("ascii"))
-        payload = json.loads(raw)
-        offset = int(payload["offset"])
-        if offset < 0:
-            raise ValueError
-        return offset
-    except Exception as exc:
-        raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
-
-
 @router.get(
     "/api/skills/catalog",
     response_model=SkillCatalogListResponse,
@@ -76,7 +55,7 @@ def list_skill_catalog(
     session: Session = Depends(get_db),
 ) -> dict:
     bounded_limit = min(max(limit, 1), 200)
-    offset = _decode_cursor(cursor)
+    offset = decode_offset(cursor)
     items, has_more = list_catalog_items(
         session,
         owner_token_hash,
@@ -88,7 +67,7 @@ def list_skill_catalog(
     session.commit()
     return {
         "items": items,
-        "next_cursor": _encode_cursor(offset + bounded_limit) if has_more else None,
+        "next_cursor": encode_offset(offset + bounded_limit) if has_more else None,
     }
 
 

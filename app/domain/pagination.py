@@ -25,3 +25,20 @@ def decode_cursor(cursor: str | None) -> dict[str, Any]:
         return data
     except Exception as exc:
         raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
+
+
+def encode_offset(offset: int) -> str:
+    return encode_cursor({"offset": offset})
+
+
+def decode_offset(cursor: str | None) -> int:
+    if not cursor:
+        return 0
+    payload = decode_cursor(cursor)
+    try:
+        offset = int(payload["offset"])
+    except (KeyError, TypeError, ValueError) as exc:
+        raise AppError("validation_error", "Invalid cursor", status_code=422) from exc
+    if offset < 0:
+        raise AppError("validation_error", "Invalid cursor", status_code=422)
+    return offset

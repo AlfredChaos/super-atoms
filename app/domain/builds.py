@@ -19,21 +19,8 @@ from sqlalchemy.orm import Session
 
 from app.domain.events import append_event
 from app.domain.models import Artifact, Build, Version
-from app.domain.serialize import iso
 
 BUILD_LOG_LIMIT = 20000
-
-
-def build_summary(build: Build) -> dict[str, Any]:
-    return {
-        "id": str(build.id),
-        "version_id": str(build.version_id),
-        "status": build.status,
-        "duration_ms": build.duration_ms,
-        "error": build.error,
-        "started_at": iso(build.started_at),
-        "finished_at": iso(build.finished_at),
-    }
 
 
 def artifact_summary(artifact: Artifact | None) -> dict[str, Any] | None:

@@ -24,6 +24,7 @@ from app.api.apps import router as apps_router
 from app.api.assets import router as assets_router
 from app.api.canvas import router as canvas_router
 from app.api.cards import router as cards_router
+from app.api.compression import ResponseCompressionMiddleware
 from app.api.connectors import router as connectors_router
 from app.api.console import router as console_router
 from app.api.conversations import router as conversations_router
@@ -102,6 +103,9 @@ def create_app() -> FastAPI:
     application.add_middleware(HostRoutingMiddleware)
     application.add_middleware(RateLimitMiddleware, limiter=limiter)
     application.add_middleware(RequestIdMiddleware)
+    # Outermost: compress complete responses from API routes, the SPA static
+    # middleware and app-subdomain hosting (single-chunk bodies only).
+    application.add_middleware(ResponseCompressionMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)
     application.include_router(session_router)

@@ -26,7 +26,11 @@ from app.core.errors import AppError
 from app.domain.models import Conversation, Project, ProjectEvent
 from app.domain.overview import build_project_overview
 from app.domain.publishing import validate_slug
-from app.domain.serialize import issue_progress_counts_by_project, project_dict
+from app.domain.serialize import (
+    progress_from_columns,
+    project_dict,
+    project_with_progress_select,
+)
 from app.domain.workspace import create_project, set_default_project
 
 router = APIRouter(tags=["projects"])
@@ -76,7 +80,9 @@ def list_projects(
     bounded_limit = min(max(limit, 1), 200)
     offset = _decode_cursor(cursor)
 
-    query = select(Project).where(Project.owner_token_hash == owner_token_hash)
+    query = project_with_progress_select().where(
+        Project.owner_token_hash == owner_token_hash
+    )
     if status:
         query = query.where(Project.status == status)
     if priority:
@@ -85,7 +91,7 @@ def list_projects(
         query = query.where(Project.name.ilike(f"%{q.strip()}%"))
 
     rows = list(
-        session.scalars(
+        session.execute(
             query.order_by(Project.updated_at.desc(), Project.id.desc())
             .offset(offset)
             .limit(bounded_limit + 1)
@@ -93,16 +99,15 @@ def list_projects(
     )
     has_more = len(rows) > bounded_limit
     items = rows[:bounded_limit]
-    progress = issue_progress_counts_by_project(session, [item.id for item in items])
     return {
         "items": [
             project_dict(
                 session,
-                project,
+                row[0],
                 settings,
-                issue_progress=progress.get(project.id),
+                issue_progress=progress_from_columns(row[1:]),
             )
-            for project in items
+            for row in items
         ],
         "next_cursor": _encode_cursor(offset + bounded_limit) if has_more else None,
     }
@@ -149,8 +154,23 @@ def get_project(
     owner_token_hash: str = Depends(get_owner_token_hash),
     session: Session = Depends(get_db),
 ) -> dict:
-    project = get_project_or_404(session, owner_token_hash, project_id)
-    return project_dict(session, project, get_settings())
+    parsed = parse_uuid(project_id)
+    row = None
+    if parsed is not None:
+        row = session.execute(
+            project_with_progress_select().where(
+                Project.id == parsed,
+                Project.owner_token_hash == owner_token_hash,
+            )
+        ).first()
+    if row is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
+    return project_dict(
+        session,
+        row[0],
+        get_settings(),
+        issue_progress=progress_from_columns(row[1:]),
+    )
 
 
 @router.patch(
@@ -300,7 +320,19 @@ def get_project_overview(
     session: Session = Depends(get_db),
 ) -> dict:
     settings = get_settings()
-    project = get_project_or_404(session, owner_token_hash, project_id)
+    parsed_project = parse_uuid(project_id)
+    row = None
+    if parsed_project is not None:
+        row = session.execute(
+            project_with_progress_select().where(
+                Project.id == parsed_project,
+                Project.owner_token_hash == owner_token_hash,
+            )
+        ).first()
+    if row is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
+    project = row[0]
+    issue_progress = progress_from_columns(row[1:])
 
     conversation: Conversation | None = None
     if conversation_id:
@@ -316,5 +348,9 @@ def get_project_overview(
         if conversation is None:
             raise AppError("conversation_not_found", "Conversation not found", status_code=404)
     return build_project_overview(
-        session, project, settings=settings, conversation=conversation
+        session,
+        project,
+        settings=settings,
+        conversation=conversation,
+        issue_progress=issue_progress,
     )

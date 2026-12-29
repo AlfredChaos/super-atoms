@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -53,6 +53,9 @@ def _progress_payload(counts: dict[str, int]) -> dict[str, int]:
     }
 
 
+ISSUE_PROGRESS_STATUSES = ("todo", "in_progress", "in_review", "done")
+
+
 def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:
     counts = _empty_issue_progress()
     rows = session.execute(
@@ -66,28 +69,35 @@ def issue_progress_counts(session: Session, project_id: Any) -> dict[str, int]:
     return _progress_payload(counts)
 
 
-def issue_progress_counts_by_project(
-    session: Session, project_ids: list[Any]
-) -> dict[Any, dict[str, int]]:
-    """Batched ``issue_progress_counts`` keyed by project id (one query)."""
-    grouped: dict[Any, dict[str, int]] = {
-        project_id: _empty_issue_progress() for project_id in project_ids
+def issue_progress_columns() -> list[Any]:
+    """Filtered COUNT columns that aggregate Issue progress in the project query."""
+    return [
+        func.count().filter(Issue.status == status).label(f"issue_{status}")
+        for status in ISSUE_PROGRESS_STATUSES
+    ]
+
+
+def progress_from_columns(values: Any) -> dict[str, int]:
+    counts = {
+        status: int(value or 0)
+        for status, value in zip(ISSUE_PROGRESS_STATUSES, values, strict=True)
     }
-    if not project_ids:
-        return {}
-    rows = session.execute(
-        select(Issue.project_id, Issue.status, func.count())
-        .where(Issue.project_id.in_(project_ids))
-        .group_by(Issue.project_id, Issue.status)
-    ).all()
-    for project_id, status, count in rows:
-        counts = grouped.get(project_id)
-        if counts is not None and status in counts:
-            counts[str(status)] = int(count)
-    return {
-        project_id: _progress_payload(counts)
-        for project_id, counts in grouped.items()
-    }
+    return _progress_payload(counts)
+
+
+def project_with_progress_select() -> Any:
+    """Select ``(Project, todo, in_progress, in_review, done)`` in one query."""
+    return (
+        select(Project, *issue_progress_columns())
+        .outerjoin(
+            Issue,
+            and_(
+                Issue.project_id == Project.id,
+                Issue.status.in_(ISSUE_PROGRESS_STATUSES),
+            ),
+        )
+        .group_by(Project.id)
+    )
 
 
 def project_dict(

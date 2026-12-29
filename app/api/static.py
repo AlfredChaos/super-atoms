@@ -15,10 +15,23 @@ normal FastAPI 404 error envelope.
 from __future__ import annotations
 
 import mimetypes
+import threading
+from collections import OrderedDict
+from datetime import UTC, datetime
+from email.utils import formatdate, parsedate_to_datetime
 from pathlib import Path
+from typing import Any
 
+from anyio import to_thread
+from starlette.datastructures import Headers
 from starlette.responses import FileResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
+
+from app.api.compression import accepts_gzip, gzip_bytes, is_compressible_type
+
+STATIC_CACHE_MAX = 128
+_STATIC_CACHE_LOCK = threading.Lock()
+_STATIC_CACHE: OrderedDict[tuple[str, int, int], dict[str, Any]] = OrderedDict()
 
 PROTECTED_PREFIXES = (
     "/api",
@@ -126,6 +139,80 @@ def _media_type(path: Path) -> str:
     return media_type_for_name(path.name)
 
 
+def _load_static(path: Path) -> dict[str, Any] | None:
+    """Return cached file metadata/bytes (raw + optional gzip), stat-validated."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    cache_key = (str(path), stat.st_size, stat.st_mtime_ns)
+    with _STATIC_CACHE_LOCK:
+        cached = _STATIC_CACHE.get(cache_key)
+        if cached is not None:
+            _STATIC_CACHE.move_to_end(cache_key)
+            return cached
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if len(raw) != stat.st_size:
+        # File changed mid-read; let the next request retry with fresh stat.
+        return None
+    media_type = _media_type(path)
+    compressible = is_compressible_type(media_type)
+    gzipped = (
+        gzip_bytes(raw)
+        if compressible and len(raw) >= 512
+        else None
+    )
+    entry: dict[str, Any] = {
+        "raw": raw,
+        "gzip": gzipped,
+        "etag": f'"{stat.st_size:x}-{stat.st_mtime_ns:x}"',
+        "mtime": stat.st_mtime,
+        "media_type": media_type,
+        "compressible": compressible,
+    }
+    with _STATIC_CACHE_LOCK:
+        _STATIC_CACHE[cache_key] = entry
+        _STATIC_CACHE.move_to_end(cache_key)
+        while len(_STATIC_CACHE) > STATIC_CACHE_MAX:
+            _STATIC_CACHE.popitem(last=False)
+    return entry
+
+
+def _etag_matches(header: str | None, etag: str) -> bool:
+    if not header:
+        return False
+    for candidate in header.split(","):
+        value = candidate.strip()
+        if value == "*":
+            return True
+        if value.startswith("W/"):
+            value = value[2:]
+        if value == etag:
+            return True
+    return False
+
+
+def _not_modified(headers: Headers, etag: str, mtime: float) -> bool:
+    if "if-none-match" in headers:
+        return _etag_matches(headers.get("if-none-match"), etag)
+    raw_since = headers.get("if-modified-since")
+    if not raw_since:
+        return False
+    try:
+        since = parsedate_to_datetime(raw_since)
+    except (TypeError, ValueError):
+        return False
+    if since is None:
+        return False
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=UTC)
+    modified = datetime.fromtimestamp(mtime, tz=UTC)
+    return modified.replace(microsecond=0) <= since.replace(microsecond=0)
+
+
 class FrontendStaticMiddleware:
     """Serve the built SPA for GET/HEAD before FastAPI routing."""
 
@@ -185,9 +272,80 @@ class FrontendStaticMiddleware:
         *,
         cache_control: str,
     ) -> None:
+        request_headers = Headers(scope=scope)
+        # Range responses keep the FileResponse path (byte ranges on gzip
+        # variants would not line up with the raw file offsets).
+        if "range" in request_headers:
+            await self._serve_with_file_response(path, scope, receive, send, cache_control)
+            return
+        entry = _load_static(path)
+        if entry is None:
+            entry = await to_thread.run_sync(_load_static, path)
+        if entry is None:
+            await self._serve_with_file_response(path, scope, receive, send, cache_control)
+            return
+
+        use_gzip = bool(entry["gzip"] is not None and accepts_gzip(scope))
+        body: bytes = entry["gzip"] if use_gzip else entry["raw"]
+        etag = entry["etag"]
+        if use_gzip:
+            etag = f'{etag[:-1]}-gzip"'
+        response_headers: dict[str, str] = {
+            "content-type": entry["media_type"],
+            "cache-control": cache_control,
+            "etag": etag,
+            "last-modified": formatdate(entry["mtime"], usegmt=True),
+            "accept-ranges": "bytes",
+        }
+        if entry["compressible"]:
+            response_headers["vary"] = "Accept-Encoding"
+        if use_gzip:
+            response_headers["content-encoding"] = "gzip"
+
+        if _not_modified(request_headers, etag, entry["mtime"]):
+            await _send_response(send, status=304, headers=response_headers, body=b"")
+            return
+        if scope.get("method") == "HEAD":
+            await _send_response(
+                send,
+                status=200,
+                headers=response_headers,
+                body=b"",
+                content_length=len(body),
+            )
+            return
+        await _send_response(send, status=200, headers=response_headers, body=body)
+
+    async def _serve_with_file_response(
+        self,
+        path: Path,
+        scope: Scope,
+        receive: Receive,
+        send: Send,
+        cache_control: str,
+    ) -> None:
         response = FileResponse(
             path,
             media_type=_media_type(path),
             headers={"cache-control": cache_control},
         )
         await response(scope, receive, send)
+
+
+async def _send_response(
+    send: Send,
+    *,
+    status: int,
+    headers: dict[str, str],
+    body: bytes,
+    content_length: int | None = None,
+) -> None:
+    raw_headers = [
+        (key.lower().encode("latin-1"), value.encode("latin-1"))
+        for key, value in headers.items()
+    ]
+    if status != 304:
+        length = len(body) if content_length is None else content_length
+        raw_headers.append((b"content-length", str(length).encode("ascii")))
+    await send({"type": "http.response.start", "status": status, "headers": raw_headers})
+    await send({"type": "http.response.body", "body": body, "more_body": False})

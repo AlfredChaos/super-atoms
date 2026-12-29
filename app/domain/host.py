@@ -10,13 +10,14 @@ app-data API still rejects it with ``namespace_host_mismatch``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.domain.models import Project, Version
+from app.domain.models import Artifact, Project, Version
 
 DASHBOARD_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "testserver"})
 
@@ -145,3 +146,54 @@ def resolve_app_version(session: Session, route: HostRoute) -> Version | None:
             Project.published_version_id == Version.id,
         )
     )
+
+
+def resolve_app_version_with_artifact(
+    session: Session, route: HostRoute
+) -> tuple[Version | None, tuple[Any, Any, Any, Any] | None]:
+    """Resolve the visible Version and its latest artifact metadata in one query.
+
+    Returns ``(version, (artifact_id, created_at, file_count, total_bytes))``.
+    The artifact tuple is ``None`` when the version has no artifact yet. Only
+    metadata columns are selected so the large ``artifacts.files`` JSONB is
+    never loaded on cache hits.
+    """
+    if route.kind != "app" or not route.label:
+        return None, None
+    latest_artifact_id = (
+        select(Artifact.id)
+        .where(Artifact.version_id == Version.id)
+        .order_by(Artifact.created_at.desc(), Artifact.id.desc())
+        .limit(1)
+        .correlate(Version)
+        .scalar_subquery()
+    )
+    stmt = select(
+        Version,
+        Artifact.id,
+        Artifact.created_at,
+        Artifact.file_count,
+        Artifact.total_bytes,
+    ).outerjoin(Artifact, Artifact.id == latest_artifact_id)
+    if route.app_kind == "preview":
+        slug = route.label[3:] if route.label.startswith("pv-") else ""
+        if not slug:
+            return None, None
+        stmt = stmt.where(
+            Version.preview_slug == slug,
+            Version.status == "verified",
+            Version.preview_enabled.is_(True),
+        )
+    else:
+        stmt = stmt.join(Project, Project.id == Version.project_id).where(
+            Project.slug == route.label,
+            Project.published_version_id == Version.id,
+        )
+    row = session.execute(stmt).first()
+    if row is None:
+        return None, None
+    version = row[0]
+    artifact_meta = (
+        (row[1], row[2], row[3], row[4]) if row[1] is not None else None
+    )
+    return version, artifact_meta

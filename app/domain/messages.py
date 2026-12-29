@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -251,9 +251,11 @@ def enqueue_message(
 
     conversation.last_message_at = now
     conversation.updated_at = now
-    project = session.get(Project, conversation.project_id)
-    if project is not None:
-        project.last_activity_at = now
+    session.execute(
+        update(Project)
+        .where(Project.id == conversation.project_id)
+        .values(last_activity_at=now)
+    )
 
     response_body = response_builder(message, message_payload)
 

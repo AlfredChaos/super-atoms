@@ -27,6 +27,7 @@ from sqlalchemy import select
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.compression import accepts_gzip, gzip_bytes, is_compressible_type
 from app.api.static import media_type_for_name
 from app.core.config import Settings, get_settings
 from app.core.context import get_request_id
@@ -37,6 +38,7 @@ from app.domain.host import (
     classify_host,
     dashboard_origin,
     resolve_app_version,
+    resolve_app_version_with_artifact,
 )
 from app.domain.models import Artifact, Version
 
@@ -48,6 +50,8 @@ ASSET_CACHE_MAX = 32
 
 _ASSET_CACHE_LOCK = threading.Lock()
 _ASSET_CACHE: OrderedDict[tuple[Any, ...], dict[str, bytes]] = OrderedDict()
+DIST_GZIP_CACHE_MAX = 128
+_DIST_GZIP_CACHE: OrderedDict[tuple[Any, ...], bytes] = OrderedDict()
 
 
 @lru_cache(maxsize=1)
@@ -59,6 +63,7 @@ def clear_app_asset_cache() -> None:
     """Drop cached decoded dist files (tests / future hot reload)."""
     with _ASSET_CACHE_LOCK:
         _ASSET_CACHE.clear()
+        _DIST_GZIP_CACHE.clear()
 
 
 DASHBOARD_CSP = "script-src 'self' https://static.cloudflareinsights.com"
@@ -135,6 +140,47 @@ def decode_artifact_files(files: Any) -> dict[str, bytes]:
     return decoded
 
 
+def _dist_cache_key(
+    version: Version, artifact_meta: tuple[Any, Any, Any, Any]
+) -> tuple[Any, ...]:
+    artifact_id, created_at, file_count, total_bytes = artifact_meta
+    return (
+        str(version.id),
+        str(artifact_id),
+        version.updated_at,
+        created_at,
+        int(file_count),
+        int(total_bytes),
+    )
+
+
+def load_app_dist_entry(
+    session: Any,
+    version: Version,
+    artifact_meta: tuple[Any, Any, Any, Any] | None,
+) -> tuple[dict[str, bytes] | None, tuple[Any, ...] | None]:
+    """Return ``(decoded_dist, cache_key)`` for pre-resolved artifact metadata."""
+    if artifact_meta is None:
+        return None, None
+    artifact_id = artifact_meta[0]
+    cache_key = _dist_cache_key(version, artifact_meta)
+    with _ASSET_CACHE_LOCK:
+        cached = _ASSET_CACHE.get(cache_key)
+        if cached is not None:
+            _ASSET_CACHE.move_to_end(cache_key)
+            return cached, cache_key
+    files = session.scalar(select(Artifact.files).where(Artifact.id == artifact_id))
+    decoded = decode_artifact_files(files)
+    if not decoded:
+        return None, None
+    with _ASSET_CACHE_LOCK:
+        _ASSET_CACHE[cache_key] = decoded
+        _ASSET_CACHE.move_to_end(cache_key)
+        while len(_ASSET_CACHE) > ASSET_CACHE_MAX:
+            _ASSET_CACHE.popitem(last=False)
+    return decoded, cache_key
+
+
 def load_app_dist(session: Any, version: Version) -> dict[str, bytes] | None:
     """Return the decoded dist for the latest artifact of ``version``."""
     meta = session.execute(
@@ -150,30 +196,38 @@ def load_app_dist(session: Any, version: Version) -> dict[str, bytes] | None:
     ).first()
     if meta is None:
         return None
-    artifact_id, created_at, file_count, total_bytes = meta
-    cache_key = (
-        str(version.id),
-        str(artifact_id),
-        version.updated_at,
-        created_at,
-        int(file_count),
-        int(total_bytes),
-    )
-    with _ASSET_CACHE_LOCK:
-        cached = _ASSET_CACHE.get(cache_key)
-        if cached is not None:
-            _ASSET_CACHE.move_to_end(cache_key)
-            return cached
-    files = session.scalar(select(Artifact.files).where(Artifact.id == artifact_id))
-    decoded = decode_artifact_files(files)
-    if not decoded:
-        return None
-    with _ASSET_CACHE_LOCK:
-        _ASSET_CACHE[cache_key] = decoded
-        _ASSET_CACHE.move_to_end(cache_key)
-        while len(_ASSET_CACHE) > ASSET_CACHE_MAX:
-            _ASSET_CACHE.popitem(last=False)
+    decoded, _cache_key = load_app_dist_entry(session, version, tuple(meta))
     return decoded
+
+
+def _gzip_dist_body(
+    body: bytes,
+    *,
+    relative: str,
+    scope: Scope,
+    cache_key: tuple[Any, ...],
+) -> tuple[bytes, dict[str, str]]:
+    """Return the gzip-cached representation for an app-host dist file."""
+    if (
+        scope.get("method") != "GET"
+        or len(body) < 512
+        or not is_compressible_type(_content_type_for(relative))
+        or not accepts_gzip(scope)
+    ):
+        return body, {}
+    cache_id = (*cache_key, relative)
+    with _ASSET_CACHE_LOCK:
+        cached = _DIST_GZIP_CACHE.get(cache_id)
+        if cached is not None:
+            _DIST_GZIP_CACHE.move_to_end(cache_id)
+            return cached, {"content-encoding": "gzip", "vary": "Accept-Encoding"}
+    compressed = gzip_bytes(body)
+    with _ASSET_CACHE_LOCK:
+        _DIST_GZIP_CACHE[cache_id] = compressed
+        _DIST_GZIP_CACHE.move_to_end(cache_id)
+        while len(_DIST_GZIP_CACHE) > DIST_GZIP_CACHE_MAX:
+            _DIST_GZIP_CACHE.popitem(last=False)
+    return compressed, {"content-encoding": "gzip", "vary": "Accept-Encoding"}
 
 
 def _normalize_request_path(path: str) -> str | None:
@@ -449,11 +503,14 @@ class HostRoutingMiddleware:
         needs_dist = method in ("GET", "HEAD") and path != "/sdk.js"
         version: Version | None = None
         dist: dict[str, bytes] | None = None
+        dist_cache_key: tuple[Any, ...] | None = None
         try:
             with session_scope() as session:
-                version = resolve_app_version(session, route)
+                version, artifact_meta = resolve_app_version_with_artifact(session, route)
                 if version is not None and needs_dist:
-                    dist = load_app_dist(session, version)
+                    dist, dist_cache_key = load_app_dist_entry(
+                        session, version, artifact_meta
+                    )
         except Exception:
             logger.exception("failed to load app dist")
             await _send_error(
@@ -556,30 +613,44 @@ class HostRoutingMiddleware:
                     extra_headers=security,
                 )
                 return
+            encoded_body, encoding_headers = _gzip_dist_body(
+                body,
+                relative=target,
+                scope=scope,
+                cache_key=dist_cache_key or (),
+            )
             await _send_bytes(
                 send,
                 status=200,
                 headers={
                     **base_headers,
+                    **encoding_headers,
                     "content-type": _content_type_for(target),
                     "cache-control": "no-store",
                 },
-                body=body,
+                body=encoded_body,
                 head=method == "HEAD",
             )
             return
 
         body = dist.get(relative)
         if body is not None:
+            encoded_body, encoding_headers = _gzip_dist_body(
+                body,
+                relative=relative,
+                scope=scope,
+                cache_key=dist_cache_key or (),
+            )
             await _send_bytes(
                 send,
                 status=200,
                 headers={
                     **base_headers,
+                    **encoding_headers,
                     "content-type": _content_type_for(relative),
                     "cache-control": _cache_control_for(relative),
                 },
-                body=body,
+                body=encoded_body,
                 head=method == "HEAD",
             )
             return
@@ -606,14 +677,21 @@ class HostRoutingMiddleware:
                 extra_headers=security,
             )
             return
+        encoded_body, encoding_headers = _gzip_dist_body(
+            index_body,
+            relative="index.html",
+            scope=scope,
+            cache_key=dist_cache_key or (),
+        )
         await _send_bytes(
             send,
             status=200,
             headers={
                 **base_headers,
+                **encoding_headers,
                 "content-type": _content_type_for("index.html"),
                 "cache-control": "no-store",
             },
-            body=index_body,
+            body=encoded_body,
             head=method == "HEAD",
         )

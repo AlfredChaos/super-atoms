@@ -180,11 +180,11 @@
 
 ### `GET /api/assets/{asset_id}/content`
 
-Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Length`、`ETag: "<sha256>"`）。支持 `HEAD`、`If-None-Match`（匹配返回 304）与 `Range`（视频/音频）→ 206/416；`?download=1` 添加 `Content-Disposition: attachment`。已归档资产仍可读（供历史消息/画布查看，策略见下）；已物理删除返回 404。`Cache-Control: private, max-age=3600`。
+Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Length`、`ETag: "<sha256>"`）。支持 `HEAD`、`If-None-Match`（匹配返回 304）与 `Range`（视频/音频）→ 206/416；`?download=1` 添加 `Content-Disposition: attachment`。已归档资产仍可读（供历史消息/画布查看，策略见下）；已物理删除返回 404。`Cache-Control: private, max-age=3600`。OpenAPI 将该端点声明为 200/206/304/416，成功响应为二进制 `*/*`（实际 `Content-Type` 取资产 mime）。
 
 ### `GET /api/assets/{asset_id}/thumbnail`
 
-返回缩略图/视频 poster（WebP/JPEG/PNG）；非媒体或未生成返回 404 `thumbnail_not_available`；已归档仍可用。Owner 鉴权。
+返回缩略图/视频 poster（WebP/JPEG/PNG）；非媒体或未生成返回 404 `thumbnail_not_available`；已归档仍可用。Owner 鉴权。OpenAPI 声明 200/304 与二进制 `image/*`。
 
 ### `POST /api/assets/{asset_id}/retry`
 

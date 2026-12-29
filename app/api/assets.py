@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_owner_token_hash, get_project_or_404
+from app.api.schemas import ErrorEnvelope
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.assets import (
@@ -33,6 +34,58 @@ from app.domain.assets import (
 from app.domain.models import Project
 
 router = APIRouter(tags=["assets"])
+
+_ASSET_CONTENT_RESPONSES = {
+    200: {
+        "description": (
+            "Asset bytes; Content-Type is the asset media_type "
+            "(application/octet-stream fallback). Supports HEAD, "
+            "If-None-Match (304) and Range (206/416)."
+        ),
+        "content": {"*/*": {"schema": {"type": "string", "format": "binary"}}},
+        "headers": {
+            "ETag": {
+                "description": "Quoted SHA-256 of the asset bytes",
+                "schema": {"type": "string"},
+            },
+            "Accept-Ranges": {
+                "description": "bytes",
+                "schema": {"type": "string"},
+            },
+            "Content-Length": {
+                "description": "Byte length of the present response body",
+                "schema": {"type": "string"},
+            },
+            "Content-Disposition": {
+                "description": "attachment; filename=... when ?download=1",
+                "schema": {"type": "string"},
+            },
+        },
+    },
+    206: {
+        "description": "Partial content for a valid Range request (Content-Range set)",
+        "content": {"*/*": {"schema": {"type": "string", "format": "binary"}}},
+    },
+    304: {"description": "Not modified (If-None-Match matches ETag)"},
+    416: {
+        "model": ErrorEnvelope,
+        "description": "Range not satisfiable (range_not_satisfiable)",
+    },
+}
+
+_ASSET_THUMBNAIL_RESPONSES = {
+    200: {
+        "description": "Thumbnail/poster bytes (WebP/JPEG/PNG; Content-Type = stored MIME)",
+        "content": {"image/*": {"schema": {"type": "string", "format": "binary"}}},
+        "headers": {
+            "ETag": {
+                "description": "Quoted SHA-256 of the thumbnail bytes",
+                "schema": {"type": "string"},
+            }
+        },
+    },
+    304: {"description": "Not modified (If-None-Match matches ETag)"},
+}
 
 
 class GenerateAssetRequest(BaseModel):
@@ -273,7 +326,12 @@ def _content_response(
     return Response(content=body, status_code=200, media_type=media_type, headers=headers)
 
 
-@router.get("/api/assets/{asset_id}/content", summary="Download asset content")
+@router.get(
+    "/api/assets/{asset_id}/content",
+    response_class=Response,
+    responses=_ASSET_CONTENT_RESPONSES,
+    summary="Download asset content",
+)
 def get_asset_content(
     asset_id: str,
     download: bool = Query(default=False),
@@ -313,7 +371,12 @@ def head_asset_content(
     )
 
 
-@router.get("/api/assets/{asset_id}/thumbnail", summary="Get asset thumbnail/poster")
+@router.get(
+    "/api/assets/{asset_id}/thumbnail",
+    response_class=Response,
+    responses=_ASSET_THUMBNAIL_RESPONSES,
+    summary="Get asset thumbnail/poster",
+)
 def get_asset_thumbnail(
     asset_id: str,
     if_none_match: str | None = Header(default=None, alias="If-None-Match"),

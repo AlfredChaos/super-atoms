@@ -36,7 +36,7 @@
 
 - JSON UTF-8；请求 `Content-Type: application/json`（上传为 `multipart/form-data`）；响应为 JSON（SSE / 应用静态文件 / 二进制媒体除外）。
 - ID 为 UUID 字符串（`projects.key`、`issues.key` 除外）；时间为 RFC 3339 UTC（如 `2026-12-28T04:15:00Z`）。
-- 列表响应统一 `{"items": [...], "next_cursor": "..." | null}`；查询参数 `limit`（默认 50，最大 200）、`cursor`（上一页 `next_cursor`）。
+- 分页列表响应统一 `{"items": [...], "next_cursor": "..." | null}`；查询参数 `limit`（默认 50，最大 200）、`cursor`（上一页 `next_cursor`）。少数枚举型列表（如 `AgentListResponse`、`WebhookListResponse`、`OwnerSkillListResponse`、`ProviderListResponse`、`NeedsYouResponse` 等）只返回 `{"items": [...]}`（部分附带 `count`/`kind` 等元数据），不提供 `next_cursor`；具体字段以各端点与 OpenAPI 为准。
 - 单个资源直接返回对象；创建返回 201 + 资源（异步返回 202 + `job_id`/`event_id` 等）。
 - 路径参数写作 `{project_id}` 等；实际 URL 用真实 UUID/字符串。所有项目作用域资源都要校验 owner；跨租户返回 404（避免枚举）或 403（明确权限拒绝）。
 - 所有响应带 `X-Request-Id`；错误响应 JSON 包含 `error.code`、`error.message`、`error.details?`、`request_id`。
@@ -54,7 +54,7 @@
 }
 ```
 
-错误码 / HTTP 状态全集见 [12-errors-enums-schemas.md](12-errors-enums-schemas.md)。常见：
+错误码 / HTTP 状态全集见 [12-errors-enums-schemas.md](12-errors-enums-schemas.md)。OpenAPI 为全部 `/api/*` 路由统一声明公共错误响应 `401/403/404/409`（`ErrorEnvelope`），并按端点补充 `400/413/415/416/422/429/503` 与动态成功码（`201/202/302`、资产下载 `206/304/416`）；二进制响应声明为 `*/*`（下载）/ `image/*`（缩略图），SSE 声明为 `text/event-stream`。常见：
 
 | HTTP | code | 场景 |
 |---|---|---|

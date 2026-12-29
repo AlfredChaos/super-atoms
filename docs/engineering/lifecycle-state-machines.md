@@ -120,7 +120,7 @@ stateDiagram-v2
 
 | 概念 | 代码事实 |
 |---|---|
-| 活跃阶段 | `ACTIVE_TICKET_STAGES = (queued, working, awaiting_answer, awaiting_review)`；终态 = `done, failed` |
+| 活跃阶段 | `app/domain/tickets.py` 的权威定义 `ACTIVE_TICKET_STAGES = (queued, working, awaiting_answer, awaiting_review)`；终态 = `done, failed`。仓库里另有同名局部常量：`app/domain/canvas.py` 为 `bot_ticket` 派生边多含 `blocked`（`("queued","working","awaiting_answer","awaiting_review","blocked")`，blocked 工单仍等 owner 重试，保留 bot→ticket 连线）；`app/domain/conversations.py`（`find_active_ticket`）与 `app/domain/messages.py` 各自复制的元组不含 `blocked`（与 tickets.py 一致）。W10 未统一引用，改语义时需同时核对这三处（D14） |
 | `awaiting_review` | 枚举存在，但当前主链的交付确认由 Pip/owner 发布 API 承担；代码中未把它作为生成主链的必经阶段（简化） |
 | Assignment attempt | 一次 Ticket 可有多次 attempt；失败重试创建新 Assignment 或复用 queued；暂停时 assignment 保持 `running`，`run_id/session_id/root` 写入 ticket mandate，`requests` 行是恢复锚点（`app/domain/tickets.py` 文件头） |
 | 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)）；惰性过期分支由 `respond_to_request` 只 `flush`，API 层在 `request_expired` 时提交后再返回 410（W10-FIX-C）。**运行超时计时**：`_fail_timed_out_assignments` 跳过 `awaiting_answer`/`awaiting_review`（等待用户不是卡住；恢复超时由 `_fail_stale_awaiting_answer` 按 claim/answered 时间单独收敛）；`resume_requirement` 认领请求时在 `ticket.mandate.runtime.resumed_at` 记录恢复时间，watchdog 以 `max(assignment.started_at, resumed_at)` 作为运行超时基准；`runtime.active_run` 记录 run claim/租约（见下） |

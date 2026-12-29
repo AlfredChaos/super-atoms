@@ -18,7 +18,7 @@
   "instructions": "你是 Nova……",
   "soul": "说话简洁、先给结论再给依据，遇到不确定主动标注。",
   "model_config": {"provider_config_id": null, "model": null, "params": {}},
-  "effective_model": {"provider_id": "sys_...", "adapter": "deepseek", "model": "deepseek-chat", "source": "system_default"},
+  "effective_model": {"provider_id": "sys_...", "adapter": "openai_like", "model": "deepseek-flash", "source": "system_default"},
   "tools_whitelist": ["file.list", "file.read", "file.write", "file.delete"],
   "revision": 3,
   "skills": [{"owner_skill_id": "os_...", "slug": "react-vite-starter", "name": "React Vite Starter"}],
@@ -75,14 +75,14 @@
 {
   "instructions": "新的系统提示词……",
   "soul": "新的角色人设……",
-  "model_config": {"provider_config_id": "pc_...", "model": "deepseek-chat", "params": {}}
+  "model_config": {"provider_config_id": "pc_...", "model": "deepseek-flash", "params": {}}
 }
 ```
 
 - `instructions`：≤32,000 字符；非空；只影响后续 run。
 - `soul`：字符串，≤4000 字符，可为空字符串（清空人设）；非字符串或超长返回 **422 `invalid_agent`**（`details.field="soul"`）；只影响后续 run。
 - `model_config`：可传 `{provider_config_id, model, params}`；`provider_config_id` 必须属于当前 owner 或为 system 可见 Provider（kind=llm）且 enabled；`model` 为空则用 provider 的 `default_model`；`params` 为对象（上限 4KB）；不可在此写入 API key。
-- 不允许改 `key`、`name`、`role`、`tools_whitelist`、`revision`（传入 422 `readonly_field` 或忽略？本契约规定拒绝 422）。
+- 只读字段（传入即 **422 `readonly_field`**，`details.fields` 列出全部违规字段）：`key`、`name`、`role`、`description`、`avatar`、`tools_whitelist`、`revision`、`skills`、`tool_grants`、`project_id`、`is_template`、`template_key`、`owner_token_hash`、`created_at`、`updated_at`。OpenAPI 的 `AgentPatchRequest` 为这些字段保留了可选声明，目的仅是显式返回 `readonly_field`，不代表可写；`api_key` 单独返回 **422 `invalid_api_key_ref`**；`model_config` 内出现明文 key 或未知字段返回 **422 `invalid_agent`**。
 - 成功：`revision += 1`，更新 `updated_at`，写 `agent.updated` 事件（项目 SSE）；返回完整 Agent。运行中的 Ticket 继续使用旧缓存快照直到下次 run；新 run 用新 revision。
 
 ## 3. 工具授权
@@ -222,7 +222,7 @@ Body `{"skill_ids": ["os_...", "os_..."]}`；必须是当前 owner 已安装的 
 
 - `GET /api/projects/{project_id}/agents`：若 S1-01 创建的默认项目尚无项目级 Agent，会在本次请求内一次性补齐 Milo/Nova/Pip/Scout（与聊天团队懒修复一致）。列表项省略 `tool_grants`（避免重负载），详情 `GET /api/agents/{agent_id}` 含完整 `tool_grants`。
 - `PATCH /api/agents/{agent_id}`：
-  - 只读字段（`key`/`name`/`role`/`description`/`avatar`/`tools_whitelist`/`revision`/`skills`/`tool_grants` 等）传入返回 **422 `readonly_field`**；`api_key` 返回 **422 `invalid_api_key_ref`**；`model_config` 中出现明文 key 或未知字段返回 **422 `invalid_agent`**。
+  - 只读字段（`key`/`name`/`role`/`description`/`avatar`/`tools_whitelist`/`revision`/`skills`/`tool_grants`/`project_id`/`is_template`/`template_key`/`owner_token_hash`/`created_at`/`updated_at`，与 `app/api/agents.py:READONLY_AGENT_FIELDS` 一致）传入返回 **422 `readonly_field`**；`api_key` 返回 **422 `invalid_api_key_ref`**；`model_config` 中出现明文 key 或未知字段返回 **422 `invalid_agent`**。
   - `model_config.provider_config_id` 不存在/跨 owner/非 llm/禁用均返回 **422 `invalid_agent`**（`details.reason` 为 `provider_not_found` / `provider_kind_invalid` / `provider_disabled`）。
   - `instructions` 空白或超过 32,000 字符返回 **422 `invalid_agent`**；空 body 返回 **422 `invalid_agent`**。
   - `soul` 非字符串或超过 4000 字符返回 **422 `invalid_agent`**；空字符串合法（清空 Soul）；成功时 `changed` 含 `"soul"`。

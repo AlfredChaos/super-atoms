@@ -322,6 +322,15 @@ class ErrorEnvelope(BaseModel):
     request_id: str | None = None
 
 
+# Common error responses merged into every /api/* route (docs/api/README.md §3.2).
+COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
+    401: {"model": ErrorEnvelope},
+    403: {"model": ErrorEnvelope},
+    404: {"model": ErrorEnvelope},
+    409: {"model": ErrorEnvelope},
+}
+
+
 class AgentSummary(TeamMember):
     pass
 

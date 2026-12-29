@@ -79,3 +79,12 @@ Accepted — 2026-12-28（补完「无注册可实际使用」与首访种子缺
 - `/health/ready` 实际检查 `database/migrations/system_provider/asset_store`；系统 Provider `api_key_ref` 对应 Secret 未配置时同样 `system_provider:"missing"`（503）。
 - 限流/每日 token 配额仍**未实现**（`quota_enforcement:"placeholder"`）；若后续单独实现，以新的 API/架构变更记录为准。
 
+## 后续变更（W7-PLATFORM 限流与每日预算）
+
+> 本节追加于 2026-12-29（W10-FIX-E）。上方补充中“仍未实现 / `quota_enforcement:"placeholder"`”是 W7 核对时的历史状态；以下为 W7-PLATFORM 之后的当前事实，不改写上方决策原文。
+
+- `LIMITS["quota_enforcement"]` 现为 `"enforced"`（`app/domain/templates.py`）；bootstrap/session 响应同步返回 `quota_enforcement:"enforced"`。
+- 已实现**进程内工程性限流**（`app/core/ratelimit.py` + `app/api/middleware.py`）：通用 `/api/*`（owner/IP）、发消息（owner/会话）、Webhook 入站（端点/IP）、SSE 并发连接（owner）、Agent run 并发准入（owner/全局）；超限返回 429 `rate_limited` + `Retry-After`。
+- 已实现**每日 token 预算**（`app/domain/token_usage.py`，PostgreSQL `token_usage_daily`，UTC 日、`tokens_in+tokens_out`）：owner 默认与全站上限；超限返回 429 `token_budget_exceeded` / `global_token_budget_exceeded`。阈值与校准见 [`../engineering/limits.md`](../engineering/limits.md) 与 `deploy/k8s/configmap.yaml`（代码默认 5,000,000 / 50,000,000；生产 ConfigMap 40,000,000 / 60,000,000）。
+- 仍**无账号级配额与网关/边缘限流**；限流状态在进程内，多副本需共享存储（当前 web/worker 各 1 副本）。详见 [`../engineering/limits.md`](../engineering/limits.md) 与 [`docs/api/README.md`](../api/README.md) §3.5。
+

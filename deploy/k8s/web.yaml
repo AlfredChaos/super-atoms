@@ -69,10 +69,11 @@ spec:
                 name: composio-credentials
           # ingress-nginx serves a default_server for unknown Host; probes must
           # carry the dashboard Host header (see T0-04 §2 / deploy.md).
-          # Readiness stays on /health/live until S1-01 ships /health/ready.
+          # Readiness uses /health/ready (DB/migrations/system provider/asset store);
+          # liveness stays on /health/live.
           readinessProbe:
             httpGet:
-              path: /health/live
+              path: /health/ready
               port: http
               httpHeaders:
                 - name: Host

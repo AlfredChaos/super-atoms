@@ -180,6 +180,10 @@ async def _read_limited_body(request: Request) -> bytes:
     "/api/webhooks/{webhook_id}",
     response_model=WebhookInboundResponse,
     responses={
+        202: {
+            "model": WebhookInboundResponse,
+            "description": "Accepted: new inbox event queued (duplicate=false)",
+        },
         400: {"model": ErrorEnvelope},
         401: {"model": ErrorEnvelope},
         403: {"model": ErrorEnvelope},

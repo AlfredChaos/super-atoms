@@ -12,11 +12,11 @@
   "kind": "llm",
   "scope": "owner",
   "is_default": true,
-  "adapter": "deepseek",
+  "adapter": "openai_like",
   "label": "DeepSeek",
-  "base_url": null,
-  "api_key_ref": "DEEPSEEK_API_KEY",
-  "default_model": "deepseek-chat",
+  "base_url": "https://api.deepseek.com",
+  "api_key_ref": "SYSTEM_LLM_API_KEY",
+  "default_model": "deepseek-flash",
   "params": {},
   "capabilities": {"tool_calling": true, "structured_output": true, "streaming": true, "vision": false},
   "enabled": true,
@@ -93,7 +93,7 @@
 发起最小模型测试（LLM：极短 completion/结构化测试；媒体：adapter 支持则测试，mock 恒成功）。可带 `{"model": "..."}` 覆盖默认模型。**200**：
 
 ```json
-{"ok": true, "latency_ms": 1234, "adapter": "deepseek", "model": "deepseek-chat", "error": null}
+{"ok": true, "latency_ms": 1234, "adapter": "openai_like", "model": "deepseek-flash", "error": null}
 ```
 
 测试失败也返回 200 `{ok:false, error:{code, message}}`（不抛 5xx，除非内部错误）；不记录完整 prompt/密钥。
@@ -109,7 +109,7 @@
   "owner_default_provider_id": "pc_...",
   "system_default_provider_id": "sys_deepseek",
   "effective_provider_id": "pc_...",
-  "effective_model": "deepseek-chat"
+  "effective_model": "deepseek-flash"
 }
 ```
 
@@ -432,7 +432,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
   "id": "d_...",
   "event_id": "ev_...",
   "mode": "observe",
-  "model": "deepseek-chat",
+  "model": "deepseek-flash",
   "outcome": "would_accept",
   "reason": "定时巡检请求，但项目处于 observe 模式",
   "matched_rule": "inferred_event_observe",

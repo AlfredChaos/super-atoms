@@ -6,11 +6,16 @@
 
 ### `GET /healthz`
 
-沙箱存活探针；200 `{"status":"ok","runtime":"node","chromium":"ok"}`（不返回依赖/内部路径细节）。
+沙箱存活探针（不返回依赖/内部路径细节）：
+
+- **200**（Chromium 可用）：`{"status":"ok","runtime":"node","chromium":"ok"}`
+- **503**（Chromium 不可用）：`{"status":"error","runtime":"node","chromium":"unavailable"}`——探针失败语义：沙箱进程存活但无法执行页面验证，不应接收构建请求（与 `builder_sandbox/README.md` 一致）。
 
 ### `POST /internal/build-and-verify`
 
-Worker 在 `build_version` 任务中调用。只接受 `application/json`；单请求体上限由部署配置（建议 40MB，含 base64 资产；T0 校准）；超时 120s（可配置，默认 120s）。
+Worker 在 `build_version` 任务中调用。只接受 `application/json`；单请求体上限 40MB（含 base64 资产；T0 校准）。
+
+**超时分两层**：① 沙箱内构建超时 `limits.timeout_ms` 默认/最大 **120000ms**（120s，覆盖 `npm install --offline` + `npm run build`；页面验证另有固定 30s，不占用该预算）；② Worker 调用沙箱的 HTTP 客户端整体超时由环境变量 `BUILDER_SANDBOX_TIMEOUT_SECONDS` 控制，**默认 160s**（空/非法/≤0 回退内置默认；需覆盖 120s 构建 + 验证与传输余量），见 `app/worker/sandbox.py` 与 `.env.example`。
 
 **请求**
 
@@ -138,7 +143,7 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 - 构建阶段失败（`build_failed`、`timeout`、构建后 `dist` 超限 `limits_exceeded`）返回 HTTP 200：`status:"failed"`，`build.status:"failed"`，`build.error:{code,message,details}`，`dist:null`，`verify:null`，顶层 `error:null`。
 - 页面验证硬错误（`console_errors`、`page_errors`、`failed_requests` 任一非空）返回 HTTP 200：`status:"failed"`，`build.status:"passed"` 且 `build.error:null`，`verify` 完整返回，顶层 `error:{code:"verify_failed",message,details:{console_errors,page_errors,failed_requests}}`（数字为计数）。
 - 沙箱内部错误返回 HTTP 500：`{"error":{"code":"internal_error","message",...},"request_id"}`。
-- `timeout_ms` 覆盖沙箱内 `npm install --offline --ignore-scripts` + `npm run build`；页面验证有独立的固定 30s 上限，不占用 `timeout_ms`。worker/网关侧的整体超时与 504 仍按前文规则判定。
+- `timeout_ms` 覆盖沙箱内 `npm install --offline --ignore-scripts` + `npm run build`；页面验证有独立的固定 30s 上限，不占用 `timeout_ms`。worker/网关侧的整体超时（`BUILDER_SANDBOX_TIMEOUT_SECONDS`，默认 160s）与 504 仍按前文规则判定。
 - `verify` 条目形态：
   - `console_errors[]`：`{type:"error", text, location}`。
   - `page_errors[]`：`{message, stack|null}`（`stack` 去掉本地 `http://127.0.0.1:<port>` 前缀）。

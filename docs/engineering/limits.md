@@ -166,7 +166,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 ## 5. 配置项一览
 
-见 `.env.example` 与 `deploy/k8s/configmap.yaml` 新增段落（示例值非密钥）。所有字段在 `app/core/config.py:Settings` 中由 pydantic-settings 自动映射大写环境变量：
+见 `.env.example` 与 `deploy/k8s/configmap.yaml` 新增段落（示例值非密钥）。下表限流/预算字段在 `app/core/config.py:Settings` 中由 pydantic-settings 自动映射大写环境变量：
 
 | 环境变量 | 默认 | 含义 |
 |---|---|---|
@@ -181,6 +181,23 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 | `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | 50,000,000（代码默认）；生产 ConfigMap 60,000,000 | 全站每日 token 上限（0=不限） |
 
 调整阈值后需滚动重启 web/worker（Settings 启动时读取并缓存）。KV/ConfigMap 改动通过 `kubectl apply` 后滚动更新生效；不需要迁移。
+
+**不在 `Settings` 的运行参数（由 `os.environ` 直接读取）**：以下变量不会出现在 `Settings` 字段清单中，运维排障需单独核对（`[未验证]` 行为以对应代码为准）：
+
+| 环境变量 | 默认 | 读取位置 | 含义 |
+|---|---|---|---|
+| `ASSET_MAX_BYTES` | 25 MB（`25 * 1024 * 1024`） | `app/domain/assets.py` | 单文件上传大小上限（字节） |
+| `BUILDER_SANDBOX_TIMEOUT_SECONDS` | 160（空/非法/≤0 回退默认） | `app/worker/sandbox.py` | Worker 调沙箱 HTTP 客户端整体超时；沙箱内构建 `limits.timeout_ms` 默认 120s |
+| `GITHUB_TOKEN` | 空 | `app/domain/skills.py` | 技能市场 GitHub 抓取 token（提高限流额度） |
+| `WATCHDOG_RUN_TIMEOUT_SECONDS` / `WATCHDOG_QUEUE_TIMEOUT_SECONDS` / `WATCHDOG_PROCESSING_TIMEOUT_SECONDS` | 1800 / 900 / 1800 | `app/domain/watchdog.py`（`WATCHDOG_RUN_TIMEOUT_SECONDS` 亦作 `app/worker/attempt.py` 的 run 租约） | Watchdog 运行 / 排队 / 无进展超时（秒） |
+| `MILO_REPLY_STALE_SECONDS` | 1800 | `app/domain/inbox.py` | 卡在 processing 的 Milo 流式回复回收阈值（秒） |
+| `WORKER_STALLED_JOB_TIMEOUT_SECONDS` / `WORKER_STALLED_JOB_MAX_ATTEMPTS` | 60 / 3 | `app/worker/always_on.py` | Procrastinate 失联 doing job 回收心跳阈值 / 最大重置次数 |
+| `ASSET_JOB_STALE_SECONDS` / `ASSET_JOB_MAX_ATTEMPTS` | 900 / 3 | `app/worker/asset_jobs.py` | 资产 job running 租约 / 最大尝试次数 |
+| `SSE_POLL_INTERVAL` / `SSE_HEARTBEAT_INTERVAL` | 0.5 / 15.0 | `app/domain/events.py` | SSE 轮询间隔 / 心跳间隔（秒） |
+| `SSE_RETENTION_EVENTS` / `SSE_RETENTION_DAYS` | 1000 / 7 | `app/domain/events.py` | 项目事件保留条数 / 天数（重放窗口） |
+| `LOG_LEVEL`（回退读取） | `INFO` | `app/core/logging.py` | 日志级别（未传参时的回退） |
+
+另有按 `api_key_ref` 动态读取的 Secret（`SYSTEM_LLM_API_KEY` 等，见 `app/domain/providers.py`、`app/domain/eval.py`、`app/services/provider_probe.py`）与 `DATABASE_URL`（`app/main.py` 启动 seed 判空）。
 
 ## 6. 失败模式与已知局限
 

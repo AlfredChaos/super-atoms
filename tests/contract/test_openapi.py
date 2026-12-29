@@ -150,6 +150,62 @@ def test_openapi_exports_s1_01_paths_and_methods() -> None:
         assert set(schema["paths"][path]) >= methods, path
 
 
+def test_openapi_declares_dynamic_statuses_media_types_and_common_errors() -> None:
+    schema = app.openapi()
+    paths = schema["paths"]
+
+    connect = paths["/api/connectors/accounts/connect"]["post"]["responses"]
+    assert {"201", "202", "401", "403", "404", "409", "422", "503"} <= set(connect)
+    assert connect["201"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ConnectorConnectMockResponse"
+    )
+    assert connect["202"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ConnectorConnectOAuthResponse"
+    )
+
+    callback = paths["/api/connectors/oauth/callback"]["get"]["responses"]
+    assert {"200", "302", "400", "503"} <= set(callback)
+    assert "Location" in callback["302"]["headers"]
+    assert callback["200"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/ConnectorOAuthCallbackResponse"
+    )
+
+    for path, method in (
+        ("/api/webhooks/{webhook_id}", "post"),
+        ("/api/tickets/{ticket_id}/stop", "post"),
+        ("/api/eval/runs/{run_id}/cancel", "post"),
+    ):
+        assert "202" in paths[path][method]["responses"], (path, method)
+
+    content = paths["/api/assets/{asset_id}/content"]["get"]["responses"]
+    assert {"200", "206", "304", "416"} <= set(content)
+    assert set(content["200"]["content"]) == {"*/*"}
+    assert content["206"]["content"]["*/*"]["schema"]["format"] == "binary"
+
+    thumbnail = paths["/api/assets/{asset_id}/thumbnail"]["get"]["responses"]
+    assert {"200", "304"} <= set(thumbnail)
+    assert set(thumbnail["200"]["content"]) == {"image/*"}
+
+    events = paths["/api/projects/{project_id}/events"]["get"]["responses"]
+    assert set(events["200"]["content"]) == {"text/event-stream"}
+    assert "429" in events
+
+    common = {"401", "403", "404", "409"}
+    for path, item in paths.items():
+        if not path.startswith("/api/"):
+            continue
+        for method in ("get", "post", "put", "patch", "delete"):
+            if method not in item:
+                continue
+            operation = item[method]
+            assert common <= set(operation["responses"]), (path, method)
+            for code in common:
+                ref = operation["responses"][code]["content"]["application/json"][
+                    "schema"
+                ].get("$ref", "")
+                assert ref.endswith("/ErrorEnvelope"), (path, method, code, ref)
+
+
 def test_openapi_contract_fields_for_session_and_projects() -> None:
     schema = app.openapi()
     schemas = schema["components"]["schemas"]

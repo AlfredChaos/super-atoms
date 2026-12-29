@@ -49,7 +49,7 @@ flowchart LR
 **自然幂等的写接口**（没有 `Idempotency-Key` 但不该/不会重复产生副作用）：
 
 - `POST /api/requests/{id}/respond`：已回答且答案相同 → 200 + `idempotent=true`；不同答案 → `409 request_already_answered`；`expired` → `410`；`cancelled` → `409`；不会重复 `continue_run`。
-- `POST /api/connectors/oauth/callback`：`requests.status` 一次性；callback 重放返回同一终态（mock 路径）或失败态。
+- `GET /api/connectors/oauth/callback`：`requests.status` 一次性；callback 重放返回同一终态（mock 路径）或失败态。
 - `POST /api/projects/{pid}/publish` / `unpublish`：切指针是幂等的；重复发布同一版本不产生新版本。
 - Issue 创建/分配/依赖就绪：`inbox_events` 的 `dedupe_key=issue:{id}:created` / `dependency:...` 等 + 活跃 Ticket 检查（`issue_has_active_ticket`）。
 - `POST /api/projects/{pid}/canvas/nodes`：同一 `(project_id, item_type, ref_id)` 已存在时返回已有节点（`created=false`），但仍需通过 `base_revision` 检查。

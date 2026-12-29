@@ -16,7 +16,7 @@
 
 就绪探针：检查 PostgreSQL 可连接、Alembic 迁移完成、存在启用的 `provider_configs(scope=system, is_default=true, kind=llm)`，以及 S3/本地资产存储配置可用（只读探测）。
 
-- 200：`{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"...","adapter":"deepseek","default_model":"deepseek-chat"}}`
+- 200：`{"status":"ready","checks":{"database":"ok","migrations":"ok","system_provider":"ok","asset_store":"ok"},"system_default":{"provider_id":"...","adapter":"openai_like","default_model":"deepseek-flash"}}`（生产 ConfigMap 的系统默认配置；代码内置默认在未设置环境变量时为 `deepseek`/`deepseek-chat`/`base_url=null`，见 deploy.md §3.1）
 - 503：`{"status":"not_ready","checks":{...,"system_provider":"missing"},"error":{"code":"provider_not_configured","message":"system default provider missing"}}`；数据库/迁移/资产存储不可用时 `error.code` 为 `service_unavailable`（配置不完整时同为 `service_unavailable`）
 - 该端点不返回密钥/内部连接串；不暴露于应用子域（仅工作台 Host）。
 

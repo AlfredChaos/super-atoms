@@ -200,7 +200,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 - **真实 LLM 生成依赖外部 Provider**：仓库不内置 API Key；未配置或额度不足时会显式报错，不会伪造成功。mock Eval 不调用真实模型。
 - **连接器依赖 Composio 配置**：线上已接入真实 Composio（`CONNECTOR_PROVIDER=composio`，OAuth + Session MCP）；未配置 `COMPOSIO_API_KEY` 时返回 `connector_unavailable`，本地开发与测试可使用 mock provider。
 - **AIGC 媒体为 mock adapter**：图片/视频占位并标记 `is_mock=true`，真实厂商适配与内容安全未接入。
-- **无产品级限流与配额强制**：仅具备工程性请求大小/数量上限与 HMAC/Origin 校验；对外公开部署前需自行补充网关限流、账号与配额控制。
+- **已有进程内限流与每日 token 预算**：HTTP / 发消息 / Webhook 入站 / SSE 并发 / Agent run 并发限流与 owner/全站每日 token 预算已实现（代码默认 owner 5,000,000、全站 50,000,000；生产 ConfigMap 40,000,000 / 60,000,000）；**无账号级配额与网关/边缘限流**，限流状态为进程内实现，多副本需共享存储；详见 [`docs/engineering/limits.md`](docs/engineering/limits.md)。
 - **部分外部副作用未验证**：真实 GitHub 技能安装、外部消息发送等受网络与 API 限制，未在真实环境完整验证。
 
 后续方向：真实连接器与 OAuth 端到端、更多 Eval 套件（build / concierge / connector）、自定义 Agent 最小形态、记忆编辑与 Watchdog 恢复、AIGC 媒体接入与对象存储、SSE 全流程回归与性能优化。

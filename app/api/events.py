@@ -13,6 +13,7 @@ from fastapi import APIRouter, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import authenticate_owner, get_project_or_404
+from app.api.schemas import ErrorEnvelope
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.core.ratelimit import RateLimitDecision, RateLimiter
@@ -164,6 +165,22 @@ def _sse_rate_limited(decision: RateLimitDecision) -> AppError:
 
 @router.get(
     "/api/projects/{project_id}/events",
+    response_class=StreamingResponse,
+    responses={
+        200: {
+            "description": (
+                "Server-Sent Events stream (Content-Type: text/event-stream; charset=utf-8); "
+                "frames are id/event/data lines with ': ping' heartbeats"
+            ),
+            "content": {
+                "text/event-stream": {"schema": {"type": "string"}}
+            },
+        },
+        429: {
+            "model": ErrorEnvelope,
+            "description": "SSE connection limit exceeded (rate_limited, scope=sse_connections)",
+        },
+    },
     summary="Stream project events via Server-Sent Events",
 )
 def stream_project_events(

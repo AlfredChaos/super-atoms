@@ -29,6 +29,7 @@ flowchart TD
 | 状态机、幂等、上下文与记忆、限流、质量与性能 | [`engineering/README.md`](engineering/README.md) |
 | 计划、切片、spike、门禁、部署与历史记录 | [`implementation/README.md`](implementation/README.md) |
 | 部署与回滚（运行手册 / 部署日志） | [`implementation/deploy.md`](implementation/deploy.md) · [`implementation/deploy-log.md`](implementation/deploy-log.md) |
+| W10 质量审计报告索引（代码评审 / 形式化 / pstack / 性能 / UX / 文档漂移） | [`quality/2026-12-29/README.md`](quality/2026-12-29/README.md) |
 | Eval 结果、演示脚本、视频方案、提交清单 | [`eval-report.md`](eval-report.md) · [`demo-script.md`](demo-script.md) · [`video-proposal.md`](video-proposal.md) · [`submission-checklist.md`](submission-checklist.md) |
 
 ## 3. 每份文档的职责边界

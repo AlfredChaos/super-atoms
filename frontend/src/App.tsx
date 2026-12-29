@@ -18,6 +18,7 @@ const ProjectIssuesPage = lazy(() => import("@/pages/ProjectIssuesPage"));
 const WorkspacePage = lazy(() => import("@/pages/WorkspacePage"));
 const SchedulesPage = lazy(() => import("@/pages/SchedulesPage"));
 const AgentsPage = lazy(() => import("@/pages/AgentsPage"));
+const AgentDetailPage = lazy(() => import("@/pages/AgentDetailPage"));
 const SkillsPage = lazy(() => import("@/pages/SkillsPage"));
 const SettingsPage = lazy(() => import("@/pages/SettingsPage"));
 const NotFoundPage = lazy(() => import("@/pages/NotFoundPage"));
@@ -40,6 +41,7 @@ export default function App() {
                   <Route path="projects/:id/workspace" element={<WorkspacePage />} />
                   <Route path="schedules" element={<SchedulesPage />} />
                   <Route path="agents" element={<AgentsPage />} />
+                  <Route path="agents/:id" element={<AgentDetailPage />} />
                   <Route path="skills" element={<SkillsPage />} />
                   <Route path="settings" element={<SettingsPage />} />
                   <Route path="settings/console" element={<SettingsPage section="console" />} />

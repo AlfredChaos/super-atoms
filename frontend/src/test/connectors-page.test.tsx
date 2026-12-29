@@ -313,7 +313,7 @@ describe("ConnectorsPage", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
-    expect(await screen.findByTestId("agent-detail")).toBeInTheDocument();
-    expect(await screen.findByTestId("agent-list-item-milo")).toBeInTheDocument();
+    expect(await screen.findByTestId("agent-grid")).toBeInTheDocument();
+    expect(await screen.findByTestId("agent-card-milo")).toBeInTheDocument();
   });
 });

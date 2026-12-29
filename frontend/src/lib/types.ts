@@ -781,6 +781,7 @@ export interface AgentConfigSummary {
   description: string;
   avatar: string;
   instructions: string;
+  soul?: string;
   model_config: AgentModelConfig;
   effective_model: EffectiveModel | null;
   tools_whitelist: string[];
@@ -800,6 +801,7 @@ export interface AgentListResponse {
 
 export interface AgentPatchBody {
   instructions?: string;
+  soul?: string;
   model_config?: AgentModelConfig;
 }
 

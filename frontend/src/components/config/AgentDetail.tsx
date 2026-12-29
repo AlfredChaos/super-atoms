@@ -1,6 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { PlusIcon, SaveIcon, Trash2Icon } from "lucide-react";
+import {
+  CheckIcon,
+  PlusIcon,
+  SaveIcon,
+  SearchIcon,
+  SparklesIcon,
+  Trash2Icon,
+  XIcon,
+} from "lucide-react";
 
 import { BotAvatar } from "@/components/BotAvatar";
 import { ConfigCard, ErrorBanner, ErrorNote, InfoBanner, SuccessBanner } from "@/components/config/ui";
@@ -23,12 +31,12 @@ import {
   useUpdateAgent,
 } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
-import { formatDateTime } from "@/lib/format";
 import type {
   Agent,
-  AgentPatchBody,
+  AgentModelConfig,
   ConnectorAccount,
   ConnectorToolkit,
+  OwnerSkill,
   ProviderConfig,
   ToolGrant,
   ToolGrantKind,
@@ -36,16 +44,26 @@ import type {
 } from "@/lib/types";
 
 const MAX_INSTRUCTIONS = 32_000;
+const MAX_SOUL = 4_000;
 const MAX_SKILLS = 20;
-const MAX_PARAMS_BYTES = 4 * 1024;
-const SECRET_KEYS: Record<string, true> = {
-  api_key: true,
-  apikey: true,
-  "api-key": true,
-  authorization: true,
-  secret: true,
-  password: true,
-};
+
+const CARD_CLASS =
+  "rounded-[16px] border-card-border bg-card p-[15px_17px_16px] shadow-[0_8px_22px_rgba(104,62,38,.045)]";
+
+const SOUL_TEMPLATES = [
+  {
+    label: "严谨工程师",
+    text: "严谨、直接、重证据。先确认约束与验收标准，再给最小可行改动；不夸大结论。",
+  },
+  {
+    label: "耐心管家",
+    text: "耐心、周到、说话简洁。先复述目标，再拆解步骤；不确定时只问一个最小问题。",
+  },
+  {
+    label: "尖锐评审",
+    text: "敏锐、克制、不绕弯。优先指出风险和遗漏，给出可执行的修复建议。",
+  },
+] as const;
 
 const MEDIA_TOOLS = [
   { name: "generate_image", kind: "write", description: "生成图片（付费/写副作用，需审批）" },
@@ -55,80 +73,6 @@ const MEDIA_TOOLS = [
 /* ------------------------------------------------------------------ */
 /* Helpers                                                              */
 /* ------------------------------------------------------------------ */
-
-interface ConfigSnapshot {
-  instructions: string;
-  providerId: string;
-  model: string;
-  params: Record<string, unknown>;
-}
-
-function configFromAgent(agent: Agent): ConfigSnapshot {
-  const config = agent.model_config ?? { provider_config_id: null, model: null, params: {} };
-  const params =
-    config.params && typeof config.params === "object" && !Array.isArray(config.params)
-      ? config.params
-      : {};
-  return {
-    instructions: agent.instructions ?? "",
-    providerId: config.provider_config_id ?? "",
-    model: config.model ?? "",
-    params,
-  };
-}
-
-function prettyParams(params: Record<string, unknown>): string {
-  return Object.keys(params).length === 0 ? "{}" : JSON.stringify(params, null, 2);
-}
-
-function canonicalJson(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-    return `{${Object.keys(record)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`)
-      .join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
-function sameJson(a: unknown, b: unknown): boolean {
-  return canonicalJson(a) === canonicalJson(b);
-}
-
-function containsSecretKey(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(containsSecretKey);
-  if (value && typeof value === "object") {
-    return Object.entries(value as Record<string, unknown>).some(([key, item]) => {
-      const normalized = key.trim().toLowerCase();
-      return Boolean(SECRET_KEYS[normalized]) || normalized.includes("api_key") || containsSecretKey(item);
-    });
-  }
-  return false;
-}
-
-function parseParams(text: string): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
-  const trimmed = text.trim();
-  if (!trimmed) return { ok: true, value: {} };
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(trimmed);
-  } catch {
-    return { ok: false, error: "模型参数必须是合法的 JSON 对象（例如 {\"temperature\": 0.2}）。" };
-  }
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ok: false, error: "模型参数必须是 JSON 对象，不能是数组、字符串或数字。" };
-  }
-  const bytes = new TextEncoder().encode(JSON.stringify(parsed)).length;
-  if (bytes > MAX_PARAMS_BYTES) {
-    return { ok: false, error: "模型参数序列化后超过 4KB 上限。" };
-  }
-  if (containsSecretKey(parsed)) {
-    return { ok: false, error: "模型参数不能包含 api_key / secret 等敏感字段；密钥只能由运维以 Secret 引用名配置。" };
-  }
-  return { ok: true, value: parsed as Record<string, unknown> };
-}
 
 interface EditableGrant {
   key: string;
@@ -191,6 +135,26 @@ function toGrantInput(grant: EditableGrant): ToolGrantInput {
   };
 }
 
+function skillTypeLabel(sourceType: string | null | undefined): string {
+  if (sourceType === "builtin") return "内置";
+  if (sourceType === "official") return "官方";
+  if (sourceType === "community") return "社区";
+  return sourceType || "技能";
+}
+
+function modelConfigOf(agent: Agent): Required<AgentModelConfig> {
+  const config = agent.model_config ?? { provider_config_id: null, model: null, params: {} };
+  const params =
+    config.params && typeof config.params === "object" && !Array.isArray(config.params)
+      ? config.params
+      : {};
+  return {
+    provider_config_id: config.provider_config_id ?? null,
+    model: config.model ?? null,
+    params,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* Panel wrapper (fetch detail, mount editor per agent)                */
 /* ------------------------------------------------------------------ */
@@ -206,7 +170,7 @@ export function AgentDetailPanel({
 
   if (detailQuery.isLoading) {
     return (
-      <div className="rounded-xl border border-border bg-card">
+      <div className="rounded-[16px] border border-card-border bg-card">
         <LoadingState label="正在加载智能体配置…" />
       </div>
     );
@@ -239,29 +203,33 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
   const putSkills = usePutAgentSkills(projectId, agent.id);
   const putGrants = usePutToolGrants(projectId, agent.id);
 
-  /* ----- config (instructions / model) ----- */
-  const initialConfig = useMemo(() => configFromAgent(agent), [agent]);
-  const [instructions, setInstructions] = useState(initialConfig.instructions);
-  const [providerId, setProviderId] = useState(initialConfig.providerId);
-  const [model, setModel] = useState(initialConfig.model);
-  const [paramsText, setParamsText] = useState(() => prettyParams(initialConfig.params));
-  const [savedConfig, setSavedConfig] = useState<ConfigSnapshot>(initialConfig);
+  /* ----- page-level config (soul / instructions / model) ----- */
+  const initialInstructions = agent.instructions ?? "";
+  const initialSoul = agent.soul ?? "";
+  const initialModelConfig = useMemo(() => modelConfigOf(agent), [agent]);
+
+  const [savedInstructions, setSavedInstructions] = useState(initialInstructions);
+  const [instructions, setInstructions] = useState(initialInstructions);
+  const [savedSoul, setSavedSoul] = useState(initialSoul);
+  const [soul, setSoul] = useState(initialSoul);
+  const [savedModelConfig, setSavedModelConfig] = useState(initialModelConfig);
+  const [providerId, setProviderId] = useState(initialModelConfig.provider_config_id ?? "");
+  const [model, setModel] = useState(initialModelConfig.model ?? "");
   const [configError, setConfigError] = useState<unknown>(null);
   const [configSuccess, setConfigSuccess] = useState<string | null>(null);
 
-  const parsedParams = useMemo(() => parseParams(paramsText), [paramsText]);
-  const nextProviderId = providerId || null;
-  const nextModel = model.trim() || null;
+  const instructionsDirty = instructions !== savedInstructions;
+  const soulDirty = soul !== savedSoul;
   const modelDirty =
-    nextProviderId !== (savedConfig.providerId || null) ||
-    nextModel !== (savedConfig.model || null) ||
-    !parsedParams.ok ||
-    !sameJson(parsedParams.ok ? parsedParams.value : {}, savedConfig.params);
-  const instructionsDirty = instructions !== savedConfig.instructions;
-  const configDirty = instructionsDirty || modelDirty;
+    (providerId || null) !== (savedModelConfig.provider_config_id ?? null) ||
+    (model.trim() || null) !== (savedModelConfig.model ?? null);
+  const configDirty = instructionsDirty || soulDirty || modelDirty;
 
   const llmProviders = llmProvidersQuery.data ?? [];
   const selectedProvider = llmProviders.find((provider) => provider.id === providerId) ?? null;
+  const effectiveProvider =
+    llmProviders.find((provider) => provider.id === agent.effective_model?.provider_id) ?? null;
+  const metaProvider = selectedProvider ?? effectiveProvider;
 
   async function handleSaveConfig() {
     setConfigError(null);
@@ -271,34 +239,41 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
       return;
     }
     if (instructions.length > MAX_INSTRUCTIONS) {
-      setConfigError(new Error(`系统提示词不能超过 ${MAX_INSTRUCTIONS.toLocaleString("en-US")} 个字符。`));
+      setConfigError(
+        new Error(`系统提示词不能超过 ${MAX_INSTRUCTIONS.toLocaleString("en-US")} 个字符。`),
+      );
       return;
     }
-    if (!parsedParams.ok) {
-      setConfigError(new Error(parsedParams.error));
+    if (soul.length > MAX_SOUL) {
+      setConfigError(new Error(`Soul 不能超过 ${MAX_SOUL.toLocaleString("en-US")} 个字符。`));
       return;
     }
-    const body: AgentPatchBody = {};
+    const body: { instructions?: string; soul?: string; model_config?: AgentModelConfig } = {};
     if (instructionsDirty) body.instructions = instructions;
+    if (soulDirty) body.soul = soul;
     if (modelDirty) {
       body.model_config = {
-        provider_config_id: nextProviderId,
-        model: nextModel,
-        params: parsedParams.value,
+        provider_config_id: providerId || null,
+        model: model.trim() || null,
+        params: savedModelConfig.params,
       };
     }
-    if (!body.instructions && !body.model_config) {
+    if (!body.instructions && !body.soul && !body.model_config) {
       setConfigSuccess("没有需要保存的改动。");
       return;
     }
     try {
       const updated = await updateAgent.mutateAsync({ agentId: agent.id, body });
-      const next = configFromAgent(updated);
-      setSavedConfig(next);
-      setInstructions(next.instructions);
-      setProviderId(next.providerId);
-      setModel(next.model);
-      setParamsText(prettyParams(next.params));
+      const nextInstructions = updated.instructions ?? "";
+      const nextSoul = updated.soul ?? "";
+      const nextModelConfig = modelConfigOf(updated);
+      setSavedInstructions(nextInstructions);
+      setInstructions(nextInstructions);
+      setSavedSoul(nextSoul);
+      setSoul(nextSoul);
+      setSavedModelConfig(nextModelConfig);
+      setProviderId(nextModelConfig.provider_config_id ?? "");
+      setModel(nextModelConfig.model ?? "");
       setConfigSuccess("已保存");
     } catch (cause) {
       setConfigError(cause);
@@ -307,63 +282,108 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
 
   /* ----- skills binding ----- */
   const installedSkills = installedSkillsQuery.data ?? [];
-  const initialSkillIds = useMemo(
-    () => agent.skills.map((skill) => skill.owner_skill_id).sort(),
+  const installedSkillById = useMemo(
+    () => new Map(installedSkills.map((skill) => [skill.id, skill])),
+    [installedSkills],
+  );
+  const boundSkillSummaryById = useMemo(
+    () => new Map(agent.skills.map((skill) => [skill.owner_skill_id, skill])),
     [agent.skills],
   );
-  const [savedSkillIds, setSavedSkillIds] = useState<string[]>(initialSkillIds);
+  const initialSkillIds = useMemo(
+    () => agent.skills.map((skill) => skill.owner_skill_id),
+    [agent.skills],
+  );
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>(initialSkillIds);
   const [skillsError, setSkillsError] = useState<unknown>(null);
   const [skillsSuccess, setSkillsSuccess] = useState<string | null>(null);
-  const skillsDirty =
-    [...savedSkillIds].sort().join("|") !== [...selectedSkillIds].sort().join("|");
+  const [pickerQuery, setPickerQuery] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [activeOptionIndex, setActiveOptionIndex] = useState(0);
+  const [limitNotice, setLimitNotice] = useState<string | null>(null);
+  const listboxId = "agent-skill-listbox";
+  const searchRef = useRef<HTMLInputElement>(null);
 
-  const skillRows: Array<{ id: string; name: string; slug: string; description?: string; sourceType?: string | null; fileCount?: number; missing?: boolean }> = [
-    ...installedSkills.map((skill) => ({
-      id: skill.id,
-      name: skill.name,
-      slug: skill.slug,
-      description: skill.description,
-      sourceType: skill.source_type ?? null,
-      fileCount: skill.file_count,
-      missing: false,
-    })),
-  ];
-  for (const id of selectedSkillIds) {
-    if (!installedSkills.some((skill) => skill.id === id)) {
-      skillRows.push({
-        id,
-        name: "已不在技能库的技能",
-        slug: id,
-        description: "该技能可能已被卸载，保存前请取消勾选。",
-        missing: true,
-      });
-    }
-  }
+  const boundSkills = selectedSkillIds.map((id) => {
+    const installed = installedSkillById.get(id);
+    const summary = boundSkillSummaryById.get(id);
+    const missing = !installedSkillsQuery.isLoading && !installed;
+    return {
+      id,
+      name: installed?.name ?? summary?.name ?? "已不在技能库的技能",
+      slug: installed?.slug ?? summary?.slug ?? id,
+      sourceType: installed?.source_type ?? null,
+      missing,
+    };
+  });
 
-  function toggleSkill(id: string) {
-    setSelectedSkillIds((previous) => {
-      if (previous.includes(id)) return previous.filter((item) => item !== id);
-      if (previous.length >= MAX_SKILLS) return previous;
-      return [...previous, id];
-    });
-  }
+  const normalizedPickerQuery = pickerQuery.trim().toLowerCase();
+  const pickerSkills: OwnerSkill[] = installedSkills.filter((skill) => {
+    if (!normalizedPickerQuery) return true;
+    return `${skill.name} ${skill.slug} ${skill.description ?? ""}`.toLowerCase().includes(normalizedPickerQuery);
+  });
+  const activeOption = pickerSkills[activeOptionIndex] ?? null;
 
-  async function handleSaveSkills() {
+  async function persistSkillIds(nextIds: string[]) {
     setSkillsError(null);
     setSkillsSuccess(null);
-    if (selectedSkillIds.length > MAX_SKILLS) {
+    if (nextIds.length > MAX_SKILLS) {
       setSkillsError(new Error(`每个智能体最多绑定 ${MAX_SKILLS} 个技能。`));
-      return;
+      return false;
     }
     try {
-      const result = await putSkills.mutateAsync(selectedSkillIds);
+      const result = await putSkills.mutateAsync(nextIds);
       const ids = result.items.map((item) => item.owner_skill_id);
-      setSavedSkillIds([...ids].sort());
-      setSelectedSkillIds([...ids].sort());
+      setSelectedSkillIds(ids);
       setSkillsSuccess("已保存");
+      return true;
     } catch (cause) {
       setSkillsError(cause);
+      return false;
+    }
+  }
+
+  function toggleSkill(skillId: string) {
+    if (putSkills.isPending) return;
+    const checked = selectedSkillIds.includes(skillId);
+    if (!checked && selectedSkillIds.length >= MAX_SKILLS) {
+      setLimitNotice(`最多绑定 ${MAX_SKILLS} 个技能，先移除一个再添加`);
+      return;
+    }
+    setLimitNotice(null);
+    const next = checked
+      ? selectedSkillIds.filter((id) => id !== skillId)
+      : [...selectedSkillIds, skillId];
+    void persistSkillIds(next);
+  }
+
+  function handleSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!pickerOpen) setPickerOpen(true);
+      setActiveOptionIndex((index) => Math.min(index + 1, Math.max(pickerSkills.length - 1, 0)));
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveOptionIndex((index) => Math.max(index - 1, 0));
+      return;
+    }
+    if (event.key === "Enter") {
+      if (pickerOpen && activeOption) {
+        event.preventDefault();
+        toggleSkill(activeOption.id);
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      setPickerOpen(false);
+      return;
+    }
+    if (event.key === "Backspace" && pickerQuery === "" && selectedSkillIds.length > 0) {
+      event.preventDefault();
+      const lastId = selectedSkillIds[selectedSkillIds.length - 1];
+      if (!putSkills.isPending) void persistSkillIds(selectedSkillIds.filter((id) => id !== lastId));
     }
   }
 
@@ -485,115 +505,36 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
     }
   }
 
-  const sourceLabels: Record<string, string> = {
-    agent_config: "智能体配置",
-    owner_default: "跟随 Owner 默认",
-    system_default: "跟随系统默认",
-  };
+  const skillCountTone =
+    selectedSkillIds.length >= MAX_SKILLS
+      ? "text-[#B04619]"
+      : selectedSkillIds.length >= 18
+        ? "text-[#855800]"
+        : "text-muted-foreground";
 
   return (
-    <div className="space-y-4" data-testid="agent-detail">
+    <div className="space-y-3" data-testid="agent-detail">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-3">
-          <BotAvatar agent={agent.key} size={40} label={`${agent.name} avatar`} />
+          <BotAvatar agent={agent.key} size={46} label={`${agent.name} avatar`} />
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-base font-semibold tracking-tight">{agent.name}</h2>
+              <h1 className="text-[25px] font-extrabold leading-[1.2] tracking-[-.022em]">{agent.name}</h1>
               <Badge variant="secondary">{agent.role}</Badge>
             </div>
-            <p className="mt-1 text-xs text-muted-foreground">{agent.description}</p>
+            <p className="mt-1 text-xs text-body">{agent.description}</p>
           </div>
         </div>
-      </div>
-
-      {/* System fields (advanced, folded) */}
-      <details
-        data-testid="agent-advanced-system"
-        className="rounded-xl border border-border bg-card px-4 py-3"
-      >
-        <summary className="cursor-pointer select-none text-sm font-semibold tracking-tight">
-          高级 · 系统字段
-        </summary>
-        <div className="mt-3 space-y-3">
-          <dl className="grid gap-x-4 gap-y-1.5 text-[11px] text-muted-foreground sm:grid-cols-2">
-            <div>
-              <dt className="inline">标识：</dt>
-              <dd className="inline font-mono text-body" data-testid="agent-key">{agent.key}</dd>
-            </div>
-            <div>
-              <dt className="inline">版本：</dt>
-              <dd className="inline tabular-nums text-body" data-testid="agent-revision">
-                {agent.revision}
-              </dd>
-            </div>
-            <div>
-              <dt className="inline">最近更新：</dt>
-              <dd className="inline text-body">{formatDateTime(agent.updated_at)}</dd>
-            </div>
-            <div>
-              <dt className="inline">头像标识：</dt>
-              <dd className="inline font-mono text-body">{agent.avatar}</dd>
-            </div>
-          </dl>
-          <div className="space-y-1.5">
-            <p className="text-[11px] text-muted-foreground">内置工具</p>
-            <div className="flex flex-wrap gap-1.5">
-              {agent.tools_whitelist.length === 0 ? (
-                <span className="text-xs text-muted-foreground">无内置工具</span>
-              ) : (
-                agent.tools_whitelist.map((tool) => (
-                  <Badge key={tool} variant="outline" className="font-mono text-[10px]">
-                    {tool}
-                  </Badge>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      </details>
-
-      {/* Effective model */}
-      <ConfigCard title="当前生效模型" testId="agent-effective-model-section">
-        {agent.effective_model ? (
-          <div data-testid="effective-model" className="space-y-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              <span className="font-mono font-medium text-foreground" data-testid="effective-model-name">
-                {agent.effective_model.model}
-              </span>
-              <span className="text-muted-foreground">·</span>
-              <span className="text-xs text-body" data-testid="effective-model-source">
-                {sourceLabels[agent.effective_model.source] ?? agent.effective_model.source}
-              </span>
-            </div>
-            <details className="text-[11px] text-muted-foreground">
-              <summary className="cursor-pointer select-none">技术详情</summary>
-              <dl className="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-3">
-                <div>
-                  <dt className="inline">Provider 编号：</dt>
-                  <dd className="inline font-mono">{agent.effective_model.provider_id}</dd>
-                </div>
-                <div>
-                  <dt className="inline">适配器：</dt>
-                  <dd className="inline font-mono">{agent.effective_model.adapter}</dd>
-                </div>
-                <div>
-                  <dt className="inline">来源：</dt>
-                  <dd className="inline font-mono">{agent.effective_model.source}</dd>
-                </div>
-              </dl>
-            </details>
-          </div>
-        ) : (
-          <InfoBanner tone="warning" testId="effective-model-missing">
-            当前没有可用模型：请选择可用的模型服务，或让默认服务处于启用状态；否则运行会失败。
-          </InfoBanner>
-        )}
-      </ConfigCard>
-
-      {/* Instructions + model config */}
-      <ConfigCard
-        title="系统提示词与模型"
-        actions={
+        <div className="flex items-center gap-2.5">
+          {configDirty && (
+            <span
+              data-testid="config-dirty-indicator"
+              className="inline-flex items-center gap-1.5 text-[11px] text-[#855800]"
+            >
+              <span className="size-1.5 rounded-full bg-[#B5852E]" aria-hidden="true" />
+              未保存
+            </span>
+          )}
           <Button
             size="sm"
             data-testid="save-agent-config"
@@ -601,45 +542,130 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
             onClick={() => void handleSaveConfig()}
           >
             {updateAgent.isPending ? <Spinner className="size-3.5" /> : <SaveIcon className="size-3.5" aria-hidden="true" />}
-            {updateAgent.isPending ? "保存中…" : "保存提示词与模型"}
+            {updateAgent.isPending ? "保存中…" : "保存更改"}
           </Button>
+        </div>
+      </div>
+
+      {configError != null && (
+        <ErrorBanner error={configError} title="保存失败" testId="agent-config-error" />
+      )}
+      {configSuccess && <SuccessBanner message={configSuccess} testId="agent-config-success" />}
+
+      {/* Soul */}
+      <ConfigCard
+        title={
+          <span className="flex items-center gap-1.5">
+            <SparklesIcon className="size-4 text-[#B04619]" aria-hidden="true" />
+            <span className="font-mono text-[10px] uppercase tracking-[.14em] text-[#B04619]">
+              SOUL · 灵魂
+            </span>
+          </span>
         }
-        testId="agent-config-section"
+        description={`人设会拼在系统提示词最前面：你是 ${agent.name}，{人设}。`}
+        className={`${CARD_CLASS} border-[#EADCCB] bg-[#FFFDFA]`}
+        testId="agent-soul-section"
       >
-        <div className="space-y-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="agent-instructions" className="text-xs font-medium text-foreground">
-                系统提示词
-              </label>
-              <span
-                data-testid="instructions-counter"
-                className={instructions.length > MAX_INSTRUCTIONS ? "text-[11px] text-destructive" : "text-[11px] text-muted-foreground"}
-              >
-                {instructions.length.toLocaleString("en-US")} / {MAX_INSTRUCTIONS.toLocaleString("en-US")}
-              </span>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {SOUL_TEMPLATES.map((template) => (
+                <button
+                  key={template.label}
+                  type="button"
+                  data-testid={`soul-template-${template.label}`}
+                  onClick={() => {
+                    setSoul(template.text);
+                    setConfigSuccess(null);
+                  }}
+                  className="h-6 rounded-full border border-[#EDE5DC] bg-[#FDFBF8] px-2.5 text-[10.5px] text-body transition-colors hover:border-[#E2D0BE] hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                >
+                  {template.label}
+                </button>
+              ))}
             </div>
+            <span
+              data-testid="soul-counter"
+              className={
+                soul.length > MAX_SOUL
+                  ? "font-mono text-[9.5px] text-destructive"
+                  : "font-mono text-[9.5px] text-muted-foreground"
+              }
+            >
+              {soul.length.toLocaleString("en-US")} / {MAX_SOUL.toLocaleString("en-US")} 字
+            </span>
+          </div>
+          <Textarea
+            id="agent-soul"
+            aria-label="Soul"
+            className="min-h-[88px] rounded-[12px] border-[#EDE5DC] bg-[#FDFBF8] p-[10px_12px] text-xs leading-[1.7]"
+            value={soul}
+            onChange={(event) => {
+              setSoul(event.target.value);
+              setConfigSuccess(null);
+            }}
+            rows={3}
+            aria-invalid={soul.length > MAX_SOUL}
+            placeholder={`例如：你是 ${agent.name}，简洁、可靠，先给结论再给依据。`}
+          />
+        </div>
+      </ConfigCard>
+
+      {/* Instructions + model */}
+      <ConfigCard
+        title="系统提示词"
+        actions={
+          <span
+            data-testid="instructions-counter"
+            className={
+              instructions.length > MAX_INSTRUCTIONS
+                ? "font-mono text-[9.5px] text-destructive"
+                : "font-mono text-[9.5px] text-muted-foreground"
+            }
+          >
+            {instructions.length} 字
+          </span>
+        }
+        className={CARD_CLASS}
+        testId="agent-instructions-section"
+      >
+        <div className="space-y-3">
+          <div className="space-y-1.5">
+            <label htmlFor="agent-instructions" className="block text-[11px] text-muted-foreground">
+              每次被唤醒时的固定指令
+            </label>
             <Textarea
               id="agent-instructions"
               aria-label="系统提示词"
+              className="min-h-[176px] rounded-[12px] border-[#EDE5DC] bg-[#FDFBF8] p-[11px_12px] font-mono text-[11px] leading-[1.75]"
               value={instructions}
-              onChange={(event) => setInstructions(event.target.value)}
+              onChange={(event) => {
+                setInstructions(event.target.value);
+                setConfigSuccess(null);
+              }}
               rows={8}
               aria-invalid={!instructions.trim() || instructions.length > MAX_INSTRUCTIONS}
               placeholder="输入该智能体的系统提示词"
             />
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-2.5 border-t border-border pt-3 sm:grid-cols-2">
             <div className="space-y-1.5">
-              <label htmlFor="agent-provider" className="block text-xs font-medium text-foreground">
+              <label
+                htmlFor="agent-provider"
+                className="block font-mono text-[9px] uppercase tracking-[.08em] text-muted-foreground"
+              >
                 模型来源
               </label>
               <Select
                 id="agent-provider"
                 aria-label="模型 Provider"
+                className="h-8 rounded-[10px] border-[#EDE5DC] bg-[#FDFBF8] text-xs"
                 value={providerId}
-                onChange={setProviderId}
+                onChange={(value) => {
+                  setProviderId(value);
+                  setConfigSuccess(null);
+                }}
               >
                 <option value="">跟随默认</option>
                 {llmProviders.map((provider) => (
@@ -653,168 +679,257 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
               {llmProvidersQuery.error && (
                 <ErrorNote message={`无法加载 Provider 列表：${describeError(llmProvidersQuery.error)}`} />
               )}
-              {selectedProvider && (
+              {metaProvider && (
                 <div
                   data-testid="selected-provider-meta"
-                  className="space-y-1 rounded-lg border border-border bg-background/60 p-2.5 text-[11px] text-muted-foreground"
+                  className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground"
                 >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge variant="outline">{selectedProvider.adapter}</Badge>
-                    <Badge variant="secondary">{selectedProvider.scope === "system" ? "系统 Provider · 只读" : "Owner Provider"}</Badge>
-                    {!selectedProvider.enabled && <Badge variant="destructive">已禁用</Badge>}
-                  </div>
-                  <p>
-                    默认模型：<span className="font-mono">{selectedProvider.default_model}</span>
-                  </p>
-                  <p>
-                    密钥引用名：<span className="font-mono">{selectedProvider.api_key_ref ?? "—"}</span>
-                  </p>
-                  {selectedProvider.base_url && (
-                    <p>
-                      base_url：<span className="font-mono">{selectedProvider.base_url}</span>
-                    </p>
+                  <span>{selectedProvider ? selectedProvider.label : `跟随默认：${metaProvider.label}`}</span>
+                  <span className="font-mono">· {metaProvider.adapter}</span>
+                  {metaProvider.scope === "system" && (
+                    <Badge variant="outline" className="text-[9px]">
+                      系统 Provider · 只读
+                    </Badge>
                   )}
                 </div>
               )}
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="agent-model" className="block text-xs font-medium text-foreground">
+              <label
+                htmlFor="agent-model"
+                className="block font-mono text-[9px] uppercase tracking-[.08em] text-muted-foreground"
+              >
                 模型名（可选）
               </label>
               <Input
                 id="agent-model"
                 aria-label="模型名"
+                className="h-8 rounded-[10px] border-[#EDE5DC] bg-[#FDFBF8] text-xs"
                 value={model}
-                onChange={(event) => setModel(event.target.value)}
+                onChange={(event) => {
+                  setModel(event.target.value);
+                  setConfigSuccess(null);
+                }}
                 placeholder={
-                  selectedProvider?.default_model
-                    ? `留空使用 ${selectedProvider.default_model}`
+                  metaProvider?.default_model
+                    ? `留空使用 ${metaProvider.default_model}`
                     : "留空跟随默认"
                 }
               />
             </div>
           </div>
-
-          <details
-            data-testid="agent-advanced-params"
-            className="rounded-lg border border-border bg-background/60 px-3 py-2"
-          >
-            <summary className="cursor-pointer select-none text-xs font-medium text-foreground">
-              高级参数
-            </summary>
-            <div className="mt-2 space-y-1.5">
-              <label htmlFor="agent-params" className="block text-[11px] text-muted-foreground">
-                模型参数（JSON）
-              </label>
-              <Textarea
-                id="agent-params"
-                aria-label="模型参数"
-                className="font-mono text-xs"
-                value={paramsText}
-                onChange={(event) => setParamsText(event.target.value)}
-                rows={4}
-                spellCheck={false}
-                aria-invalid={!parsedParams.ok}
-              />
-              {!parsedParams.ok && (
-                <ErrorNote message={parsedParams.error} testId="params-error" />
-              )}
-            </div>
-          </details>
-
-          {configError != null && (
-            <ErrorBanner error={configError} title="保存失败" testId="agent-config-error" />
-          )}
-          {configSuccess && <SuccessBanner message={configSuccess} testId="agent-config-success" />}
         </div>
       </ConfigCard>
 
       {/* Skills binding */}
       <ConfigCard
         title="技能绑定"
-        description="从我的技能库选择"
         actions={
-          <Button
-            size="sm"
-            data-testid="save-agent-skills"
-            disabled={!skillsDirty || putSkills.isPending}
-            onClick={() => void handleSaveSkills()}
+          <span
+            data-testid="skills-bound-count"
+            className={`font-mono text-[10px] ${skillCountTone}`}
           >
-            {putSkills.isPending ? <Spinner className="size-3.5" /> : <SaveIcon className="size-3.5" aria-hidden="true" />}
-            {putSkills.isPending ? "保存中…" : "保存技能绑定"}
-          </Button>
+            已绑定 {selectedSkillIds.length} / {MAX_SKILLS}
+          </span>
         }
+        className={CARD_CLASS}
         testId="agent-skills-section"
       >
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span>
-              已选 {selectedSkillIds.length} / {MAX_SKILLS}
-            </span>
-              <Link to="/skills" className="text-primary underline-offset-2 hover:underline">
-                管理技能库
-              </Link>
+        <div className="space-y-2.5">
+          {boundSkills.length === 0 ? (
+            <div
+              data-testid="bound-skills-empty"
+              className="flex h-11 items-center justify-center rounded-[10px] border border-dashed border-[#E2D0BE] text-[11px] text-muted-foreground"
+            >
+              还没有绑定技能，从下方搜索添加
+            </div>
+          ) : (
+            <div
+              data-testid="bound-skill-list"
+              className="flex max-h-[120px] flex-wrap gap-1.5 overflow-y-auto"
+            >
+              {boundSkills.map((skill) => (
+                <span
+                  key={skill.id}
+                  data-testid={`bound-skill-${skill.id}`}
+                  className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#EEE9E3] pl-2.5 pr-1 text-[11.5px] font-semibold text-foreground"
+                >
+                  <span className="max-w-[220px] truncate">{skill.name}</span>
+                  {skill.sourceType && (
+                    <span className="text-[9px] font-normal text-muted-foreground">
+                      {skillTypeLabel(skill.sourceType)}
+                    </span>
+                  )}
+                  {skill.missing && (
+                    <span className="text-[9px] font-normal text-destructive">缺失</span>
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`移除技能 ${skill.name}`}
+                    data-testid={`remove-skill-${skill.id}`}
+                    disabled={putSkills.isPending}
+                    onClick={() =>
+                      void persistSkillIds(selectedSkillIds.filter((id) => id !== skill.id))
+                    }
+                    className="grid size-4 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-black/10 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary disabled:opacity-50"
+                  >
+                    <XIcon className="size-3" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div
+            className="relative"
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setPickerOpen(false);
+              }
+            }}
+          >
+            <div className="relative">
+              <SearchIcon
+                className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <Input
+                ref={searchRef}
+                role="combobox"
+                aria-label="搜索技能"
+                aria-expanded={pickerOpen}
+                aria-controls={listboxId}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  pickerOpen && activeOption ? `skill-option-${activeOption.id}` : undefined
+                }
+                className="h-[34px] rounded-[10px] border-[#EDE5DC] bg-[#FDFBF8] pl-8 pr-16 text-xs"
+                placeholder="搜索技能名称、描述或分类…"
+                value={pickerQuery}
+                onFocus={() => {
+                  setPickerOpen(true);
+                  setActiveOptionIndex(0);
+                }}
+                onChange={(event) => {
+                  setPickerQuery(event.target.value);
+                  setPickerOpen(true);
+                  setActiveOptionIndex(0);
+                  setLimitNotice(null);
+                }}
+                onKeyDown={handleSearchKeyDown}
+              />
+              <span className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 font-mono text-[10px] text-muted-foreground">
+                共 {installedSkills.length} 个
+              </span>
+            </div>
+
+            {pickerOpen && (
+              <div
+                id={listboxId}
+                role="listbox"
+                aria-label="已安装技能"
+                className="absolute inset-x-0 top-full z-30 mt-1 max-h-[320px] overflow-y-auto rounded-[14px] border border-card-border bg-card shadow-[0_12px_30px_rgba(104,62,38,.13)]"
+              >
+                {installedSkillsQuery.isLoading && (
+                  <p className="px-3 py-3 text-xs text-muted-foreground">正在加载已安装技能…</p>
+                )}
+                {installedSkillsQuery.error && (
+                  <div className="p-2">
+                    <ErrorNote message={`无法加载技能库：${describeError(installedSkillsQuery.error)}`} />
+                  </div>
+                )}
+                {!installedSkillsQuery.isLoading && installedSkills.length === 0 && (
+                  <p className="px-3 py-4 text-xs text-muted-foreground">技能库为空，先到「技能」页面安装。</p>
+                )}
+                {!installedSkillsQuery.isLoading &&
+                  installedSkills.length > 0 &&
+                  pickerSkills.length === 0 && (
+                    <p className="px-3 py-4 text-xs text-muted-foreground">
+                      没有找到匹配「{pickerQuery.trim()}」的技能。
+                    </p>
+                  )}
+                {pickerSkills.map((skill, index) => {
+                  const checked = selectedSkillIds.includes(skill.id);
+                  const disabled = !checked && selectedSkillIds.length >= MAX_SKILLS;
+                  const active = index === activeOptionIndex;
+                  return (
+                    <div
+                      key={skill.id}
+                      id={`skill-option-${skill.id}`}
+                      role="option"
+                      aria-selected={checked}
+                      aria-disabled={disabled}
+                      data-testid={`skill-option-${skill.id}`}
+                      onMouseEnter={() => setActiveOptionIndex(index)}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => toggleSkill(skill.id)}
+                      className={`flex min-h-[44px] cursor-pointer items-center gap-2.5 px-3 py-1.5 transition-colors ${
+                        active ? "bg-[#FAF6F1]" : ""
+                      } ${disabled ? "cursor-not-allowed opacity-55" : ""}`}
+                    >
+                      <span
+                        className={`grid size-4 shrink-0 place-items-center rounded-full border ${
+                          checked
+                            ? "border-[#B04619] bg-[#B04619] text-white"
+                            : "border-[#D9CFC3] bg-white"
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {checked && <CheckIcon className="size-2.5" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[12.5px] font-semibold text-foreground">{skill.name}</span>
+                          <span className="rounded-[5px] bg-black/[.05] px-1.5 py-px text-[10px] text-muted-foreground">
+                            {skillTypeLabel(skill.source_type)}
+                          </span>
+                          <span className="font-mono text-[10px] text-muted-foreground">{skill.slug}</span>
+                        </span>
+                        {skill.description && (
+                          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">
+                            {skill.description}
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
+                {selectedSkillIds.length >= MAX_SKILLS && (
+                  <p
+                    data-testid="skill-picker-limit"
+                    className="border-t border-border px-3 py-2 text-[11px] text-[#B04619]"
+                  >
+                    {limitNotice ?? `最多绑定 ${MAX_SKILLS} 个技能，先移除一个再添加`}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
-          {installedSkillsQuery.isLoading && <p className="text-xs text-muted-foreground">正在加载已安装技能…</p>}
-          {installedSkillsQuery.error && (
-            <ErrorNote message={`无法加载技能库：${describeError(installedSkillsQuery.error)}`} />
-          )}
-
-          {!installedSkillsQuery.isLoading && skillRows.length === 0 && (
-            <p className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
-              技能库为空，先到「技能」页面安装。
+          {limitNotice && selectedSkillIds.length < MAX_SKILLS && (
+            <p role="status" className="text-[11px] text-[#855800]">
+              {limitNotice}
             </p>
           )}
-
-          <ul className="space-y-2">
-            {skillRows.map((skill) => {
-              const checked = selectedSkillIds.includes(skill.id);
-              const disabled = !checked && selectedSkillIds.length >= MAX_SKILLS;
-              return (
-                <li
-                  key={skill.id}
-                  className="flex items-start gap-2.5 rounded-lg border border-border bg-background/50 px-3 py-2"
-                >
-                  <input
-                    id={`agent-skill-${skill.id}`}
-                    type="checkbox"
-                    className="mt-0.5 size-4 accent-primary"
-                    aria-label={`绑定技能 ${skill.name}`}
-                    checked={checked}
-                    disabled={disabled}
-                    onChange={() => toggleSkill(skill.id)}
-                  />
-                  <label htmlFor={`agent-skill-${skill.id}`} className="min-w-0 flex-1 cursor-pointer">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-xs font-medium text-foreground">{skill.name}</span>
-                      <span className="font-mono text-[10px] text-muted-foreground">{skill.slug}</span>
-                      {skill.sourceType && <Badge variant="outline">{skill.sourceType}</Badge>}
-                      {skill.missing && <Badge variant="destructive">缺失</Badge>}
-                      {typeof skill.fileCount === "number" && (
-                        <span className="text-[10px] text-muted-foreground">{skill.fileCount} 个文件</span>
-                      )}
-                    </div>
-                    {skill.description && (
-                      <p className="mt-0.5 text-[11px] leading-relaxed text-muted-foreground">{skill.description}</p>
-                    )}
-                  </label>
-                </li>
-              );
-            })}
-          </ul>
 
           {skillsError != null && (
             <ErrorBanner error={skillsError} title="技能绑定保存失败" testId="agent-skills-error" />
           )}
           {skillsSuccess && <SuccessBanner message={skillsSuccess} testId="agent-skills-success" />}
+
+          <Link
+            to="/skills"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#B04619] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+          >
+            去技能市场添加更多技能 →
+          </Link>
         </div>
       </ConfigCard>
 
-      {/* Tool grants */}
+      {/* Tool grants (connectors + media) */}
       <ConfigCard
-        title="工具授权（默认拒绝）"
+        title="连接器与工具授权（默认拒绝）"
         actions={
           <Button
             size="sm"
@@ -826,6 +941,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
             {putGrants.isPending ? "保存中…" : "保存工具授权"}
           </Button>
         }
+        className={CARD_CLASS}
         testId="agent-grants-section"
       >
         <div className="space-y-3">
@@ -836,7 +952,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
           {grants.length === 0 && (
             <p
               data-testid="grants-empty"
-              className="rounded-lg border border-dashed border-border px-3 py-4 text-xs text-muted-foreground"
+              className="rounded-[10px] border border-dashed border-[#E2D0BE] px-3 py-4 text-xs text-muted-foreground"
             >
               当前没有任何工具授权：该智能体不能调用连接器或媒体生成工具。
             </p>
@@ -874,7 +990,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
                 <li
                   key={grant.key}
                   data-testid={`grant-${grant.kind}-${targetId}`}
-                  className="space-y-2.5 rounded-lg border border-border bg-background/50 p-3"
+                  className="space-y-2.5 rounded-[12px] border border-border bg-background/50 p-3"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 space-y-1">
@@ -986,7 +1102,7 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
             })}
           </ul>
 
-          <div className="grid gap-3 rounded-lg border border-dashed border-border p-3 sm:grid-cols-2">
+          <div className="grid gap-3 rounded-[12px] border border-dashed border-border p-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <p className="text-xs font-medium text-foreground">添加连接器授权</p>
               {accountsQuery.isLoading ? (
@@ -1091,4 +1207,3 @@ function AgentEditor({ agent, projectId }: { agent: Agent; projectId: string | u
     </div>
   );
 }
-

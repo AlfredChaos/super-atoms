@@ -21,5 +21,10 @@
 | [ADR-0015](0015-version-preview-publish.md) | 版本谱系/逻辑分支/恢复；Preview 与 Share 是预览链接，Publish 是稳定短域；版本指针与会话/项目 head | Accepted — 2026-12-28 |
 | [ADR-0016](0016-anonymous-owner-bootstrap.md) | 首访匿名 owner 初始化 + 系统默认 Provider；无自动种子项目；DEMO_TOOLS_ENABLED 仅开发开关 | Accepted — 2026-12-28 |
 | [ADR-0017](0017-demo-shared-owner-mode.md) | 演示共享身份模式（`DEMO_SHARED_OWNER`）：默认保持每设备匿名隔离，开启时所有访客共享一个演示 owner | Accepted — 2026-12-28 |
+| [ADR-0018](0018-milo-clarify-and-acceptance.md) | Milo 先澄清后开工（triage `clarify`；不接单不建 Issue/Ticket）+ Issue 状态机与人工验收闸门（`in_review → done` 仅 owner；Milo 不得写 done） | Accepted — 2026-12-29；`clarify` 待 W9-A 合入 |
+| [ADR-0019](0019-super-agent-framework.md) | Super-agent 框架落地边界与演进（Router/Worker、事件驱动、Watchdog、与 DeepSeek Harness 的取舍；3 阶段路线） | Accepted — 2026-12-29 |
+| [ADR-0020](0020-canvas-aigc-control-plane.md) | World Canvas 作为 AIGC 工作台控制面（P0 展示/素材现状；P1 联动/P2 AI 原生路线与验收） | Accepted — 2026-12-29（方向；P1/P2 未实现） |
 
 > **实现核对（2026-12-28 W7-DOCS）**：既有 16 份 ADR 已与当前实现核对；决策已变更/实现有差异的 ADR 在文末追加了「实现状态补充（2026-12-28 W7 核对）」，不改写原始决策历史。核对记录见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)。ADR-0017 为本轮新增。
+>
+> **W9-D #93（2026-12-29）**：新增 ADR-0018（Milo 澄清 + 人机验收）、ADR-0019（Super-agent 落地边界与演进）、ADR-0020（World Canvas 作为 AIGC 工作台控制面）；三篇文末均有「实现状态补充（2026-12-29 W9-D 核对）」说明已落地与未落地部分。

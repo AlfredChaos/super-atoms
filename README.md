@@ -166,7 +166,10 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 |---|---|
 | [`docs/architecture/README.md`](docs/architecture/README.md) | ARC42 + C4 架构基线（上下文 / 容器 / 组件 / 数据模型 / 运行时 / 部署 / 安全 / 质量） |
 | [`docs/api/README.md`](docs/api/README.md) | API 契约 v1.0 总览与分册索引 |
-| [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0016 |
+| [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0020 |
+| [`docs/engineering/README.md`](docs/engineering/README.md) | 工程深潜：上下文与记忆、生命周期状态机、幂等、提示词/Skills/连接器、World Canvas 与 AIGC、Super-agent 架构 |
+| [`docs/retrospective.md`](docs/retrospective.md) | 项目复盘：笔试要求核对、五维自评、时间线、后续优先级与风险 |
+| [`docs/video-proposal.md`](docs/video-proposal.md) | 演示视频提案：方案对比、分镜脚本、录制清单与关键画面 |
 | [`docs/implementation/README.md`](docs/implementation/README.md) | 实施计划、切片清单、spike 报告与门禁证据索引 |
 | [`docs/demo-script.md`](docs/demo-script.md) | 5 分钟演示脚本与录屏大纲 |
 | [`docs/eval-report.md`](docs/eval-report.md) | Eval 2.0 运行报告（命令、指标、失败案例与局限） |

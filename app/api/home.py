@@ -1,7 +1,9 @@
+# ruff: noqa: RUF001 - Chinese copy keeps its native punctuation.
 """Home aggregate and home message submission (docs/api/01 §3, 03 §3)."""
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from fastapi import APIRouter, Depends, Header, Query, Response
@@ -18,14 +20,22 @@ from app.api.schemas import (
 from app.core.db import get_db
 from app.core.errors import AppError
 from app.domain.conversations import ensure_main_conversation
+from app.domain.events import append_event
+from app.domain.home_router import (
+    HOME_ROUTE_PROJECT_DESCRIPTION_CHARS,
+    HOME_ROUTE_PROJECT_NAME_CHARS,
+    HomeRouteDecision,
+)
 from app.domain.idempotency import (
     IdempotencyRequest,
+    find_replayed_response,
     request_fingerprint,
     validate_idempotency_key,
 )
-from app.domain.messages import enqueue_message
+from app.domain.messages import enqueue_message, validate_content
 from app.domain.models import (
     Conversation,
+    Issue,
     Project,
     Request,
 )
@@ -33,16 +43,203 @@ from app.domain.serialize import (
     iso,
     issue_progress_counts_by_project,
 )
-from app.domain.templates import HOME_SUGGESTIONS
-from app.domain.workspace import ensure_owner_workspace
+from app.domain.templates import (
+    DEFAULT_PROJECT_KEY,
+    DEFAULT_PROJECT_NAME,
+    HOME_SUGGESTIONS,
+)
+from app.domain.token_usage import TokenBudgetExceeded, check_token_budget
+from app.domain.workspace import create_project, ensure_owner_workspace
 
 router = APIRouter(tags=["home"])
+
+_HOME_ROUTE = "POST /api/home/messages"
+_PLACEHOLDER_PROJECT_NAME_RE = re.compile(
+    rf"^{re.escape(DEFAULT_PROJECT_NAME)}(?:\s+\d+)?$"
+)
 
 
 def _enqueue_process_inbox(*, inbox_event_id: str) -> None:
     from app.worker.tasks import enqueue_process_inbox
 
     enqueue_process_inbox(inbox_event_id=inbox_event_id)
+
+
+def _owner_projects(session: Session, owner_token_hash: str) -> list[Project]:
+    return list(
+        session.scalars(
+            select(Project)
+            .where(Project.owner_token_hash == owner_token_hash)
+            .order_by(Project.is_default.desc(), Project.created_at.asc())
+        ).all()
+    )
+
+
+def _is_reusable_bootstrap_default(
+    session: Session, projects: list[Project]
+) -> bool:
+    """Reuse the untouched bootstrap default project instead of creating another."""
+    if len(projects) != 1:
+        return False
+    project = projects[0]
+    if not project.is_default or project.key != DEFAULT_PROJECT_KEY:
+        return False
+    if not _PLACEHOLDER_PROJECT_NAME_RE.fullmatch((project.name or "").strip()):
+        return False
+    conversations = session.scalar(
+        select(func.count())
+        .select_from(Conversation)
+        .where(Conversation.project_id == project.id)
+    )
+    issues = session.scalar(
+        select(func.count()).select_from(Issue).where(Issue.project_id == project.id)
+    )
+    return int(conversations or 0) == 0 and int(issues or 0) == 0
+
+
+def _route_home_message(
+    session: Session,
+    *,
+    owner_token_hash: str,
+    default_project: Project,
+    projects: list[Project],
+    content: str,
+) -> HomeRouteDecision:
+    """Standalone wrapper around the worker router so tests can monkeypatch it."""
+    from app.worker.home_router import route_home_message
+
+    project_docs = [
+        {
+            "id": str(project.id),
+            "key": project.key,
+            "name": project.name,
+            "description": (project.description or "")[
+                :HOME_ROUTE_PROJECT_DESCRIPTION_CHARS
+            ],
+            "status": project.status,
+        }
+        for project in projects
+    ]
+    return route_home_message(
+        session,
+        owner_token_hash=owner_token_hash,
+        default_project_id=str(default_project.id),
+        projects=project_docs,
+        content=content,
+    )
+
+
+def _fallback_new_project() -> HomeRouteDecision:
+    return HomeRouteDecision(
+        target="new_project",
+        project_id=None,
+        project_name=None,
+        reason="路由判定失败，回退新建项目",
+    )
+
+
+def _resolve_conversation_target(
+    session: Session,
+    *,
+    owner_token_hash: str,
+    conversation_id: str,
+) -> tuple[Conversation, Project]:
+    parsed = parse_uuid(conversation_id)
+    if parsed is None:
+        raise AppError(
+            "conversation_not_found", "Conversation not found", status_code=404
+        )
+    row = session.execute(
+        select(Conversation, Project)
+        .join(Project, Project.id == Conversation.project_id)
+        .where(
+            Conversation.id == parsed,
+            Project.owner_token_hash == owner_token_hash,
+        )
+    ).first()
+    if row is None:
+        raise AppError(
+            "conversation_not_found", "Conversation not found", status_code=404
+        )
+    return row[0], row[1]
+
+
+def _resolve_home_target(
+    session: Session, *, owner_token_hash: str, content: str
+) -> tuple[Project, Conversation]:
+    projects = _owner_projects(session, owner_token_hash)
+    if not projects:
+        ensure_owner_workspace(session, owner_token_hash)
+        projects = _owner_projects(session, owner_token_hash)
+    default_project = next(
+        (item for item in projects if item.is_default), projects[0]
+    )
+
+    if _is_reusable_bootstrap_default(session, projects):
+        conversation, _created = ensure_main_conversation(session, default_project)
+        return default_project, conversation
+
+    decision: HomeRouteDecision | None = None
+    try:
+        candidate = _route_home_message(
+            session,
+            owner_token_hash=owner_token_hash,
+            default_project=default_project,
+            projects=projects,
+            content=content,
+        )
+        if isinstance(candidate, HomeRouteDecision):
+            decision = candidate
+    except TokenBudgetExceeded as exc:
+        raise exc.to_app_error() from exc
+    except Exception:
+        decision = None
+    if decision is None:
+        decision = _fallback_new_project()
+
+    target_project: Project | None = None
+    if decision.target == "existing_project" and decision.project_id:
+        parsed_project = parse_uuid(decision.project_id)
+        if parsed_project is not None:
+            target_project = next(
+                (item for item in projects if item.id == parsed_project), None
+            )
+    if target_project is None:
+        raw_name = (decision.project_name or "").strip()
+        name = raw_name[:HOME_ROUTE_PROJECT_NAME_CHARS] or None
+        target_project = create_project(
+            session,
+            owner_token_hash,
+            name=name,
+            description=content[:4000],
+            priority="P1",
+            tags=[],
+        )
+        _append_project_created_event(session, target_project)
+    conversation, _created = ensure_main_conversation(session, target_project)
+    return target_project, conversation
+
+
+def _append_project_created_event(session: Session, project: Project) -> None:
+    append_event(
+        session,
+        project.id,
+        "project.updated",
+        data={
+            "project_id": str(project.id),
+            "key": project.key,
+            "name": project.name,
+            "description": project.description or "",
+            "status": project.status,
+            "priority": project.priority,
+            "slug": project.slug,
+            "default_branch": project.default_branch,
+            "is_default": bool(project.is_default),
+            "head_version_id": None,
+            "published_version_id": None,
+            "summary": f"创建项目 {project.key} {project.name}",
+        },
+    )
 
 
 @router.get(
@@ -161,8 +358,9 @@ def get_home(
         404: {"model": ErrorEnvelope},
         409: {"model": ErrorEnvelope},
         422: {"model": ErrorEnvelope},
+        429: {"model": ErrorEnvelope},
     },
-    summary="Submit a home message into the default project queue",
+    summary="Submit a home message into the routed project queue",
 )
 def post_home_message(
     payload: HomeMessageRequest,
@@ -171,53 +369,48 @@ def post_home_message(
     session: Session = Depends(get_db),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ) -> dict:
-    default_project = session.scalar(
-        select(Project).where(
-            Project.owner_token_hash == owner_token_hash,
-            Project.is_default.is_(True),
-        )
-    )
-    if default_project is None:
-        default_project = ensure_owner_workspace(session, owner_token_hash)
-
-    if payload.conversation_id:
-        parsed_conversation = parse_uuid(payload.conversation_id)
-        if parsed_conversation is None:
-            raise AppError("conversation_not_found", "Conversation not found", status_code=404)
-        conversation = session.scalar(
-            select(Conversation).where(
-                Conversation.id == parsed_conversation,
-                Conversation.project_id == default_project.id,
-            )
-        )
-        if conversation is None:
-            raise AppError("conversation_not_found", "Conversation not found", status_code=404)
-    else:
-        conversation, _created = ensure_main_conversation(session, default_project)
-
-    from app.domain.token_usage import TokenBudgetExceeded, check_token_budget
-
-    try:
-        check_token_budget(
-            session,
-            owner_token_hash=owner_token_hash,
-            project_id=default_project.id,
-        )
-    except TokenBudgetExceeded as exc:
-        raise exc.to_app_error() from exc
     key = validate_idempotency_key(idempotency_key)
-    idempotency = None
+    idempotency: IdempotencyRequest | None = None
     if key is not None:
         idempotency = IdempotencyRequest(
             owner_token_hash=owner_token_hash,
-            route="POST /api/home/messages",
+            route=_HOME_ROUTE,
             key=key,
             request_hash=request_fingerprint(
                 {"content": payload.content, "attachment_ids": payload.attachment_ids}
             ),
         )
+        replayed = find_replayed_response(session, idempotency)
+        if replayed is not None:
+            status_code, body = replayed
+            response.status_code = status_code
+            return body
 
-    project_id_str = str(default_project.id)
+    content = validate_content(payload.content)
+
+    if payload.conversation_id:
+        conversation, project = _resolve_conversation_target(
+            session,
+            owner_token_hash=owner_token_hash,
+            conversation_id=payload.conversation_id,
+        )
+    else:
+        project, conversation = _resolve_home_target(
+            session,
+            owner_token_hash=owner_token_hash,
+            content=content,
+        )
+
+    try:
+        check_token_budget(
+            session,
+            owner_token_hash=owner_token_hash,
+            project_id=project.id,
+        )
+    except TokenBudgetExceeded as exc:
+        raise exc.to_app_error() from exc
+
+    project_id_str = str(project.id)
     conversation_id_str = str(conversation.id)
     outcome = enqueue_message(
         session,

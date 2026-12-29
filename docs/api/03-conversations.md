@@ -102,6 +102,14 @@
   - `suggestion_chips`：`suggestions: [{label, prompt}]`；
   - `decision`：`decision_id, outcome, reason, matched_rule?`。
 
+### Milo 决策（decisions）
+
+- `outcome ∈ {accept, ignore, stop, would_accept, clarify}`（`mode ∈ {observe, auto}`）。
+- `accept`：创建/唤醒 Ticket 与 Assignment 进入交付流程（显式 chat/home 同时创建 Issue）。
+- `ignore` / `would_accept`：不创建 Ticket/Assignment；显式对话由 Milo 正常回复。
+- `stop`：停止当前工作，不新建交付任务。
+- `clarify`：请求太含糊（缺核心目标/范围/关键信息，无法确定做什么）时 Milo 不接单、不建 Issue/Ticket/Assignment，用户消息置 `completed`，并用 1–3 个具体澄清问题在 Milo 回复里询问用户；`decision` 卡片仍记录 `outcome="clarify"`，历史 decision 可在反馈纠偏（`correction.outcome`）中使用 `clarify`。
+
 ### Request
 
 ```json

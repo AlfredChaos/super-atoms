@@ -127,6 +127,8 @@
 | `Conversation.status` | `active` / `archived` |
 | `Message.role` | `user` / `bot` / `system` |
 | `Message.status` | `queued` / `processing` / `completed` / `failed` / `cancelled`（Bot 流式回复：`processing` → `completed` 或 `failed`；其余 Bot/系统消息创建即 `completed`） |
+| `Decision.outcome`（Milo 决策） | `accept` / `ignore` / `stop` / `would_accept` / `clarify`（`clarify` 不接单、不建 Issue/Ticket，回复 1–3 个澄清问题；反馈 `correction.outcome` 同枚举） |
+| `Decision.mode` | `observe` / `auto` |
 | `Card.kind` | `approval` / `question` / `preview` / `eval_report` / `connector_auth` / `tool_result` / `schedule_created` / `system_problem` / `suggestion_chips` / `decision` |
 | `Card.state` | `pending` / `answered` / `completed` / `dismissed` / `expired` / `cancelled` |
 | `Request.kind` | `approval` / `question` / `oauth` |

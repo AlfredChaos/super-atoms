@@ -25,7 +25,7 @@ from app.domain.serialize import iso
 TARGET_TYPES = frozenset({"version", "decision", "message", "card"})
 VERDICTS = frozenset({"up", "down", "override", "resolved"})
 DECISION_FEEDBACK_VERDICTS = frozenset({"up", "down", "override"})
-DECISION_OUTCOMES = frozenset({"accept", "ignore", "stop", "would_accept"})
+DECISION_OUTCOMES = frozenset({"accept", "ignore", "stop", "would_accept", "clarify"})
 TARGET_NOT_FOUND_CODES = {
     "version": "version_not_found",
     "decision": "decision_not_found",
@@ -246,7 +246,7 @@ def create_decision_feedback(
     ):
         raise AppError(
             "validation_error",
-            "override requires correction.outcome in accept|ignore|stop|would_accept",
+            "override requires correction.outcome in accept|ignore|stop|would_accept|clarify",
             status_code=422,
             details={"field": "correction.outcome"},
         )

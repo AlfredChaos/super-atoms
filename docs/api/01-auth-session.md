@@ -134,7 +134,7 @@
 
 ### `POST /api/home/messages`
 
-需要 Cookie。首页输入入口：落到默认项目，保证默认项目/会话已存在，并按 [03-conversations.md](03-conversations.md) 的消息语义入队。
+需要 Cookie。首页输入入口：**不再固定落到默认项目**。`conversation_id` 缺省时先做一次轻量路由判定（同步、小 prompt、结构化输出 `HomeRouteDecision`），再按 [03-conversations.md](03-conversations.md) 的消息语义入队。
 
 **请求**
 
@@ -150,7 +150,7 @@
 |---|---|---|---|
 | `content` | string | 是 | 1–32,000 字符，非空 |
 | `attachment_ids` | string[] | 否 | ≤4 个同项目 `ready` 资产（上传走 `POST /api/projects/{pid}/assets`） |
-| `conversation_id` | string/null | 否 | 指定默认项目下会话；缺省使用/创建标题为「主聊天」的默认会话 |
+| `conversation_id` | string/null | 否 | owner 自有任意项目下的会话（按 owner 校验，跨 owner 或不存在返回 404 `conversation_not_found`）；缺省走路由判定 |
 
 **响应 202**（与 03 的 `POST /messages` 同构）：
 
@@ -171,9 +171,15 @@
 }
 ```
 
-- 行为：事务写 `messages(status=queued, queue_order)` + `message_attachments` + `inbox_events(source=chat|home, source_id=message.id, dedupe_key=chat:{message.id})`；响应 `202`。
-- **Issue 产生**：默认项目下的显式交付请求由 Milo/领域服务在决定执行交付工作时创建 Issue（`source` 标记 home/chat）；纯问答/解释类请求可不建 Issue。该流程是异步的，客户端通过 SSE 或 `GET /api/issues` 看到。
-- 出错：422 `empty_message` / `message_too_long` / `invalid_attachment`（非 ready/跨项目/重复/超过 4 个）、404 `asset_not_found` / `conversation_not_found`、409 `message_queue_full`。
+- **目标选择（路由规则）**：
+  - 带 `conversation_id`：直接使用该会话所属的 owner 项目，不调用路由判定；入队 `source="home"`。
+  - 不带 `conversation_id`：若 owner 只有 1 个项目、它就是 bootstrap 默认项目、且 0 会话 0 Issue、名字仍是默认占位（如「未命名项目」/「未命名项目 N」），直接复用该项目（避免首访多建空项目）。
+  - 否则同步调用 Milo 轻量路由：prompt 只包含 owner 现有项目列表（`id`/`key`/`name`/`description` 前 300 字/`status`）和用户消息，不带任何默认项目背景；规则是用户明显要修改/延续已有项目（提到项目名或明确指向）→ `existing_project` 并填 `project_id`，否则 `new_project`；不确定时倾向 `new_project`。进入调用前先做 token 预算检查（耗尽返回 429 `token_budget_exceeded` / `global_token_budget_exceeded`）；LLM 失败、输出非法或 `project_id` 不属于 owner → 回退 `new_project`。
+  - `existing_project` 且项目属于 owner：复用该项目主会话；`new_project`：新建 `Project`（`name` 取路由建议名，去空白、≤60 字，空则用默认「未命名项目 N」；`description` 取消息内容前 4000 字；其余字段与 `POST /api/projects` 默认一致），再确保标题为「主聊天」的主会话存在。
+- 行为：事务写 `messages(status=queued, queue_order)` + `message_attachments` + `inbox_events(source=home, source_id=message.id, dedupe_key=chat:{message.id})`；响应 `202`。响应结构保持 `{project_id, conversation_id, message}`。
+- **幂等**：支持 `Idempotency-Key`（24h，同 owner + 路由 + key 返回首次 202 响应）。相同 key 重放直接返回首次响应，**不会再次路由、建项目、建会话或入队消息**。
+- **Issue 产生**：目标项目下的显式交付请求由 Milo/领域服务在决定执行交付工作时创建 Issue（`source` 标记 home）；纯问答/解释类请求可不建 Issue。该流程是异步的，客户端通过 SSE 或 `GET /api/issues` 看到。
+- 出错：422 `empty_message` / `message_too_long` / `invalid_attachment`（非 ready/跨项目/重复/超过 4 个）、404 `asset_not_found` / `conversation_not_found`、409 `message_queue_full`、429 token 预算错误。
 
 ## 4. 典型调用序列
 

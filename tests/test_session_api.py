@@ -307,7 +307,11 @@ def test_home_and_home_messages(provider_configured: str) -> None:
         invalid_attachment = client.post(
             "/api/home/messages",
             headers=headers,
-            json={"content": "附件未就绪", "attachment_ids": [str(pending_asset)]},
+            json={
+                "content": "附件未就绪",
+                "attachment_ids": [str(pending_asset)],
+                "conversation_id": conversation_id,
+            },
         )
         assert invalid_attachment.status_code == 422
         assert invalid_attachment.json()["error"]["code"] == "invalid_attachment"
@@ -321,7 +325,11 @@ def test_home_and_home_messages(provider_configured: str) -> None:
                 "'queued', %s, 'queued')",
                 (default_project_id, conversation_id, 100 + index),
             )
-        full = client.post("/api/home/messages", headers=headers, json={"content": "第21条"})
+        full = client.post(
+            "/api/home/messages",
+            headers=headers,
+            json={"content": "第21条", "conversation_id": conversation_id},
+        )
         assert full.status_code == 409
         assert full.json()["error"]["code"] == "message_queue_full"
 

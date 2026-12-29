@@ -31,6 +31,7 @@ from app.agent_runtime.prompts import (
 from app.core.db import session_scope
 from app.domain.events import append_event
 from app.domain.inbox import (
+    DEFAULT_CLARIFY_REPLY,
     EXPLICIT_SOURCES,
     MAX_DECISION_TEXT,
     MILO_UNAVAILABLE_REPLY,
@@ -1104,6 +1105,9 @@ def _stream_milo_reply(
                     content = getattr(result, "content", None)
                     if isinstance(content, str) and content.strip():
                         push_delta(content)
+                    elif outcome == "clarify":
+                        fallback = (decision.reply or "").strip() or DEFAULT_CLARIFY_REPLY
+                        push_delta(fallback)
                     else:
                         failure = ("milo_empty_reply", "Milo 未返回有效回复")
     finally:

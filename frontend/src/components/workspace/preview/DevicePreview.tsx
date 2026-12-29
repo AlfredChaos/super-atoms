@@ -117,7 +117,7 @@ export function DevicePreview({
         <div
           role="status"
           data-testid="preview-loading"
-          className="absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-background/85 py-2 text-xs text-muted-foreground"
+          className="ux-delayed-enter absolute inset-x-0 top-0 z-10 flex items-center justify-center gap-2 bg-background/85 py-2 text-xs text-muted-foreground"
         >
           <span
             className="size-3 animate-spin rounded-full border-2 border-border border-t-primary"
@@ -127,7 +127,7 @@ export function DevicePreview({
         </div>
       )}
       <div
-        className="absolute"
+        className="ux-preview-stage absolute"
         style={{
           left: leftOffset,
           top: topOffset,
@@ -138,7 +138,7 @@ export function DevicePreview({
         }}
       >
         <iframe
-          key={`${url}-${device}-${frameKey}`}
+          key={`${url}-${frameKey}`}
           data-testid="preview-iframe"
           data-device={device}
           data-preview-width={designWidth}

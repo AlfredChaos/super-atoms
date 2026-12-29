@@ -109,6 +109,18 @@
     --radius-sm: 12px;
     --pill: 999px;
     --btn-radius: 999px;
+    /* Motion tokens (W10-8, Muse §3): restrained 120–220ms ease-out, transform/opacity only. */
+    --motion-fast: 120ms;
+    --motion-base: 160ms;
+    --motion-slow: 200ms;
+    --motion-drawer: 220ms;
+    /* Aliases used by Muse's review (dur-1/2/3) map onto the same scale. */
+    --dur-1: var(--motion-fast);
+    --dur-2: var(--motion-base);
+    --dur-3: var(--motion-drawer);
+    --loader-delay: 160ms;
+    --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+    --ease-out: cubic-bezier(0.25, 0.6, 0.3, 1);
     --font-sans: "Figtree Variable", "Noto Sans SC", "PingFang SC", system-ui, sans-serif;
     --font-display: "Figtree Variable", "Noto Sans SC", sans-serif;
     --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -174,6 +186,11 @@
     outline: 2px solid var(--accent);
     outline-offset: 2px;
   }
+  /* Touch: drop the grey tap flash and the legacy 300ms click delay (390×844). */
+  :where(a, button, [role="tab"], [role="button"], summary) {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -181,8 +198,10 @@
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }
@@ -253,7 +272,18 @@
 /* Activity progress bar motion only when motion is allowed. */
 @media (prefers-reduced-motion: no-preference) {
   .activity-bar-indeterminate {
-    animation: activity-indeterminate 1.5s ease-in-out infinite;
+    animation: activity-indeterminate 1.8s var(--ease-soft) infinite;
+  }
+}
+
+/* Reduced motion: a running step keeps a quiet static 40% bar instead of
+   collapsing to a full-width fill that reads as "complete". */
+@media (prefers-reduced-motion: reduce) {
+  .activity-bar-indeterminate {
+    width: 40% !important;
+    opacity: 0.55;
+    transform: none !important;
+    animation: none !important;
   }
 }
 

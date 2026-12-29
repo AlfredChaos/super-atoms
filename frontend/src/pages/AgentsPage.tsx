@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 
 import { BotAvatar } from "@/components/BotAvatar";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import { useProjectAgents } from "@/lib/config-queries";
 import { describeError } from "@/lib/error-text";
@@ -33,7 +33,7 @@ export default function AgentsPage() {
         {!projectId ? (
           <ErrorState title="无法确定默认项目" message="会话中缺少 default_project_id，请刷新页面重新建立会话。" />
         ) : agentsQuery.isLoading ? (
-          <LoadingState label="正在加载智能体列表…" />
+          <ListSkeleton rows={4} columns={2} label="正在加载智能体列表…" className="min-h-60" />
         ) : agentsQuery.error ? (
           <ErrorState
             title="无法加载智能体列表"

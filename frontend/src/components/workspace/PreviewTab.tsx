@@ -10,7 +10,7 @@ import {
   RefreshCwIcon,
   SmartphoneIcon,
 } from "lucide-react";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -153,7 +153,9 @@ export default function PreviewTab({
     : (previewPages[0] ?? "/");
   const previewFrameUrl = previewUrlForPage(previewUrl, effectivePreviewPage);
   const sandbox = previewSandboxFor(previewFrameUrl ?? previewUrl);
-  const frameIdentity = `${previewFrameUrl ?? ""}#${device}#${frameKey}`;
+  // Device switches only resize/reposition the stage; the iframe document must
+  // survive so desktop ↔ mobile keeps scroll/form state (no reload flash).
+  const frameIdentity = `${previewFrameUrl ?? ""}#${frameKey}`;
   const frameLoaded = frameState.key === frameIdentity && frameState.loaded;
   const frameError = frameState.key === frameIdentity ? frameState.error : null;
 
@@ -263,7 +265,13 @@ export default function PreviewTab({
   }
 
   if (versionsQuery.isLoading || publishQuery.isLoading) {
-    return <LoadingState label="正在加载版本与发布状态…" className="min-h-60" />;
+    return (
+      <ListSkeleton
+        rows={2}
+        label="正在加载版本与发布状态…"
+        className="min-h-60 p-3"
+      />
+    );
   }
   if (versionsQuery.error) {
     return (
@@ -467,6 +475,7 @@ export default function PreviewTab({
                 <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
                   <Button
                     size="sm"
+                    loading={publishMutation.isPending}
                     data-testid="publish-submit"
                     disabled={!targetVersion || publishMutation.isPending}
                     title={!targetVersion ? "没有已验证版本，无法发布" : undefined}
@@ -575,6 +584,7 @@ export default function PreviewTab({
                   <Button
                     size="xs"
                     variant="destructive"
+                    loading={unpublishMutation.isPending}
                     data-testid="confirm-unpublish"
                     disabled={unpublishMutation.isPending}
                     onClick={() => void confirmUnpublish()}

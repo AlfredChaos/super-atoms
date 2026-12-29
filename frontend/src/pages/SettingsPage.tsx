@@ -77,7 +77,7 @@ export default function SettingsPage({ section = "console" }: { section?: Settin
                   aria-selected={active}
                   data-testid={`settings-tab-${item.id}`}
                   className={cn(
-                    "flex items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                    "ux-press flex items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                     active
                       ? "bg-secondary font-semibold text-foreground"
                       : "text-body hover:bg-muted hover:text-foreground",
@@ -90,7 +90,12 @@ export default function SettingsPage({ section = "console" }: { section?: Settin
             })}
           </nav>
 
-          <div role="tabpanel" aria-label={SECTION_LABELS[section]} className="min-w-0 flex-1">
+          <div
+            key={section}
+            role="tabpanel"
+            aria-label={SECTION_LABELS[section]}
+            className="ux-panel-enter min-w-0 flex-1"
+          >
             <Suspense fallback={<RouteLoading label="加载设置分区…" />}>
               {section === "console" && <ConsolePage embedded />}
               {section === "eval" && <EvalPage embedded />}

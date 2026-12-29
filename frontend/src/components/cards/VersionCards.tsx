@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import { CardError, CardShell } from "@/components/cards/CardShell";
+import { StatusToast } from "@/components/status-ui";
 import { asString, checkEvidenceText, checkName, checkResult } from "@/components/cards/helpers";
 import type { CardRenderProps } from "@/components/cards/types";
 import { Button } from "@/components/ui/button";
@@ -242,6 +243,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
         <Button
           size="xs"
           variant="outline"
+          loading={busy === "current"}
           disabled={!versionId || blocked || !actions.setCurrentVersion || !conversationId || busy !== null}
           onClick={() => void setCurrent()}
         >
@@ -249,6 +251,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
         </Button>
         <Button
           size="xs"
+          loading={busy === "publish"}
           disabled={!versionId || blocked || !actions.publishVersion || busy !== null}
           onClick={() => void publish()}
         >
@@ -265,7 +268,11 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
         </p>
       )}
       {notice && (
-        <p role="status" className="text-xs text-success">
+        <StatusToast
+          tone="success"
+          onDismiss={() => setNotice(null)}
+          className="px-2.5 py-1.5"
+        >
           {notice}
           {publishedUrl && (
             <>
@@ -281,7 +288,7 @@ export function PreviewCard({ card, payload, state, actions, version, conversati
               </a>
             </>
           )}
-        </p>
+        </StatusToast>
       )}
       {error && <CardError message={error} />}
       {evalOpen && (

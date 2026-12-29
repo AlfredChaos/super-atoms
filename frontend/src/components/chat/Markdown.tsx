@@ -122,7 +122,7 @@ export function Markdown({ content, streaming = false, className }: MarkdownProp
         <span
           data-testid="streaming-caret"
           aria-hidden="true"
-          className="ml-0.5 inline-block h-[1.05em] w-[0.42rem] translate-y-[0.15em] animate-pulse rounded-[1px] bg-primary align-baseline"
+          className="ux-caret ml-0.5 inline-block h-[1.05em] w-[0.42rem] translate-y-[0.15em] rounded-[1px] bg-primary align-baseline"
         />
       )}
     </div>

@@ -157,7 +157,7 @@ export default function ConsolePage({ embedded = false }: { embedded?: boolean }
                 aria-selected={active}
                 data-testid={`console-tab-${item.id}`}
                 onClick={() => selectTab(item.id)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs transition-colors ${
+                className={`ux-press flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
                   active
                     ? "bg-secondary font-medium text-foreground"
                     : "text-body hover:bg-muted hover:text-foreground"
@@ -193,8 +193,10 @@ export default function ConsolePage({ embedded = false }: { embedded?: boolean }
           />
         ) : (
           <div
+            key={tab}
             role="tabpanel"
             aria-label={CONSOLE_TABS.find((item) => item.id === tab)?.label}
+            className="ux-panel-enter"
           >
             {tab === "needs-you" && (
               <NeedsYouPanel
@@ -220,7 +222,7 @@ export default function ConsolePage({ embedded = false }: { embedded?: boolean }
                         aria-selected={active}
                         data-testid={`inbox-segment-${item.id}`}
                         onClick={() => selectInboxView(item.id)}
-                        className={`rounded-full px-3 py-1 text-xs transition-colors ${
+                        className={`ux-press rounded-full px-3 py-1 text-xs ${
                           active
                             ? "bg-secondary font-medium text-foreground"
                             : "text-body hover:bg-muted hover:text-foreground"

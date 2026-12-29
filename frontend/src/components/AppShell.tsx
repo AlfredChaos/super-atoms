@@ -12,6 +12,7 @@ import {
   SIDEBAR_MIN_WIDTH,
   clampSidebarWidth,
 } from "@/lib/layout";
+import { useDialogFocus } from "@/lib/use-dialog-focus";
 import { isBooleanValue, isFiniteNumber, usePersistedState } from "@/lib/use-persisted-state";
 import { useMediaQuery } from "@/lib/use-media-query";
 
@@ -29,6 +30,9 @@ export function AppShell() {
   const narrow = useMediaQuery(NARROW_QUERY);
   const location = useLocation();
   const [navOpen, setNavOpen] = useState(false);
+  const [resizing, setResizing] = useState(false);
+  const narrowNavRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(narrowNavRef, narrow && navOpen);
   const [sidebarCollapsed, setSidebarCollapsed] = usePersistedState(
     LAYOUT_STORAGE_KEYS.sidebarCollapsed,
     false,
@@ -66,6 +70,7 @@ export function AppShell() {
     const startWidth = effectiveSidebarWidth;
     const previousCursor = document.body.style.cursor;
     document.body.style.cursor = "col-resize";
+    setResizing(true);
     const onMove = (moveEvent: globalThis.PointerEvent) => {
       setSidebarWidth(clampSidebarWidth(startWidth + moveEvent.clientX - startX));
     };
@@ -74,6 +79,7 @@ export function AppShell() {
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
       document.body.style.cursor = previousCursor;
+      setResizing(false);
       resizeCleanupRef.current = null;
     };
     resizeCleanupRef.current = cleanup;
@@ -129,17 +135,18 @@ export function AppShell() {
         {navOpen && (
           <div className="fixed inset-0 z-50 lg:hidden" data-testid="narrow-nav-overlay">
             <div
-              className="absolute inset-0 bg-black/30"
+              className="ux-scrim-enter absolute inset-0 bg-black/30"
               aria-hidden="true"
               onClick={() => setNavOpen(false)}
             />
             <div
               id="narrow-nav-drawer"
+              ref={narrowNavRef}
               role="dialog"
               aria-modal="true"
               aria-label="全局导航面板"
               data-testid="narrow-nav-drawer"
-              className="absolute inset-y-0 left-0 flex w-[260px] max-w-[85vw] bg-background shadow-xl"
+              className="ux-drawer-enter absolute inset-y-0 left-0 flex w-[260px] max-w-[85vw] bg-background shadow-xl"
             >
               <GlobalNav className="w-full" />
             </div>
@@ -167,6 +174,7 @@ export function AppShell() {
         <GlobalNav
           style={{ width: effectiveSidebarWidth }}
           collapsed={sidebarCollapsed}
+          resizing={resizing}
           onToggleCollapse={() => setSidebarCollapsed((collapsed) => !collapsed)}
         />
         {!sidebarCollapsed && (

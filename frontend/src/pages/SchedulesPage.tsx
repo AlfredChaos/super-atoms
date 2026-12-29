@@ -4,7 +4,7 @@ import { ClockIcon, PencilIcon, PlayIcon, PlusIcon, Trash2Icon } from "lucide-re
 import { BotAvatar } from "@/components/BotAvatar";
 import { ScheduleForm } from "@/components/config/ScheduleForm";
 import { ErrorBanner, SuccessBanner } from "@/components/config/ui";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
@@ -200,7 +200,7 @@ export default function SchedulesPage() {
         {!activeProjectId ? (
           <ErrorState title="无法确定默认项目" message="会话中缺少 default_project_id，请刷新页面重新建立会话。" />
         ) : schedulesQuery.isLoading ? (
-          <LoadingState label="正在加载定时任务…" />
+          <ListSkeleton rows={3} label="正在加载定时任务…" className="min-h-60" />
         ) : schedulesQuery.error ? (
           <ErrorState
             title="无法加载定时任务"

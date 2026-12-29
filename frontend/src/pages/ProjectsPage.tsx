@@ -8,7 +8,7 @@ import {
   ProjectPriorityTag,
   ProjectStatusPill,
 } from "@/components/project/ProjectBadges";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -205,7 +205,9 @@ export default function ProjectsPage() {
           </p>
         )}
 
-        {projectsQuery.isLoading && <LoadingState label="正在加载项目…" className="min-h-60" />}
+        {projectsQuery.isLoading && (
+          <ListSkeleton rows={3} label="正在加载项目…" className="min-h-60" />
+        )}
         {projectsQuery.error && (
           <ErrorState
             title="项目列表加载失败"

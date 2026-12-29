@@ -48,7 +48,7 @@ export function RunStepRow({ agentKey, title, status, detail, durationMs, stepIn
             : status === "failed"
               ? "bg-destructive"
               : status === "working" || status === "running"
-                ? "animate-pulse bg-warning"
+                ? "ux-breathe-dot bg-warning"
                 : "bg-muted-foreground/50",
         )}
         aria-hidden="true"

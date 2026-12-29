@@ -3,6 +3,7 @@ import { ChevronRightIcon, PlusIcon } from "lucide-react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { cn } from "cn";
 
+import { Skeleton } from "@/components/states";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { pickDefaultConversation } from "@/lib/conversation";
 import { newIdempotencyKey } from "@/lib/contract";
@@ -74,7 +75,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
                 title={`${label} · ${countLabel}`}
                 aria-current={activeProject ? "page" : undefined}
                 className={cn(
-                  "mx-auto flex size-8 items-center justify-center rounded-lg text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  "ux-press mx-auto flex size-8 items-center justify-center rounded-lg text-xs font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   activeProject
                     ? "bg-secondary text-foreground"
                     : "text-body hover:bg-muted hover:text-foreground",
@@ -112,7 +113,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
           title={expanded ? "收起对话" : "展开对话"}
           data-testid={`project-toggle-${project.id}`}
           onClick={() => setExpanded(!expanded)}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          className="ux-press flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-background/70 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ChevronRightIcon
             className={cn(
@@ -125,7 +126,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
         <Link
           to={projectPath}
           aria-current={onProjectDetail ? "page" : undefined}
-          className="min-w-0 flex-1 rounded-md py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="ux-press min-w-0 flex-1 rounded-md py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <span className="block truncate text-[12.5px] font-semibold leading-tight text-foreground">
             {label}
@@ -144,7 +145,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
           disabled={createConversation.isPending}
           data-testid={`new-conversation-${project.id}`}
           onClick={handleCreateConversation}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none transition-all hover:bg-background/70 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 disabled:opacity-50"
+          className="ux-press flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 outline-none transition-all hover:bg-background/70 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring group-hover:opacity-100 disabled:opacity-50"
         >
           <PlusIcon className="size-3.5" aria-hidden="true" />
         </button>
@@ -163,10 +164,14 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
         <div
           role="group"
           aria-label={`${label} 的对话`}
-          className="ml-3 mt-0.5 flex flex-col gap-px border-l border-border/70 pl-3"
+          className="ux-collapse-enter ml-3 mt-0.5 flex flex-col gap-px border-l border-border/70 pl-3"
         >
           {conversationsQuery.isLoading && (
-            <span className="px-2 py-1.5 text-[11px] text-muted-foreground">正在加载对话…</span>
+            <div role="status" aria-busy="true" className="flex flex-col gap-1.5 px-2 py-1.5">
+              <span className="sr-only">正在加载对话…</span>
+              <Skeleton className="h-3 w-[72%] rounded-full" />
+              <Skeleton className="h-3 w-[54%] rounded-full" />
+            </div>
           )}
           {conversationsQuery.error && (
             <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] text-muted-foreground">
@@ -174,7 +179,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
               <button
                 type="button"
                 onClick={() => void conversationsQuery.refetch()}
-                className="rounded-full border border-border px-2 py-0.5 text-[10.5px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                className="ux-press rounded-full border border-border px-2 py-0.5 text-[10.5px] text-body outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
               >
                 重试
               </button>
@@ -195,7 +200,7 @@ export function NavProjectItem({ project, collapsed, expanded, setExpanded }: Na
                 data-conversation-id={conversation.id}
                 data-active={active ? "true" : undefined}
                 className={cn(
-                  "block truncate rounded-lg px-2 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  "ux-press block truncate rounded-lg px-2 py-1.5 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "bg-secondary font-semibold text-foreground"
                     : "text-muted-foreground hover:bg-muted hover:text-foreground",

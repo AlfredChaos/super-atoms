@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUpIcon, FolderPlusIcon, PaperclipIcon, XIcon } from "lucide-react";
 
 import { BotAvatar } from "@/components/BotAvatar";
-import { ErrorState, LoadingState } from "@/components/states";
+import { ErrorState, HomeSkeleton } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
 import { newIdempotencyKey } from "@/lib/contract";
@@ -116,8 +116,8 @@ export default function HomePage() {
 
   if (homeQuery.isLoading) {
     return (
-      <div data-testid="home-page" className="flex h-full w-full items-center justify-center">
-        <LoadingState label="正在加载首页…" />
+      <div data-testid="home-page" className="h-full w-full">
+        <HomeSkeleton label="正在加载首页…" />
       </div>
     );
   }

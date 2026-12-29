@@ -91,7 +91,7 @@ Fast Path（`app/worker/inbox_processor.py`，零 LLM）：
 | `ignore` | 闲聊/反馈/问题/Milo 可直接用工具处理的请求 | 不建 Ticket；写 decision + 决定卡；显式消息触发 Milo 对话轮（可调工具）并完成消息 |
 | `stop` | owner 要求停止当前工作 | 不建 Ticket；消息 `cancelled`；写 decision/卡 |
 | `would_accept` | 仅 `observe` 模式：自动模式下本会接受 | 只留审计与卡，不建 Ticket |
-| `clarify` | **W9-A 设计新增**：信息不足先澄清，不接单、不建 Issue/Ticket | **尚未合入 `main` 后端**：`prompts.MiloOutcome` 当前只有前 4 个；前端 `DecisionCard`/`format.ts` 已预留 `clarify: 需要澄清` 文案与配色。W9-A 合入后核对 `decisions.outcome` 约束、triage 提示词与 Eval 标答 |
+| `clarify` | **W9-A（`9cc8b56`）已合入**：信息不足先澄清，不接单、不建 Issue/Ticket | `prompts.MiloOutcome` 含 `clarify`；`decisions.outcome` 的 CHECK 约束 `ck_decisions_outcome_valid` 含 `clarify`（迁移 `0007_milo_clarify_outcome`）；`build_milo_decision_prompt` 与 `build_milo_chat_instructions` 已更新 clarify 语义；`finalize_decision` 对 clarify 不建 Ticket/Issue、写 decision 与决定卡、消息置 `completed`，显式消息进入 Milo 对话轮提问（流式失败回退 `DEFAULT_CLARIFY_REPLY`）。`triage-20` 未新增 clarify 标答，mock eval 仍 exit 0 |
 
 **模式换算**（`_effective_outcome`）：显式 chat/home 事件把 `would_accept` 归为 `accept`；非显式事件在 `observe` 模式下把 `accept` 归为 `would_accept`。`auto` 模式才允许推断事件真正建 Ticket。显式请求在 `observe`/`auto` 下都有效。
 
@@ -205,7 +205,7 @@ stateDiagram-v2
 | `always_allow` | `_append_always_allow_rule` 向 `policies.rules` 追加 `type=always_allow` 规则（上限 100 条 / 32KB），可撤销；只在 owner 项目生效 |
 | 写工具审批 | 连接器写工具（`write_policy=approval`）构造为 Agno `requires_confirmation_tools`；未批准不执行；`write_policy=deny` 直接不构造该工具 |
 | 请求过期 | Watchdog `_expire_requests` 把过期 pending 请求标记 `expired` 并把卡片标 `expired` |
-| OAuth | 当前 `CONNECTOR_PROVIDER=mock`：mock 授权回调把账号置 `connected` + `is_mock=true`；`composio` 的真实 token exchange 尚未实现（`_finish_oauth_success` 返回 503 `connector_unavailable`），见 [连接器文档](prompting-skills-connectors.md) |
+| OAuth | `CONNECTOR_PROVIDER=composio`（W9-C `fc27a49`）：Composio connect link → 回调校验 connected account `ACTIVE` + slug 匹配 → 创建 Session MCP（`POST /api/v3.1/tool_router/session`）并置 `connected`、`is_mock=false`；mock 授权回调保留用于开发/测试（账号 `is_mock=true`）。真实 API 冒烟通过；**浏览器 OAuth 同意往返未实测**，见 [连接器文档](prompting-skills-connectors.md) |
 
 ---
 
@@ -241,8 +241,8 @@ stateDiagram-v2
 | 闸门 | 位置 | 已实现 | 缺口 |
 |---|---|---|---|
 | 人工验收 Issue | `issues.status` `in_review → done` | 领域投影 + Issue 抽屉按钮 + PATCH | Milo `update_issue` 未禁止 `done`（见 §4） |
-| 写工具审批 | MCP 写工具 / `requires_confirmation_tools` | 卡片 + `/api/requests/{id}/respond` + `always_allow` 规则 | 真实 Composio 写工具端到端未验证（mock 路径已验证） |
-| OAuth 授权 | `connector_auth` 卡 / OAuth 回调 | mock 完整；真实 Composio 返回 503 | 真实 OAuth 未实现（W9-C 见 [连接器文档](prompting-skills-connectors.md)） |
+| 写工具审批 | MCP 写工具 / `requires_confirmation_tools` | 卡片 + `/api/requests/{id}/respond` + `always_allow` 规则 | 真实 Composio 写工具审批未在真实环境端到端验证（真实只读调用冒烟通过；mock 路径已验证） |
+| OAuth 授权 | `connector_auth` 卡 / OAuth 回调 | mock 完整；真实 Composio（`fc27a49`）connect link → 回调校验 ACTIVE → Session MCP 已实现，真实 API 冒烟通过 | 浏览器 OAuth 同意往返未实测 |
 | 发布上线 | `POST /publish`（owner 显式） | verified 校验、slug 锁定、entry_route 校验 | 无审批卡，由 owner 直接按钮触发（有意设计） |
 | 停止 | STOP | `cancel_requested_at` + 取消消息 + 保留 draft | 真实运行中 UI 停止已在 W4 验证，但极端竞态靠测试覆盖 |
-| W9-A 澄清 | Milo triage `clarify` | 前端文案已预留 | 后端枚举/提示词/Eval 待 W9-A 合入 |
+| W9-A 澄清 | Milo triage `clarify` | 已合入（`9cc8b56`）：MiloOutcome/迁移 0007/提示词/对话轮；clarify 不建 Ticket/Issue | `triage-20` 未新增 clarify 标答 |

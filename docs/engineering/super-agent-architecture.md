@@ -138,12 +138,12 @@
 | 优先级 | 缺口 | 影响 | 建议 |
 |---|---|---|---|
 | P0 | 项目记忆 `notes` 未注入提示词 | `remember` 写入后模型看不到；记忆功能名不副实 | 在 Milo triage/chat 快照读 `memory_files` 并传 `memory_notes`；补测试 |
-| P0 | `clarify` 未合入后端（W9-A） | 信息不足时只能 accept 或 ignore；前端已有文案 | 合入 W9-A 后核对枚举/提示词/Eval 并补 ADR-0018 实现状态 |
+| ~~P0~~ 已合入 | `clarify` 已合入（W9-A `9cc8b56`） | 信息不足时可先澄清；不建 Ticket/Issue、消息 `completed`、Milo 对话轮提问 | 遗留：`triage-20` 未新增 clarify 标答，mock eval 仍 exit 0 |
 | P0 | Milo `update_issue` 可写 `done` | 人工验收闸门只在 UI 约定，无代码禁止 | 工具层拒绝 `status=done`（或仅 owner 明确指示才允许）并补测试 |
 | P1 | Eval 运行时准入未接 | 准入质量无门禁 | 阶段 2 |
 | P1 | Watchdog 无 LLM 判断 | 只能发现超时，发现不了“跑偏/空转” | 阶段 2 引入只读分析事件，不直接改状态 |
 | P1 | 无 DB 级 run 准入/多副本验证 | 扩展 worker 副本有限制 | 启用 `lock_run_admission` 或令牌表 |
-| P1 | 真实 Composio / AIGC / 暂停 HITL 浏览器恢复 | 外部能力未验收 | W9-C 与后续验收清单 |
+| P1 | 真实 Composio 浏览器 OAuth 同意往返 / 真实 AIGC / 暂停 HITL 浏览器恢复 | 真实 Composio（W9-C `fc27a49`）已合入：`COMPOSIO_API_KEY`（URL 模板已废弃）+ connect link → 回调校验 ACTIVE → `POST /api/v3.1/tool_router/session`（direct-tools 预设 + connected_accounts）拿 MCP URL → MCPTools + `x-api-key`；真实 API 冒烟通过（auth config 解析 / connect link / Session MCP probe / GMAIL_FETCH_EMAILS 真实调用） | 未验证：浏览器 OAuth 同意往返、真实 AIGC、暂停 HITL 浏览器恢复；真实写工具审批端到端未验证 |
 | P2 | 无 Scout 执行链路、无投机执行、无 A2A | 与 DeepSeek Harness 的差距 | 按阶段 2/3 推进 |
 
 ---

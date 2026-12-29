@@ -12,6 +12,14 @@ Super Atoms 的上下文是**按角色手工组装、按字段硬截断、全部
 
 ## 1. 上下文组装：每个角色拿到什么
 
+```mermaid
+flowchart LR
+  EV["事件 / Ticket / Version"] --> MILO["Milo<br/>triage：Policy + 项目背景 + 事件<br/>chat：Soul + 最近 12 条 + 24 工具"]
+  EV --> NOVA["Nova<br/>任务 + 验收 + 基线文件名<br/>文件内容由 file.* 按需读取"]
+  EV --> PIP["Pip<br/>清单 + 硬规则（权威）+ 页面验证报告"]
+  MEM["项目记忆四文件<br/>notes 注入尚未接线（见 §0）"] -.-> MILO
+```
+
 提示词模板集中在 `app/agent_runtime/prompts.py`；快照组装在 `app/worker/inbox_processor.py`（Milo）、`app/worker/attempt.py`（Nova）、`app/worker/version_pipeline.py`（Pip）。所有结构输出都经 `parse_structured_output()` 严格校验（Agno 3.3.6 在 `output_schema` 失败时会静默降级为纯文本，不能依赖框架）。
 
 | 角色 / 轮次 | 提示词构造 | 注入内容 | 硬截断（代码常量） |

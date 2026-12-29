@@ -47,4 +47,4 @@
 - 全新 owner 的默认项目初始对话数为 0（空项目），因此「项目分组展开显示对话」的对话是在点击 `新建会话` 后验证的：分组内新增并显示 `新会话` 节点，同时 URL 更新为 `?conversation=<uuid>`。
 - 本目录验证针对部署后的线上真实 UI；未运行完整 `Nova` 生成链路（按任务约束只发送一次 `你好`，未修改任何 Secret）。
 - `checks.json` 中 `projectId`/`conversationId`/`decisionsApi.latest.id` 为内部 UUID，不是认证凭据；未记录 Cookie、token、API key 或连接串。
-- 部署过程、CI run、镜像 digest、备份与回滚见 `docs/implementation/deploy.md` §15。
+- 部署过程、CI run、镜像 digest、备份与回滚见 `docs/implementation/deploy-log.md` §15。

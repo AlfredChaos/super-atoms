@@ -1,6 +1,6 @@
 # 1. 引言与目标
 
-> **依据**：`docs/proposal.md` v0.5（2026-12-28）；ADR-0001–ADR-0016；API 契约见 [`docs/api/`](../api/README.md)；本页对应 ARC42 第 1 章。
+> **依据**：`docs/proposal.md` v1.0（收敛版）；ADR-0001–0020；API 契约见 [`docs/api/`](../api/README.md)；本页对应 ARC42 第 1 章。
 
 ## 1.1 系统是什么
 
@@ -51,7 +51,7 @@
 | 24 小时墙钟 | 48 小时提交窗口内完成，T0 = 施工开始 | **T0 2 小时 spike 必须先过**；先冻结 OpenAPI / SSE 卡片协议 / DB 表 / run↔ticket seam，再并行施工 |
 | 目标 150 分 | 不满足 demo 级，要有真实 Agent 机制与工程深度 | 引入 Agno SDK + AgentOS、Procrastinate、多文件构建、页面验证、Provider Registry、Eval 2.0 |
 | AI coding 并行 | 研发 bots 可并行工作 | 契约优先；模块边界清晰；所有模块可独立测试 |
-| 砍单线 | 见 proposal §10.2 | 每项关键能力有降级路径（SDK-only、静态多文件、主域 path、列表视图） |
+| 砍单线 | 见 [implementation/plan.md](../implementation/plan.md) §8 | 每项关键能力有降级路径（SDK-only、静态多文件、主域 path、列表视图） |
 
 ## 2.2 技术约束
 
@@ -122,4 +122,4 @@ flowchart LR
   A9 --> A7
 ```
 
-*读图：约束分别落到具体架构决定；这些决定的序列化记录见 ADR-0001–0016，T0 验证失败时按 §6.8 / §7.3 的回退路径切换。*
+*读图：约束分别落到具体架构决定；这些决定的序列化记录见 ADR-0001–0020，T0 验证失败时按 §6.8 / §7.3 的回退路径切换。*

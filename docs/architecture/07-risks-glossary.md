@@ -15,7 +15,7 @@
 | R7 | 单 PostgreSQL 故障（无 HA） | 低 | 高 | DB 不可用、连接耗尽 | 单点已接受；备份/PITR 由 SRE（T0）；发布前备份；后续托管实例 |
 | R8 | 外部配置（Composio / 模型供应商 / AIGC）验收阶段才接通，现场才发现问题 | 中 | 中 | 验收时鉴权/协议不一致 | 按官方文档实现接口；Provider Registry 可配置；mock MCP/AIGC 同协议；验收清单一早列出并实测，不提前声称已接通 |
 | R9 | 单级通配证书 / Ingress Host 路由不通过 | 低 | 中 | `hello` / `pv-test` 子域 TLS 失败 | T0 先测；回退主域 `/s/<slug>`（安全降级并写明） |
-| R10 | 24h 并行集成失败 / 契约漂移 | 中 | 高 | T+10 主链路未通、前后端字段不一致 | T0 冻结 OpenAPI/SSE/DB/seam；类型生成；merge gate；砍单线（proposal §10.2） |
+| R10 | 24h 并行集成失败 / 契约漂移 | 中 | 高 | T+10 主链路未通、前后端字段不一致 | T0 冻结 OpenAPI/SSE/DB/seam；类型生成；merge gate；砍单线（[implementation/plan.md](../implementation/plan.md) §8） |
 | R11 | 缓存/状态错乱：前端把本地乐观状态当真相 | 中 | 中 | 重复回答、卡片状态回退 | SSE 重放以 DB 为准；幂等回答；服务端状态机；越权测试 |
 | R12 | 开源许可/依赖爆炸（tldraw、LiteLLM 等误引） | 低 | 中 | 许可检查失败、体积膨胀 | ADR-0005 白名单；依赖评审；`THIRD_PARTY_NOTICES`；复制式 MIT 保留许可 |
 | R13 | 资产存储不可用或数据不一致（画布节点在、文件丢失；发布页破图） | 中 | 中 | 上传失败、`storage_key` 404、删除后被引用资产消失 | P0 `LocalDirAssetStore` + 共享 PVC（跨 Pod 必须共享）；P1 `AssetStore` 切换 S3；`version_assets` 引用/归档规则；上传校验与重试；备份覆盖 `DATA_DIR` 与 DB（ADR-0010） |

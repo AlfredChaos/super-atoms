@@ -182,7 +182,20 @@
 
 ### SSE 事件类型
 
-`hello`、`resync`、`project.updated`、`issue.created`、`issue.updated`、`issue.dispatched`、`issue.dependencies.updated`、`conversation.created`、`conversation.updated`、`conversation.team.updated`、`message.created`、`message.delta`、`message.updated`、`ticket.created`、`ticket.updated`、`assignment.created`、`assignment.updated`、`run.step`、`bot.status`、`card.created`、`card.updated`、`request.created`、`request.updated`、`version.created`、`version.updated`、`version.restored`、`preview.updated`、`build.updated`、`publish.updated`、`asset.created`、`asset.updated`、`asset_job.created`、`asset_job.updated`、`canvas.updated`、`agent.updated`、`schedule.created`、`schedule.updated`、`schedule.deleted`、`inbox.created`、`decision.created`、`eval.updated`、`feedback.created`、`system.notice`。payload 见 [10-events-sse.md](10-events-sse.md)。
+| 分组 | 事件 |
+|---|---|
+| 连接与控制 | `hello` · `resync` · `system.notice` |
+| 项目 | `project.updated` |
+| Issue | `issue.created` · `issue.updated` · `issue.dispatched` · `issue.dependencies.updated` |
+| 会话与消息 | `conversation.created` · `conversation.updated` · `conversation.team.updated` · `message.created` · `message.delta` · `message.updated` |
+| 工单与运行 | `ticket.created` · `ticket.updated` · `assignment.created` · `assignment.updated` · `run.step` · `bot.status` |
+| 卡片与请求 | `card.created` · `card.updated` · `request.created` · `request.updated` |
+| 版本 / 预览 / 发布 | `version.created` · `version.updated` · `version.restored` · `preview.updated` · `build.updated` · `publish.updated` |
+| 资产与画布 | `asset.created` · `asset.updated` · `asset_job.created` · `asset_job.updated` · `canvas.updated` |
+| Agent / 定时 | `agent.updated` · `schedule.created` · `schedule.updated` · `schedule.deleted` |
+| 收件箱 / 决策 / Eval | `inbox.created` · `decision.created` · `eval.updated` · `feedback.created` |
+
+payload 见 [10-events-sse.md](10-events-sse.md)。
 
 ## 4. 校验与权限速查
 

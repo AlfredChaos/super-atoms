@@ -7,7 +7,7 @@
 | 项 | 值 |
 |---|---|
 | 线上地址 | `https://super-atoms.alfred-develop.online` |
-| 线上 SHA | `db80abd371295c2233ad90d567fb7f9b82ac4c67`（部署记录 `docs/implementation/deploy.md §21`，Pod 新起于 `2026-12-28T18:16:44Z`；本轮运行开始于 `18:22:55Z`，确认在部署之后） |
+| 线上 SHA | `db80abd371295c2233ad90d567fb7f9b82ac4c67`（部署记录 `docs/implementation/deploy-log.md §21`，Pod 新起于 `2026-12-28T18:16:44Z`；本轮运行开始于 `18:22:55Z`，确认在部署之后） |
 | 匿名身份模式 | `DEMO_SHARED_OWNER=true`（`GET /api/session` 的 `features.demo_shared_owner === true`），所有访客共享同一 owner |
 | 系统 Provider | `openai_like` / `deepseek-flash`（`/health/ready` 200，`default_model=deepseek-flash`） |
 | 浏览器 | Playwright 1.63.0 + Chromium headless-shell 1255，视口 1440×900，`zh-CN`；每个阶段全新匿名 context（共享 owner 下等价于新访客） |

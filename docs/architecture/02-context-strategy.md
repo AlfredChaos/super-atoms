@@ -1,6 +1,6 @@
 # 3. 上下文与范围
 
-> **对应 ARC42 §3**；上游依据：`docs/proposal.md` v0.5 §1–§6、ADR-0002–0016、API [`docs/api/`](../api/README.md)。
+> **对应 ARC42 §3**；上游依据：`docs/proposal.md` v1.0 §1–§6、ADR-0002–0020、API [`docs/api/`](../api/README.md)。
 
 ## 3.1 C4 Level 1 系统上下文
 

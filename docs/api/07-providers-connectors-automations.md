@@ -270,7 +270,14 @@ Agent 对连接器/媒体工具的授权见 [04-agents-skills.md](04-agents-skil
 
 ### `POST /api/schedules/{schedule_id}/run-now`
 
-手动触发一次（不改 `next_run_at`；用于测试/立即巡检）。仅 enabled 的 schedule？为便于调试，允许 disabled 也触发？决定：**disabled 返回 409 `schedule_disabled`**（先启用）；**202** `{"event_id": "ev_...", "queued": true}`；事件 source=`schedule`，payload 标记 `triggered_by:"manual"`；按项目 `accept_mode/observe/auto` 进入 Milo（显式触发？仍按 schedule 推断来源；`observe` 模式只 would_accept？手动 run-now 应视为显式 owner 动作，应执行；define `source=schedule`, `explicit=true` payload; Fast Path treats `explicit=true` effective regardless of accept_mode). Good.
+手动触发一次（不改 `next_run_at`；用于测试 / 立即巡检）。
+
+| 项 | 规则 |
+|---|---|
+| 前置 | 仅 enabled 的 schedule；disabled 返回 **409 `schedule_disabled`** |
+| 成功 | **202** `{"event_id": "ev_...", "queued": true}` |
+| 事件 | `source=schedule`，payload 标记 `triggered_by:"manual"`、`explicit:true` |
+| 准入 | 视为显式 owner 动作；Fast Path 对 `explicit=true` 直接生效，不受 `accept_mode=observe` 抑制 |
 
 ### `POST /api/schedules/preview`
 

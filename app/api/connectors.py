@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_owner_token_hash
 from app.api.schemas import ErrorEnvelope
-from app.api.schemas_connectors import ConnectorConnectRequest
+from app.api.schemas_connectors import (
+    ConnectorConnectMockResponse,
+    ConnectorConnectOAuthResponse,
+    ConnectorConnectRequest,
+    ConnectorOAuthCallbackResponse,
+)
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.domain.connectors import (
@@ -77,7 +82,20 @@ def get_account(
 
 @router.post(
     "/api/connectors/accounts/connect",
-    responses={**_UNAUTH, **_VALIDATION, 503: {"model": ErrorEnvelope}},
+    status_code=201,
+    responses={
+        **_UNAUTH,
+        **_VALIDATION,
+        201: {
+            "model": ConnectorConnectMockResponse,
+            "description": "Mock mode: account connected immediately (DEMO_TOOLS_ENABLED=true)",
+        },
+        202: {
+            "model": ConnectorConnectOAuthResponse,
+            "description": "OAuth flow started; open auth_url",
+        },
+        503: {"model": ErrorEnvelope},
+    },
     summary="Start a connector connection (mock immediate or OAuth 202)",
 )
 def post_connect(
@@ -113,7 +131,29 @@ def mock_authorize(
 
 @router.get(
     "/api/connectors/oauth/callback",
-    responses={400: {"model": ErrorEnvelope}, 503: {"model": ErrorEnvelope}},
+    responses={
+        200: {
+            "model": ConnectorOAuthCallbackResponse,
+            "description": (
+                "JSON branch (Accept: application/json): ok=true with account, "
+                "or ok=false with error"
+            ),
+        },
+        302: {
+            "description": (
+                "Browser branch: redirect to dashboard with "
+                "?connector=<toolkit>&status=<connected|error>"
+            ),
+            "headers": {
+                "Location": {
+                    "description": "Dashboard URL with connector status query params",
+                    "schema": {"type": "string"},
+                }
+            },
+        },
+        400: {"model": ErrorEnvelope},
+        503: {"model": ErrorEnvelope},
+    },
     summary="Public OAuth callback (state-bound, one-time)",
 )
 def oauth_callback(

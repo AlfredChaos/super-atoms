@@ -271,6 +271,13 @@ def get_ticket(
     response_model=TicketStopResponse,
     response_model_exclude_none=True,
     responses={
+        202: {
+            "model": TicketStopResponse,
+            "description": (
+                "Active ticket is stopping (stopping=true; "
+                "finalized asynchronously by worker)"
+            ),
+        },
         401: {"model": ErrorEnvelope},
         403: {"model": ErrorEnvelope},
         404: {"model": ErrorEnvelope},

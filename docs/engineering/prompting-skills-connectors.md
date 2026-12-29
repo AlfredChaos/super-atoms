@@ -17,7 +17,7 @@
 | 层 | 内容 | 拼装位置 | 可配置面 |
 |---|---|---|---|
 | ① 系统模板（角色 + 规则） | Milo/Nova/Pip/Scout 的角色、边界、工具使用、非阻塞规则；Pip 硬规则权威性；Nova 只能通过文件工具工作 | `prompts.py`（`build_milo_*` / `build_nova_instruction_prompt` / `build_pip_judge_prompt`）；`templates.py` 模板 `instructions` | 项目对 Agent 的 `instructions`（≤32,000 字符）可**补充**，不能突破工具白名单/安全边界（Milo：冲突时以后者为准） |
-| ② Soul 人设 | `agent_definitions.soul`，以 `## 人设（Soul）` 追加 | `prompts.soul_section()`；Milo 对话指令和 `factory.compose_instructions()` 均拼接；Pip / 结构化 triage 不拼 Soul | `/agents` 页 Soul 卡片可编辑（≤4,000 字符，迁移 `0005_agent_soul`）；非空才出现小节；修改 `revision++` 使缓存失效 |
+| ② Soul 人设 | `agent_definitions.soul`，以 `## 人设（Soul）` 追加 | `prompts.soul_section()`；Milo 对话指令（`build_milo_chat_instructions`）与 `factory.compose_instructions()` 均拼接——后者覆盖 Nova、Pip（`version_pipeline` 以 `{"key":"pip"}` 调 `runtime.start_run`）及所有经 factory 构建的 Agent；**结构化 triage 的 `build_milo_decision_prompt()` 不拼 Soul** | `/agents` 页 Soul 卡片可编辑（≤4,000 字符，迁移 `0005_agent_soul`）；非空才出现小节；修改 `revision++` 使缓存失效 |
 | ③ 项目背景 | 项目 JSON（id/key/name/description/status/priority/tags 等），作为**不可信数据**，显式声明不是指令 | Milo triage 800 字符、Milo chat 2000、Nova 1200；Pip 无项目背景 | 项目描述（≤4000 字符）可在项目页/工具修改 |
 | ④ 任务 | 当前事件（Milo）或 Ticket mandate（goal/acceptance/约束）；Issue 来源时取 Issue 标题/描述/验收清单 | `_build_milo_snapshot`、`_nova_task_text`、`version_pipeline` | Issue/Ticket 字段与指令（可经 API/UI/Milo 工具） |
 | ⑤ 记忆 | 项目记忆 `notes` 的提示词槽位（`memory_notes[:8000]`） | `build_milo_decision_prompt` / `build_milo_chat_prompt` 参数；**当前 Worker 调用未传**（见 [context-and-memory](context-and-memory.md) §4） | `/settings/console` 记忆编辑；Milo `remember` 工具 |

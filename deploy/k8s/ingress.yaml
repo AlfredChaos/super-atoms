@@ -1,8 +1,8 @@
 # Single Ingress: dashboard host + single-level wildcard for published/preview
 # subdomains (ADR-0004). TLS uses the pre-existing Cloudflare Origin secret;
 # no secret values live in the repo.
-# NOTE: until T0-04 `hello-web` Ingress is removed, both Ingresses own the same
-# hosts; replace at GATE-S0 (see docs/implementation/deploy.md).
+# NOTE: T0-04 `hello-web` Ingress and the other hello-* resources were removed
+# at GATE-S0 (see docs/implementation/deploy.md §8); this Ingress owns the hosts.
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:

@@ -23,6 +23,8 @@ Connection: keep-alive
 X-Accel-Buffering: no
 ```
 
+OpenAPI 将本端点 200 声明为 `text/event-stream`（不再是 `application/json`），并声明 429（SSE 并发连接超限 `rate_limited`）与公共 401/403/404/409。
+
 **帧格式**：每条事件 `id: <seq>`、`event: <type>`、`data: <JSON envelope>`；事件之间空行；心跳为注释行 `: ping`（每 15s）。
 
 ```

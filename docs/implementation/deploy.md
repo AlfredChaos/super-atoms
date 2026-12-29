@@ -72,8 +72,19 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | `BUILDER_SANDBOX_URL` | `http://builder-sandbox.super-atoms.svc.cluster.local:8080` | 内部 builder-sandbox 地址（`Settings.builder_sandbox_url`） |
 | `WORKER_SHUTDOWN_GRACE_SECONDS` | `150` | 必须小于 worker `terminationGracePeriodSeconds: 180` |
 | `WATCHDOG_RUN_TIMEOUT_SECONDS` | `1800` | 运行中 assignment 超时阈值（秒）。真实 LLM 生成（Nova）约 18–20 分钟，30 分钟给足余量；默认值同为 1800 |
+| `RATE_LIMIT_ENABLED` | `true` | W7-PLATFORM 限流总开关（HTTP/SSE/run 并发；不关闭 token 预算，见 [`../engineering/limits.md`](../engineering/limits.md)） |
+| `RATE_LIMIT_TRUST_PROXY_HEADERS` | `true` | 信任 ingress-nginx 传入的 `X-Real-IP`/`X-Forwarded-For`（web 不直接暴露时保持 true） |
+| `RATE_LIMIT_API_REQUESTS` / `RATE_LIMIT_API_IP_REQUESTS` / `RATE_LIMIT_API_WINDOW_SECONDS` | `300` / `600` / `60` | 通用 `/api/*` 限流（owner / IP / 窗口秒） |
+| `RATE_LIMIT_MESSAGES_PER_OWNER` / `RATE_LIMIT_MESSAGES_PER_CONVERSATION` / `RATE_LIMIT_MESSAGES_WINDOW_SECONDS` | `30` / `20` / `60` | 发消息限流（在通用 API 桶之外叠加） |
+| `RATE_LIMIT_WEBHOOK_REQUESTS` / `RATE_LIMIT_WEBHOOK_IP_REQUESTS` / `RATE_LIMIT_WEBHOOK_WINDOW_SECONDS` | `60` / `120` / `60` | Webhook 入站限流（端点 / IP / 窗口秒） |
+| `RATE_LIMIT_SSE_CONNECTIONS_PER_OWNER` | `10` | 每 owner SSE 并发连接数 |
+| `RATE_LIMIT_MAX_ACTIVE_RUNS_PER_OWNER` / `RATE_LIMIT_MAX_ACTIVE_RUNS_GLOBAL` / `RATE_LIMIT_ACTIVE_RUN_RETRY_DELAY_SECONDS` | `2` / `4` / `5` | Agent run 并发准入（owner / worker 进程）与超限重投延迟（秒） |
+| `DEMO_DAILY_TOKEN_BUDGET` | `40000000` | owner 每日 token 预算（UTC 日，`tokens_in+tokens_out`）；**代码默认 5,000,000**，生产 ConfigMap 按 1.1–1.6M tokens/次校准为 40,000,000（≈25 次完整生成/天）；`policy.daily_token_budget` 非空时覆盖 |
+| `DEMO_GLOBAL_DAILY_TOKEN_BUDGET` | `60000000` | 全站每日 token 上限；**代码默认 50,000,000**，生产 ConfigMap 校准为 60,000,000；0 表示不限 |
 
-**系统 Provider 自定义请求头（`SYSTEM_LLM_EXTRA_HEADERS`）**：K8s 配置里用 YAML 单引号包住 JSON（如 `SYSTEM_LLM_EXTRA_HEADERS: '{"x-opencode-session":"!uuidgen"}'`），避免冒号/引号被 YAML 误解析。启动/迁移 seed 时，非空对象写入 `provider_configs.params.extra_headers`，空值/空对象则移除旧的 `extra_headers`（其它 `params` 保留）；upsert 幂等。模型构建（含 `/api/providers/{id}/test` 连接探测）会把 `extra_headers`（或 `default_headers`）交给 Agno；值 `"!uuidgen"` 在构建时替换为**每进程一个** UUID4（同进程复用，进程重启变化），数据库只保存字面量。限制：header 名必须是合法 HTTP token，值必须是字符串；`Authorization`、`API-Key`、`Cookie` 等敏感头会被拒绝（密钥只走 K8s Secret/`api_key_ref`）；不支持两种 header 参数的 adapter 会在构建时报 `provider_config_invalid`；错误消息会脱敏 header 值与 key，不写日志。
+> **系统默认 LLM 的四套口径**：生产 ConfigMap 与 `.env.example` 使用 DeepSeek 官方 OpenAI-compatible 配置（`SYSTEM_LLM_ADAPTER=openai_like`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`）；`app/core/config.py:Settings` 在环境变量完全未设置时的内置默认仍为 `deepseek` / `deepseek-chat` / `base_url=None`（测试依赖这些默认，未改动）。实际部署与本地 `cp .env.example .env` 均显式设置前者；文档示例统一按生产配置书写。
+
+**系统 Provider 自定义请求头（`SYSTEM_LLM_EXTRA_HEADERS`）**：K8s 配置里用 YAML 单引号包住 JSON（例如 `SYSTEM_LLM_EXTRA_HEADERS: '{"x-gateway-tag":"demo"}'`；当前 DeepSeek 官方配置不设置该键，旧 opencode-go 网关的 `x-opencode-session` 示例已废弃），避免冒号/引号被 YAML 误解析。启动/迁移 seed 时，非空对象写入 `provider_configs.params.extra_headers`，空值/空对象则移除旧的 `extra_headers`（其它 `params` 保留）；upsert 幂等。模型构建（含 `/api/providers/{id}/test` 连接探测）会把 `extra_headers`（或 `default_headers`）交给 Agno；值 `"!uuidgen"` 在构建时替换为**每进程一个** UUID4（同进程复用，进程重启变化），数据库只保存字面量。限制：header 名必须是合法 HTTP token，值必须是字符串；`Authorization`、`API-Key`、`Cookie` 等敏感头会被拒绝（密钥只走 K8s Secret/`api_key_ref`）；不支持两种 header 参数的 adapter 会在构建时报 `provider_config_invalid`；错误消息会脱敏 header 值与 key，不写日志。
 
 ### 3.2 Secret（只引用，不含值）
 
@@ -112,12 +123,12 @@ kubectl -n super-atoms create secret generic composio-credentials \
 
 | Job | 内容 | 依赖的目录 |
 |---|---|---|
-| `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`（迁移 smoke 用）、`TEST_DATABASE_URL`（pytest 的 `pg_url` fixture 用，S0-01 `tests/conftest.py` 约定）、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/`（**S0-01**，已合入 `main`） |
-| `frontend` | `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm test`（Node 22，pnpm 10.11.0） | `frontend/package.json`、`frontend/pnpm-lock.yaml`（**S0-02**） |
-| `sandbox` | `npm ci` → `npm test` → 构建 `builder_sandbox/Dockerfile`（不推送） | `builder_sandbox/package.json`、`package-lock.json`、`Dockerfile`（**S0-03**） |
+| `backend` | `uv sync --frozen` → `ruff check .` → `python -m app.db setup`（对 CI 的 `postgres:16-alpine` service container）→ `pytest -q`；env：`DATABASE_URL`（迁移 smoke 用）、`TEST_DATABASE_URL`（pytest 的 `pg_url` fixture 用，`tests/conftest.py` 约定）、`AGNO_TELEMETRY=false`、`DEMO_TOOLS_ENABLED=false` | `pyproject.toml`、`uv.lock`、`app/` |
+| `frontend` | `pnpm install --frozen-lockfile` → `pnpm build` → `pnpm test`（Node 22，pnpm 10.11.0） | `frontend/package.json`、`frontend/pnpm-lock.yaml` |
+| `sandbox` | `npm ci` → `npm test` → 构建 `builder_sandbox/Dockerfile`（不推送） | `builder_sandbox/package.json`、`package-lock.json`、`Dockerfile` |
 | `images` | **仅按需运行**（`workflow_dispatch` + `publish_images=true` + `refs/heads/main`）；`needs: [backend, frontend, sandbox]`；登录 `ghcr.io` 并推送 `super-atoms-web:<sha>`、`super-atoms-sandbox:<sha>`（`linux/amd64`，`cache-from/to: type=gha`）；**不推 `latest`**；其它事件该 job 被跳过（不报错） | 根 `Dockerfile` + 上面全部 |
 
-**诚实失败**：S0-01 已合入 `main`（`app/`、`pyproject.toml`、`uv.lock`、`alembic/`），`backend` job 可运行；`frontend/`（S0-02）与 `builder_sandbox/`（S0-03）尚未合入，对应 job（以及显式触发时的 `images` job）的第一步会显式输出 `::error::` 并以非零退出（不使用假成功步骤）。合并顺序不需要固定，但显式发布镜像时 `images` job 需三者全部存在。
+**当前 CI / 镜像准入**：`backend`、`frontend`、`sandbox` 三个 job 对当前仓库均已生效（`app/`、`frontend/`、`builder_sandbox/` 已全部合入，依赖由锁文件冻结），PR/push 必须三者全绿才可合并。`images` job 仅按需发布，且 `needs` 要求上述三个 job 通过、同一 SHA 上构建推送；部署前确认 GHCR 上 `super-atoms-web:<SHA>` 与 `super-atoms-sandbox:<SHA>` 存在且可匿名拉取（§4.4）。早期 S0 阶段“frontend/sandbox 尚未合入、job 显式失败”的说明已过时。
 
 ### 4.3 镜像约定
 
@@ -135,7 +146,7 @@ kubectl -n super-atoms create secret generic composio-credentials \
 
 `.dockerignore` 排除 `.git`、`.github`、`.env*`、`node_modules`、`spikes/`、`docs/`、`prototype/`、`deploy/`、`builder_sandbox/`、缓存与本地构建输出。
 
-> **假设（前端内置）**：web 镜像内置 `frontend/dist`，路径 `/app/frontend-dist`，环境变量 `FRONTEND_DIST_DIR`。FastAPI 需按 `FRONTEND_DIST_DIR` 托管 SPA（工作台 Host）；S0-01/S0-02 合并后需核对实际静态目录/变量名并调整（见 §10）。若前端尚未合并，根 `Dockerfile` 的 `COPY frontend/` 会直接构建失败——这是有意的显式失败。
+> **前端内置（已实现）**：根 `Dockerfile` 的 `frontend-builder` 阶段构建 `frontend/dist`，web 镜像内置到 `/app/frontend-dist`，`web.yaml` 设置 `FRONTEND_DIST_DIR=/app/frontend-dist`；FastAPI 按该变量托管 SPA（工作台 Host）。
 
 ### 4.4 按需发布镜像（不随 merge 自动构建）
 
@@ -254,7 +265,7 @@ httpHeaders:
     value: super-atoms.alfred-develop.online
 ```
 
-当前两者都访问 `/health/live`。S0-01 已实现 `/health/ready`（检查数据库连接、Alembic head 与 `DATA_DIR` 可写；`system_provider` 仍为 `not_implemented` 占位，不阻塞 200，S1-01 补全 provider 校验）；部署冒烟通过后可把 readiness 切到 `/health/ready`。
+当前 `readiness` 使用 `/health/ready`（检查 PostgreSQL 连接、Alembic 迁移至 head、启用的 system default LLM Provider 及其 `api_key_ref` Secret、资产存储；任一失败返回 503，语义见 `docs/api/01-auth-session.md` §1），`liveness` 保持 `/health/live`；两者都带 Host 头。`/health/ready` 已包含 system Provider 校验（缺失返回 503 `provider_not_configured`），不再有 `not_implemented` 占位。
 `builder-sandbox` 的探针使用 `exec` 调用容器内 `node` 访问 `http://127.0.0.1:8080/healthz`，避免 NetworkPolicy 拦截 kubelet 的 HTTP 探针流量。`worker` 不暴露 HTTP 端口，未配置 HTTP 探针。
 
 `builder-sandbox` Pod 加固（W10-FIX-D / S-02）：`automountServiceAccountToken: false`、`seccompProfile: RuntimeDefault`、`runAsUser/runAsGroup: 10001`、`readOnlyRootFilesystem: true`、`/tmp` emptyDir `sizeLimit: 2Gi`（`SANDBOX_TMP_ROOT=/tmp/build`）、`ephemeral-storage` requests 1Gi / limits 2Gi、并发信号量默认 2（`SANDBOX_MAX_CONCURRENCY`，超出返回 503 `overloaded`）。因为 npm 11 离线模式仍会改写缓存索引，根文件系统只读后 `/opt/npm-cache` 不可写，manifest 用一个 `seed-npm-cache` initContainer 在每次 Pod 启动时把镜像内缓存复制到可写 `emptyDir`（`/cache`，`sizeLimit: 1Gi`），主容器 `SANDBOX_NPM_CACHE=/cache/npm-cache`。镜像内原始缓存保持只读基线，用户构建代码只能污染本 Pod 的临时副本。web/worker/migrate Pod 也已设 `automountServiceAccountToken: false`。
@@ -443,24 +454,18 @@ kubectl -n super-atoms get pods -o wide
 - **单节点**：k3s 仅 1 个节点（4 核 / 7.5 GiB）；无多节点调度与高可用；PostgreSQL 是单实例（与其他项目共用，limit 1 CPU/1 GiB）。
 - **共享卷**：`local-path` RWO，Web/Worker 同节点可共享（已验证）；跨节点不可共享；回收策略 `Delete`；无快照/自动备份。
 - **副本数**：`web`、`worker`、`builder-sandbox` 均默认 1 副本；worker 可水平扩（Procrastinate 多副本安全），但 PVC 限制同节点；web 扩副本需注意 PVC 同节点。
-- **无存储配额/限流**：无 ResourceQuota/LimitRange；沙箱单 Pod limit 1.5 GiB，需关注节点内存（已用 3.6 GiB / 7.5 GiB）。
+- **无资源配额**：无 ResourceQuota/LimitRange；沙箱单 Pod limit 1.5 GiB，需关注节点内存（已用 3.6 GiB / 7.5 GiB）。应用层已实现进程内限流与每日 token 预算（见 [`../engineering/limits.md`](../engineering/limits.md)），但无账号级配额与网关限流，多副本需共享存储。
 - **TLS 单级通配**：`*.alfred-develop.online` 只覆盖一级子域；两级子域不可用（`a.b.alfred-develop.online` TLS 握手失败）。
 - **Cloudflare**：回源 TLS 按 Full(strict) 使用 Origin CA 为 `[推断]`（未读 CF 配置）；边缘证书自动续期未验证。
 - **真实部署已验证（GATE-S0，2026-12-28）**：镜像当时由 main CI `images` job 构建推送（2026-12-28 起改为按需 `workflow_dispatch` 发布，见 §4.4），业务资源已 apply 并通过线上冒烟；见 §12。首次发布前本机未运行 Docker 的局限已由 CI 弥补。
 - **迁移并发**：`app.db setup` 依赖 S0-01 实现 advisory lock；Job 自身单次运行，需按 §5.2 顺序执行，禁止并发跑多个迁移。
 
-### 假设与 S0 合并后待办
+### CI / 镜像准入（当前）
 
-| 假设 | 现状 / 待办 |
-|---|---|
-| Web 镜像内置前端 `dist` 到 `/app/frontend-dist`（`FRONTEND_DIST_DIR`） | S0-02 提供 `frontend/` + `pnpm build` 输出 `dist/`；S0-01 FastAPI 需按该目录/变量托管 SPA，若变量名不同改 `Dockerfile` 与 `web.yaml` |
-| 后端入口 `app.main:app`、worker `python -m app.worker`、迁移 `python -m app.db setup` | 已与 S0-01 对齐：`uv sync --frozen` 逻辑、`python -m app.db setup`（`app/db.py`）、`alembic/` 与 `pyproject.toml [tool.alembic]`；无 `alembic.ini` |
-| 沙箱端口 8080、健康检查 `/healthz`、Node ≥18 | 来自 T0-03；以 `builder_sandbox/README.md` 与 S0-03 `Dockerfile` 为准；若端口/健康路径不同改 `sandbox.yaml`、`configmap.yaml` 中 `BUILDER_SANDBOX_URL` 与 NetworkPolicy 端口 |
-| worker 调用沙箱的环境变量名 `BUILDER_SANDBOX_URL` | S0-01/S0-03 合并后核对；如不同改 `configmap.yaml` |
-| `builder_sandbox/Dockerfile` 由 S0-03 提供并以非 root 运行 | CI `sandbox`/`images` job 与 `sandbox.yaml`（`runAsNonRoot: true`）依赖此点；若镜像默认 root，需 S0-03 修复 Dockerfile（本 issue 不改 `builder_sandbox/`） |
-| 沙箱 Chromium 在容器 `/dev/shm`（默认 64 MiB）下可运行 | 若 S0-03 镜像未加 `--disable-dev-shm-usage`，部署后按需给 `sandbox.yaml` 加 `emptyDir` `/dev/shm` 并处理非 root 权限 |
-| S0-01 提供 `/health/ready` | S0-01 已实现（system_provider 为占位）；`web` readiness 暂用 `/health/live`，S1-01 补全 provider 校验后可切换 `/health/ready` |
-| S0-02/S0-03 合并后主分支 CI 需全绿 | 三目录未齐前各 job 的显式 guard 会失败（有意）；全部合并后在 `main` 验证 CI，并按 §4.4 按需发布一版 SHA 镜像，再执行 §8 替换与 §5 部署 |
+- **合并前**：`.github/workflows/ci.yml` 的 `backend`（ruff + pytest + 迁移 smoke）、`frontend`（build + vitest）、`sandbox`（`npm test` + Dockerfile 构建）三个 job 必须全绿；三者均已合入主分支并使用锁文件。
+- **部署前**：选定 `main` 上通过 CI 的 `<SHA>`，按 §4.4 以 `workflow_dispatch` + `publish_images=true` 发布同 SHA 镜像，并确认 GHCR 上 `super-atoms-web:<SHA>` 与 `super-atoms-sandbox:<SHA>` 可匿名拉取；随后按 §5.2 先跑 migrate Job，再用同一 `<SHA>` 滚动更新 web/worker/builder-sandbox 并按 §5.3 冒烟。
+- **探针与入口**：`web` readiness=`/health/ready`、liveness=`/health/live`（均带 Host 头）；`builder-sandbox` 使用 `exec` 探针访问容器内 `http://127.0.0.1:8080/healthz`；`worker` 无 HTTP 探针。入口为 `app.main:app`、`python -m app.worker`、`python -m app.db setup`。
+- **已落地的前 S0 假设**：前端 `dist` 路径 `/app/frontend-dist`（`FRONTEND_DIST_DIR`）、沙箱端口 8080/`/healthz`、`BUILDER_SANDBOX_URL` 环境变量、沙箱非 root 镜像与 Chromium 启动参数均已在 `Dockerfile`、`deploy/k8s/*.yaml` 中实现并经 CI 与 GATE-S0 部署冒烟验证；后续若重命名需同步这些清单与本文档。
 
 ## 11. 部署记录（历史）
 

@@ -44,7 +44,7 @@
 | 按渠道适配输出 | UI 为主：卡片（approval/question/preview/eval_report/connector_auth/tool_result/schedule_created/system_problem/suggestion_chips/decision）+ 聊天气泡；Outbox `ui` 通道即时送达 | **已实现（仅 UI）**；`email`/`composio` 渠道在 Outbox 中为占位，不调用外部服务 |
 | 服务端驱动卡片与暂停（Codex App Server 式） | `requests/cards` + `POST /api/requests/{id}/respond`（幂等）+ Agno `requires_confirmation` + `continue_run`；`always_allow` 规则 | **已实现**；真实暂停 run 的浏览器恢复未验证（集成测试覆盖） |
 | 安静默认 / 三个问题 | 首页与项目概要展示 Bot 状态/版本/Needs you/最近动态；`suggestion_chips` 与 `look_around` 只读巡检；健康状态不打扰 | **部分实现**：没有全局“安静默认”策略引擎或通知预算 |
-| 注意力（Attention） | Needs you（pending requests 聚合，`overview.needs_you` / `/api/console/needs-you`）；Outbox UI 通知 | **简化**：无优先级/去重/静默时段/多端已读 |
+| 注意力（Attention） | Needs you（pending requests 聚合，`overview.needs_you` / `GET /api/projects/{project_id}/needs-you`）；Outbox UI 通知 | **简化**：无优先级/去重/静默时段/多端已读 |
 
 ### 1.4 计算、状态与环境分离
 

@@ -40,6 +40,7 @@ from app.api.providers import router as providers_router
 from app.api.publish import router as publish_router
 from app.api.requests import router as requests_router
 from app.api.schedules import router as schedules_router
+from app.api.schemas import COMMON_ERROR_RESPONSES
 from app.api.session import router as session_router
 from app.api.skills import router as skills_router
 from app.api.static import FrontendStaticMiddleware, resolve_frontend_dist
@@ -108,29 +109,33 @@ def create_app() -> FastAPI:
     application.add_middleware(ResponseCompressionMiddleware)
     register_exception_handlers(application)
     application.include_router(health_router)
-    application.include_router(session_router)
-    application.include_router(home_router)
-    application.include_router(projects_router)
-    application.include_router(issues_router)
-    application.include_router(versions_router)
-    application.include_router(eval_router)
-    application.include_router(publish_router)
-    application.include_router(apps_router)
-    application.include_router(conversations_router)
-    application.include_router(messages_router)
-    application.include_router(cards_router)
-    application.include_router(requests_router)
-    application.include_router(events_router)
-    application.include_router(agents_router)
-    application.include_router(skills_router)
-    application.include_router(providers_router)
-    application.include_router(schedules_router)
-    application.include_router(webhooks_router)
-    application.include_router(console_router)
-    application.include_router(assets_router)
-    application.include_router(canvas_router)
-    application.include_router(connectors_router)
-    application.include_router(tool_grants_router)
+    api_routers = (
+        session_router,
+        home_router,
+        projects_router,
+        issues_router,
+        versions_router,
+        eval_router,
+        publish_router,
+        apps_router,
+        conversations_router,
+        messages_router,
+        cards_router,
+        requests_router,
+        events_router,
+        agents_router,
+        skills_router,
+        providers_router,
+        schedules_router,
+        webhooks_router,
+        console_router,
+        assets_router,
+        canvas_router,
+        connectors_router,
+        tool_grants_router,
+    )
+    for router in api_routers:
+        application.include_router(router, responses=COMMON_ERROR_RESPONSES)
     return application
 
 

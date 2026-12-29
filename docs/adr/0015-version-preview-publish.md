@@ -97,3 +97,7 @@ Accepted — 2026-12-28（补完原型 v03/v04 的版本、恢复与发布缺口
 - 恢复：`POST /api/projects/{pid}/versions/{vid}/restore` 需 `conversation_id`（同项目会话）且支持 `Idempotency-Key`；复制源版本 files/artifacts/eval 并写 `restored_from_version_id`，不自动发布；恢复后的版本成为该会话 `current_version_id`，默认分支同时更新 `projects.head_version_id`。
 - 版本列表/树/详情/文件/diff 端点见 API 05；`GET /api/projects/{pid}/versions/tree` 返回全部（或按 branch）节点与 parent 边，提供 `parent_version_id` 关系。
 
+**W8 追加（2026-12-29 W10-FIX-E 核对）**：
+
+- `versions.source_type` 新增 **`manual_edit`**（`PUT /api/versions/{vid}/files/{path}` 手动编辑保存产生；模型约束 `("chat","issue","restore","system","manual_edit")`，迁移 `alembic/versions/0006_manual_edit_source_type.py`）。因此当前取值为 `chat/issue/restore/system/manual_edit`（仍无 `eval`）；上方“实际取值为 `chat/issue/restore/system`”是 W7 核对时的状态。API 枚举见 [`docs/api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md)。
+

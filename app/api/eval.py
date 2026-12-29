@@ -228,6 +228,10 @@ def get_eval_run_report(
     response_model=EvalRunCancelResponse,
     responses={
         **_UNAUTH_RESPONSES,
+        202: {
+            "model": EvalRunCancelResponse,
+            "description": "Cancel requested (running) or queued run cancelled",
+        },
         404: {"model": ErrorEnvelope},
         409: {"model": ErrorEnvelope},
     },

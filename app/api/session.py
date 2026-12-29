@@ -15,8 +15,12 @@ from app.api.schemas import (
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
-from app.domain.models import Owner, Project
-from app.domain.providers import seed_agent_templates, system_provider_configured
+from app.domain.models import Owner, Project, ProviderConfig
+from app.domain.providers import (
+    has_system_llm_key,
+    seed_agent_templates,
+    system_provider_configured,
+)
 from app.domain.serialize import default_project_brief, project_brief
 from app.domain.workspace import (
     OWNER_COOKIE_NAME,
@@ -126,8 +130,19 @@ def get_session(
         .where(Project.owner_token_hash == owner_token_hash)
         .scalar_subquery()
     )
+    provider_id_sq = (
+        select(ProviderConfig.id)
+        .where(
+            ProviderConfig.scope == "system",
+            ProviderConfig.kind == "llm",
+            ProviderConfig.is_default.is_(True),
+            ProviderConfig.enabled.is_(True),
+        )
+        .limit(1)
+        .scalar_subquery()
+    )
     row = session.execute(
-        select(Project, project_count_sq).where(
+        select(Project, project_count_sq, provider_id_sq).where(
             Project.owner_token_hash == owner_token_hash,
             Project.is_default.is_(True),
         )
@@ -143,10 +158,11 @@ def get_session(
             )
             or 0
         )
+        provider_ok = system_provider_configured(session, settings) is not None
     else:
-        default_project, raw_count = row
+        default_project, raw_count, provider_id = row
         project_count = int(raw_count or 0)
-    provider_ok = system_provider_configured(session, settings) is not None
+        provider_ok = has_system_llm_key(settings) and provider_id is not None
     return {
         "authenticated": True,
         "default_project_id": str(default_project.id),

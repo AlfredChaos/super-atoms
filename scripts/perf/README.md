@@ -9,7 +9,7 @@
 | `run_perf.py` | 入口：起临时 PostgreSQL、迁移、seed、启动 uvicorn、冷/热测量、聚合 JSON |
 | `seed.py` | 固定数据集：1 个 owner、20 个项目、每个项目 15 个 Issue、主项目 20 个 Version / 50 条 Message / 1 个 pending Request / 31 条 ProjectEvent / 已发布 Artifact、60 个 POST 目标会话 |
 | `perf_server.py` | 仅基准使用的 ASGI 包装：SQLAlchemy 事件监听统计每请求 SQL 条数与耗时，响应头返回 `x-perf-sql-count` / `x-perf-sql-ms`，慢 SQL 写入 JSONL |
-| `results/` | 已记录的实验输出：`baseline.json`、`baseline-c50-probe.json`、`optimized.json` |
+| `results/` | 已记录的实验输出：`baseline.json`、`baseline-c50-probe.json`、`optimized.json`，以及第二轮 `round2-baseline*.json`、`round2-optimized*.json` |
 
 ## 命令
 
@@ -34,6 +34,17 @@ uv run python scripts/perf/run_perf.py \
   --samples 60 \
   --skip-frontend-build \
   --out scripts/perf/results/baseline-c50-probe.json
+
+# 当前 main 上跑完整热路径时请调高限流阈值（避免 300+ 样本触发 429）
+RATE_LIMIT_API_REQUESTS=1000000 \
+RATE_LIMIT_API_IP_REQUESTS=1000000 \
+RATE_LIMIT_MESSAGES_PER_OWNER=1000000 \
+RATE_LIMIT_MESSAGES_PER_CONVERSATION=1000000 \
+uv run python scripts/perf/run_perf.py \
+  --label round2-optimized \
+  --concurrency 10,25,50 \
+  --samples 100,150,300 \
+  --out scripts/perf/results/round2-optimized.json
 ```
 
 `run_perf.py` 默认每次运行都执行 `pnpm build`；已构建过可加 `--skip-frontend-build`。临时 PostgreSQL 集群、seed 数据、服务日志都在系统临时目录，运行结束自动停止并删除。
@@ -47,10 +58,13 @@ uv run python scripts/perf/run_perf.py \
 - **分位数**：nearest-rank 法计算 p50 / p95 / p99。
 - **RPS**：样本数除以该端点该并发档的墙钟耗时。
 - **错误率**：状态码不在端点预期集合（GET 多为 200，POST 为 202）即算错误，包含 4xx 与 5xx。
+- **响应字节**：`response_bytes` 取自响应的 `content-length`；第二轮起应用层启用 gzip，客户端自动解压后统计，因此该值衡量传输体积，详见 `docs/engineering/performance-round2.md`。
 - **SQL 条数**：SQLAlchemy 引擎上的 `before/after_cursor_execute` 事件计数，包含 SELECT / INSERT / UPDATE / DELETE，按请求隔离。不包含 Procrastinate 通过独立 psycopg 连接池写入 `procrastinate_jobs` 的 SQL，因此 `POST /api/conversations/{id}/messages` 的真实数据库往返多于表中 SQL 条数。
 - **慢 SQL**：单条语句耗时 ≥ `--slow-sql-ms`（默认 5 ms）写入 JSONL；结果按 SQL 前缀聚合次数、最大耗时、平均耗时。
 - **前端 bundle**：`pnpm build` 输出与 `frontend/dist` 文件统计；gzip 列为 zlib level 6 压缩后的字节数。
-- **已知噪声源**：实验与其它进程共享同一台 8 核 macOS 主机；`docs/engineering/performance.md` 记录的实验期间系统负载均值约 11–16。绝对延迟含 CPU 竞争，SQL 条数、错误率与并发 50 的失败行为不受此影响。
+- **已知噪声源**：实验与其它进程共享同一台 8 核 macOS 主机；`docs/engineering/performance.md` 记录的实验期间系统负载均值约 11–16，第二轮期间在 10–36 波动。绝对延迟含 CPU 竞争，SQL 条数、响应字节、错误率与并发 50 的失败行为不受此影响。
+- **限流**：当前 `main` 的限流中间件默认每个 owner 300 次/分钟，完整基准（每端点 300 样本 + 预热）会触发 429。压测时按 `docs/engineering/limits.md` 的约定把阈值调高（保留中间件本身），例如在命令前加：
+  `RATE_LIMIT_API_REQUESTS=1000000 RATE_LIMIT_API_IP_REQUESTS=1000000 RATE_LIMIT_MESSAGES_PER_OWNER=1000000 RATE_LIMIT_MESSAGES_PER_CONVERSATION=1000000`。
 
 ## 输出结构
 

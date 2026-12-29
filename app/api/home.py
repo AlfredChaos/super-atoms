@@ -41,7 +41,8 @@ from app.domain.models import (
 )
 from app.domain.serialize import (
     iso,
-    issue_progress_counts_by_project,
+    progress_from_columns,
+    project_with_progress_select,
 )
 from app.domain.templates import (
     DEFAULT_PROJECT_KEY,
@@ -69,6 +70,16 @@ def _owner_projects(session: Session, owner_token_hash: str) -> list[Project]:
     return list(
         session.scalars(
             select(Project)
+            .where(Project.owner_token_hash == owner_token_hash)
+            .order_by(Project.is_default.desc(), Project.created_at.asc())
+        ).all()
+    )
+
+
+def _owner_projects_with_progress(session: Session, owner_token_hash: str) -> list:
+    return list(
+        session.execute(
+            project_with_progress_select()
             .where(Project.owner_token_hash == owner_token_hash)
             .order_by(Project.is_default.desc(), Project.created_at.asc())
         ).all()
@@ -253,24 +264,14 @@ def get_home(
     owner_token_hash: str = Depends(get_owner_token_hash),
     session: Session = Depends(get_db),
 ) -> dict:
-    projects = list(
-        session.scalars(
-            select(Project)
-            .where(Project.owner_token_hash == owner_token_hash)
-            .order_by(Project.is_default.desc(), Project.created_at.asc())
-        ).all()
-    )
+    project_rows = _owner_projects_with_progress(session, owner_token_hash)
+    projects = [row[0] for row in project_rows]
     default_project = next((item for item in projects if item.is_default), None)
     if default_project is None:
         default_project = ensure_owner_workspace(session, owner_token_hash)
         session.commit()
-        projects = list(
-            session.scalars(
-                select(Project)
-                .where(Project.owner_token_hash == owner_token_hash)
-                .order_by(Project.is_default.desc(), Project.created_at.asc())
-            ).all()
-        )
+        project_rows = _owner_projects_with_progress(session, owner_token_hash)
+        projects = [row[0] for row in project_rows]
 
     filter_project: uuid.UUID | None = None
     if project_id:
@@ -307,9 +308,9 @@ def get_home(
         ).all()
     )
 
-    progress_by_project = issue_progress_counts_by_project(
-        session, [project.id for project in projects]
-    )
+    progress_by_project = {
+        row[0].id: progress_from_columns(row[1:]) for row in project_rows
+    }
     home_projects = []
     for project in projects:
         progress = progress_by_project.get(project.id, {"done": 0, "total": 0})

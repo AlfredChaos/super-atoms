@@ -174,6 +174,7 @@ def build_project_overview(
     *,
     settings: Settings,
     conversation: Conversation | None = None,
+    issue_progress: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Build the full project overview payload (same shape as the API endpoint)."""
     if conversation is not None:
@@ -338,7 +339,11 @@ def build_project_overview(
             for agent in ordered_agents(agents)
         ],
         "version_tree": {"nodes": nodes, "edges": edges},
-        "issue_progress": issue_progress_counts(session, project.id),
+        "issue_progress": (
+            issue_progress
+            if issue_progress is not None
+            else issue_progress_counts(session, project.id)
+        ),
         "needs_you": needs_you,
         "recent_activity": recent_activity,
         "run_steps": run_steps,

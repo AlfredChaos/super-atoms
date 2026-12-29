@@ -86,7 +86,7 @@ afterEach(() => {
 });
 
 describe("PreviewTab device frame + page selection", () => {
-  it("switches between 1440×900 desktop and 390×844 mobile with a pure-CSS phone frame", async () => {
+  it("switches between 1440×900 desktop and 390×844 mobile inside one preview window", async () => {
     renderPreview();
     await screen.findByTestId("preview-tab");
 
@@ -98,11 +98,19 @@ describe("PreviewTab device frame + page selection", () => {
     expect(screen.queryByTestId("preview-phone-frame")).not.toBeInTheDocument();
     expect(screen.getByTestId("preview-device-desktop")).toHaveAttribute("aria-pressed", "true");
 
+    // Single rounded window: no nested device shell/border, iframe fills the body.
+    const stage = screen.getByTestId("preview-stage");
+    expect(stage).toHaveClass("rounded-[16px]");
+    const deviceFrame = screen.getByTestId("preview-device-frame");
+    expect(deviceFrame.className).not.toContain("rounded");
+    expect(deviceFrame.className).not.toContain("border");
+
     fireEvent.click(screen.getByTestId("preview-device-mobile"));
-    const phoneFrame = await screen.findByTestId("preview-phone-frame");
-    expect(phoneFrame).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-iframe")).toHaveAttribute("data-device", "mobile"),
+    );
+    expect(screen.queryByTestId("preview-phone-frame")).not.toBeInTheDocument();
     const mobileIframe = screen.getByTestId("preview-iframe");
-    expect(mobileIframe).toHaveAttribute("data-device", "mobile");
     expect(mobileIframe).toHaveAttribute("data-preview-width", "390");
     expect(mobileIframe).toHaveAttribute("data-preview-height", "844");
     expect(mobileIframe).toHaveAttribute("src", VERSION.preview_url);
@@ -110,8 +118,9 @@ describe("PreviewTab device frame + page selection", () => {
     expect(screen.getByTestId("preview-device-mobile")).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByTestId("preview-device-desktop"));
-    await waitFor(() => expect(screen.queryByTestId("preview-phone-frame")).not.toBeInTheDocument());
-    expect(screen.getByTestId("preview-iframe")).toHaveAttribute("data-device", "desktop");
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-iframe")).toHaveAttribute("data-device", "desktop"),
+    );
   });
 
   it("selects a discovered page route for the iframe/new-tab while sharing the base preview_url", async () => {
@@ -135,9 +144,12 @@ describe("PreviewTab device frame + page selection", () => {
       `${VERSION.preview_url}/menu`,
     );
 
-    // Mobile keeps the selected page route.
+    // Mobile keeps the selected page route (same single window, no phone shell).
     fireEvent.click(screen.getByTestId("preview-device-mobile"));
-    expect(await screen.findByTestId("preview-phone-frame")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-iframe")).toHaveAttribute("data-device", "mobile"),
+    );
+    expect(screen.queryByTestId("preview-phone-frame")).not.toBeInTheDocument();
     expect(screen.getByTestId("preview-iframe")).toHaveAttribute(
       "src",
       `${VERSION.preview_url}/menu`,

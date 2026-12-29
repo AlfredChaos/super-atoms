@@ -297,12 +297,9 @@ export default function PreviewTab({
         : effectivePreviewPage;
 
   return (
-    <div
-      data-testid="preview-tab"
-      className="flex min-h-0 min-w-0 flex-1 flex-col px-3 pb-3 pt-2.5"
-    >
-      {/* Compact toolbar: version / self-check / share / publish */}
-      <div className="flex flex-wrap items-center gap-1.5 pb-2">
+    <div data-testid="preview-tab" className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Compact toolbar: version / self-check / share / publish (pv-head) */}
+      <div className="flex flex-wrap items-center gap-1.5 px-[14px] pb-1 pt-3">
         {versions.length === 0 ? (
           <span className="text-xs text-muted-foreground">暂无版本</span>
         ) : (
@@ -310,15 +307,17 @@ export default function PreviewTab({
             id="preview-version-select"
             data-testid="version-selector"
             aria-label="选择版本"
-            className="h-7 w-[112px] shrink-0 gap-1 border-[#EDE4DA] bg-white px-2 text-xs font-semibold"
+            className="h-7 w-auto min-w-[96px] max-w-[140px] shrink-0 gap-1 border-[#EDE4DA] bg-white px-2 text-xs font-semibold"
             value={selectedId ?? ""}
             onChange={selectVersion}
           >
             {versions.map((version) => (
-              <option key={version.id} value={version.id}>
+              <option
+                key={version.id}
+                value={version.id}
+                title={`V${version.number} · ${VERSION_STATUS_LABELS[version.status] ?? version.status}${version.branch ? ` · ${version.branch}` : ""}${version.summary ? ` · ${version.summary}` : ""}`}
+              >
                 V{version.number} · {VERSION_STATUS_LABELS[version.status] ?? version.status}
-                {version.branch ? ` · ${version.branch}` : ""}
-                {version.summary ? ` · ${version.summary}` : ""}
               </option>
             ))}
           </Select>
@@ -410,7 +409,7 @@ export default function PreviewTab({
       {publishOpen && (
         <section
           data-testid="publish-panel"
-          className="mb-2 flex flex-col gap-2 rounded-xl border border-[#EDE4DA] bg-card px-3 py-2.5"
+          className="mx-[14px] mb-2 flex flex-col gap-2 rounded-[14px] border border-[#EDE4DA] bg-card px-3 py-2.5"
         >
           {publishQuery.error ? (
             <ErrorState
@@ -604,8 +603,8 @@ export default function PreviewTab({
         </section>
       )}
 
-      {/* Preview toolbar: device / page / host / open / refresh */}
-      <div className="flex flex-wrap items-center gap-2 pb-2">
+      {/* Preview toolbar: device / page / size (pv-toolbar) */}
+      <div className="flex flex-wrap items-center gap-2 px-[14px] pb-2.5 pt-2">
         <div
           role="group"
           aria-label="预览设备"
@@ -665,17 +664,37 @@ export default function PreviewTab({
             </Select>
           </label>
         )}
-        {hostLabel && (
+      </div>
+
+      {/* Single rounded preview window: chrome bar + edge-to-edge iframe */}
+      <section
+        className="mx-[14px] mb-[14px] flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-white shadow-[0_10px_28px_rgba(104,62,38,0.06)]"
+        data-testid="preview-stage"
+      >
+        <div className="flex h-[34px] shrink-0 items-center gap-2.5 border-b border-[#EDE4DA] bg-[#F8F3ED] px-3">
+          <span className="flex shrink-0 gap-[5px]" aria-hidden="true">
+            <span className="size-2 rounded-full bg-[rgba(42,35,32,0.18)]" />
+            <span className="size-2 rounded-full bg-[rgba(42,35,32,0.18)]" />
+            <span className="size-2 rounded-full bg-[rgba(42,35,32,0.18)]" />
+          </span>
           <span
-            className="hidden min-w-0 flex-1 truncate font-mono text-[10.5px] text-muted-foreground sm:inline"
+            className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
             title={previewFrameUrl ?? previewUrl ?? undefined}
           >
-            {hostLabel} / {pageLabel}
+            {hostLabel ? `${hostLabel} / ${pageLabel}` : "暂无预览"}
           </span>
-        )}
-        <div className="ml-auto flex items-center gap-1">
+          {previewUrl && selectedVersion?.status === "verified" ? (
+            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] tracking-[0.08em] text-success">
+              <i className="size-[5px] rounded-full bg-success" aria-hidden="true" />
+              LIVE
+            </span>
+          ) : (
+            <span className="shrink-0 font-mono text-[9.5px] tracking-[0.08em] text-muted-foreground">
+              预览
+            </span>
+          )}
           {previewUrl && (
-            <>
+            <div className="flex shrink-0 items-center gap-0.5">
               <Button
                 size="icon-xs"
                 variant="ghost"
@@ -703,33 +722,10 @@ export default function PreviewTab({
               >
                 <RefreshCwIcon className="size-3.5" aria-hidden="true" />
               </Button>
-            </>
+            </div>
           )}
         </div>
-      </div>
-
-      {/* Large preview stage */}
-      <section
-        className="flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-[#F8F3E8] shadow-[0_10px_28px_rgba(104,62,38,0.07)]"
-        data-testid="preview-stage"
-      >
-        <div className="flex h-[34px] shrink-0 items-center gap-2.5 border-b border-[#EDE4DA] bg-[#F8F3EE] px-3">
-          <span className="flex gap-1.5" aria-hidden="true">
-            <span className="size-2 rounded-full bg-foreground/15" />
-            <span className="size-2 rounded-full bg-foreground/15" />
-            <span className="size-2 rounded-full bg-foreground/15" />
-          </span>
-          <span className="truncate font-mono text-[10px] text-muted-foreground">
-            {hostLabel ? `${hostLabel} / ${pageLabel}` : "暂无预览"}
-          </span>
-          {previewUrl && selectedVersion?.status === "verified" && (
-            <span className="ml-auto inline-flex items-center gap-1 font-mono text-[9.5px] tracking-[0.08em] text-success">
-              <i className="size-[5px] rounded-full bg-success" aria-hidden="true" />
-              LIVE
-            </span>
-          )}
-        </div>
-        <div className="min-h-0 flex-1 p-2">
+        <div className="min-h-0 flex-1 overflow-hidden">
           {!selectedVersion ? (
             <EmptyState
               className="h-full min-h-[200px]"
@@ -779,7 +775,7 @@ export default function PreviewTab({
               <p className="text-sm font-medium">正在准备应用预览…</p>
             </div>
           ) : (
-            <div data-testid="preview-frame-wrap" className="h-full min-h-0">
+            <div data-testid="preview-frame-wrap" className="h-full min-h-0 overflow-hidden">
               <DevicePreview
                 url={previewFrameUrl ?? previewUrl}
                 device={device}
@@ -805,7 +801,7 @@ export default function PreviewTab({
         {previewError && (
           <p
             role="alert"
-            className="mx-2 mb-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive"
+            className="mx-2 mb-2 rounded-[10px] bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive"
           >
             {previewError}
           </p>

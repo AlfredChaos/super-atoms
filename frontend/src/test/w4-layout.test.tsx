@@ -202,6 +202,7 @@ describe("W4-2 layout controls", () => {
 
     expect(await screen.findByTestId("home-page")).toBeInTheDocument();
     const aside = screen.getByRole("complementary", { name: "全局导航" });
+    expect(screen.getByTestId("nav-projects-dot")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "折叠侧边栏" }));
 
     const expand = await screen.findByRole("button", { name: "展开侧边栏" });
@@ -211,9 +212,12 @@ describe("W4-2 layout controls", () => {
     expect(screen.queryByRole("button", { name: "折叠侧边栏" })).not.toBeInTheDocument();
     expect(within(aside).getByRole("link", { name: "首页" })).toBeInTheDocument();
     expect(within(aside).getByRole("link", { name: "设置" })).toBeInTheDocument();
-    expect(
-      await within(aside).findByRole("link", { name: "山野咖啡 · 品牌官网" }),
-    ).toBeInTheDocument();
+    const collapsedProject = await within(aside).findByRole("link", {
+      name: "山野咖啡 · 品牌官网",
+    });
+    expect(collapsedProject).toHaveAttribute("title", expect.stringContaining("山野咖啡 · 品牌官网"));
+    fireEvent.focus(collapsedProject);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("山野咖啡 · 品牌官网");
 
     view.unmount();
     renderAt("/");
@@ -243,6 +247,9 @@ describe("W4-2 layout controls", () => {
 
     expect(await screen.findByTestId("chat-pane")).toBeInTheDocument();
     expect(await screen.findByTestId("workspace-pane")).toHaveAttribute("data-state", "open");
+    expect(screen.getByTestId("chat-pane")).toHaveAttribute("data-chat-width", "contained");
+    expect(screen.getByTestId("chat-timeline-inner")).toHaveClass("max-w-[640px]");
+    expect(screen.getByTestId("chat-composer-inner")).toHaveClass("max-w-[640px]");
 
     fireEvent.click(screen.getByRole("button", { name: "最大化工作区" }));
     await waitFor(() =>
@@ -259,8 +266,14 @@ describe("W4-2 layout controls", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("workspace-pane")).not.toBeInTheDocument(),
     );
-    expect(screen.getByRole("button", { name: "展开侧栏" })).toBeInTheDocument();
+    const expandButton = screen.getByRole("button", { name: "展开侧栏" });
+    expect(expandButton).toBeInTheDocument();
+    expect(expandButton.className).not.toMatch(/\bborder\b|\bbg-card\b|\bshadow-/);
+    expect(expandButton).toHaveClass("size-7");
     expect(screen.getByTestId("chat-pane")).toBeInTheDocument();
+    expect(screen.getByTestId("chat-pane")).toHaveAttribute("data-chat-width", "full");
+    expect(screen.getByTestId("chat-timeline-inner")).not.toHaveClass("max-w-[640px]");
+    expect(screen.getByTestId("chat-composer-inner")).not.toHaveClass("max-w-[640px]");
     await waitFor(() =>
       expect(window.localStorage.getItem(LAYOUT_STORAGE_KEYS.rightPaneState)).toBe(
         JSON.stringify("collapsed"),

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -9,7 +9,7 @@ import { useProjectEvents } from "@/lib/sse-store";
 import type { ProjectEventEnvelope } from "@/lib/sse";
 import type { ProjectOverview } from "@/lib/types";
 import { CONVERSATION_ID, OVERVIEW, PROJECT, PROJECT_ID } from "./fixtures";
-import { installFetch, jsonResponse } from "./mock-api";
+import { fetchCalls, installFetch, jsonResponse } from "./mock-api";
 
 const OVERVIEW_WITH_TREE: ProjectOverview = {
   ...OVERVIEW,
@@ -49,13 +49,31 @@ const OVERVIEW_WITH_TREE: ProjectOverview = {
   ],
 };
 
-function installOverviewApi(overview: ProjectOverview) {
+const PROJECT_AGENTS = [
+  { id: "a_milo", key: "milo", name: "Milo", role: "管家 / 接待、调度、汇总", avatar: "open-bot-avatar:milo" },
+  { id: "a_nova", key: "nova", name: "Nova", role: "编码", avatar: "open-bot-avatar:nova" },
+  { id: "a_pip", key: "pip", name: "Pip", role: "质检 / 验收与部署", avatar: "open-bot-avatar:pip" },
+  { id: "a_scout", key: "scout", name: "Scout", role: "调研", avatar: "open-bot-avatar:scout" },
+];
+
+function installOverviewApi(overview: ProjectOverview, teamPuts?: unknown[]) {
   return installFetch((request) => {
     if (request.method === "GET" && request.path === `/api/projects/${PROJECT_ID}`) {
       return jsonResponse(PROJECT);
     }
     if (request.method === "GET" && request.path === `/api/projects/${PROJECT_ID}/overview`) {
       return jsonResponse(overview);
+    }
+    if (request.method === "GET" && request.path === `/api/projects/${PROJECT_ID}/agents`) {
+      return jsonResponse({ items: PROJECT_AGENTS });
+    }
+    if (request.method === "PUT" && request.path === `/api/conversations/${CONVERSATION_ID}/team`) {
+      teamPuts?.push(request.body);
+      const body = request.body as { agent_ids?: string[] };
+      const wanted = new Set(body.agent_ids ?? []);
+      return jsonResponse({
+        items: PROJECT_AGENTS.filter((agent) => wanted.has(agent.id) || agent.key === "milo"),
+      });
     }
     return undefined;
   });
@@ -123,8 +141,9 @@ describe("OverviewTab prototype team card and version tree", () => {
     const roster = screen.getByTestId("bot-roster");
     expect(roster).toHaveTextContent("团队");
     expect(roster).not.toHaveTextContent("本会话可调度");
-    expect(screen.getByTestId("team-config-link")).toHaveAttribute("href", "/agents");
     expect(screen.getByTestId("team-config-link")).toHaveTextContent("配置");
+    expect(screen.getByTestId("team-config-link")).toHaveAttribute("aria-haspopup", "dialog");
+    expect(screen.getByTestId("team-config-link")).not.toHaveAttribute("href");
     expect(screen.getByTestId("bot-flag-milo")).toHaveTextContent("当前对话");
     expect(screen.getByTestId("bot-flag-nova")).toHaveTextContent("按需调度");
     expect(screen.getByTestId("bot-flag-scout")).toHaveTextContent("按需调度");
@@ -176,15 +195,61 @@ describe("OverviewTab prototype team card and version tree", () => {
     expect(screen.getByTestId("overview-current-version")).toHaveTextContent("V2 · 草稿");
     const nodes = screen.getAllByTestId("version-node");
     expect(nodes).toHaveLength(2);
-    expect(nodes[0]).toHaveAttribute("data-version-id", "v_1");
-    expect(nodes[0]).toHaveAttribute("data-current", "false");
-    expect(nodes[1]).toHaveAttribute("data-version-id", "v_2");
-    expect(nodes[1]).toHaveAttribute("data-current", "true");
-    expect(nodes[1]).toHaveTextContent("菜单改版草稿");
-    expect(nodes[1]).toHaveTextContent("父版本 V1");
-    expect(nodes[1]).toHaveStyle({ marginLeft: "14px" });
+    // Newest first, matching the prototype git log; HEAD on the side branch.
+    expect(nodes[0]).toHaveAttribute("data-version-id", "v_2");
+    expect(nodes[0]).toHaveAttribute("data-current", "true");
+    expect(nodes[0]).toHaveAttribute("data-lane", "side");
+    expect(nodes[0]).toHaveTextContent("菜单改版草稿");
+    expect(nodes[0]).toHaveTextContent("HEAD");
+    expect(nodes[0]).toHaveTextContent("父版本 V1");
+    // Rows stay one compact line (no stacked pill/meta block).
+    expect(nodes[0].querySelector("svg")).not.toBeNull();
+    expect(nodes[0].querySelector("svg")?.innerHTML).toContain("C");
+    expect(nodes[1]).toHaveAttribute("data-version-id", "v_1");
+    expect(nodes[1]).toHaveAttribute("data-current", "false");
+    expect(nodes[1]).toHaveAttribute("data-lane", "main");
+    const tree = screen.getByTestId("version-tree");
+    expect(tree.parentElement).toHaveTextContent("main");
+    expect(tree.parentElement).toHaveTextContent("feat/menu");
 
     expect(screen.getByTestId("recent-activity")).toHaveTextContent("版本 V2 草稿创建");
+  });
+
+  it("opens the per-conversation team dialog, locks Milo and PUTs the selected agent_ids", async () => {
+    const teamPuts: unknown[] = [];
+    const fetchMock = installOverviewApi(OVERVIEW_WITH_TREE, teamPuts);
+    renderOverview();
+    await screen.findByTestId("overview-tab");
+
+    fireEvent.click(screen.getByTestId("team-config-link"));
+    const dialog = await screen.findByTestId("team-config-dialog");
+    expect(dialog).toHaveTextContent("团队配置");
+    const milo = within(dialog).getByTestId("team-agent-milo") as HTMLInputElement;
+    const nova = within(dialog).getByTestId("team-agent-nova") as HTMLInputElement;
+    const pip = within(dialog).getByTestId("team-agent-pip") as HTMLInputElement;
+    const scout = within(dialog).getByTestId("team-agent-scout") as HTMLInputElement;
+    expect(milo.checked).toBe(true);
+    expect(milo.disabled).toBe(true);
+    // Overview team only has Nova + Scout; Milo is always added.
+    expect(nova.checked).toBe(true);
+    expect(pip.checked).toBe(false);
+    expect(scout.checked).toBe(true);
+
+    fireEvent.click(nova);
+    fireEvent.click(pip);
+    fireEvent.click(within(dialog).getByTestId("team-config-save"));
+
+    await waitFor(() => expect(teamPuts).toHaveLength(1));
+    expect(teamPuts[0]).toEqual({ agent_ids: ["a_milo", "a_pip", "a_scout"] });
+    await waitFor(() => expect(screen.queryByTestId("team-config-dialog")).not.toBeInTheDocument());
+    // Team/overview refresh after save (overview query invalidated -> refetched).
+    await waitFor(() =>
+      expect(
+        fetchCalls(fetchMock).filter(
+          ([url]) => url.startsWith(`/api/projects/${PROJECT_ID}/overview`),
+        ).length,
+      ).toBeGreaterThanOrEqual(2),
+    );
   });
 
   it("humanizes recent activity, merges duplicates, hides unknown raw events", async () => {

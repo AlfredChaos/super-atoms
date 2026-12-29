@@ -251,6 +251,22 @@ export function patchConversation(
   return patchJson<Conversation>(`/api/conversations/${encodeURIComponent(conversationId)}`, body);
 }
 
+export function getConversationTeam(conversationId: string): Promise<AgentSummary[]> {
+  return getJson<{ items: AgentSummary[] }>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/team`,
+  ).then((response) => response.items);
+}
+
+export function putConversationTeam(
+  conversationId: string,
+  agentIds: string[],
+): Promise<AgentSummary[]> {
+  return putJson<{ items: AgentSummary[] }>(
+    `/api/conversations/${encodeURIComponent(conversationId)}/team`,
+    { agent_ids: agentIds },
+  ).then((response) => response.items);
+}
+
 export function getMessages(
   conversationId: string,
   params: { status?: string; cursor?: string; limit?: number } = {},

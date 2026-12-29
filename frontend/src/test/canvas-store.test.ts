@@ -26,6 +26,11 @@ import {
   ASSET_HERO,
   ASSET_PENDING,
   CANVAS_NODE_ASSET,
+  CANVAS_NODE_BOT,
+  CANVAS_NODE_CARD,
+  CANVAS_NODE_PREVIEW,
+  CANVAS_NODE_VERSION_V1,
+  CANVAS_NODE_VERSION_V2,
   CANVAS_SNAPSHOT,
 } from "./workspace-fixtures";
 
@@ -214,6 +219,48 @@ describe("canvas graph mapping", () => {
       ],
     };
     expect(canvasAssetPlaceholders(withFailedNode, [ASSET_FAILED]).map((p) => p.assetId)).toEqual([]);
+  });
+
+  it("packs overlapping auto nodes (versions/preview/cards) into distinct visible positions", () => {
+    const overlapping: CanvasSnapshot = {
+      ...CANVAS_SNAPSHOT,
+      groups: [],
+      nodes: [
+        CANVAS_NODE_BOT,
+        { ...CANVAS_NODE_VERSION_V1, id: "cn_v1", ref_id: "v_1", x: 60, y: 80 },
+        { ...CANVAS_NODE_VERSION_V2, id: "cn_v2", ref_id: "v_2", x: 60, y: 80 },
+        { ...CANVAS_NODE_PREVIEW, id: "cn_pv", x: 300, y: 80 },
+        { ...CANVAS_NODE_CARD, id: "cn_card_a", ref_id: "card_preview", x: 60, y: 260 },
+        { ...CANVAS_NODE_CARD, id: "cn_card_b", ref_id: "card_other", x: 60, y: 260 },
+      ],
+    };
+    const graph = buildCanvasGraph(overlapping);
+    expect(graph.nodes.map((node) => node.id)).toEqual([
+      "cn_bot_nova",
+      "cn_v1",
+      "cn_v2",
+      "cn_pv",
+      "cn_card_a",
+      "cn_card_b",
+    ]);
+    // The bot dock keeps its authored position; colliding nodes move below it.
+    expect(graph.nodes[0]).toMatchObject({ x: 40, y: 20 });
+    for (let a = 0; a < graph.nodes.length; a += 1) {
+      for (let b = a + 1; b < graph.nodes.length; b += 1) {
+        const left = graph.nodes[a]!;
+        const right = graph.nodes[b]!;
+        const overlap =
+          left.x < right.x + right.width &&
+          left.x + left.width > right.x &&
+          left.y < right.y + right.height &&
+          left.y + left.height > right.y;
+        expect(overlap, `${left.id} overlaps ${right.id}`).toBe(false);
+      }
+    }
+    // Every moved node stays below the bot row.
+    for (const node of graph.nodes.slice(1)) {
+      expect(node.y).toBeGreaterThanOrEqual(CANVAS_NODE_BOT.y + CANVAS_NODE_BOT.height);
+    }
   });
 
   it("clamps zoom into the 25%–200% range", () => {

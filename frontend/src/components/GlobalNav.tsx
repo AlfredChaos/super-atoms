@@ -151,6 +151,13 @@ export function GlobalNav({
             >
               <Icon className="size-4 shrink-0" aria-hidden="true" />
               {!collapsed && <span>{item.label}</span>}
+              {!collapsed && item.to === "/projects" && (
+                <span
+                  aria-hidden="true"
+                  data-testid="nav-projects-dot"
+                  className="ml-auto size-[6px] shrink-0 rounded-full bg-[var(--accent)]"
+                />
+              )}
             </NavLink>
           );
         })}

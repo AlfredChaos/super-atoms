@@ -48,6 +48,7 @@ import {
   postHomeMessage,
   postMessage,
   publishProject,
+  putConversationTeam,
   removeIssueDependency,
   respondRequest,
   setDefaultProject,
@@ -557,6 +558,17 @@ export function usePatchConversation(projectId: string) {
     mutationFn: ({ conversationId, body }) => patchConversation(conversationId, body),
     onSuccess: (conversation) => {
       upsertConversationInCache(queryClient, projectId, conversation);
+      void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
+      void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
+    },
+  });
+}
+
+export function usePutConversationTeam(projectId: string) {
+  const queryClient = useQueryClient();
+  return useMutation<AgentSummary[], Error, { conversationId: string; agentIds: string[] }>({
+    mutationFn: ({ conversationId, agentIds }) => putConversationTeam(conversationId, agentIds),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.conversations(projectId) });
       void queryClient.invalidateQueries({ queryKey: qk.overviewPrefix(projectId) });
     },

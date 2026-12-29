@@ -1,3 +1,4 @@
+import { waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SseClient, type ProjectEventEnvelope, type SseStatus } from "@/lib/sse";
 import { createMockSseFetch, sseFrame, type MockSseConnection } from "./mock-sse";
@@ -231,5 +232,87 @@ describe("SseClient", () => {
     expect(transport.requests).toHaveLength(3);
     expect(errors).toHaveLength(3);
     expect(client.getStatus()).toBe("closed");
+  });
+
+  it("keeps retrying past the old 5-attempt limit by default with backoff capped at maxDelayMs", async () => {
+    const transport = createMockSseFetch([{ frames: [] }]);
+    const delays: number[] = [];
+    const errors: unknown[] = [];
+    let client: SseClient;
+    client = new SseClient({
+      url: `/api/projects/${PROJECT}/events`,
+      projectId: PROJECT,
+      fetchImpl: transport.fetchImpl,
+      sleep: vi.fn(async (ms: number) => {
+        delays.push(ms);
+      }),
+      retry: { initialDelayMs: 500, maxDelayMs: 30_000 },
+      onEvent: vi.fn(),
+      onResync: vi.fn(),
+      onError: (error) => {
+        errors.push(error);
+        if (errors.length >= 9) client.stop();
+      },
+    });
+
+    await client.start();
+
+    // Default maxAttempts is unbounded: 9 failed connections (old limit was 6).
+    expect(transport.requests).toHaveLength(9);
+    expect(delays).toEqual([500, 1000, 2000, 4000, 8000, 16000, 30000, 30000]);
+    expect(client.getStatus()).toBe("closed");
+  });
+
+  it("reconnects immediately and resets backoff on online and visibilitychange", async () => {
+    const transport = createMockSseFetch([{ frames: [] }]);
+    const pending: Array<{ ms: number; resolve: () => void }> = [];
+    const sleep = vi.fn((ms: number) => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      pending.push({ ms, resolve });
+      return promise;
+    });
+    const client = new SseClient({
+      url: `/api/projects/${PROJECT}/events`,
+      projectId: PROJECT,
+      fetchImpl: transport.fetchImpl,
+      sleep,
+      retry: { initialDelayMs: 500, maxDelayMs: 30_000 },
+      onEvent: vi.fn(),
+      onResync: vi.fn(),
+    });
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+
+    try {
+      const started = client.start();
+      await waitFor(() => expect(transport.requests).toHaveLength(1));
+      await waitFor(() => expect(pending).toHaveLength(1));
+      expect(pending[0].ms).toBe(500);
+
+      // Coming back online skips the remaining delay and resets attempts.
+      window.dispatchEvent(new Event("online"));
+      await waitFor(() => expect(transport.requests).toHaveLength(2));
+      await waitFor(() => expect(pending).toHaveLength(2));
+      expect(pending[1].ms).toBe(500);
+
+      // Returning to a visible tab does the same.
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        value: "visible",
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      await waitFor(() => expect(transport.requests).toHaveLength(3));
+      await waitFor(() => expect(pending).toHaveLength(3));
+      expect(pending[2].ms).toBe(500);
+
+      client.stop();
+      await started;
+      expect(client.getStatus()).toBe("closed");
+    } finally {
+      if (originalVisibility) {
+        Object.defineProperty(document, "visibilityState", originalVisibility);
+      } else {
+        Reflect.deleteProperty(document, "visibilityState");
+      }
+    }
   });
 });

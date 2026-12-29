@@ -80,7 +80,7 @@ Bangkok k3s 上已经搭好 ingress-nginx、Cloudflare 通配 TLS、共享 Postg
 | Secret（namespace `super-atoms`） | 键 | 挂载到 | 说明 |
 |---|---|---|---|
 | `db-credentials` | `DATABASE_URL` | web、worker、migrate | 形态 `postgresql://<user>:<pass>@postgres.infra.svc.cluster.local:5432/super_atoms`；只给业务 Pod，不挂 `infra/postgres-credentials` |
-| `llm-credentials` | `SYSTEM_LLM_API_KEY` | web、worker、migrate | 系统默认 LLM key；真实 key 不入镜像/ConfigMap/日志 |
+| `llm-credentials` | `SYSTEM_LLM_API_KEY` | web、worker | 系统默认 LLM key；真实 key 不入镜像/ConfigMap/日志（migrate Job 只需要 `db-credentials`） |
 | `composio-credentials` | `COMPOSIO_API_KEY` | web、worker（**不挂 sandbox**） | W9-C：Composio API key（真实 key 只放 Secret；`CONNECTOR_PROVIDER=composio` 时 connect/callback/session/verify 都依赖它） |
 | `cloudflare-origin-tls` | `tls.crt`、`tls.key` | Ingress | 已存在（T0-04），不要提交值 |
 | `ghcr-pull`（可选） | — | 若 GHCR 包私有 | `kubernetes.io/dockerconfigjson`，见 §7 SRE 待办 |
@@ -257,6 +257,8 @@ httpHeaders:
 当前两者都访问 `/health/live`。S0-01 已实现 `/health/ready`（检查数据库连接、Alembic head 与 `DATA_DIR` 可写；`system_provider` 仍为 `not_implemented` 占位，不阻塞 200，S1-01 补全 provider 校验）；部署冒烟通过后可把 readiness 切到 `/health/ready`。
 `builder-sandbox` 的探针使用 `exec` 调用容器内 `node` 访问 `http://127.0.0.1:8080/healthz`，避免 NetworkPolicy 拦截 kubelet 的 HTTP 探针流量。`worker` 不暴露 HTTP 端口，未配置 HTTP 探针。
 
+`builder-sandbox` Pod 加固（W10-FIX-D / S-02）：`automountServiceAccountToken: false`、`seccompProfile: RuntimeDefault`、`runAsUser/runAsGroup: 10001`、`readOnlyRootFilesystem: true`、`/tmp` emptyDir `sizeLimit: 2Gi`（`SANDBOX_TMP_ROOT=/tmp/build`）、`ephemeral-storage` requests 1Gi / limits 2Gi、并发信号量默认 2（`SANDBOX_MAX_CONCURRENCY`，超出返回 503 `overloaded`）。因为 npm 11 离线模式仍会改写缓存索引，根文件系统只读后 `/opt/npm-cache` 不可写，manifest 用一个 `seed-npm-cache` initContainer 在每次 Pod 启动时把镜像内缓存复制到可写 `emptyDir`（`/cache`，`sizeLimit: 1Gi`），主容器 `SANDBOX_NPM_CACHE=/cache/npm-cache`。镜像内原始缓存保持只读基线，用户构建代码只能污染本 Pod 的临时副本。web/worker/migrate Pod 也已设 `automountServiceAccountToken: false`。
+
 ### 5.5 Worker 优雅退出
 
 - `worker`：`terminationGracePeriodSeconds: 180`，`WORKER_SHUTDOWN_GRACE_SECONDS: 150`（小于 180，留 30 s 余量）。
@@ -289,6 +291,45 @@ sudo tar -C "$PV_PATH" -czf /backup/super-atoms-data-$(date -u +%Y%m%dT%H%M%SZ).
 - 恢复顺序：先恢复数据库（`pg_restore` 或重建后恢复）→ 恢复 PVC 目录 → 启动 migrate Job 确认 schema 一致 → 再启动 web/worker。
 - 单节点故障 = PostgreSQL 与 `/data` 同时不可用；RTO/RPO 目标由 SRE 在 W3 前确定。
 
+### 6.1 自动备份 CronJob（W10-FIX-D / I-02，manifest 已提供，未部署）
+
+`deploy/k8s/backup-cronjob.yaml` 定义：
+
+- PVC `backups`（`local-path`，5Gi）与 CronJob `pg-backup`（每日 02:17 UTC，`concurrencyPolicy: Forbid`，`backoffLimit: 1`，`activeDeadlineSeconds: 1800`）；
+- 容器内用 `pg_dump --format=custom --no-owner --no-privileges --dbname="$DATABASE_URL"` 写到 `/backup/daily/super-atoms-<UTC时间戳>.dump`（先写 `.partial` 再 `mv`，失败不留半成品），保留最近 `BACKUP_RETENTION_DAYS=7` 天（`find -mtime +7 -delete`）；
+- 凭据只引用 `db-credentials`（不再挂 `llm-credentials`）；Pod 关闭 SA token、`runAsNonRoot`/uid 10001、`readOnlyRootFilesystem`、`seccompProfile: RuntimeDefault`；`/backup` 通过 initContainer `chown` 给 10001（与 web/worker 的 `data` PVC 同一 local-path 模式）。
+
+运行与验证（SRE 手动执行，需先 apply 新 manifest）：
+
+```bash
+# 渲染检查（本地可离线）
+kubectl kustomize deploy/k8s >/dev/null
+
+# 部署 PVC + CronJob（或随整份 kustomize apply）
+kubectl apply -f deploy/k8s/backup-cronjob.yaml
+
+# 立即跑一次并看日志
+kubectl -n super-atoms create job --from=cronjob/pg-backup pg-backup-manual-$(date +%s)
+kubectl -n super-atoms get jobs,pods -l app.kubernetes.io/component=backup
+kubectl -n super-atoms logs job/<job-name>
+
+# 检查备份 PVC 与 CronJob 状态（备份文件在 PVC 内，需在挂载 /backup 的 Pod 中查看）
+kubectl -n super-atoms get pvc backups cronjob/pg-backup
+kubectl -n super-atoms get jobs -l app.kubernetes.io/component=backup
+
+# 恢复演练（先恢复到临时库，不要覆盖线上库；用挂载了 backups PVC 的一次性 Pod 读取 dump）
+kubectl -n super-atoms run backup-shell --rm -it --restart=Never \
+  --image=postgres:16-alpine --overrides='{"spec":{"containers":[{"name":"backup-shell","image":"postgres:16-alpine","command":["sleep","3600"],"volumeMounts":[{"name":"backups","mountPath":"/backup"}]}],"volumes":[{"name":"backups","persistentVolumeClaim":{"claimName":"backups"}}]}}' -- sh
+# 在一次性 Pod 内执行：
+ls -lh /backup/daily
+pg_restore --clean --if-exists --no-owner --no-privileges -d "$RESTORE_DATABASE_URL" /backup/daily/<file>.dump
+```
+
+限制与后续：
+- `backups` PVC 与 `data` PVC 同为节点本地 `local-path`：能防误删库/坏迁移，**不能防单节点磁盘或节点故障**；仍需定期把 `/backup/daily/*.dump` 复制到节点外/对象存储（SRE 待办）。
+- 本变更只提交 manifest 与文档，**未在集群 apply、未实际运行备份/恢复**（`[未验证]`）；`DATA_DIR` 资产卷仍按上方 `tar` 示例手动备份。上述 `kubectl run` 恢复示例只给出思路，未在集群实测。
+- 监控可对 “最近成功备份时间” 加告警（检查 `/backup/daily` 最新文件 mtime 或 CronJob `lastSuccessfulTime`）。
+
 ## 7. SRE 待办清单（只有名称与命令模板，不含值）
 
 | # | 事项 | 命令/要点 |
@@ -298,7 +339,7 @@ sudo tar -C "$PV_PATH" -czf /backup/super-atoms-data-$(date -u +%Y%m%dT%H%M%SZ).
 | 3 | 创建 Secret `super-atoms/llm-credentials` | **已完成（GATE-S0）**：键 `SYSTEM_LLM_API_KEY`，值取自运行环境 `DEEPSEEK_OFFICE_KEY`（未落盘/未记录值）；S1-01 接真实 provider 校验 |
 | 4 | 确认 TLS Secret | `super-atoms/cloudflare-origin-tls` 已存在并挂到 Ingress `super-atoms`；不要提交值；证书到期前确认 Cloudflare Origin CA 轮换 |
 | 5 | GHCR 包可见性与拉取凭据 | **已验证**：`super-atoms-web`、`super-atoms-sandbox` 均为 public，匿名 manifest 拉取 200，无需 `ghcr-pull` |
-| 6 | PostgreSQL 定时备份 | 增加 `pg_dump` CronJob（到节点外/对象存储）；当前无 CronJob（仍待 SRE） |
+| 6 | PostgreSQL 定时备份 | W10-FIX-D 已提供 `deploy/k8s/backup-cronjob.yaml`（`pg_dump -Fc` 到 PVC `backups`，保留 7 天，见 §6.1）；**未部署**，且备份在同节点 PVC，仍需 SRE apply/验证并补节点外副本 |
 | 7 | `DATA_DIR` 备份与清理策略 | 备份节点目录；监控磁盘（单文件 25 MB 上限由应用层限制）；当前节点约 41 GiB 可用（仍待 SRE） |
 | 8 | 资源配额 | 目前无 ResourceQuota/LimitRange；按节点 4C/7.5 GiB 评估后补（仍待 SRE） |
 | 9 | 替换 T0-04 `hello-*` 资源 | **已完成（GATE-S0）**，见 §8 与 §12 |

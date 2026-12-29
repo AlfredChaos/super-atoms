@@ -42,9 +42,13 @@ function killProcessTree(child) {
   }
 }
 
-function runProcess(command, args, { cwd, env, timeoutMs, logLimit = LOG_LIMIT }) {
+function runProcess(command, args, { cwd, env, timeoutMs, logLimit = LOG_LIMIT, signal }) {
   return new Promise((resolve) => {
     const startedAt = Date.now();
+    if (signal?.aborted) {
+      resolve({ code: null, signal: null, log: '', timedOut: false, aborted: true, duration_ms: 0 });
+      return;
+    }
     let child;
     try {
       child = spawn(command, args, {
@@ -61,6 +65,7 @@ function runProcess(command, args, { cwd, env, timeoutMs, logLimit = LOG_LIMIT }
     let log = '';
     let logTruncated = false;
     let timedOut = false;
+    let aborted = false;
     let settled = false;
     const append = (chunk) => {
       if (log.length >= logLimit) {
@@ -78,6 +83,12 @@ function runProcess(command, args, { cwd, env, timeoutMs, logLimit = LOG_LIMIT }
     child.stdout.on('data', append);
     child.stderr.on('data', append);
 
+    const onAbort = () => {
+      aborted = true;
+      killProcessTree(child);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
     const timer = setTimeout(() => {
       timedOut = true;
       killProcessTree(child);
@@ -87,7 +98,8 @@ function runProcess(command, args, { cwd, env, timeoutMs, logLimit = LOG_LIMIT }
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve({ ...result, log, logTruncated, timedOut, duration_ms: Date.now() - startedAt });
+      signal?.removeEventListener('abort', onAbort);
+      resolve({ ...result, log, logTruncated, timedOut, aborted, duration_ms: Date.now() - startedAt });
     };
     child.on('error', (error) => finish({ code: null, signal: null, spawnError: error }));
     child.on('close', (code, signal) => finish({ code, signal }));
@@ -220,11 +232,16 @@ async function collectDist(distDir, limits) {
  * Execute the build phase for a validated plan. Always returns a cleanup hook
  * so the caller can remove the per-request temp directory in a finally block.
  */
-export async function runBuild(plan, config) {
+export async function runBuild(plan, config, options = {}) {
   const { limits } = plan;
+  const { signal } = options;
   const tmpRoot = config.tmpRoot;
   await fs.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+  // Same-uid processes can still traverse 0700 dirs; this only blocks other
+  // uids and keeps the per-request tree narrow (S-01, see README residual).
+  await fs.chmod(tmpRoot, 0o700).catch(() => {});
   const workDir = await fs.mkdtemp(path.join(tmpRoot, 'build-'));
+  await fs.chmod(workDir, 0o700).catch(() => {});
   const startedAt = Date.now();
   const cleanup = async () => {
     await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -239,11 +256,28 @@ export async function runBuild(plan, config) {
     const install = await runProcess(
       config.npmCommand,
       ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--no-progress', '--cache', config.npmCacheDir],
-      { cwd: workDir, env: buildEnv(workDir, config.npmCacheDir, { ignoreScripts: true }), timeoutMs: Math.max(1, deadline - Date.now()) },
+      {
+        cwd: workDir,
+        env: buildEnv(workDir, config.npmCacheDir, { ignoreScripts: true }),
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        signal,
+      },
     );
     const installMs = Date.now() - installStarted;
 
     const installLog = truncateLog(sanitizeText(install.log, pathTokens));
+    if (signal?.aborted || install.aborted) {
+      return failure({
+        code: 'cancelled',
+        message: 'build cancelled: client disconnected',
+        details: { stage: 'install' },
+        duration_ms: Date.now() - startedAt,
+        log: installLog,
+        install_ms: installMs,
+        build_ms: 0,
+        cleanup,
+      });
+    }
     if (install.timedOut) {
       return failure({
         code: 'timeout',
@@ -287,12 +321,29 @@ export async function runBuild(plan, config) {
     const build = await runProcess(
       config.npmCommand,
       ['run', 'build'],
-      { cwd: workDir, env: buildEnv(workDir, config.npmCacheDir, { ignoreScripts: false, nodeEnv: 'production' }), timeoutMs: remaining },
+      {
+        cwd: workDir,
+        env: buildEnv(workDir, config.npmCacheDir, { ignoreScripts: false, nodeEnv: 'production' }),
+        timeoutMs: remaining,
+        signal,
+      },
     );
     const buildMs = Date.now() - buildStarted;
     const rawCombined = `${installLog}${installLog && !installLog.endsWith('\n') ? '\n' : ''}${build.log || ''}`;
     const combinedLog = truncateLog(sanitizeText(rawCombined, pathTokens));
 
+    if (signal?.aborted || build.aborted) {
+      return failure({
+        code: 'cancelled',
+        message: 'build cancelled: client disconnected',
+        details: { stage: 'build' },
+        duration_ms: Date.now() - startedAt,
+        log: combinedLog,
+        install_ms: installMs,
+        build_ms: buildMs,
+        cleanup,
+      });
+    }
     if (build.timedOut) {
       return failure({
         code: 'timeout',
@@ -319,6 +370,7 @@ export async function runBuild(plan, config) {
     }
 
     const distDir = path.join(workDir, 'dist');
+    await fs.chmod(distDir, 0o700).catch(() => {});
     let collected;
     try {
       collected = await collectDist(distDir, limits);
@@ -344,6 +396,18 @@ export async function runBuild(plan, config) {
         return failure({
           code: 'build_failed',
           message: err.message,
+          details: { stage: 'dist' },
+          duration_ms: Date.now() - startedAt,
+          log: combinedLog,
+          install_ms: installMs,
+          build_ms: buildMs,
+          cleanup,
+        });
+      }
+      if (signal?.aborted) {
+        return failure({
+          code: 'cancelled',
+          message: 'build cancelled: client disconnected',
           details: { stage: 'dist' },
           duration_ms: Date.now() - startedAt,
           log: combinedLog,

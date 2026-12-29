@@ -58,8 +58,9 @@ export function useProjectEventStream(projectId: string | undefined): void {
       onStateChange: (status) => {
         if (!disposed) useProjectEvents.getState().setConnection(status);
       },
-      // Connection/error state is surfaced through EventsBadge; never log
-      // transport errors to the console (browser evidence requires clean console).
+      // Connection state is surfaced through EventsBadge in the workspace
+      // header; never log transport errors to the console (browser evidence
+      // requires clean console).
       onError: () => undefined,
     });
 

@@ -39,7 +39,7 @@ export default function EventsBadge() {
       className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground"
       title={
         disconnected
-          ? "事件流已断开（已重试 5 次）。刷新页面可重新建立连接。"
+          ? "事件流已断开（已停止自动重连）。刷新页面可重新建立连接。"
           : needsResync
             ? "事件序列存在缺口，正在重新获取快照…"
             : `项目事件流：${label}`

@@ -299,7 +299,7 @@ describe("W4-2 layout controls", () => {
     expect(screen.queryByRole("button", { name: "展开侧栏" })).not.toBeInTheDocument();
   });
 
-  it("removes the EventsBadge and 实时 badge from the workspace header in every connection state", async () => {
+  it("shows the EventsBadge in the workspace header only when the event stream degrades", async () => {
     installApi();
     renderAt(`/projects/${PROJECT_ID}/workspace`);
 
@@ -313,8 +313,10 @@ describe("W4-2 layout controls", () => {
     act(() => {
       useProjectEvents.getState().setConnection("closed");
     });
-    expect(screen.queryByTestId("events-badge")).not.toBeInTheDocument();
-    expect(within(header as HTMLElement).queryByText(/实时|连接已断开/)).not.toBeInTheDocument();
+    const badge = await within(header as HTMLElement).findByTestId("events-badge");
+    expect(badge).toHaveTextContent("连接已断开");
+    expect(badge).toHaveAttribute("data-connection", "closed");
+    expect(within(header as HTMLElement).queryByText(/实时/)).not.toBeInTheDocument();
   });
 });
 

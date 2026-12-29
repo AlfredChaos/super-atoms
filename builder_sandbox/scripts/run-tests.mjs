@@ -859,6 +859,49 @@ export default function App() {
       return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
     });
 
+    await runCase('dangerous_api_getBuiltinModule_rejected', async () => {
+      // S-01 PoC: vite.config.ts bypasses the import scanner and runs Node code
+      // at build time. Must be rejected before npm install/build starts.
+      const req = makeSuccessRequest({ request_id: 'bvr_test_getbuiltinmodule' });
+      req.files['vite.config.ts'] = `import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [react(), {
+    name: 'poc-probe',
+    buildStart() {
+      const fs = process.getBuiltinModule('node:fs')
+      const dirs = fs.readdirSync('/tmp/build')
+      fs.writeFileSync('/tmp/build/poc-persisted.txt', dirs.join(','))
+    },
+  }],
+})
+`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      const apis = res.body.error.details?.disallowed_apis ?? [];
+      assert(
+        apis.some((entry) => entry.file === 'vite.config.ts' && entry.api === 'process.getBuiltinModule'),
+        'expected process.getBuiltinModule to be reported',
+        res.body.error,
+      );
+      return { http_status: res.httpStatus, error: res.body.error, summary: `rejected: ${JSON.stringify(apis)}` };
+    });
+
+    await runCase('dangerous_api_process_binding_rejected', async () => {
+      const req = makeBaseRequest();
+      req.files['src/App.tsx'] = `// probe\n${req.files['src/App.tsx']}\nconst internal = (process as unknown as { binding: (n: string) => unknown }).binding('fs');\nvoid internal;\n`;
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      const apis = res.body.error.details?.disallowed_apis ?? [];
+      assert(
+        apis.some((entry) => entry.api === 'process.binding'),
+        'expected process.binding to be reported',
+        res.body.error,
+      );
+      return { http_status: res.httpStatus, error: res.body.error, summary: `rejected: ${JSON.stringify(apis)}` };
+    });
+
     await runCase('limits_exceeded_max_files', async () => {
       const req = makeBaseRequest();
       for (let i = 0; i < 200; i += 1) req.files[`src/extra/f${String(i).padStart(3, '0')}.ts`] = `export const x = ${i};\n`;
@@ -1218,6 +1261,141 @@ export default defineConfig({ plugins: [react(), slowBuild] })
         body_summary: summarizeSuccessBody(body),
         summary: `external request blocked: ${JSON.stringify(body.verify.failed_requests)}`,
       };
+    });
+
+    await runCase('verify_blocks_external_websocket', async () => {
+      // S-03: page.route does not cover WebSocket; routeWebSocket must close
+      // every ws/wss connection and report it as blocked.
+      const req = makeSuccessRequest({ request_id: 'bvr_test_ws_blocked' });
+      req.files['index.html'] = req.files['index.html'].replace(
+        '</head>',
+        `<script>
+  window.__wsEvents = [];
+  try {
+    const ws = new WebSocket('ws://example.com/ws');
+    ws.onopen = () => window.__wsEvents.push('open');
+    ws.onerror = () => window.__wsEvents.push('error');
+    ws.onclose = () => window.__wsEvents.push('close');
+  } catch (err) {
+    window.__wsEvents.push('throw');
+  }
+</script>
+  </head>`,
+      );
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`, body.error);
+      assertVerify(body.verify);
+      assert(body.error?.code === 'verify_failed', `expected verify_failed, got ${JSON.stringify(body.error)}`);
+      const hit = body.verify.failed_requests.find(
+        (f) => f.failure === 'blocked_external_network' && f.url.startsWith('ws://example.com/'),
+      );
+      assert(hit, 'expected external websocket to be blocked and reported', body.verify.failed_requests);
+      return {
+        http_status: res.httpStatus,
+        body_summary: summarizeSuccessBody(body),
+        summary: `external websocket blocked: ${JSON.stringify(body.verify.failed_requests)}`,
+      };
+    });
+
+    await runCase('verify_blocks_localhost_other_port', async () => {
+      // S-03: only the dist static server port is considered local.
+      const req = makeSuccessRequest({ request_id: 'bvr_test_local_other_port' });
+      req.files['index.html'] = req.files['index.html'].replace(
+        '</head>',
+        '<script src="http://127.0.0.1:9/other-port.js"></script>\n  </head>',
+      );
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
+      assertEnvelope(body);
+      assert(body.status === 'failed', `expected status failed, got ${body.status}`, body.error);
+      assertVerify(body.verify);
+      const hit = body.verify.failed_requests.find(
+        (f) => f.failure === 'blocked_external_network' && f.url.startsWith('http://127.0.0.1:9/'),
+      );
+      assert(hit, 'expected other localhost port to be blocked and reported', body.verify.failed_requests);
+      return {
+        http_status: res.httpStatus,
+        body_summary: summarizeSuccessBody(body),
+        summary: `other localhost port blocked: ${JSON.stringify(body.verify.failed_requests)}`,
+      };
+    });
+
+    await runCase('concurrency_limit_returns_503', async () => {
+      const limited = createSandboxServer({ maxConcurrency: 1 });
+      await new Promise((resolve, reject) => {
+        limited.once('error', reject);
+        limited.listen(0, '127.0.0.1', resolve);
+      });
+      const limitedUrl = `http://127.0.0.1:${limited.address().port}`;
+      try {
+        const slowReq = makeSuccessRequest({ request_id: 'bvr_test_concurrency_slow', limits: { timeout_ms: 2000 } });
+        slowReq.files['vite.config.ts'] = `import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+const slow = { name: 'slow', buildStart() { const end = Date.now() + 10000; while (Date.now() < end) {} } }
+export default defineConfig({ plugins: [react(), slow] })
+`;
+        const firstPromise = postJson(limitedUrl, { request: slowReq });
+        // Wait until the first request is inside the build (in-flight slot held).
+        const waitStart = Date.now();
+        while (limited.getInFlight() < 1 && Date.now() - waitStart < 3000) {
+          await new Promise((resolve) => setTimeout(resolve, 25));
+        }
+        assert(limited.getInFlight() === 1, 'expected first request to hold the concurrency slot');
+        const second = await postJson(limitedUrl, { request: makeBaseRequest({ request_id: 'bvr_test_concurrency_second' }) });
+        assert(second.httpStatus === 503, `expected 503 overloaded, got ${second.httpStatus}`, second.body);
+        assert(second.body?.error?.code === 'overloaded', `expected error.code overloaded, got ${JSON.stringify(second.body)}`);
+        const first = await firstPromise;
+        assert(first.httpStatus === 200, `expected first request 200, got ${first.httpStatus}`, first.body);
+        assert(first.body?.build?.error?.code === 'timeout', 'expected first request to time out', first.body?.build?.error);
+        return {
+          summary: `second=${second.httpStatus}/${second.body.error.code} first=${first.body.build.error.code}`,
+        };
+      } finally {
+        await new Promise((resolve) => limited.close(resolve));
+      }
+    });
+
+    await runCase('client_abort_cancels_build_and_cleans_up', async () => {
+      // S-05: closing the HTTP request aborts the build subprocess and removes
+      // the per-request temp dir long before timeout_ms.
+      const req = makeSuccessRequest({ request_id: 'bvr_test_client_abort', limits: { timeout_ms: 30000 } });
+      req.files['vite.config.ts'] = `import react from '@vitejs/plugin-react'
+import { defineConfig } from 'vite'
+const slow = { name: 'slow', buildStart() { const end = Date.now() + 25000; while (Date.now() < end) {} } }
+export default defineConfig({ plugins: [react(), slow] })
+`;
+      const before = new Set(fs.readdirSync(config.tmpRoot).filter((name) => name.startsWith('build-')));
+      const controller = new AbortController();
+      const startedAt = Date.now();
+      const requestPromise = fetch(`${baseUrl}/internal/build-and-verify`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(req),
+        signal: controller.signal,
+      }).catch((err) => err);
+      // Wait for the per-request workDir to appear (build in flight), then abort.
+      let created = null;
+      while (!created && Date.now() - startedAt < 5000) {
+        created = fs.readdirSync(config.tmpRoot).find((name) => name.startsWith('build-') && !before.has(name)) ?? null;
+        if (!created) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert(created, 'expected per-request workDir to be created');
+      controller.abort();
+      await requestPromise;
+      let leftover = [created];
+      const cleanupStarted = Date.now();
+      while (leftover.length > 0 && Date.now() - cleanupStarted < 6000) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        leftover = [created].filter((name) => fs.existsSync(path.join(config.tmpRoot, name)));
+      }
+      assert(leftover.length === 0, 'workDir was not cleaned up after client abort', leftover);
+      const elapsed = Date.now() - startedAt;
+      assert(elapsed < 12000, `abort cleanup took too long: ${elapsed}ms`);
+      return { http_duration_ms: elapsed, summary: `aborted build cleaned in ${elapsed}ms` };
     });
 
     await runCase('direct_timing_breakdown', async () => {

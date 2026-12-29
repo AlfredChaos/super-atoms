@@ -37,6 +37,10 @@ export type SseStatus =
 export interface SseRetryConfig {
   initialDelayMs?: number;
   maxDelayMs?: number;
+  /**
+   * Number of reconnects before the client stops. Defaults to `Infinity`
+   * (keep reconnecting with capped exponential backoff until stopped).
+   */
   maxAttempts?: number;
 }
 
@@ -61,7 +65,11 @@ export interface SseClientOptions {
   onError?: (error: unknown) => void;
 }
 
-const DEFAULT_RETRY = { initialDelayMs: 500, maxDelayMs: 30_000, maxAttempts: 5 };
+const DEFAULT_RETRY = {
+  initialDelayMs: 500,
+  maxDelayMs: 30_000,
+  maxAttempts: Number.POSITIVE_INFINITY,
+};
 
 const defaultSleep = (ms: number) => {
   const { promise, resolve } = Promise.withResolvers<void>();
@@ -103,6 +111,16 @@ export class SseClient {
   private attempts = 0;
   private consecutiveResyncs = 0;
   private serverRetryMs: number | null = null;
+  private wakeRetry: (() => void) | null = null;
+  private lifecycleListenersAttached = false;
+  private readonly handleOnline = () => {
+    this.resetBackoffAndWake();
+  };
+  private readonly handleVisibilityChange = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "visible") {
+      this.resetBackoffAndWake();
+    }
+  };
 
   constructor(opts: SseClientOptions) {
     this.opts = opts;
@@ -127,14 +145,67 @@ export class SseClient {
   async start(): Promise<void> {
     if (!this.stopped) return;
     this.stopped = false;
-    await this.loop();
+    this.attachLifecycleListeners();
+    try {
+      await this.loop();
+    } finally {
+      this.detachLifecycleListeners();
+    }
   }
 
   stop(): void {
     this.stopped = true;
     this.abortController?.abort();
     this.abortController = null;
+    this.detachLifecycleListeners();
+    this.wakePendingRetry();
     this.setState("closed");
+  }
+
+  private attachLifecycleListeners(): void {
+    if (this.lifecycleListenersAttached) return;
+    if (typeof window === "undefined" || typeof window.addEventListener !== "function") return;
+    window.addEventListener("online", this.handleOnline);
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      document.addEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+    this.lifecycleListenersAttached = true;
+  }
+
+  private detachLifecycleListeners(): void {
+    if (!this.lifecycleListenersAttached) return;
+    window.removeEventListener("online", this.handleOnline);
+    if (typeof document !== "undefined" && typeof document.removeEventListener === "function") {
+      document.removeEventListener("visibilitychange", this.handleVisibilityChange);
+    }
+    this.lifecycleListenersAttached = false;
+  }
+
+  private wakePendingRetry(): void {
+    const wake = this.wakeRetry;
+    this.wakeRetry = null;
+    wake?.();
+  }
+
+  /** Browser came back online / became visible: skip the remaining backoff and reset attempts. */
+  private resetBackoffAndWake(): void {
+    if (this.stopped) return;
+    this.attempts = 0;
+    this.wakePendingRetry();
+  }
+
+  private waitForRetry(ms: number): Promise<void> {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      if (this.wakeRetry === done) this.wakeRetry = null;
+      resolve();
+    };
+    this.wakeRetry = done;
+    Promise.resolve(this.sleep(ms)).then(done, done);
+    return promise;
   }
 
   private setState(next: SseStatus): void {
@@ -164,6 +235,7 @@ export class SseClient {
           } catch (error) {
             this.opts.onError?.(error);
             this.stopped = true;
+            this.detachLifecycleListeners();
             this.setState("closed");
             return;
           }
@@ -176,16 +248,24 @@ export class SseClient {
       } catch (error) {
         if (this.stopped) return;
         this.opts.onError?.(error);
+        if (this.stopped) return;
         this.attempts += 1;
-        if (error instanceof ResyncLoopError || this.attempts > this.retry.maxAttempts) {
+        const exhausted =
+          Number.isFinite(this.retry.maxAttempts) && this.attempts > this.retry.maxAttempts;
+        if (error instanceof ResyncLoopError || exhausted) {
           this.stopped = true;
+          this.detachLifecycleListeners();
           this.setState("closed");
           return;
         }
         const baseDelay = this.serverRetryMs ?? this.retry.initialDelayMs;
-        const delay = Math.min(baseDelay * 2 ** (this.attempts - 1), this.retry.maxDelayMs);
+        const delay = Math.min(
+          baseDelay * 2 ** Math.min(this.attempts - 1, 30),
+          this.retry.maxDelayMs,
+        );
         this.setState("reconnecting");
-        await this.sleep(delay);
+        await this.waitForRetry(delay);
+        if (this.stopped) return;
       }
     }
   }

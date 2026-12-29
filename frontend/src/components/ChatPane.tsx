@@ -72,6 +72,9 @@ import { usePrefersReducedMotion } from "@/lib/use-prefers-reduced-motion";
 import type { Card, Conversation, Message, VersionSummary } from "@/lib/types";
 
 const CHAT_POLL_INTERVAL_MS = 4000;
+// When SSE has fully stopped (resync loop / manual stop), poll slower to avoid
+// hammering REST endpoints until the stream reconnects or the page reloads.
+const DEGRADED_POLL_INTERVAL_MS = 12000;
 const MAX_SESSION_TABS = 4;
 /** Keep following streaming output while the viewport is within this distance of the bottom. */
 const SCROLL_FOLLOW_THRESHOLD_PX = 80;
@@ -121,13 +124,16 @@ function timelineKindRank(kind: TimelineEntry["kind"]): number {
   return 2;
 }
 
-function shouldPollChat(messages: Message[] | undefined, connection: string): boolean {
-  if (connection !== "open") return true;
+function chatPollInterval(messages: Message[] | undefined, connection: string): number | false {
+  if (connection === "closed") return DEGRADED_POLL_INTERVAL_MS;
+  if (connection !== "open") return CHAT_POLL_INTERVAL_MS;
   return (messages ?? []).some(
     (message) =>
       message.role === "user" &&
       (message.status === "queued" || message.status === "processing"),
-  );
+  )
+    ? CHAT_POLL_INTERVAL_MS
+    : false;
 }
 
 const USER_STATUS_TONES: Record<string, string> = {
@@ -221,8 +227,7 @@ export function ChatPane({
   const conversationsQuery = useConversations(projectId);
   const connection = useProjectEvents((state) => state.connection);
   const messagesQuery = useMessages(conversationId, {
-    refetchInterval: (query) =>
-      shouldPollChat(query.state.data, connection) ? CHAT_POLL_INTERVAL_MS : false,
+    refetchInterval: (query) => chatPollInterval(query.state.data, connection),
   });
   const cardsQuery = useCards(projectId, conversationId);
   const versionsQuery = useVersions(projectId);
@@ -236,9 +241,16 @@ export function ChatPane({
     (message) =>
       message.role === "user" && (message.status === "queued" || message.status === "processing"),
   );
-  const shouldPollOverview = activeUserMessages.length > 0 || connection !== "open";
+  const overviewPollInterval =
+    activeUserMessages.length > 0
+      ? CHAT_POLL_INTERVAL_MS
+      : connection === "closed"
+        ? DEGRADED_POLL_INTERVAL_MS
+        : connection !== "open"
+          ? CHAT_POLL_INTERVAL_MS
+          : false;
   const overview = useOverview(projectId, conversationId, {
-    refetchInterval: shouldPollOverview ? CHAT_POLL_INTERVAL_MS : false,
+    refetchInterval: overviewPollInterval,
   }).data;
   const requests = useProjectRequests(projectId).data ?? {};
 

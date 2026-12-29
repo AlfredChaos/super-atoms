@@ -16,14 +16,27 @@ export function buildEnvelope(plan, { status, build, dist, verify, error }) {
   };
 }
 
-export async function handleBuildAndVerify(payload, config) {
+function cancelledResult(plan) {
+  return {
+    httpStatus: 499,
+    body: {
+      error: { code: 'client_closed_request', message: 'request was cancelled by the client' },
+      request_id: plan.request_id,
+    },
+  };
+}
+
+export async function handleBuildAndVerify(payload, config, options = {}) {
+  const { signal } = options;
   const pre = validateRequest(payload);
   if (!pre.ok) return { httpStatus: pre.httpStatus, body: pre.body };
   const { plan } = pre;
 
   let built = null;
   try {
-    built = await runBuild(plan, config);
+    if (signal?.aborted) return cancelledResult(plan);
+    built = await runBuild(plan, config, { signal });
+    if (signal?.aborted) return cancelledResult(plan);
     if (built.internal) {
       return {
         httpStatus: 500,
@@ -56,8 +69,11 @@ export async function handleBuildAndVerify(payload, config) {
         entryFile: plan.entry_file,
         captureScreenshot: plan.captureScreenshot,
         config,
+        signal,
       });
+      if (signal?.aborted) return cancelledResult(plan);
     } catch (err) {
+      if (signal?.aborted) return cancelledResult(plan);
       // Never echo infrastructure error text (may contain browser paths) in the response.
       console.error(`[builder-sandbox] verify infrastructure error: ${err?.name || 'Error'}`);
       return {
@@ -90,6 +106,7 @@ export async function handleBuildAndVerify(payload, config) {
       }),
     };
   } catch (err) {
+    if (signal?.aborted) return cancelledResult(plan);
     console.error(`[builder-sandbox] unexpected request error: ${err?.name || 'Error'}`);
     return {
       httpStatus: 500,

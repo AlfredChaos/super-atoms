@@ -63,6 +63,7 @@ export function resolveConfig(overrides = {}) {
     host: process.env.SANDBOX_HOST || '0.0.0.0',
     port: positiveInt(process.env.PORT, 8080),
     maxBodyBytes: positiveInt(process.env.SANDBOX_MAX_BODY_BYTES, SERVER_DEFAULTS.max_body_bytes),
+    maxConcurrency: positiveInt(process.env.SANDBOX_MAX_CONCURRENCY, 2),
     npmCommand: process.env.SANDBOX_NPM_BIN || 'npm',
     ...overrides,
   };

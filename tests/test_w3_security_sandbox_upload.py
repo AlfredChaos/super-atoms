@@ -91,13 +91,35 @@ def test_sandbox_has_no_db_secrets_or_egress_in_manifests() -> None:
     pod_spec = deployment["spec"]["template"]["spec"]
     container = pod_spec["containers"][0]
 
-    # No volumes/secrets/configmaps/business env reach the sandbox container.
-    assert "volumes" not in pod_spec
-    assert "volumeMounts" not in container
+    # Only ephemeral emptyDir volumes (tmp + npm cache) may reach the sandbox;
+    # no Secret/ConfigMap/hostPath/PVC mounts and no business env vars.
     assert "envFrom" not in container
+    volumes = pod_spec.get("volumes", [])
+    assert {volume["name"] for volume in volumes} <= {"tmp", "npm-cache"}
+    for volume in volumes:
+        assert set(volume) <= {"name", "emptyDir"}, volume
+        assert isinstance(volume["emptyDir"], dict)
+    assert {mount["name"] for mount in container.get("volumeMounts", [])} <= {
+        "tmp",
+        "npm-cache",
+    }
+    for init in pod_spec.get("initContainers", []):
+        assert "envFrom" not in init
+        assert init.get("env", []) == []
+        assert {mount["name"] for mount in init.get("volumeMounts", [])} <= {
+            "npm-cache"
+        }
+        assert init["securityContext"]["allowPrivilegeEscalation"] is False
     env_items = container.get("env", [])
-    assert {item["name"] for item in env_items} <= {"PORT", "NODE_ENV"}
+    assert {item["name"] for item in env_items} <= {
+        "PORT",
+        "NODE_ENV",
+        "SANDBOX_NPM_CACHE",
+        "SANDBOX_TMP_ROOT",
+        "SANDBOX_MAX_CONCURRENCY",
+    }
     for item in env_items:
+        assert "value" in item
         assert "valueFrom" not in item
         assert "secretKeyRef" not in item
         assert "configMapKeyRef" not in item
@@ -206,6 +228,7 @@ def test_sandbox_runtime_image_and_source_have_no_secret_env() -> None:
         "SANDBOX_CHROMIUM_PATH",
         "SANDBOX_HOST",
         "SANDBOX_MAX_BODY_BYTES",
+        "SANDBOX_MAX_CONCURRENCY",
         "SANDBOX_NPM_BIN",
         "SANDBOX_NPM_CACHE",
         "SANDBOX_TMP_ROOT",

@@ -29,7 +29,7 @@
 
 | 角色 | 能做什么 | 明确不做 / 边界 |
 |---|---|---|
-| Milo | 结构化 triage（无工具）；显式对话轮可调 24 个系统工具：13 只读（项目/Issue/DAG/版本/概览/定时/会话/Agent/技能/连接器）+ 11 低风险写（create_project / create_issue / add_issue_dependency / update_project / update_issue / remove_issue_dependency / create_schedule / update_schedule / toggle_schedule / set_default_project / remember）+ 按 grant 的连接器只读/审批写 | 不写文件、不执行代码、不发布/下线、不删资源、不做 OAuth/Provider/密钥/Eval；**不暴露**高风险工具；`update_issue` 当前可写 `status`（含 done，见 [生命周期](lifecycle-state-machines.md) §4） |
+| Milo | 结构化 triage（无工具）；显式对话轮可调 24 个系统工具：13 只读（项目/Issue/DAG/版本/概览/定时/会话/Agent/技能/连接器）+ 11 低风险写（create_project / create_issue / add_issue_dependency / update_project / update_issue / remove_issue_dependency / create_schedule / update_schedule / toggle_schedule / set_default_project / remember）+ 按 grant 的连接器只读/审批写 | 不写文件、不执行代码、不发布/下线、不删资源、不做 OAuth/Provider/密钥/Eval；**不暴露**高风险工具；`update_issue` 不可写 `status=done`（工具层返回 `validation_error`，须 owner 验收，见 [生命周期](lifecycle-state-machines.md) §4） |
 | Nova | 文件工具 `file.list/read/write/delete` + `asset.use` + Skills；读构建/验证报告并修复（≤2 轮） | 不执行 shell、不 `npm build`、不发布、不直连 DB；只能写草稿树；依赖白名单固定（`SANDBOX_ALLOWED_DEPENDENCIES`） |
 | Pip | 硬规则（代码）+ 页面验证报告 + LLM 逐项 judge（`pass/fail/uncertain` + 证据）；独立 verdict **不覆盖**硬规则失败 | 不编辑代码、不部署；输出经 schema 校验 |
 | Scout | 调研/事实核对/参考整理 | 默认无连接器 grant；不是 Connector Bot；不拥有更高权限 |

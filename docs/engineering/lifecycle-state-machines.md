@@ -123,7 +123,7 @@ stateDiagram-v2
 | 活跃阶段 | `ACTIVE_TICKET_STAGES = (queued, working, awaiting_answer, awaiting_review)`；终态 = `done, failed` |
 | `awaiting_review` | 枚举存在，但当前主链的交付确认由 Pip/owner 发布 API 承担；代码中未把它作为生成主链的必经阶段（简化） |
 | Assignment attempt | 一次 Ticket 可有多次 attempt；失败重试创建新 Assignment 或复用 queued；暂停时 assignment 保持 `running`，`run_id/session_id/root` 写入 ticket mandate，`requests` 行是恢复锚点（`app/domain/tickets.py` 文件头） |
-| 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)） |
+| 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)）；惰性过期分支由 `respond_to_request` 只 `flush`，API 层在 `request_expired` 时提交后再返回 410（W10-FIX-C） |
 | 重试 | 只允许 `failed/blocked` Ticket 重试（否则 `409 ticket_not_retryable`）；把 stage 置回 `queued`；`cancelled` 的 ticket 不存在于枚举而是 `done+stopped` |
 | 追问 | `mandate.follow_ups` 记录同线程追加消息；Ticket 收尾时 `_drain_followups_and_finalize` 处理 |
 | System problem | 失败/超时/卡住写 `system_problem` 卡（同 ticket 只保留一张 pending，可重试），不把失败伪装成成功 |
@@ -150,10 +150,10 @@ stateDiagram-v2
 |---|---|
 | 投影 | `sync_issue_status_for_ticket`：有关联活跃 Ticket → `in_progress`；无活跃但有 `done + delivered` → `in_review`；Issue 已 `done` 不回头改；`stopped/failed` **不自动推进** |
 | 人工验收闸门 | `done` 只由 owner 在 Issue 抽屉点「验收通过」或 PATCH `/api/issues/{id}` 写入；`in_review` 时抽屉显示「任务已交付，等待你验收；通过后状态变为已完成」 |
-| Milo 是否能改 done | Milo 的低风险写工具 `update_issue` 接受 `status` 参数，经同一 `patch_issue` 校验，**代码当前没有禁止 Milo 把 Issue 置 `done`**；提示词模板要求“不确定时保留 owner 确认”，但这不是硬约束。**已知口径缺口**：若要落实「除非 owner 明确指示，否则 Milo 不改 done」，应在 Milo 工具层拒绝 `status=done`（或要求 owner 明确指令标记）并在 W9-A/后续 ADR-0018 实现里补测试 |
+| Milo 是否能改 done | **不能**：Milo 的低风险写工具 `update_issue` 对 `status=done` 返回 `validation_error`（提示 owner 走验收），Issue 保持不变；owner `PATCH /api/issues/{id}` 仍可直接写 `done`（W10-FIX-C；测试 `tests/regressions/test_w10_known_gaps.py::test_milo_update_issue_cannot_mark_issue_done`、`tests/test_w6_4_milo_tools.py`） |
 | 自动派发 | `maybe_dispatch_issue`：必须 `assignee_type=agent`、Issue 为 `todo`、无未完成依赖、无活跃 Ticket、项目未暂停 → 写 `inbox_events(source=issue|dependency|manual, dedupe_key=...)`；Milo `create_issue` 工具走同一 `create_issue(auto_dispatch=True)` |
 | 依赖就绪 | `notify_dependents_ready`：Issue 变 `done` 后，对所有依赖它且 `todo` + 已分配 Agent 的 Issue 写 `source=dependency` 事件 |
-| 禁环 | 写入依赖时 `_would_create_cycle` 拒绝环；重复边 `409 issue_dependency_exists` |
+| 禁环 | 写入依赖时先 `lock_project(session, project_id)`（项目 advisory lock）串行化环检测与插入，再由 `_would_create_cycle` 拒绝环；重复边 `409 issue_dependency_exists`；并发反向加边由项目锁保证最多一条成功（W10-FIX-C；测试 `tests/test_w7_quality_edges.py::test_concurrent_reverse_dependencies_do_not_create_cycle`） |
 | 编号 | 项目内 `number` 唯一约束 + 项目行锁分配（`allocate_issue_number`）；`key` 如 `SA-12` |
 | 删除/评论 | 本版无 Issue 删除/评论接口（ADR-0011 补充） |
 

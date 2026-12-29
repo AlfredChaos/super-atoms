@@ -7,7 +7,6 @@ importing this module for mock runs/CLI never loads Agno.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
@@ -19,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.db import session_scope
 from app.core.errors import AppError
 from app.domain.eval import (
+    EVAL_CLI_OWNER_TOKEN_HASH,
     TERMINAL_RUN_STATUSES,
     create_eval_run,
     emit_eval_updated,
@@ -31,9 +31,6 @@ from app.domain.workspace import ensure_owner
 from app.eval.runner import MOCK_PROVIDER, LLMCall, run_suite
 
 logger = logging.getLogger("super_atoms.eval")
-
-# Stable owner for CLI-created global runs (project_id = null, visible to all).
-EVAL_CLI_OWNER_TOKEN_HASH = hashlib.sha256(b"super-atoms:eval-cli").hexdigest()
 
 _SECRET_RE = re.compile(
     r"(sk-[A-Za-z0-9_\-]{6,}|Bearer\s+[A-Za-z0-9._\-]+|"

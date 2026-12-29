@@ -50,7 +50,7 @@ stateDiagram-v2
 |---|---|
 | 领域投影 | 活跃 Ticket → `in_progress`；无活跃且存在 `done + delivered` Ticket → `in_review`；`stopped/failed` 不自动推进；已是 `done` 不回头覆盖（`sync_issue_status_for_ticket`） |
 | 人工验收 | 只有 owner 的显式操作（Issue 抽屉「验收通过」/ `PATCH /api/issues/{id}` 的 `status=done`）把 Issue 标 `done` 并写 `completed_at`；这是**唯一**从 `in_review → done` 的路径 |
-| **Milo 不得自动写 done** | **目标约束**：Milo 的低风险写工具 `update_issue` 必须在工具层拒绝 `status=done`（返回 `validation_error`/专属错误码，提示到 Issue 抽屉验收）；“除非 owner 明确指示”——当前不引入 LLM 判断“是否明确指示”，先做硬拒绝，后置可加上下文显式确认。**当前 `main` 尚未实现该禁写**（`milo_tools.update_issue` 可传任意合法 status），W9-A/紧随修复必须补测试 |
+| **Milo 不得自动写 done** | **已实现（W10-FIX-C）**：Milo 的低风险写工具 `update_issue` 在工具层拒绝 `status=done`，返回 `validation_error`（提示 owner 到 Issue 抽屉或 `PATCH /api/issues/{id}` 验收），Issue 保持不变；owner API 仍可直接写 `done`。不引入 LLM 判断“是否明确指示”，先做硬拒绝，后置可加上下文显式确认。测试：`tests/regressions/test_w10_known_gaps.py::test_milo_update_issue_cannot_mark_issue_done`、`tests/test_w6_4_milo_tools.py`、`tests/test_w2_01_issues_api.py` |
 | 失败/停止 | Ticket `failed` 或 `done+stopped` 不改 Issue 状态；由 owner 决定重试或改回 `todo`；系统只写 `system_problem` 卡 |
 | 依赖与派发 | 仅 `assignee_type=agent`、`status=todo`、无未完成依赖、无活跃 Ticket、项目未暂停时派发（`maybe_dispatch_issue`）；Issue 变 `done` 后 `notify_dependents_ready` 写 `source=dependency` 事件，下游 Fast Path 确定性建 Ticket |
 | 停止/失败不伪装 | 停止的 Ticket `stage=done + outcome=stopped`，不会产生 `delivered`，因此不会把 Issue 推入 `in_review` |
@@ -94,4 +94,5 @@ stateDiagram-v2
 
 - **已实现**：Issue 状态投影（活跃 Ticket → `in_progress`；`done+delivered` → `in_review`）；`done` 仅由 owner PATCH/抽屉验收写入；停止/失败不推进；依赖就绪 `source=dependency` 派发；Milo `create_issue`/`add_issue_dependency` 走同一领域服务并自动派发。
 - **已实现（clarify，W9-A `9cc8b56`）**：`prompts.MiloOutcome` 含 `clarify`；`decisions.outcome` 的 CHECK 约束 `ck_decisions_outcome_valid` 含 `clarify`（迁移 `0007_milo_clarify_outcome`）；`build_milo_decision_prompt`/`build_milo_chat_instructions` 已更新；clarify 不建 Ticket/Issue、消息 `completed`、Milo 对话轮提问；有 `tests/test_w9_clarify_issue_lifecycle.py` 覆盖。
-- **未实现 / 缺口**：`update_issue` 未在代码层禁止 `status=done`（仅提示词约束）；`triage-20` 无 clarify 标答（mock eval 仍 exit 0）；`awaiting_review` 阶段在主链未使用（人工验收通过 Issue 与发布承担）。
+- **已实现（验收闸门，W10-FIX-C）**：`milo_tools.update_issue(status="done")` 在工具层返回 `validation_error` 且不修改 Issue；owner `PATCH /api/issues/{id}` 仍可写 `done`；补 `tests/regressions/test_w10_known_gaps.py::test_milo_update_issue_cannot_mark_issue_done` 与工具/API 测试。
+- **未实现 / 缺口**：`triage-20` 无 clarify 标答（mock eval 仍 exit 0）；`awaiting_review` 阶段在主链未使用（人工验收通过 Issue 与发布承担）。

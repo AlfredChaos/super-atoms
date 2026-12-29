@@ -155,6 +155,7 @@ def create_conversation(
 def ensure_main_conversation(
     session: Session, project: Project
 ) -> tuple[Conversation, bool]:
+    lock_project(session, project.id)
     conversation = session.scalar(
         select(Conversation)
         .where(Conversation.project_id == project.id, Conversation.title == "主聊天")

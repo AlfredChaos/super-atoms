@@ -267,6 +267,104 @@ def test_concurrent_enqueue_same_idempotency_key_creates_one_message(
     ) == [(1,)]
 
 
+def test_concurrent_reverse_dependencies_do_not_create_cycle(
+    provider_configured: str,
+) -> None:
+    from app.domain.issues import add_dependency
+    from app.domain.models import Issue
+
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, agents = create_project(
+            client, headers, provider_configured, name="W10 并发依赖"
+        )
+        created: list[str] = []
+        for title in ("依赖 A", "依赖 B"):
+            response = client.post(
+                f"/api/projects/{project['id']}/issues",
+                headers=headers,
+                json={
+                    "title": title,
+                    "assignee_type": "agent",
+                    "assignee_agent_id": agents["nova"],
+                },
+            )
+            assert response.status_code == 201, response.text
+            created.append(response.json()["id"])
+    issue_a, issue_b = created
+    barrier = threading.Barrier(2)
+
+    def add_edge(issue_id: str, depends_on_id: str) -> object:
+        session = get_session_factory()()
+        try:
+            issue = session.get(Issue, uuid.UUID(issue_id))
+            assert issue is not None
+            barrier.wait(timeout=10)
+            add_dependency(session, issue, depends_on_id)
+            session.commit()
+            return True
+        except AppError as exc:
+            session.rollback()
+            return exc.code
+        finally:
+            session.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(add_edge, issue_a, issue_b)
+        second = pool.submit(add_edge, issue_b, issue_a)
+        results = [first.result(), second.result()]
+
+    assert results.count(True) == 1, results
+    assert results.count("issue_dependency_cycle") == 1, results
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM issue_dependencies WHERE issue_id IN (%s, %s)",
+        (issue_a, issue_b),
+    ) == [(1,)]
+
+
+def test_concurrent_ensure_main_conversation_creates_one(
+    provider_configured: str,
+) -> None:
+    from app.domain.conversations import ensure_main_conversation
+    from app.domain.models import Project
+
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(
+            client, headers, provider_configured, name="W10 主会话并发"
+        )
+    pid = project["id"]
+    barrier = threading.Barrier(2)
+
+    def ensure(_: int) -> tuple[str, bool]:
+        session = get_session_factory()()
+        try:
+            proj = session.get(Project, uuid.UUID(pid))
+            assert proj is not None
+            barrier.wait(timeout=10)
+            conversation, created = ensure_main_conversation(session, proj)
+            session.commit()
+            return str(conversation.id), created
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(ensure, range(2)))
+
+    assert len({conversation_id for conversation_id, _ in results}) == 1
+    assert sorted(created for _, created in results) == [False, True]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM conversations WHERE project_id = %s",
+        (pid,),
+    ) == [(1,)]
+    assert event_count(provider_configured, pid, "conversation.created") == 1
+
+
 def test_concurrent_enqueue_without_key_assigns_unique_queue_orders(
     provider_configured: str,
 ) -> None:

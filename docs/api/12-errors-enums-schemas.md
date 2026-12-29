@@ -32,7 +32,7 @@
 
 ### 幂等
 
-- 请求头 `Idempotency-Key`（≤128 字符）对副作用 POST 生效 24h；同 owner + 路由 + key 返回首次响应（包括状态码/body；并发同 key 阻塞/串行）。
+- 请求头 `Idempotency-Key`（≤128 字符）对副作用 POST 生效 24h；同 owner + 路由 + key 且同一请求体返回首次响应（包括状态码/body；并发同 key 阻塞/串行）；同 key 配不同请求体返回 **409 `idempotency_key_conflict`**。
 - 领域去重：消息 `dedupe_key=chat:{message_id}`、Inbox `dedupe_key`、请求回答按 `request_id`、构建/产物按 `(version_id, build_id)`；同一业务对象不因重复投递产生多个。
 
 ### 乐观并发
@@ -73,6 +73,7 @@
 | 409 | `entry_route_not_found` | 发布入口不在版本 pages 中 |
 | 409 | `issue_blocked` / `issue_has_active_ticket` / `project_paused` | Issue 派发前置条件不满足 |
 | 409 | `issue_dependency_exists` | 依赖边已存在 |
+| 409 | `idempotency_key_conflict` | 同一 owner + 路由 + `Idempotency-Key` 在 24h 内被不同请求体复用 |
 | 409 | `request_already_answered` / `request_cancelled` | 请求已回答（不同答案）或已取消 |
 | 409 | `provider_in_use` | 删除仍被 Agent/默认引用的 Provider |
 | 409 | `ticket_not_retryable` | 非 failed/blocked Ticket 重试 |

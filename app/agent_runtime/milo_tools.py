@@ -1295,6 +1295,12 @@ def update_issue(
         and assignee is None
     ):
         return _error("validation_error", "At least one Issue field must be provided.")
+    if status == "done":
+        return _error(
+            "validation_error",
+            "Milo cannot mark an Issue as done; the owner must accept it explicitly "
+            "in the Issue drawer or via PATCH /api/issues/{id}.",
+        )
     event_ids: list[str] = []
     try:
         from app.core.db import session_scope

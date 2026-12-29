@@ -1628,14 +1628,16 @@ def test_restore_idempotency_key_replays_first_response(
         assert _count_versions(provider_configured, project_id) == 2
         assert len(events_of(provider_configured, project_id)) == event_count_after_first
 
-        # Same key with a different payload returns the first response (docs/api/12).
+        # Same key with a different payload is a conflict (docs/api/12).
         different_payload = client.post(
             f"/api/projects/{project_id}/versions/{source_id}/restore",
             headers=idem_headers,
             json={"conversation_id": other_conversation["id"]},
         )
-        assert different_payload.status_code == 201, different_payload.text
-        assert different_payload.json() == first_body
+        assert different_payload.status_code == 409, different_payload.text
+        assert different_payload.json()["error"]["code"] == (
+            "idempotency_key_conflict"
+        )
         assert _count_versions(provider_configured, project_id) == 2
 
         stored = query(

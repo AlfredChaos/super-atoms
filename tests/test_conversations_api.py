@@ -1048,12 +1048,14 @@ def test_message_idempotency_key(provider_configured: str, monkeypatch) -> None:
         assert event_count(provider_configured, project["id"], "message.created") == 1
         assert len(recorder.for_task("process_inbox")) == 1
 
-        # Same key + different payload returns the first response per docs/api/12.
+        # Same key + different payload is a conflict (docs/api/12).
         different_payload = client.post(
             url, headers=idem_headers, json={"content": "不同内容"}
         )
-        assert different_payload.status_code == 202
-        assert different_payload.json()["id"] == first_id
+        assert different_payload.status_code == 409
+        assert different_payload.json()["error"]["code"] == (
+            "idempotency_key_conflict"
+        )
         assert query(
             provider_configured,
             "SELECT count(*) FROM messages WHERE conversation_id = %s",

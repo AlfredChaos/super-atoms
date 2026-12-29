@@ -54,6 +54,18 @@ def is_fresh(created_at: datetime, now: datetime) -> bool:
     return created_at > now - timedelta(hours=IDEMPOTENCY_TTL_HOURS)
 
 
+def ensure_idempotency_match(
+    existing: IdempotencyKey, idempotency: IdempotencyRequest
+) -> None:
+    """Reject reusing one key for a different payload within the TTL."""
+    if existing.request_hash and existing.request_hash != idempotency.request_hash:
+        raise AppError(
+            "idempotency_key_conflict",
+            "Idempotency-Key was already used with a different request payload",
+            status_code=409,
+        )
+
+
 def find_replayed_response(
     session: Session, idempotency: IdempotencyRequest
 ) -> tuple[int, dict[str, Any]] | None:
@@ -74,6 +86,7 @@ def find_replayed_response(
         .with_for_update()
     )
     if existing is not None and is_fresh(existing.created_at, datetime.now(UTC)):
+        ensure_idempotency_match(existing, idempotency)
         body = (
             dict(existing.response_body)
             if isinstance(existing.response_body, dict)

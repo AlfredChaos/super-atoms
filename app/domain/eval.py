@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import UTC, datetime
 from typing import Any
@@ -35,6 +36,7 @@ RUN_STATUSES = frozenset({"queued", "running", "succeeded", "failed", "cancelled
 DISAGREEMENT_STATUSES = frozenset({"open", "resolved"})
 DISAGREEMENT_LABELS = frozenset({"pass", "fail", "uncertain"})
 TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
+EVAL_CLI_OWNER_TOKEN_HASH = hashlib.sha256(b"super-atoms:eval-cli").hexdigest()
 
 
 def now_utc() -> datetime:
@@ -250,6 +252,15 @@ def get_eval_run_for_owner(
     if run is None:
         raise AppError("eval_run_not_found", "Eval run not found", status_code=404)
     return run
+
+
+def require_eval_run_writable(run: EvalRun, owner_token_hash: str) -> None:
+    """Global runs are readable by all owners but writable only by their creator."""
+    if run.owner_token_hash == owner_token_hash:
+        return
+    if owner_token_hash == EVAL_CLI_OWNER_TOKEN_HASH:
+        return
+    raise AppError("eval_run_not_found", "Eval run not found", status_code=404)
 
 
 def get_project_for_owner(
@@ -674,6 +685,17 @@ def get_disagreement_for_owner(
     if disagreement is None:
         raise AppError("disagreement_not_found", "Disagreement not found", status_code=404)
     return disagreement
+
+
+def require_eval_disagreement_writable(
+    disagreement: EvalDisagreement, owner_token_hash: str
+) -> None:
+    """Global disagreements are readable by all owners but resolvable by their creator."""
+    if disagreement.owner_token_hash == owner_token_hash:
+        return
+    if owner_token_hash == EVAL_CLI_OWNER_TOKEN_HASH:
+        return
+    raise AppError("disagreement_not_found", "Disagreement not found", status_code=404)
 
 
 def resolve_eval_disagreement(

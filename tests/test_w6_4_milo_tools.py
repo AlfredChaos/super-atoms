@@ -664,6 +664,13 @@ def test_update_project_and_issue_validation(milo_env: dict[str, Any]) -> None:
         bad_status = update_issue(str(env["issue_a2"]), status="blocked")
         assert bad_status["ok"] is False
         assert bad_status["error"]["code"] == "validation_error"
+        done_guard = update_issue(str(env["issue_a2"]), status="done")
+        assert done_guard["ok"] is False
+        assert done_guard["error"]["code"] == "validation_error"
+        from app.agent_runtime.milo_tools import get_issue
+
+        still_in_progress = get_issue(str(env["issue_a2"]))
+        assert still_in_progress["issue"]["status"] == "in_progress"
         bad_assignee = update_issue(str(env["issue_a2"]), assignee="ghost")
         assert bad_assignee["ok"] is False
         assert bad_assignee["error"]["code"] == "invalid_assignee"

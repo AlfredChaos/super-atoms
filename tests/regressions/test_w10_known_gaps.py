@@ -6,13 +6,13 @@ and fails loudly so the marker gets removed. Product code is intentionally not
 modified by W10-5.
 
 Covered findings:
-* §5.1 #3 — Milo's ``update_issue`` tool can move an Issue straight to done
-  without an explicit owner acceptance.
+* §5.1 #3 — Milo's ``update_issue`` tool cannot move an Issue straight to done
+  without an explicit owner acceptance (fixed in W10-FIX-C).
 * §5.1 #1 — project memory notes (``notes`` file) are never passed into Milo's
   decision/chat prompts, so ``remember`` facts are invisible to the model.
-* §5.1 #7 — ``POST /api/issues/{id}/dispatch`` checks preconditions before the
-  Idempotency-Key lookup, so a retry after a ticket exists returns 409 instead
-  of replaying the original 202 event.
+* §5.1 #7 — ``POST /api/issues/{id}/dispatch`` replays the original 202 event
+  for a repeated Idempotency-Key even after the ticket exists (fixed in
+  W10-FIX-C).
 """
 
 from __future__ import annotations
@@ -75,10 +75,6 @@ class _PromptCaptureRuntime:
         )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="retrospective §5.1 #3: Milo update_issue lacks a done-approval guard",
-)
 def test_milo_update_issue_cannot_mark_issue_done(migrated_db: str) -> None:
     from app.agent_runtime.milo_tools import (
         MiloToolContext,
@@ -205,10 +201,6 @@ def test_milo_prompts_include_project_memory_notes(
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="retrospective §5.1 #7: dispatch replay after a ticket exists returns 409",
-)
 def test_issue_dispatch_idempotent_replay_after_ticket_created(
     provider_configured: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

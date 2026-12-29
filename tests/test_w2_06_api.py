@@ -618,6 +618,60 @@ def test_eval_cross_owner_404_and_global_visibility(provider_configured: str) ->
         assert resolve_b.json()["error"]["code"] == "disagreement_not_found"
 
 
+def test_eval_global_run_cross_owner_write_returns_404(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.eval._enqueue_run_eval", lambda *, run_id: None)
+    with TestClient(create_app()) as client:
+        headers_a, _project_a, _agents_a, _cookie_a = _setup_owner(
+            client, provider_configured, name="Owner A 全局"
+        )
+        run = _create_mock_run(client, headers_a, "judge-12")
+        assert run["project_id"] is None
+        outcome = execute_eval_run(run["id"])
+        assert outcome["status"] == "succeeded"
+        disagreement_id = _insert_disagreement(
+            provider_configured, run["id"], "j09", created_offset_s=1
+        )
+        queued = _create_mock_run(client, headers_a, "triage-20")
+
+        _data_b, cookie_b = bootstrap_cookie(client)
+        headers_b = owner_headers(cookie_b)
+
+        # Global runs stay readable and listable for other owners.
+        detail_b = client.get(f"/api/eval/runs/{run['id']}", headers=headers_b)
+        assert detail_b.status_code == 200
+        list_b = client.get("/api/eval/runs", headers=headers_b)
+        assert list_b.status_code == 200
+        assert run["id"] in {item["id"] for item in list_b.json()["items"]}
+
+        # Cancel and disagreement resolve are creator-only; other owners get 404.
+        cancel_b = client.post(
+            f"/api/eval/runs/{queued['id']}/cancel", headers=headers_b
+        )
+        assert cancel_b.status_code == 404
+        assert cancel_b.json()["error"]["code"] == "eval_run_not_found"
+        resolve_b = client.post(
+            f"/api/eval/disagreements/{disagreement_id}/resolve",
+            headers=headers_b,
+            json={"resolved_label": "pass"},
+        )
+        assert resolve_b.status_code == 404
+        assert resolve_b.json()["error"]["code"] == "disagreement_not_found"
+
+        # The creator can still resolve and cancel.
+        resolve_a = client.post(
+            f"/api/eval/disagreements/{disagreement_id}/resolve",
+            headers=headers_a,
+            json={"resolved_label": "pass", "note": "owner A 确认"},
+        )
+        assert resolve_a.status_code == 200, resolve_a.text
+        cancel_a = client.post(
+            f"/api/eval/runs/{queued['id']}/cancel", headers=headers_a
+        )
+        assert cancel_a.status_code == 202, cancel_a.text
+
+
 def test_eval_disagreements_list_resolve_and_duplicate_409(
     provider_configured: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

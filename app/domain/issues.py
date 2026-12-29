@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.events import append_event
+from app.domain.locks import lock_project
 from app.domain.models import (
     AgentDefinition,
     Assignment,
@@ -989,6 +990,7 @@ def patch_issue(
 def add_dependency(
     session: Session, issue: Issue, depends_on_issue_id: Any
 ) -> Issue:
+    lock_project(session, issue.project_id)
     parsed = _parse_uuid(depends_on_issue_id)
     if parsed is None:
         raise AppError(
@@ -1103,30 +1105,6 @@ def dispatch_issue(
     if locked is None:
         raise AppError("issue_not_found", "Issue not found", status_code=404)
     issue = locked
-    if issue.assignee_type != "agent" or issue.assignee_agent_id is None:
-        raise AppError(
-            "issue_not_assigned",
-            "Issue must be assigned to an agent before dispatch",
-            status_code=422,
-        )
-    _resolve_assignee_agent(session, issue.project_id, issue.assignee_agent_id)
-    unfinished = unfinished_dependencies(session, issue.id)
-    if unfinished:
-        raise AppError(
-            "issue_blocked",
-            "Issue has unfinished dependencies",
-            status_code=409,
-            details={"blocked_by": [str(dep_id) for dep_id in unfinished]},
-        )
-    if active_ticket_for_issue(session, issue.id) is not None:
-        raise AppError(
-            "issue_has_active_ticket",
-            "Issue already has an active ticket",
-            status_code=409,
-        )
-    policy = _ensure_policy(session, project)
-    if policy.paused:
-        raise AppError("project_paused", "Project is paused", status_code=409)
     cleaned_instruction: str | None = None
     if instruction is not None:
         if not isinstance(instruction, str):
@@ -1152,6 +1130,30 @@ def dispatch_issue(
         )
         if existing is not None:
             return str(existing.id)
+    if issue.assignee_type != "agent" or issue.assignee_agent_id is None:
+        raise AppError(
+            "issue_not_assigned",
+            "Issue must be assigned to an agent before dispatch",
+            status_code=422,
+        )
+    _resolve_assignee_agent(session, issue.project_id, issue.assignee_agent_id)
+    unfinished = unfinished_dependencies(session, issue.id)
+    if unfinished:
+        raise AppError(
+            "issue_blocked",
+            "Issue has unfinished dependencies",
+            status_code=409,
+            details={"blocked_by": [str(dep_id) for dep_id in unfinished]},
+        )
+    if active_ticket_for_issue(session, issue.id) is not None:
+        raise AppError(
+            "issue_has_active_ticket",
+            "Issue already has an active ticket",
+            status_code=409,
+        )
+    policy = _ensure_policy(session, project)
+    if policy.paused:
+        raise AppError("project_paused", "Project is paused", status_code=409)
     inbox = InboxEvent(
         project_id=project.id,
         source="manual",

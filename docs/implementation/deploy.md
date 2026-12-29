@@ -1093,3 +1093,54 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **回滚参考**：上一线上 SHA `f7d57c6b611ef81b98fab61695f984db559e24ed`（§22）。数据库已前进到 `0006_manual_edit_source_type`（新增 `agent_definitions.soul` 列、扩展 `versions.source_type` CHECK 约束），按 §9 只前进不回退；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:f7d57c6b611ef81b98fab61695f984db559e24ed`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 回 `ghcr.io/alfredchaos/super-atoms-sandbox:f7d57c6b611ef81b98fab61695f984db559e24ed`，随后 `rollout status`；ConfigMap/Secret 本次无改动无需回退；数据备份见 §23.2。
 - **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w8-20261229T010404Z.dump` 与 `super-atoms-pre-w8-migrate-20261229T013100Z.dump`，建议纳入轮转。
 
+## 24. W9 全量上线记录（fc27a49，2026-12-29）
+
+> 脱敏声明：只记录资源名、commit SHA、run id、镜像 digest、备份路径/大小/摘要、非敏感配置键值与 HTTP/日志计数结果；**不含**任何 Secret 值、Cookie/token、连接串或 API key。本次新增引用 Secret `composio-credentials`（未修改/未写入其值）；未调用真实 LLM；Composio 连接冒烟产生的演示 pending 账号/请求已取消并删除。
+
+### 24.1 输入与镜像
+
+| 项 | 值 |
+|---|---|
+| 部署对象 | `main` SHA `fc27a498de10ae2998c435fa153979e7e4310126`（W9 四片：W9-B 前端 `fc26d17`（发布面板/DAG 状态/验收/空态文案）、W9-A 后端 `9cc8b56`（首页路由到 owner 项目 + Milo clarify + issue 生命周期）、W9-D 文档 `4a638c7`（设计深潜/复盘/ADR-0018..0020）、W9-C `fc27a49`（真实 Composio 连接器，新增迁移 `0007_milo_clarify_outcome`；`CONNECTOR_PROVIDER=composio`；web/worker 挂 `composio-credentials`）） |
+| main push CI | [`52434175320`](https://github.com/AlfredChaos/super-atoms/actions/runs/52434175320)（`push`，created 02:34:55Z → completed 02:41:59Z，结论 **success**）：`frontend` ✓（02:35:19→02:36:12Z）、`sandbox` ✓（02:35:19→02:36:58Z）、`backend` ✓（02:35:31→02:41:58Z），`images` 按设计 skipped |
+| 按需发布 run | [`52435113455`](https://github.com/AlfredChaos/super-atoms/actions/runs/52435113455)（`workflow_dispatch`，`publish_images=true`，`ref=main`，created 02:42:10Z → completed 02:54:52Z，结论 **success**）：`frontend` ✓（02:42:18→02:43:08Z）、`sandbox` ✓（02:42:18→02:44:14Z）、`backend` ✓（02:42:18→02:52:46Z）、`images` ✓（02:52:51→02:54:52Z） |
+| 镜像（OCI index digest） | `ghcr.io/alfredchaos/super-atoms-web:fc27a498de10ae2998c435fa153979e7e4310126` → `sha256:2d2985c718fddcc6a269a07035d445145a2e774f153b4d5147085cf1c063ded2`；`ghcr.io/alfredchaos/super-atoms-sandbox:fc27a498de10ae2998c435fa153979e7e4310126` → `sha256:137cbdc8e6a82c23779c29cc43c09e3104fa339149beffb98380b3b9ce01d330`；两包 token 流程 manifest GET 均 **HTTP 200** |
+| 清单差异（相对上一线上 `1e74bd8`） | `alembic/versions/` 新增 `0007_milo_clarify_outcome.py`（head 由 `0006_manual_edit_source_type` 前进到 `0007_milo_clarify_outcome`）；`deploy/k8s/configmap.yaml` 新增 `CONNECTOR_PROVIDER: "composio"`（30→31 键）；`deploy/k8s/web.yaml` 与 `worker.yaml` 的 `envFrom` 新增 `secretRef: composio-credentials`；`sandbox.yaml`、`ingress.yaml`、`networkpolicy.yaml`、`pvc.yaml`、`migrate-job.yaml` 无变更。本次只 apply `ConfigMap/web-config` + `Deployment/web` + `Deployment/worker`，`builder-sandbox` 未滚动（保持 `1e74bd8`） |
+
+### 24.2 备份、迁移与部署
+
+| 项 | 结果 |
+|---|---|
+| Secret 检查（不读值） | `super-atoms/composio-credentials` 存在，仅含键 `COMPOSIO_API_KEY`（Base64 长度 32，未解码/未打印）；未修改/未重新写入该 Secret。`db-credentials`、`llm-credentials`、`cloudflare-origin-tls` 未动 |
+| ConfigMap 部署前 diff | 用 `kubectl kustomize deploy/k8s` 渲染（`__IMAGE_TAG__`→`fc27a49…`）后与线上 `web-config` 对比：线上 30 键、仓库 31 键，**唯一差异**为新增 `CONNECTOR_PROVIDER=composio`；既有 `SYSTEM_LLM_ADAPTER=openai_like`、`SYSTEM_LLM_MODEL=deepseek-flash`、`SYSTEM_LLM_BASE_URL=https://api.deepseek.com`、`DEMO_SHARED_OWNER=true`、`DEMO_TOOLS_ENABLED=false`、`DEMO_DAILY_TOKEN_BUDGET=40000000`、`DEMO_GLOBAL_DAILY_TOKEN_BUDGET=60000000`、`WATCHDOG_RUN_TIMEOUT_SECONDS=1800`、`RATE_LIMIT_*` 均无变化 |
+| 部署前数据库备份 | bangkok `~/backups/super-atoms-pre-w9-20261229T024307Z.dump`（`kubectl -n infra exec postgres-0 -- pg_dump -Fc -d super_atoms`，**4,518,951 B**，`sha256:51867e2d44d5ddb462a7435f384c77d20f9d455ef0ac8e0c433e9acaef2ae3d2`，权限 600）；备份前 `alembic_version=0006_manual_edit_source_type` |
+| 迁移 Job | 先 `kubectl -n super-atoms delete job migrate` 再用 `fc27a49…` 镜像重建（Job manifest 取自 `kubectl kustomize deploy/k8s` 渲染后替换 `__IMAGE_TAG__`）；pod `migrate-69f5d` **Complete 1/1**（11s）；日志：`Running upgrade 0006_manual_edit_source_type -> 0007_milo_clarify_outcome, allow clarify decision outcome` → `alembic: head; procrastinate: already-present` |
+| 迁移后 schema 核对 | `alembic_version=0007_milo_clarify_outcome`；`ck_decisions_outcome_valid` 更新为 `CHECK (outcome = ANY (ARRAY['accept','ignore','stop','would_accept','clarify']))` |
+| 部署方式 | 仅 apply 渲染后的 `ConfigMap/web-config` + `Deployment/web` + `Deployment/worker`（`__IMAGE_TAG__` 替换为 `fc27a49…`）：`configmap/web-config configured`、`deployment.apps/web configured`、`deployment.apps/worker configured`；`rollout status deploy/web` 与 `deploy/worker` 均成功（新 Pod 创建约 02:55:37Z，旧 Pod 全部终止）；`builder-sandbox` 未动 |
+| 最终 Pod（02:56:42Z） | `web-5959cb64fd-zmgpf`、`worker-754cd95474-8k7nt`、`builder-sandbox-c59f6c9f5-qj6sk` 均 **Running 1/1、RESTARTS 0**；web/worker 镜像 tag `fc27a49…`，sandbox 仍 `1e74bd8…`；`migrate-69f5d` Completed |
+| 运行时环境核对 | web、worker 均 `CONNECTOR_PROVIDER=composio`，`COMPOSIO_API_KEY` 存在（长度 23，不打印）；`builder-sandbox` 中 `COMPOSIO_API_KEY` 未设置；Secret `composio-credentials` 仍仅 `COMPOSIO_API_KEY` 一个键（Base64 长度 32） |
+| 沙箱内部 | `builder-sandbox` 未重建（沿用 §23 验证结果），Pod 仍 1/1 Running |
+
+### 24.3 线上冒烟
+
+| 检查 | 结果 |
+|---|---|
+| `/health/live` | **200** |
+| `/health/ready` | **200** `checks` 全 `ok`（`database`/`migrations`/`system_provider`/`asset_store`），`system_default.adapter=openai_like`、`default_model=deepseek-flash` |
+| 首页 `/` | **200** `text/html; charset=utf-8`，514 B；入口 bundle 由 `index-Cx_KLSpL.js` 变为 **`/assets/index-vVveqCMT.js`**，CSS 由 `index-CqPtfh2f.css` 变为 `index-BDwgU87l.css`；新 JS **200** 458,952 B `text/javascript; charset=utf-8` |
+| 页面路由 | `/projects`、`/projects/{id}`、`/projects/{id}/issues`、`/projects/{id}/workspace` 均 **200** `text/html; charset=utf-8` |
+| `/api/session`（带 Cookie） | **200**：`authenticated=true`、`project_count=2`、`system_provider_ok=true`、`features.demo_shared_owner=true`、`limits.quota_enforcement=enforced`；既有演示项目 `SA`/`P01` 保留 |
+| 连接器目录 | `GET /api/connectors/toolkits` **200**：`gmail`、`google_calendar`、`slack` 均 `available=true`、`is_mock=false`（部署前为 `is_mock=true` 的 mock 标记） |
+| 真实 Composio 连接冒烟 | `POST /api/connectors/accounts/connect` `{"toolkit":"gmail"}` → **202** `mode=oauth`，`auth_url` 以 **`https://connect.composio.dev/link/`** 开头（长度 49；不记录链接 token），先生成 1 个 `status=pending` 账号（`is_mock=false`） |
+| 演示数据清理 | `POST /api/requests/{request_id}/respond` `{"action":"cancel"}` → **200**（`request.status=answered`、DB `action=cancel`、卡片 `connector_auth` `state=cancelled`）；随后 `DELETE /api/connectors/accounts/{account_id}` → **200** `removed=true`、`affected_agent_ids=[]`；最终 `GET /api/connectors/accounts` `items=[]`；DB：`connector_accounts` 0 行、`requests` 中 `kind=oauth` 1 行 `answered/cancel`、`cards` 中 `connector_auth` 1 行 `cancelled`，**无 pending 账号/请求/卡片残留**（关联的 `resume_requirement` 任务以 `no_ticket` 成功结束） |
+| 项目与 Issue | `GET /api/projects` **200**（2 个：`SA`/`P01`）；`GET /api/projects/{id}/issues` **200**（既有 issue 列表正常返回） |
+| Worker 日志（新 pod 启动 02:55:37Z，`worker_id=18`，2 分钟窗口至 02:56:42Z） | 27 行：`Traceback`=**0**、`crashed`=**0**、`KeyError`=**0**、`level=ERROR`=**0** |
+| 周期任务（DB `procrastinate_jobs`） | `worker_id=18` 共 3 个任务全部 `succeeded`（failed=**0**）：`schedule_scan_periodic` id 3179（`created=0`）、`dispatch_outbox_periodic` id 3180（`dispatched=0`）、`resume_requirement` id 3181（`no_ticket`）；`watchdog_tick_periodic` 为 `*/5` 定时，启动窗口内未到点（最近一次 id 3177 状态 `succeeded`，由前一 worker 执行）；`alembic_version=0007_milo_clarify_outcome` |
+| Web 日志（新 pod，2 分钟窗口） | 96 行：`Traceback`=**0**、`level=ERROR`=**0**、`Logging error`=**0** |
+
+### 24.4 未决项与回滚
+
+- **本次无阻塞项**：push CI / 按需发布 / 备份 / 迁移（0006→0007）/ apply（ConfigMap+web+worker）/ rollout / 冒烟（含真实 Composio link 调用）全部通过；未改 Secret、未触发真实 LLM；Composio 冒烟产生的 pending 账号与请求已取消并删除，无残留。
+- **回滚参考**：上一线上 SHA `1e74bd8b669f1a08c307681a712aaf4cd2212f27`（§23）。数据库已前进到 `0007_milo_clarify_outcome`（扩展 `ck_decisions_outcome_valid` 允许 `clarify`），按 §9 只前进不回退；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:1e74bd8b669f1a08c307681a712aaf4cd2212f27`，`deploy/worker` 同镜像，`rollout status`；`builder-sandbox` 本次未动（仍为 `1e74bd8`），无需回滚；ConfigMap 回退：`kubectl -n super-atoms edit cm web-config` 删除 `CONNECTOR_PROVIDER`（或改为 `"mock"`，旧镜像忽略该键），随后 `rollout restart deploy/web deploy/worker`；`deploy/k8s/web.yaml`、`worker.yaml` 中的 `composio-credentials` 引用是仓库变更，旧镜像忽略该环境变量，无需删除 Secret；数据备份见 §24.2。
+- **已知限制**：§7 SRE 待办 #6 PG 定时备份、#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w9-20261229T024307Z.dump`，建议纳入轮转。
+

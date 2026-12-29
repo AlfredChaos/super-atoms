@@ -15,6 +15,25 @@ export const PREVIEW_DEVICE_DIMENSIONS = {
   mobile: { width: 390, height: 844 },
 } as const;
 
+/** Max characters of a version summary shown in compact selects. */
+export const VERSION_SUMMARY_MAX_CHARS = 18;
+
+/**
+ * Truncate a version summary for narrow UI (publish settings, selects).
+ * Collapses whitespace and keeps the first `maxChars` code points, appending
+ * an ellipsis when shortened. Callers should keep the full text as a title.
+ */
+export function truncateSummary(
+  summary: string | null | undefined,
+  maxChars = VERSION_SUMMARY_MAX_CHARS,
+): string {
+  const text = (summary ?? "").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  return `${chars.slice(0, maxChars).join("")}…`;
+}
+
 /**
  * Resolve the iframe URL for a selected app page. Root ("/") keeps the exact
  * preview_url (subdomain root or path-based mock); other routes append the

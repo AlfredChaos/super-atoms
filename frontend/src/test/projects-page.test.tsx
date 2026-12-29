@@ -149,6 +149,24 @@ describe("ProjectsPage", () => {
     expect(screen.queryByTestId("location-probe")).not.toBeInTheDocument();
   });
 
+  it("explains how home input is routed when there are no projects yet", async () => {
+    installFetch((request: MockRequest) => {
+      if (request.method === "GET" && request.path === "/api/projects") {
+        return jsonResponse({ items: [], next_cursor: null });
+      }
+      return undefined;
+    });
+    renderProjects();
+
+    expect(await screen.findByText("还没有项目")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "新建一个项目，或在首页输入需求，Milo 会判断是新建项目还是在已有项目里继续。",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/默认项目/)).not.toBeInTheDocument();
+  });
+
   it("navigates to the project detail page when a row is clicked", async () => {
     installProjectsApi();
     renderProjects();

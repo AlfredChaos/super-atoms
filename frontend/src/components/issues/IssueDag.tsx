@@ -18,6 +18,8 @@ import { ISSUE_STATUS_LABELS, assigneeLabel } from "@/lib/issue-board";
 import {
   DAG_CANVAS_WIDTH,
   computeIssueDagLayout,
+  dagNodeState,
+  type DagNodeState,
   type IssueDagLayoutInput,
 } from "@/lib/issue-dag";
 import type {
@@ -40,6 +42,7 @@ interface IssueNodeData extends Record<string, unknown> {
   issueKey: string;
   title: string;
   status: IssueStatus;
+  state: DagNodeState;
   priority: IssuePriority;
   blocked: boolean;
   assigneeType: IssueAssigneeType;
@@ -83,33 +86,73 @@ function DagAssignee({
   );
 }
 
+const NODE_STATE_LABELS: Record<DagNodeState, string | null> = {
+  active: "执行中",
+  ready: "下一步",
+  review: "待验收",
+  done: null,
+  idle: null,
+};
+
 function IssueNodeView({ data, selected }: NodeProps<IssueFlowNode>) {
   const statusLabel = ISSUE_STATUS_LABELS[data.status] ?? data.status;
+  const state = data.state;
+  const stateLabel = NODE_STATE_LABELS[state];
   const showBlocked = data.blocked && data.status !== "done";
   return (
     <div
       className={cn(
-        "flex h-full w-full flex-col gap-[5px] rounded-[12px] border border-[#EDE4DA] bg-white px-[10px] pt-[9px] pb-[8px] text-left shadow-[0_6px_16px_rgba(104,62,38,0.06)] transition-[transform,box-shadow,border-color] duration-150 hover:-translate-y-px hover:border-[#E2D0BE] hover:shadow-[0_10px_22px_rgba(104,62,38,0.10)]",
-        data.status === "in_progress" && "border-[#D9A98F] ring-1 ring-[#B04619]/15",
-        data.status === "done" && "opacity-80",
-        showBlocked && "border-destructive/40",
+        "flex h-full w-full flex-col gap-[5px] rounded-[12px] border bg-white px-[10px] pt-[9px] pb-[8px] text-left shadow-[0_6px_16px_rgba(104,62,38,0.06)] transition-[transform,box-shadow,border-color] duration-150 hover:-translate-y-px hover:shadow-[0_10px_22px_rgba(104,62,38,0.10)]",
+        showBlocked
+          ? "border-destructive/40"
+          : state === "active"
+            ? "border-[#B04619]"
+            : state === "ready"
+              ? "border-[#D9A98F]"
+              : state === "review"
+                ? "border-[#E8D5A8]"
+                : "border-[#EDE4DA]",
+        state === "active" && "ring-2 ring-[#B04619]/25",
+        state === "ready" && "outline-1 outline-dashed outline-offset-2 outline-[#B04619]/40",
+        state === "review" && "ring-1 ring-[#B5852E]/15",
+        state === "done" && "opacity-80",
         selected && "ring-2 ring-ring",
       )}
       data-testid={`dag-node-${data.issueKey}`}
       data-status={data.status}
+      data-state={state}
     >
       <Handle
         type="target"
         position={Position.Left}
         className="!size-1.5 !border-0 !bg-transparent !opacity-0"
       />
-      <div className="flex items-center gap-1.5 font-mono text-[9px] text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-1.5 font-mono text-[9px] text-muted-foreground">
         <span
           className="size-1.5 shrink-0 rounded-full"
           style={{ backgroundColor: STATUS_DOT[data.status] }}
           aria-hidden="true"
         />
-        <span>{data.issueKey}</span>
+        <span className="shrink-0">{data.issueKey}</span>
+        {stateLabel && (
+          <span
+            className={cn(
+              "inline-flex shrink-0 items-center gap-0.5 rounded-full px-1 py-px font-sans text-[8px] leading-[1.4] font-semibold whitespace-nowrap",
+              state === "active" && "bg-[#FBEDE1] text-[#95400F]",
+              state === "ready" &&
+                "border border-dashed border-[#B04619]/45 bg-[#FDFBF8] text-[#95400F]",
+              state === "review" && "bg-[#FBF1DD] text-[#855800]",
+            )}
+          >
+            {state === "active" && (
+              <i
+                className="size-1 rounded-full bg-[#B04619] motion-safe:animate-pulse"
+                aria-hidden="true"
+              />
+            )}
+            {stateLabel}
+          </span>
+        )}
         {showBlocked && (
           <CircleAlertIcon className="size-2.5 shrink-0 text-destructive" aria-hidden="true" />
         )}
@@ -200,6 +243,7 @@ export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDa
             issueKey: node.key,
             title: node.title,
             status: node.status,
+            state: issue ? dagNodeState(issue) : "idle",
             priority: node.priority,
             blocked: node.blocked,
             assigneeType: issue?.assignee_type ?? "none",
@@ -275,10 +319,24 @@ export default function IssueDag({ issues, edges, layers, onOpenIssue }: IssueDa
           </span>
           <span className="inline-flex items-center gap-1.5">
             <i
-              className="inline-block size-2 rounded-[2px] border border-primary/55 bg-primary/25"
+              className="inline-block size-2 rounded-[2px] border border-[#B04619] bg-[#FBEDE1]"
               aria-hidden="true"
             />
-            当前进行中
+            执行中
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <i
+              className="inline-block size-2 rounded-[2px] border border-dashed border-[#B04619]/55 bg-white"
+              aria-hidden="true"
+            />
+            下一步
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <i
+              className="inline-block size-2 rounded-[2px] border border-[#E8D5A8] bg-[#FBF1DD]"
+              aria-hidden="true"
+            />
+            待验收
           </span>
         </div>
         <span className="font-mono text-[10px] text-muted-foreground">

@@ -43,6 +43,27 @@ describe("Select", () => {
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
   });
 
+  it("passes option titles to the trigger and options for truncated labels", () => {
+    render(
+      <Select aria-label="版本" defaultValue="long">
+        <option value="short">短摘要</option>
+        <option value="long" title="V2 · 很长很长很长的完整摘要">
+          V2 · 很长…
+        </option>
+      </Select>,
+    );
+    const trigger = screen.getByRole("combobox", { name: "版本" });
+    expect(trigger).toHaveTextContent("V2 · 很长…");
+    expect(trigger).toHaveAttribute("title", "V2 · 很长很长很长的完整摘要");
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole("option", { name: "V2 · 很长…" })).toHaveAttribute(
+      "title",
+      "V2 · 很长很长很长的完整摘要",
+    );
+    expect(screen.getByRole("option", { name: "短摘要" })).not.toHaveAttribute("title");
+  });
+
   it("reports value changes through onChange and updates a controlled value", () => {
     const onChange = vi.fn();
 

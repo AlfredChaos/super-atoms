@@ -12,6 +12,28 @@ export const DAG_COLUMN_GAP_MIN = 24;
 export const DAG_ROW_GAP = 20;
 export const DAG_MAX_ROWS_PER_COLUMN = 3;
 
+export type DagNodeState = "active" | "ready" | "review" | "done" | "idle";
+
+/**
+ * Visual state narrated on the dependency graph:
+ * - active: an agent is working on it (in_progress)
+ * - ready: todo, unblocked, assigned to an agent — the next task to start
+ * - review: delivered, waiting for human acceptance (in_review)
+ * - done: completed (weakened)
+ * - idle: everything else (blocked todo, unassigned/owner todo, ...)
+ */
+export function dagNodeState(
+  issue: Pick<Issue, "status" | "blocked" | "assignee_type">,
+): DagNodeState {
+  if (issue.status === "in_progress") return "active";
+  if (issue.status === "in_review") return "review";
+  if (issue.status === "done") return "done";
+  if (issue.status === "todo" && !issue.blocked && issue.assignee_type === "agent") {
+    return "ready";
+  }
+  return "idle";
+}
+
 export interface DagLayoutNode {
   id: string;
   key: string;

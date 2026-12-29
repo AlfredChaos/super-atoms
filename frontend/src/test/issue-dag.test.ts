@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { computeIssueDagLayout, dagLayerLabel } from "@/lib/issue-dag";
+import { computeIssueDagLayout, dagLayerLabel, dagNodeState } from "@/lib/issue-dag";
 import type { Issue } from "@/lib/types";
 
 function makeIssue(
@@ -36,6 +36,39 @@ const B = makeIssue("i_b", 2, {
 });
 const C = makeIssue("i_c", 3, { title: "菜单视觉", depends_on: ["i_b"] });
 const D = makeIssue("i_d", 4, { title: "上线检查", depends_on: ["i_a", "i_b"] });
+
+describe("dagNodeState", () => {
+  it("classifies active, ready, review, done and idle nodes", () => {
+    expect(dagNodeState(makeIssue("i_1", 1, { status: "in_progress" }))).toBe("active");
+    expect(
+      dagNodeState(
+        makeIssue("i_2", 2, { status: "todo", blocked: false, assignee_type: "agent" }),
+      ),
+    ).toBe("ready");
+    expect(dagNodeState(makeIssue("i_3", 3, { status: "in_review" }))).toBe("review");
+    expect(dagNodeState(makeIssue("i_4", 4, { status: "done" }))).toBe("done");
+  });
+
+  it("keeps blocked, unassigned and owner-assigned todo issues idle", () => {
+    expect(
+      dagNodeState(
+        makeIssue("i_1", 1, { status: "todo", blocked: true, assignee_type: "agent" }),
+      ),
+    ).toBe("idle");
+    expect(
+      dagNodeState(
+        makeIssue("i_2", 2, { status: "todo", blocked: false, assignee_type: "none" }),
+      ),
+    ).toBe("idle");
+    expect(
+      dagNodeState(
+        makeIssue("i_3", 3, { status: "todo", blocked: false, assignee_type: "owner" }),
+      ),
+    ).toBe("idle");
+    expect(dagNodeState(makeIssue("i_4", 4, { status: "in_progress" }))).toBe("active");
+    expect(dagNodeState(makeIssue("i_5", 5, { status: "todo", blocked: true, assignee_type: "owner" }))).toBe("idle");
+  });
+});
 
 describe("computeIssueDagLayout", () => {
   it("lays out dependency layers left-to-right with @dagrejs/dagre and marks concurrent layers", () => {

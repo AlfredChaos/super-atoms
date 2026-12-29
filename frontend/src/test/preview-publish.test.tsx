@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PreviewTab, { type PreviewTabProps } from "@/components/workspace/PreviewTab";
 import { createQueryClient } from "@/lib/query-client";
-import { previewSandboxFor } from "@/lib/preview";
+import { previewSandboxFor, truncateSummary } from "@/lib/preview";
 import type { PublishState, VersionSummary } from "@/lib/types";
 import {
   PROJECT,
@@ -472,6 +472,82 @@ describe("PreviewTab", () => {
     expect(error).toHaveTextContent(expected);
     expect(screen.getByTestId("published-state")).toHaveTextContent("未发布");
     expect(submit).toBeEnabled();
+  });
+});
+
+describe("PreviewTab publish panel states", () => {
+  it("labels the publish toggle as collapsed/expanded with matching icons and active styling", async () => {
+    renderPreview();
+    await screen.findByTestId("preview-tab");
+
+    const toggle = await screen.findByTestId("publish-toggle");
+    expect(toggle).toHaveTextContent("发布");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveAttribute("data-variant", "default");
+    expect(toggle.querySelector(".lucide-chevron-down")).not.toBeNull();
+    expect(toggle.querySelector(".lucide-chevron-up")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId("publish-panel")).toBeInTheDocument();
+    expect(toggle).toHaveTextContent("收起发布");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(toggle).toHaveAttribute("data-variant", "secondary");
+    expect(toggle).toHaveClass("ring-1");
+    expect(toggle.querySelector(".lucide-chevron-up")).not.toBeNull();
+    expect(toggle.querySelector(".lucide-chevron-down")).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("publish-panel")).not.toBeInTheDocument();
+    expect(toggle).toHaveTextContent("发布");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle.querySelector(".lucide-chevron-down")).not.toBeNull();
+  });
+
+  it("keeps 更新发布 as the collapsed label when a version is already published", async () => {
+    renderPreview({}, { versions: [VERSION], publish: PUBLISHED_STATE });
+    await screen.findByTestId("preview-tab");
+
+    const toggle = await screen.findByTestId("publish-toggle");
+    expect(toggle).toHaveTextContent("更新发布");
+    expect(toggle.querySelector(".lucide-chevron-down")).not.toBeNull();
+    fireEvent.click(toggle);
+    expect(await screen.findByTestId("publish-panel")).toBeInTheDocument();
+    expect(toggle).toHaveTextContent("收起发布");
+    expect(toggle.querySelector(".lucide-chevron-up")).not.toBeNull();
+  });
+
+  it("truncates long version summaries in publish settings and keeps the full text as title", async () => {
+    const longSummary = "长摘要".repeat(12);
+    const truncatedSummary = `${"长摘要".repeat(6)}…`;
+    const longVersion: VersionSummary = {
+      ...VERSION,
+      id: "v_5",
+      number: 5,
+      preview_url: null,
+      preview_enabled: false,
+      summary: longSummary,
+    };
+    renderPreview({}, { versions: [VERSION, longVersion], publish: PUBLISH_STATE });
+    await screen.findByTestId("preview-tab");
+    openPublishPanel();
+
+    const select = screen.getByTestId("publish-version-select");
+    expect(select).toHaveClass("max-w-[190px]");
+    fireEvent.click(select);
+    const option = screen.getByRole("option", { name: `V5 · ${truncatedSummary}` });
+    expect(option).toHaveAttribute("title", `V5 · ${longSummary}`);
+    fireEvent.click(option);
+
+    expect(select).toHaveTextContent(`V5 · ${truncatedSummary}`);
+    expect(select).toHaveAttribute("title", `V5 · ${longSummary}`);
+  });
+
+  it("truncates summaries at the 18-character boundary and collapses whitespace", () => {
+    expect(truncateSummary(null)).toBe("");
+    expect(truncateSummary("   ")).toBe("");
+    expect(truncateSummary("a".repeat(18))).toBe("a".repeat(18));
+    expect(truncateSummary("a".repeat(19))).toBe(`${"a".repeat(18)}…`);
+    expect(truncateSummary("  两段   摘要  ")).toBe("两段 摘要");
   });
 });
 

@@ -536,5 +536,10 @@ describe("ProjectIssuesPage", () => {
     ]);
     expect(await screen.findByTestId("issues-dag")).toBeInTheDocument();
     expect(await screen.findByTestId("dag-node-SA-2")).toHaveTextContent("到店预约表单");
+    expect(screen.getByTestId("dag-node-SA-1")).toHaveAttribute("data-state", "ready");
+    expect(screen.getByTestId("dag-node-SA-1")).toHaveTextContent("下一步");
+    expect(screen.getByTestId("dag-node-SA-2")).toHaveAttribute("data-state", "idle");
+    expect(screen.getByTestId("dag-node-SA-3")).toHaveAttribute("data-state", "active");
+    expect(screen.getByTestId("dag-node-SA-3")).toHaveTextContent("执行中");
   });
 });

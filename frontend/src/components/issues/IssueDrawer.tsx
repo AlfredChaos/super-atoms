@@ -151,12 +151,12 @@ function IssueDrawerBody({
         status: "todo" as const,
       }));
 
-  async function applyPatch(patch: IssuePatchBody, revert: () => void) {
+  async function applyPatch(patch: IssuePatchBody, revert: () => void, notice = "已保存") {
     setSaveError(null);
     setSavedNotice(null);
     try {
       await patchMutation.mutateAsync(patch);
-      setSavedNotice("已保存");
+      setSavedNotice(notice);
     } catch (cause) {
       revert();
       setSaveError(cause);
@@ -209,6 +209,13 @@ function IssueDrawerBody({
     const previous = status;
     setStatus(next);
     void applyPatch({ status: next }, () => setStatus(previous));
+  }
+
+  function acceptIssue() {
+    if (patchMutation.isPending) return;
+    const previous = status;
+    setStatus("done");
+    void applyPatch({ status: "done" }, () => setStatus(previous), "验收通过，已标记为已完成");
   }
 
   function changePriority(next: Issue["priority"]) {
@@ -405,7 +412,27 @@ function IssueDrawerBody({
                 </option>
               ))}
             </Select>
+            {status === "in_review" && (
+              <Button
+                type="button"
+                size="xs"
+                data-testid="accept-issue-button"
+                disabled={patchMutation.isPending}
+                onClick={acceptIssue}
+                className="ml-auto"
+              >
+                验收通过
+              </Button>
+            )}
           </div>
+          {status === "in_review" && (
+            <p
+              data-testid="accept-hint"
+              className="pl-[80px] text-[10.5px] leading-[1.5] text-muted-foreground"
+            >
+              任务已交付，等待你验收；通过后状态变为已完成
+            </p>
+          )}
 
           <div className="flex min-h-6 items-center gap-2">
             <span className="w-[72px] shrink-0 font-mono text-[9.5px] tracking-[0.04em] text-muted-foreground uppercase">

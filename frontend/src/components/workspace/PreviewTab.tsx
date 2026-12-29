@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CheckIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   ExternalLinkIcon,
   EyeIcon,
@@ -20,6 +22,7 @@ import {
   PREVIEW_DEVICE_DIMENSIONS,
   previewSandboxFor,
   previewUrlForPage,
+  truncateSummary,
   type PreviewDevice,
 } from "@/lib/preview";
 import { DevicePreview } from "@/components/workspace/preview/DevicePreview";
@@ -394,14 +397,21 @@ export default function PreviewTab({
           )}
           <Button
             size="xs"
+            variant={publishOpen ? "secondary" : "default"}
             data-testid="publish-toggle"
             aria-expanded={publishOpen}
+            className={publishOpen ? "ring-1 ring-primary/35" : undefined}
             onClick={() => {
               setPublishOpen((value) => !value);
               setPublishError(null);
             }}
           >
-            {publish?.published_version_id ? "更新发布" : "发布"}
+            {publishOpen ? "收起发布" : publish?.published_version_id ? "更新发布" : "发布"}
+            {publishOpen ? (
+              <ChevronUpIcon className="size-3" aria-hidden="true" />
+            ) : (
+              <ChevronDownIcon className="size-3" aria-hidden="true" />
+            )}
           </Button>
         </div>
       </div>
@@ -409,7 +419,7 @@ export default function PreviewTab({
       {publishOpen && (
         <section
           data-testid="publish-panel"
-          className="mx-[14px] mb-2 flex flex-col gap-2 rounded-[14px] border border-[#EDE4DA] bg-card px-3 py-2.5"
+          className="mx-[14px] mb-2 flex min-w-0 max-w-full flex-col gap-2 rounded-[14px] border border-[#EDE4DA] bg-card px-3 py-2.5"
         >
           {publishQuery.error ? (
             <ErrorState
@@ -420,12 +430,12 @@ export default function PreviewTab({
           ) : (
             <>
               {publish?.published_version_id && publish.published_url && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
                   <a
                     href={publish.published_url}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1 break-all font-medium text-primary underline-offset-2 hover:underline"
+                    className="flex min-w-0 max-w-full items-center gap-1 break-all font-medium text-primary underline-offset-2 hover:underline"
                   >
                     {publish.published_url}
                     <ExternalLinkIcon className="size-3 shrink-0" aria-hidden="true" />
@@ -449,12 +459,12 @@ export default function PreviewTab({
                   </Button>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <span className="text-[11px] text-muted-foreground">
                   {publish?.published_version_id ? "更新线上版本" : "发布到线上"}
                   {targetVersionNumber ? ` · V${targetVersionNumber}` : ""}
                 </span>
-                <div className="ml-auto flex items-center gap-1.5">
+                <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1.5">
                   <Button
                     size="sm"
                     data-testid="publish-submit"
@@ -487,18 +497,18 @@ export default function PreviewTab({
               </div>
               <details
                 data-testid="publish-settings"
-                className="rounded-lg border border-border bg-background/60 px-2.5 py-1.5"
+                className="min-w-0 rounded-lg border border-border bg-background/60 px-2.5 py-1.5"
               >
                 <summary className="cursor-pointer select-none text-[11px] font-medium text-body hover:text-foreground">
                   发布设置
                 </summary>
-                <div className="flex flex-wrap items-end gap-2 pt-2">
-                  <label className="block text-[11px] text-muted-foreground">
+                <div className="flex min-w-0 flex-wrap items-end gap-2 pt-2">
+                  <label className="block min-w-0 max-w-full text-[11px] text-muted-foreground">
                     <span className="mb-0.5 block">版本</span>
                     <Select
                       data-testid="publish-version-select"
                       aria-label="发布版本"
-                      className="h-7 w-auto min-w-[110px] text-xs"
+                      className="h-7 w-auto min-w-[110px] max-w-[190px] text-xs"
                       value={targetVersion?.id ?? ""}
                       onChange={(value) => {
                         setPublishTargetId(value);
@@ -507,32 +517,38 @@ export default function PreviewTab({
                       disabled={verifiedVersions.length === 0 || publishMutation.isPending}
                     >
                       {verifiedVersions.length === 0 && <option value="">没有已验证版本</option>}
-                      {verifiedVersions.map((version) => (
-                        <option key={version.id} value={version.id}>
-                          V{version.number}
-                          {version.summary ? ` · ${version.summary}` : ""}
-                        </option>
-                      ))}
+                      {verifiedVersions.map((version) => {
+                        const fullLabel = `V${version.number}${
+                          version.summary ? ` · ${version.summary}` : ""
+                        }`;
+                        const shortSummary = truncateSummary(version.summary);
+                        return (
+                          <option key={version.id} value={version.id} title={fullLabel}>
+                            V{version.number}
+                            {shortSummary ? ` · ${shortSummary}` : ""}
+                          </option>
+                        );
+                      })}
                     </Select>
                   </label>
-                  <label className="block text-[11px] text-muted-foreground">
+                  <label className="block min-w-0 max-w-full text-[11px] text-muted-foreground">
                     <span className="mb-0.5 block">入口</span>
                     <Select
                       data-testid="entry-route-select"
                       aria-label="入口路由"
-                      className="h-7 w-auto min-w-[90px] text-xs"
+                      className="h-7 w-auto min-w-[90px] max-w-[150px] text-xs"
                       value={effectiveEntryRoute}
                       onChange={setEntryRoute}
                       disabled={publishMutation.isPending}
                     >
                       {pageOptions.map((path) => (
-                        <option key={path} value={path}>
+                        <option key={path} value={path} title={path}>
                           {path}
                         </option>
                       ))}
                     </Select>
                   </label>
-                  <label className="block min-w-[120px] flex-1 text-[11px] text-muted-foreground">
+                  <label className="block min-w-[110px] flex-1 text-[11px] text-muted-foreground">
                     <span className="mb-0.5 block">slug</span>
                     <Input
                       data-testid="slug-input"
@@ -577,7 +593,7 @@ export default function PreviewTab({
                 </div>
               )}
               {publishNotice && (
-                <p role="status" className="ux-toast rounded-lg bg-success-soft px-2.5 py-1.5 text-xs text-success">
+                <p role="status" className="ux-toast rounded-lg bg-success-soft px-2.5 py-1.5 text-xs break-all text-success">
                   {publishNotice}
                 </p>
               )}
@@ -585,7 +601,7 @@ export default function PreviewTab({
                 <p
                   role="alert"
                   data-testid="publish-error"
-                  className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-xs text-destructive"
+                  className="rounded-lg bg-destructive/8 px-2.5 py-1.5 text-xs break-words text-destructive"
                 >
                   {publishError}
                 </p>

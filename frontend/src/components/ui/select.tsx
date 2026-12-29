@@ -7,6 +7,8 @@ export interface SelectOption {
   value: string;
   label: React.ReactNode;
   disabled?: boolean;
+  /** Full text shown on hover when the label is truncated. */
+  title?: string;
 }
 
 type NativeButtonProps = Omit<
@@ -53,6 +55,7 @@ function collectChildren(children: React.ReactNode): SelectItem[] {
       !React.isValidElement<{
         value?: string | number;
         disabled?: boolean;
+        title?: string;
         children?: React.ReactNode;
       }>(child) ||
       child.type !== "option"
@@ -66,6 +69,7 @@ function collectChildren(children: React.ReactNode): SelectItem[] {
       value,
       label,
       disabled: Boolean(child.props.disabled),
+      title: typeof child.props.title === "string" ? child.props.title : undefined,
     });
   });
   return items;
@@ -89,6 +93,7 @@ export function Select({
   placeholder,
   disabled = false,
   className,
+  title,
   onClick,
   onKeyDown,
   ...rest
@@ -101,6 +106,7 @@ export function Select({
             value: option.value,
             label: option.label,
             disabled: option.disabled,
+            title: option.title,
           }))
         : collectChildren(children),
     [options, children],
@@ -264,6 +270,7 @@ export function Select({
         aria-activedescendant={open && highlighted >= 0 ? optionId(highlighted) : undefined}
         data-slot="select-trigger"
         data-value={currentValue}
+        title={title ?? selectedItem?.title}
         disabled={disabled}
         className={cn(TRIGGER_CLASS, className)}
         onClick={(event) => {
@@ -314,6 +321,7 @@ export function Select({
                   aria-selected={isSelected}
                   aria-disabled={item.disabled || undefined}
                   data-value={item.value}
+                  title={item.title}
                   className={cn(
                     OPTION_CLASS,
                     isSelected && "font-medium",

@@ -217,7 +217,7 @@ export default function ProjectsPage() {
           <EmptyState
             icon={<FolderKanbanIcon className="size-4" />}
             title="还没有项目"
-            description="新建一个项目，或直接在首页输入需求，Milo 会在默认项目里开始工作。"
+            description="新建一个项目，或在首页输入需求，Milo 会判断是新建项目还是在已有项目里继续。"
             action={
               <Button size="sm" onClick={() => toggleForm(true)}>
                 新建项目

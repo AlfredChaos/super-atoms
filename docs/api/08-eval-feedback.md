@@ -106,7 +106,7 @@
 
 ### `POST /api/eval/runs/{run_id}/cancel`
 
-取消 `queued/running` 的 run：置 `cancel_requested`（worker 若在执行中尽快取消）；**202** `{"run": EvalRun}`；已终态返回 409 `eval_run_not_cancellable`；幂等重复取消返回 200 当前 run？为简单统一 **202**（若已在 cancelled 返回 200 当前 run）。
+取消 `queued/running` 的 run：置 `cancel_requested`（worker 若在执行中尽快取消）；**202** `{"run": EvalRun}`；已终态返回 409 `eval_run_not_cancellable`；幂等重复取消返回 200 当前 run？为简单统一 **202**（若已在 cancelled 返回 200 当前 run）。取消全局 run（`project_id=null`）仅允许创建者或 CLI owner，其他 owner 返回 404 `eval_run_not_found`（W10-FIX-C）。
 
 ### `GET /api/eval/summary`
 
@@ -203,7 +203,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
   - 请求体 `model` 省略时使用 Provider 的 `default_model`；`provider/model` 记录到 `eval_runs`，跨模型不直接比较。
   - Worker `run_eval(run_id)` 在事务外调用 Provider（硬规则先跑，LLM 只判软清单），失败时将 run 置 `failed` 并在 `summary` 记录安全化原因（不抛 500）。
 - 运行创建后入队执行（`202 {"run": EvalRun(status="queued")}`）；若 `project_id` 非空，创建/开始/终态/取消都会写 `project_events` `eval.updated`（`data.eval_run` 为不含 `cases` 的摘要）。取消：`queued` 直接置 `cancelled` 并返回 202；`running` 置 `cancel_requested=true`（worker 尽快取消）并返回 202；已 `cancelled` 幂等返回 200；`succeeded/failed` 返回 409 `eval_run_not_cancellable`。
-- `GET /api/eval/runs` 与 `GET /api/eval/runs/{id}` 的可见范围：全局运行（`project_id=null`）对所有 owner 可读；项目运行仅项目 owner 可读，跨 owner 与其他不存在情况统一 404 `eval_run_not_found`。
+- `GET /api/eval/runs` 与 `GET /api/eval/runs/{id}` 的可见范围：全局运行（`project_id=null`）对所有 owner 可读；项目运行仅项目 owner 可读，跨 owner 与其他不存在情况统一 404 `eval_run_not_found`。写操作（`cancel` / 分歧 `resolve`）仅允许创建者（`owner_token_hash` 匹配）或 CLI owner，其他 owner 统一返回 404（W10-FIX-C）。
 
 ### 6.2 运行详情与报告字段
 
@@ -233,7 +233,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 
 ### 6.5 分歧与反馈的校验/错误码
 
-- 分歧：`GET /api/eval/disagreements?status=open|resolved&suite=&limit=&cursor=`（默认 open，非法 status 422）；项目分歧仅项目 owner 可见，全局（`project_id=null`）分歧所有 owner 可见；跨 owner/不存在统一 404 `disagreement_not_found`。resolved 同值重复裁决幂等返回当前对象（不改 note/resolved_at），不同值 409 `disagreement_already_resolved`。judge 运行中 `actual != human_label` 的用例会自动生成 open 分歧。
+- 分歧：`GET /api/eval/disagreements?status=open|resolved&suite=&limit=&cursor=`（默认 open，非法 status 422）；项目分歧仅项目 owner 可见，全局（`project_id=null`）分歧所有 owner 可读；**resolve 全局分歧仅允许创建者或 CLI owner**，其他 owner 统一 404 `disagreement_not_found`；跨 owner/不存在统一 404 `disagreement_not_found`。resolved 同值重复裁决幂等返回当前对象（不改 note/resolved_at），不同值 409 `disagreement_already_resolved`。judge 运行中 `actual != human_label` 的用例会自动生成 open 分歧。
 - 反馈：`target_id` 不存在或不属于该项目按类型返回 404 `version_not_found` / `decision_not_found` / `message_not_found` / `card_not_found`；`verdict`/`target_type` 非法、`note > 4000`、`correction` 非对象或 JSON 字节数 `> 4096` 返回 422 `validation_error`（`details.field` 指明字段）；decision 快捷端点 `verdict ∈ {up,down,override}`，`override` 必须带 `correction.outcome ∈ {accept,ignore,stop,would_accept,clarify}`（否则 422）。成功创建写 `project_events` `feedback.created`（`data.feedback` 为反馈摘要），不改变工单/版本/decision 状态。
 - 门禁阈值仍为暂定目标（未实测），任何文档/页面不得在未跑门禁前声称已达标。
 

@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
 from app.domain.events import append_event
-from app.domain.idempotency import IDEMPOTENCY_TTL_HOURS, IdempotencyRequest
+from app.domain.idempotency import (
+    IDEMPOTENCY_TTL_HOURS,
+    IdempotencyRequest,
+    ensure_idempotency_match,
+)
 from app.domain.ids import parse_uuid
 from app.domain.locks import lock_conversation, lock_idempotency
 from app.domain.models import (
@@ -175,6 +179,7 @@ def enqueue_message(
             .with_for_update()
         )
         if existing is not None and _is_fresh(existing.created_at, now):
+            ensure_idempotency_match(existing, idempotency)
             return EnqueueOutcome(
                 message=None,
                 inbox_event_id=None,

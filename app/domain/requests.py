@@ -194,7 +194,7 @@ def respond_to_request(
                     ticket_id=card.ticket_id,
                     data={"card": card_dict(card), "summary": "卡片已过期"},
                 )
-            session.commit()
+            session.flush()
             raise AppError("request_expired", "Request has expired", status_code=410)
 
     if request.status == "answered":

@@ -388,6 +388,11 @@ def test_manual_edit_api_idempotency_replays_same_version(manual_edit_api) -> No
         replay = client.put(url, headers=headers, json={"content": EDITED_APP_TSX})
         assert replay.status_code == 201, replay.text
         assert replay.json()["version"]["id"] == new_id
+        conflict = client.put(
+            url, headers=headers, json={"content": EDITED_APP_TSX + "\n// changed\n"}
+        )
+        assert conflict.status_code == 409, conflict.text
+        assert conflict.json()["error"]["code"] == "idempotency_key_conflict"
         assert (
             _single(
                 db_url,

@@ -13,6 +13,7 @@ from app.api.schemas import (
     RequestRespondResponse,
 )
 from app.core.db import get_db
+from app.core.errors import AppError
 from app.domain.requests import respond_to_request
 from app.domain.serialize import card_dict, request_dict
 
@@ -60,12 +61,19 @@ def respond_request(
     session: Session = Depends(get_db),
 ) -> dict:
     request = get_request_or_404(session, owner_token_hash, request_id)
-    outcome = respond_to_request(
-        session,
-        request.id,
-        action=payload.action,
-        value=payload.value,
-    )
+    try:
+        outcome = respond_to_request(
+            session,
+            request.id,
+            action=payload.action,
+            value=payload.value,
+        )
+    except AppError as exc:
+        if exc.code == "request_expired":
+            session.commit()
+        else:
+            session.rollback()
+        raise
     response_body = {
         "request": request_dict(outcome.request),
         "card": card_dict(outcome.card) if outcome.card is not None else None,

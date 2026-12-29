@@ -38,6 +38,8 @@ from app.domain.eval import (
     get_eval_run_for_owner,
     list_eval_disagreements,
     list_eval_runs,
+    require_eval_disagreement_writable,
+    require_eval_run_writable,
     resolve_eval_disagreement,
 )
 from app.domain.feedback import (
@@ -237,6 +239,7 @@ def cancel_eval_run_endpoint(
     session: Session = Depends(get_db),
 ) -> JSONResponse:
     run = get_eval_run_for_owner(session, owner_token_hash, run_id)
+    require_eval_run_writable(run, owner_token_hash)
     try:
         status_code, run = cancel_eval_run(session, run)
         body = {"run": eval_run_dict(run, include_cases=False)}
@@ -298,6 +301,7 @@ def resolve_eval_disagreement_endpoint(
     disagreement = get_disagreement_for_owner(
         session, owner_token_hash, disagreement_id
     )
+    require_eval_disagreement_writable(disagreement, owner_token_hash)
     try:
         resolved = resolve_eval_disagreement(
             session,

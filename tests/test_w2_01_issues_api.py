@@ -609,15 +609,26 @@ def test_issue_dispatch_validation_idempotency_and_active_ticket(
         assert too_long.status_code == 422
         assert too_long.json()["error"]["code"] == "validation_error"
 
-        # Existing active ticket blocks dispatch with 409.
+        # Existing active ticket blocks dispatch with 409 (new key), but a
+        # repeated Idempotency-Key still replays the original 202 event.
         execute(
             db_url,
             "INSERT INTO tickets(id, project_id, issue_id, source_type, stage) "
             "VALUES (gen_random_uuid(), %s, %s, 'issue', 'working')",
             (project["id"], paused["id"]),
         )
+        replay_with_active_ticket = client.post(
+            f"/api/issues/{paused['id']}/dispatch",
+            headers={**headers, "Idempotency-Key": "dispatch-key-1"},
+            json={"conversation_id": conversation["id"]},
+        )
+        assert replay_with_active_ticket.status_code == 202, (
+            replay_with_active_ticket.text
+        )
+        assert replay_with_active_ticket.json()["event_id"] == first_event_id
         active = client.post(
-            f"/api/issues/{paused['id']}/dispatch", headers=headers
+            f"/api/issues/{paused['id']}/dispatch",
+            headers={**headers, "Idempotency-Key": "dispatch-key-2"},
         )
         assert active.status_code == 409
         assert active.json()["error"]["code"] == "issue_has_active_ticket"

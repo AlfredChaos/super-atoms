@@ -331,6 +331,13 @@ def test_home_idempotency_replay_does_not_create_project_or_call_router(
         )
         assert second.status_code == 202, second.text
         assert second.json() == first.json()
+        conflict = client.post(
+            "/api/home/messages",
+            headers=idem_headers,
+            json={"content": "换一个完全不同的请求"},
+        )
+        assert conflict.status_code == 409
+        assert conflict.json()["error"]["code"] == "idempotency_key_conflict"
         assert len(calls) == 1
         assert query(provider_configured, "SELECT count(*) FROM projects") == [(2,)]
         assert query(provider_configured, "SELECT count(*) FROM conversations") == [(1,)]

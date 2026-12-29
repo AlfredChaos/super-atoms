@@ -6,7 +6,7 @@
 
 ## 0. 一句话结论
 
-一致性靠四层：① **入口幂等**（`Idempotency-Key` + 24h 重放，目前仅 home/messages/手动编辑/restore/issues dispatch 支持）；② **入站去重**（`inbox_events(project_id, dedupe_key)` 唯一约束 + webhook HMAC/64KB/±300s）；③ **状态机 + 行锁/唯一约束**（会话 advisory lock、project advisory lock、版本号、Issue 编号、`build_id`、`request.id` 一次性回答、`canvas_revision` 乐观锁）；④ **原子提交 + 提交后入队**（Web 只写库与任务表，Worker 任务可重放）。**没有**全局 exactly-once；`idempotency_keys.request_hash` 只记录不校验（§6）。
+一致性靠四层：① **入口幂等**（`Idempotency-Key` + 24h 重放，目前仅 home/messages/手动编辑/restore/issues dispatch 支持）；② **入站去重**（`inbox_events(project_id, dedupe_key)` 唯一约束 + webhook HMAC/64KB/±300s）；③ **状态机 + 行锁/唯一约束**（会话 advisory lock、project advisory lock、版本号、Issue 编号、`build_id`、`request.id` 一次性回答、`canvas_revision` 乐观锁）；④ **原子提交 + 提交后入队**（Web 只写库与任务表，Worker 任务可重放）。**没有**全局 exactly-once；同 key 复用不同请求体会返回 `409 idempotency_key_conflict`（§1）。
 
 ```mermaid
 flowchart LR
@@ -29,11 +29,11 @@ flowchart LR
 | 键校验 | `Idempotency-Key` 去空白后非空参与；长度 > `MAX_IDEMPOTENCY_KEY_LENGTH = 128` → `422 validation_error`；缺省则不做入口幂等（领域去重仍生效） |
 | TTL | `IDEMPOTENCY_TTL_HOURS = 24`；`is_fresh(created_at, now)` 判断 |
 | 并发 | 先取 `pg_advisory_xact_lock`（namespace `2`：`owner + route + key`），再 `SELECT ... FOR UPDATE` 行；同 key 并发请求串行化 |
-| 重放 | **24h 内**命中行 → 直接返回首次保存的 `status_code` 与 `response_body`，不重复执行业务 |
+| 重放 | **24h 内**命中行 → 先比较 `request_hash`：一致则返回首次保存的 `status_code` 与 `response_body`，不重复执行业务；不一致返回 `409 idempotency_key_conflict` |
 | 过期 | 超过 24h 的行视为不存在；新的成功响应会覆盖旧行（`existing.request_hash/status_code/response_body/created_at` 更新），**不返回 409** |
 | 锁顺序 | 必须**先取幂等锁、再取会话锁**（`locks.py` 文档约定），避免死锁 |
 
-> **重要事实**：`find_replayed_response()` 只用 `(owner, route, key)` 查行并返回首次响应，**没有比较 `request_hash`**。同一 key 配不同请求体会静默返回旧响应（含旧状态码），不报 `idempotency_key_conflict`。`request_hash` 目前仅用于记录/审计；这是已知取舍（见 §6）。
+> **指纹校验（W10-FIX-C）**：`find_replayed_response()` 与 `enqueue_message()` 共用 `ensure_idempotency_match()`；24h 内命中行时若 `existing.request_hash != idempotency.request_hash` 抛 `AppError("idempotency_key_conflict", status_code=409)`。`request_hash` 为空字符串的历史行按旧行为放行（迁移 `0002` 列为 `NOT NULL`，正常写入总有指纹）。
 
 ### 1.1 哪些入口支持 `Idempotency-Key`
 
@@ -41,7 +41,7 @@ flowchart LR
 |---|---|---|---|
 | `POST /api/home/messages` | ✅ | `enqueue_message` 事务内（`202` + body） | 重放返回首次消息响应 |
 | `POST /api/conversations/{cid}/messages` | ✅ | 同上 | 同上；`route` 含具体 conversation id |
-| `POST /api/issues/{id}/dispatch` | ✅ | 不用 `idempotency_keys`；用 `dedupe_key = manual:{issue_id}:{key}` 查/建 InboxEvent | 同 key 返回同 `event_id`；**要求 Issue 当前仍可派发**（有活跃 Ticket/依赖未完成会在幂等查找前报 409） |
+| `POST /api/issues/{id}/dispatch` | ✅ | 不用 `idempotency_keys`；用 `dedupe_key = manual:{issue_id}:{key}` 查/建 InboxEvent | 先校验归属与 `instruction` 形状，再按 `dedupe_key` 重放（早于活跃 Ticket/依赖/策略检查）：同 key 即使已建活跃 Ticket 仍返回首次 `event_id`；不同 key 仍按前置条件报 409（如 `issue_has_active_ticket`） |
 | `PUT /api/versions/{vid}/files/{path}`（手动编辑） | ✅ | 创建 manual_edit 版本后保存 `201` | `route` 含 version id 与 path |
 | `POST /api/projects/{pid}/versions/{vid}/restore` | ✅ | 创建 restore 版本后保存 `201` | 同一 key 不重复建版本 |
 | 其余写接口（创建项目、Issue、Schedule、Webhook、资产上传、publish/unpublish、respond、skill 安装、connector 授权、eval 运行、canvas 写） | ❌ | — | 依赖资源约束/状态机/自然幂等（如 `respond` 按 `request.id`、`publish` 重复切同一指针、canvas `base_revision`）；说明见下方与 §6 |
@@ -144,9 +144,7 @@ flowchart LR
 
 | 缺口 | 影响 | 现状 / 建议 |
 |---|---|---|
-| `request_hash` 不校验 | 同 key 不同请求体返回旧响应，可能掩盖客户端 bug | 代码事实；建议在 `find_replayed_response` 比对 `request_hash`，不一致返回 `409 idempotency_key_conflict`（需 API 文档与测试同步） |
 | `Idempotency-Key` 覆盖面有限 | 创建项目/Issue/Schedule/Webhook/资产/上传/发布/Canvas/技能安装等无入口幂等 | 多数靠唯一约束/状态幂等；创建类接口（Issue/项目/Schedule）重复点击仍可能产生两条记录。客户端可依赖瞬时禁用按钮，但服务端无硬保证 |
-| 派发幂等较早校验 | `POST /issues/{id}/dispatch` 带同 key 重放时，若 Issue 已有活跃 Ticket 会在幂等查找前返回 `409 issue_has_active_ticket`，拿不到首次 `event_id` | 先查 `dedupe_key` 再校验前置条件可改善；当前行为需在 API 文档标注 |
 | 过期键直接覆盖 | 24h 后同 key 复用旧请求的响应语义不是“拒绝”，而是“覆盖”；适合短期防重，不适合长期业务键 | 文档写明 TTL 语义；需要更强保证时用业务唯一键 |
 | 入队失败无自动重投 | Web 写库成功但 `_enqueue_*` 异常时任务可能缺失；`schedule_scan` 只扫定时表，不扫孤儿 `received` 事件 | 可加周期“孤儿事件扫描”；当前依赖日志告警与手工重试 |
 | 进程内限流/事件锁 | 多 worker 副本时 `_EVENT_LOCKS` 与并发信号量不共享；DB 级 `lock_run_admission` 仅保留未启用 | 扩展副本前必须先落地 DB 级准入与去重（见 [limits.md](limits.md) §7） |

@@ -2,7 +2,7 @@
 # Run TLC model checks for the Super Atoms formal specs.
 #
 # Usage:
-#   ./formal/run-tlc.sh               # run every spec (ConversationQueue, HitlResume, PublishPointer)
+#   ./formal/run-tlc.sh               # run every spec (ConversationQueue, HitlResume, PublishPointer, TicketLifecycle, IssueDag)
 #   ./formal/run-tlc.sh HitlResume    # run one spec
 #
 # Requirements: Java 21 (JAVA_BIN overrides the default Homebrew path).
@@ -34,7 +34,7 @@ trap 'rm -rf "$METADIR"' EXIT
 if [ "$#" -gt 0 ]; then
   SPECS=("$@")
 else
-  SPECS=(ConversationQueue HitlResume PublishPointer)
+  SPECS=(ConversationQueue HitlResume PublishPointer TicketLifecycle IssueDag)
 fi
 
 status=0

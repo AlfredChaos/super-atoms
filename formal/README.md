@@ -132,3 +132,47 @@
    - 证据：`tests/test_w7_quality_edges.py::test_resume_after_committed_claim_stale_is_recovered_by_watchdog`、`test_watchdog_awaiting_answer_pending_or_fresh_resume_survives`、`test_watchdog_recovers_stale_unclaimed_answered_request`。
 2. **TLA 模型的边界**：验证的是模型内所有交错与有界参数（队列容量 2、消息数 4、版本 3、单会话/单工单/单请求），不是 SQL 约束、advisory lock 哈希冲突或事件投递；实现若改变上述状态机需要同步改 spec（见基线 commit）。
 3. **DST 回拨的重复触发（已修复）**：`America/New_York` 秋季回拨日 `30 1 * * *` 曾被 croniter 展开为两个 UTC 时刻（05:30Z、06:30Z）；现在 `next_run_after`/`preview_next_runs` 按本地墙钟 key 去重（只保留第一 fold），`scan_due_schedules` 的 dedupe key 将重复 fold 归一并在延迟扫描时跳过第二 fold。证据：`tests/test_w7_quality_cron.py::test_cron_dst_fall_back_emits_one_local_wall_time`、`tests/test_w7_quality_edges.py::test_schedule_scan_dst_fall_back_triggers_once`。
+
+---
+
+## W10-3 补充（2026-12-29）：TicketLifecycle 与 IssueDag
+
+基线：`main@f69bf9f`（工作树 `w10-formal`）。上面的 3 个模型与 2026-12-27 的实测数字保持不变；本次新增 2 个规格，`run-tlc.sh` 默认会一并运行（IssueDag 因带对称性约 25s，其余 <4s）。
+
+| Spec | 建模对象 | 实现位置 | 实测（TLC 2026.12.27，`main@f69bf9f`） |
+|---|---|---|---|
+| `TicketLifecycle.tla` | Decision 门（clarify 不建 Ticket）、attempt 生命周期、暂停/恢复、失败、watchdog、STOP、retry | `app/domain/inbox.py`、`app/domain/tickets.py`、`app/worker/attempt.py`、`app/domain/watchdog.py`、`app/domain/messages.py` | `MaxAttempts=2`：119 states generated / 47 distinct / depth 8 / 1s，无错误 |
+| `IssueDag.tla` | Issue 状态投影、依赖无环、blocked 不派发、`done` 只由显式 patch 写入、失败/停止回退 `todo` | `app/domain/issues.py`、`app/worker/inbox_processor.py` | `Issues={i1,i2,i3}` + `SYMMETRY Permutations(Issues)`：6,499,047 / 313,713 / depth 17 / 24s，无错误 |
+
+### 4. TicketLifecycle 要点
+
+- `clarify`（以及 `ignore/stop/would_accept`）不建 Ticket；`stage="none"` 保持到事件结束（`ClarifyCreatesNoTicket`）。
+- `done` 吸收（`DoneNeverUndone`）：迟到结果、watchdog、第二次 STOP、retry 都不改变 `done`。
+- 有未确认 STOP 时不可能交付：`cancelRequested` 状态下 `Complete/Resume` 被守卫（`DeliveredOnlyWhenNotCancelled`）。
+- retry 只从 `failed/blocked` 出发，清 `outcome` 与 `cancel_requested_at`，`attempt` 单调 +1（`RetryOnlyFromFailedOrBlocked` / `RetryIncrementsAttemptAndClearsStop` / `AttemptMonotonic`）。
+- 抽象：`MaxAttempts=2` 仅为状态空间边界，生产 `reset_ticket_for_retry` **无重试上限**；`awaiting_review` 枚举保留但当前无代码写入；watchdog 超时以动作启用表示，不建模真实时间。
+- 已知边界：`WatchdogBlock` 会清 `cancel_requested_at`（与代码一致），因此在模型里「先请求 STOP、再被 watchdog 标 blocked」会让 STOP 标志丢失；`cancel_ticket` 任务随后仍会 `stop_ticket`，但该竞态未被模型当作活性承诺。
+
+### 5. IssueDag 要点
+
+- `Acyclic`：`add_dependency` 的 DFS 环检测保证依赖图（含自环）无环。
+- `StartOnlyWhenDepsDone`：所有依赖 `done` 且无活跃 Ticket 才可派发/建 Ticket。
+- `SyncNeverCreatesDone` / `SyncPreservesDone` / `DeliverSetsInReview` / `StartSetsInProgress`：Ticket 投影只写 `in_progress/in_review/todo`，从不写 `done`，且不降级 `done`。
+- `FailureReleasesToTodo` / `PriorDeliveryKeepsInReview` / `InReviewKeptOnCancel`：失败/停止把 `in_progress` 释放回 `todo`；已交付历史或 `in_review` 不回退。
+- 抽象：每个动作是一个串行事务。`add_dependency` 没有 project 锁，两个并发的反向加边可能都通过环检测；该竞态超出原子动作模型，已列为缺口与后续测试建议。`manual dispatch` 不检查 Issue 状态（`done/in_review` 也可创建 Ticket），模型按代码允许 `StartTicket` 对任意状态启用（`done` 保持 `done`）。
+
+### 6. 变异检查（新增）
+
+| 规格 | 变异 | 结果 |
+|---|---|---|
+| `TicketLifecycle` | `Complete` 去掉 `~cancelRequested` 守卫 | `Error: Invariant DeliveredOnlyWhenNotCancelled is violated`（110 / 45） |
+| `TicketLifecycle` | `Retry` 允许从 `done` 出发 | `Error: Invariant DoneNeverUndone is violated`（122 / 49） |
+| `IssueDag` | `AddDep` 去掉 `~WouldCycle` 守卫 | `Error: Invariant Acyclic is violated`（686 / 292） |
+| `IssueDag` | `DeliverTicket` 写 `done` 而非 `in_review` | `Error: Invariant SyncNeverCreatesDone is violated`（136 / 69） |
+| `IssueDag` | `CancelTicket` 去掉回退 `todo` 的分支 | `Error: Invariant FailureReleasesToTodo is violated`（172 / 84） |
+
+### 7. 与当前代码的新鲜度备注（既有 3 个模型）
+
+- `ConversationQueue`：语义仍一致（`_queue_state` 单查询等价；count 仍只计 `queued/processing` 的 user 消息）。未建模：`stop_conversation(cancel_queued=False)` 保留队列、`message.status=failed` 的 worker 错误路径、STOP 同事务取消 pending requests/cards（均不改变队列安全不变量）。
+- `HitlResume`：核心幂等/认领不变式仍一致。陈旧点：① 映射里的 `app/worker/tickets.py` 应为 `app/domain/tickets.py`；② 未建模 W7 follow-up 的 watchdog `awaiting_answer → failed`（`_fail_stale_awaiting_answer`）；③ 代码里 STOP 是先由 `stop_conversation` 取消 pending request（ticket 仍 `awaiting_answer`、`cancel_requested_at` 已置），再由 `cancel_ticket`/`stop_ticket` 收尾，模型合并成原子 `StopTicket`；④ `respond_to_request` 现支持 `always_allow`/OAuth `complete|cancel` 以及请求内惰性过期（模型把过期单列为动作）。这些不影响现有不变式，但建议刷新模型。
+- `PublishPointer`：publish/unpublish/restore/ slug 锁仍一致。缺口：`versions.status` 现有 `failed`（模型只有 absent/draft/verified；failed 不能成为 head/published，故现有不变式不受影响）；preview link（`preview_slug`/`preview_enabled` 的启用/轮换/禁用）完全未建模；slug 跨项目唯一性未建模。

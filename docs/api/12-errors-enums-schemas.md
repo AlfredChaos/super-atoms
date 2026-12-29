@@ -66,6 +66,8 @@
 | 409 | `conversation_busy` | 会话有活跃 Ticket 时切换版本/分支 |
 | 409 | `version_not_verified` | 预览/发布/恢复非 verified 版本 |
 | 409 | `missing_artifact` | 恢复的目标 verified 版本缺 artifact |
+| 409 | `version_building` | 手动编辑保存的源版本正在构建（或源版本本身是进行中的 manual_edit draft） |
+| 409 | `edit_in_progress` | 同一项目已有进行中的手动编辑构建（`source_type=manual_edit` 且 `status=draft`） |
 | 409 | `slug_locked` / `slug_taken` | 首次发布后改 slug；slug 已被占用 |
 | 409 | `entry_route_not_found` | 发布入口不在版本 pages 中 |
 | 409 | `issue_blocked` / `issue_has_active_ticket` / `project_paused` | Issue 派发前置条件不满足 |
@@ -88,6 +90,7 @@
 | 422 | `invalid_slug` / `slug_reserved` | slug 格式不合法 / 命中保留词 |
 | 422 | `invalid_attachment` / `invalid_assignee` / `invalid_grant` / `invalid_action` / `invalid_schedule` / `invalid_slug` / `invalid_skill` / `invalid_api_key_ref` / `invalid_agent` / `tool_not_allowed` / `skill_not_installed` | 领域参数/授权/技能/模型配置不合法 |
 | 422 | `path_invalid` / `asset_not_bakeable` | 版本/Skills/资产目标路径不合法；资产类型不能烘焙进版本构建（`use_asset`） |
+| 422 | `invalid_file_path` / `invalid_file_content` | 手动编辑文件路径不安全（遍历/绝对路径/反斜杠/NUL）；文件内容非字符串/含 NUL/非法 UTF-8 |
 | 422 | `issue_not_assigned` / `issue_self_dependency` / `issue_not_in_project` / `issue_dependency_cycle` | Issue 派发/依赖不合法 |
 | 422 | `branch_version_mismatch` / `readonly_field` / `card_action_not_supported` / `item_type_not_supported` | 分支与版本不一致/只读字段/卡片不支持动作/画布类型不支持 |
 | 422 | `connector_account_not_connected` / `unsupported_toolkit` | 连接器账号未连接/未知 toolkit |
@@ -138,7 +141,7 @@
 | `Ticket.outcome` | `delivered` / `stopped` / `failed` / `null` |
 | `Ticket.source_type` | `home` / `chat` / `schedule` / `webhook` / `connector` / `issue` / `dependency` / `manual` / `watchdog` |
 | `Version.status` | `draft` / `verified` / `failed` |
-| `Version.source_type` | `chat` / `issue` / `restore` / `system` |
+| `Version.source_type` | `chat` / `issue` / `restore` / `system` / `manual_edit` |
 | `Version.branch` 正则 | `^[a-z0-9][a-z0-9._/-]{0,63}$` |
 | `Build.status` | `pending` / `running` / `passed` / `failed` |
 

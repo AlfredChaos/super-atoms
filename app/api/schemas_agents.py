@@ -49,6 +49,7 @@ class AgentSummaryOut(BaseModel):
     description: str
     avatar: str
     instructions: str
+    soul: str = ""
     agent_model_config: AgentModelConfigOut = Field(alias="model_config")
     effective_model: EffectiveModel | None = None
     tools_whitelist: list[str]
@@ -70,6 +71,7 @@ class AgentPatchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     instructions: Any = None
+    soul: Any = None
     agent_model_config: Any = Field(default=None, alias="model_config")
     # Declared read-only fields so PATCH can return 422 readonly_field explicitly.
     key: Any = None

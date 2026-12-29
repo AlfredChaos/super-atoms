@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import func, select
@@ -64,12 +65,15 @@ from app.domain.versions import (
     emit_version_created,
     emit_version_updated,
     finalize_failed_in_session,
+    finalize_manual_edit_failed_in_session,
+    finalize_manual_edit_verified_in_session,
     finalize_verified_in_session,
     pipeline_of,
     set_pipeline,
+    text_files_of_version,
 )
 from app.worker import sandbox as sandbox_module
-from app.worker.common import EventPersister, redact_text
+from app.worker.common import EventPersister, get_runtime, redact_text
 from app.worker.sandbox import (
     DEFAULT_LIMITS,
     SandboxOutcome,
@@ -925,8 +929,8 @@ def _run_pip_judge(
     *,
     project_id: uuid.UUID,
     owner_hash: str | None,
-    ticket_id: uuid.UUID,
-    assignment_id: uuid.UUID,
+    ticket_id: uuid.UUID | None,
+    assignment_id: uuid.UUID | None,
     root: str | None,
     prompt: str,
     persister: EventPersister,
@@ -966,8 +970,8 @@ def _run_pip_judge(
                 run_id=run_id,
                 user_id=owner_hash,
                 project_id=str(project_id),
-                ticket_id=str(ticket_id),
-                assignment_id=str(assignment_id),
+                ticket_id=str(ticket_id) if ticket_id is not None else None,
+                assignment_id=str(assignment_id) if assignment_id is not None else None,
                 root=root,
                 output_schema=PipVerdict,
                 event_callback=persister,
@@ -1521,6 +1525,199 @@ def evaluate_version(
 
 
 # --------------------------------------------------------------------------- #
+# Manual file edit pipeline (W8, docs/api/05 §2.1)
+# --------------------------------------------------------------------------- #
+def is_manual_edit_draft(version_id: Any) -> bool:
+    version_uuid = _parse_uuid(version_id)
+    if version_uuid is None:
+        return False
+    with session_scope() as session:
+        version = session.get(Version, version_uuid)
+        return (
+            version is not None
+            and version.source_type == "manual_edit"
+            and version.status == "draft"
+        )
+
+
+def evaluate_manual_edit_version(
+    version_id: Any,
+    *,
+    client: Any | None = None,
+    runtime: Any | None = None,
+) -> dict[str, Any]:
+    """Build + hard rules + Pip judge + finalize a manual-edit draft version."""
+    version_uuid = _parse_uuid(version_id)
+    if version_uuid is None:
+        return {"status": "not_found", "version_id": str(version_id)}
+
+    with session_scope() as session:
+        version = session.get(Version, version_uuid)
+        if version is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        if version.status != "draft":
+            return {"status": version.status, "version_id": str(version.id)}
+        project_id = version.project_id
+        conversation_id = version.conversation_id
+        active_root = draft_root_for(version.id)
+        root_path = Path(active_root)
+        root_path.mkdir(parents=True, exist_ok=True)
+        snapshot_files = text_files_of_version(version)
+        if snapshot_files:
+            _write_baseline_files(root_path, snapshot_files)
+        emit_version_updated(session, version, conversation_id=conversation_id)
+
+    build_outcome = build_version(
+        version_id=version_uuid,
+        conversation_id=conversation_id,
+        client=client,
+    )
+
+    with session_scope() as session:
+        version_row = session.get(Version, version_uuid)
+        if version_row is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        project_row = session.get(Project, project_id)
+        owner_hash = project_row.owner_token_hash if project_row is not None else None
+        build_row = None
+        if build_outcome is not None:
+            build_row = session.get(Build, _parse_uuid(build_outcome.build_id))
+        if build_row is None:
+            build_row = latest_build(session, version_row.id)
+        artifact_row = latest_artifact(session, version_row.id)
+        verify: dict[str, Any] | None = build_outcome.verify if build_outcome else None
+        if verify is None and isinstance(version_row.eval_detail, dict):
+            maybe_verify = version_row.eval_detail.get("_verify")
+            if isinstance(maybe_verify, dict):
+                verify = maybe_verify
+        files_snapshot = text_files_of_version(version_row)
+        build_dict = (
+            {
+                "id": str(build_row.id),
+                "status": build_row.status,
+                "error": build_row.error,
+                "duration_ms": build_row.duration_ms,
+            }
+            if build_row is not None
+            else None
+        )
+        artifact_dict = (
+            {
+                "files": artifact_row.files if isinstance(artifact_row.files, list) else [],
+                "file_count": artifact_row.file_count,
+                "total_bytes": artifact_row.total_bytes,
+            }
+            if artifact_row is not None
+            else None
+        )
+        version_info = SimpleNamespace(
+            number=int(version_row.number),
+            branch=version_row.branch,
+            summary=version_row.summary,
+        )
+
+    hard = run_hard_rules(
+        files=files_snapshot,
+        build=build_dict,
+        artifact=artifact_dict,
+        verify=verify,
+    )
+    checklist = build_checklist(None)
+    prompt = _build_judge_prompt(
+        checklist=checklist,
+        hard=hard,
+        verify=verify,
+        files=files_snapshot,
+        version=version_info,  # type: ignore[arg-type]
+    )
+    persister = EventPersister(
+        project_id=project_id,
+        conversation_id=conversation_id,
+        ticket_id=None,
+        assignment_id=None,
+        agent_key="pip",
+        message_id=None,
+        run_id=uuid.uuid4(),
+        round_index=0,
+    )
+    active_runtime = runtime if runtime is not None else get_runtime()
+    judge = _run_pip_judge(
+        active_runtime,
+        project_id=project_id,
+        owner_hash=owner_hash,
+        ticket_id=None,
+        assignment_id=None,
+        root=active_root,
+        prompt=prompt,
+        persister=persister,
+        cancelled_check=lambda: False,
+    )
+    assessment = combine_assessment(hard=hard, judge=judge)
+    build_error = build_outcome.error if build_outcome is not None else None
+    error_code = derive_failure_code(
+        assessment=assessment, hard=hard, build_error=build_error
+    )
+    error_message = failure_message(assessment, build_error)
+    if judge.get("status") == "token_budget":
+        judge_error = judge.get("error") or {}
+        error_code = str(judge_error.get("code") or "token_budget_exceeded")
+        error_message = str(judge_error.get("message") or "今日 token 预算已用尽")
+    passed = assessment["verdict"] == "pass" and judge.get("status") != "token_budget"
+
+    with session_scope() as session:
+        version_row = session.scalar(
+            select(Version)
+            .where(Version.id == version_uuid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if version_row is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        project_row = session.scalar(
+            select(Project)
+            .where(Project.id == version_row.project_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if project_row is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        conversation_row = None
+        if version_row.conversation_id is not None:
+            conversation_row = session.scalar(
+                select(Conversation)
+                .where(Conversation.id == version_row.conversation_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        if passed:
+            action = finalize_manual_edit_verified_in_session(
+                session,
+                version=version_row,
+                project=project_row,
+                conversation=conversation_row,
+                assessment=assessment,
+            )
+        else:
+            action = finalize_manual_edit_failed_in_session(
+                session,
+                version=version_row,
+                project=project_row,
+                conversation=conversation_row,
+                assessment=assessment,
+                error_code=error_code,
+                error_message=error_message,
+            )
+    return {
+        "status": action,
+        "version_id": str(version_uuid),
+        "verdict": assessment.get("verdict"),
+        "eval_score": assessment.get("eval_score"),
+        "error_code": None if passed else error_code,
+        "error_message": None if passed else error_message,
+    }
+
+
+# --------------------------------------------------------------------------- #
 # Finalization wrappers (locking + transactions)
 # --------------------------------------------------------------------------- #
 def finalize_verified(
@@ -1668,9 +1865,11 @@ __all__ = [
     "collect_draft_files",
     "draft_root_for",
     "ensure_draft_version",
+    "evaluate_manual_edit_version",
     "evaluate_version",
     "finalize_failed",
     "finalize_verified",
+    "is_manual_edit_draft",
     "parse_judge_result",
     "pipeline_snapshot",
     "stop_if_cancelled",

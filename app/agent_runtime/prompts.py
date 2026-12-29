@@ -18,6 +18,15 @@ from app.agent_runtime.errors import StructuredOutputError
 MiloOutcome = Literal["accept", "ignore", "stop", "would_accept"]
 PipResult = Literal["pass", "fail", "uncertain"]
 
+SOUL_SECTION_HEADER = "## 人设（Soul）"
+
+
+def soul_section(soul: Any) -> str:
+    """Render a non-empty Agent Soul persona block (empty soul -> no section)."""
+    if not isinstance(soul, str) or not soul.strip():
+        return ""
+    return f"{SOUL_SECTION_HEADER}\n{soul.strip()}"
+
 MILO_TRIAGE_PROJECT_DESCRIPTION_CHARS = 800
 MILO_CHAT_PROJECT_DESCRIPTION_CHARS = 2000
 NOVA_PROJECT_BACKGROUND_CHARS = 1200
@@ -148,7 +157,10 @@ def build_milo_decision_prompt(
     return "\n\n".join(sections)
 
 
-def build_milo_chat_instructions(stored_instructions: str | None = None) -> str:
+def build_milo_chat_instructions(
+    stored_instructions: str | None = None,
+    soul: str | None = None,
+) -> str:
     """System instructions for Milo's conversational turn (tools + streaming)."""
     sections = [
         "你是 Milo，Super Atoms 的项目管家（concierge）。你温暖、聪明、可靠，像一位"
@@ -188,6 +200,9 @@ def build_milo_chat_instructions(stored_instructions: str | None = None) -> str:
             "项目对 Milo 的补充设定（若与自然对话、工具白名单或安全边界冲突，以后者为准）：\n"
             f"{stored[:8000]}"
         )
+    soul_text = soul_section(soul)
+    if soul_text:
+        sections.append(soul_text)
     return "\n\n".join(sections)
 
 

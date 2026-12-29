@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+
 from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,10 +15,12 @@ from app.api.deps import (
     parse_uuid,
 )
 from app.api.schemas import (
+    EditVersionFileRequest,
     ErrorEnvelope,
     RestoreVersionRequest,
     VersionDetailOut,
     VersionDiffOut,
+    VersionEditResponse,
     VersionFileOut,
     VersionFilesOut,
     VersionListOut,
@@ -33,8 +37,11 @@ from app.domain.idempotency import (
 )
 from app.domain.models import Project, Version
 from app.domain.versions import (
+    create_manual_edit_version,
     list_versions,
     restore_version,
+    validate_manual_edit_content,
+    validate_manual_edit_path,
     version_detail,
     version_diff,
     version_file_content,
@@ -177,6 +184,83 @@ def get_version_file(
 ) -> dict:
     version = _get_version_for_owner(session, owner_token_hash, version_id)
     return version_file_content(version, path)
+
+
+def _enqueue_manual_edit_version(version_id: str) -> None:
+    from app.worker.tasks import enqueue_build_version
+
+    enqueue_build_version(version_id=version_id)
+
+
+@router.put(
+    "/api/versions/{version_id}/files/{path:path}",
+    response_model=VersionEditResponse,
+    status_code=201,
+    responses={
+        **_UNAUTH_RESPONSES,
+        409: {"model": ErrorEnvelope},
+        413: {"model": ErrorEnvelope},
+        422: {"model": ErrorEnvelope},
+    },
+    summary="Save an edited source file as a new draft version and enqueue build+verify",
+)
+def put_version_file(
+    version_id: str,
+    path: str,
+    payload: EditVersionFileRequest,
+    owner_token_hash: str = Depends(get_owner_token_hash),
+    session: Session = Depends(get_db),
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+) -> dict:
+    version = _get_version_for_owner(session, owner_token_hash, version_id)
+    validate_manual_edit_path(version, path)
+    content, encoded = validate_manual_edit_content(payload.content)
+    project = session.get(Project, version.project_id)
+    if project is None:
+        raise AppError("version_not_found", "Version not found", status_code=404)
+
+    key = validate_idempotency_key(idempotency_key)
+    idempotency: IdempotencyRequest | None = None
+    if key is not None:
+        idempotency = IdempotencyRequest(
+            owner_token_hash=owner_token_hash,
+            route=f"PUT /api/versions/{version.id}/files/{path}",
+            key=key,
+            request_hash=request_fingerprint(
+                {
+                    "version_id": str(version.id),
+                    "path": path,
+                    "content_sha256": hashlib.sha256(encoded).hexdigest(),
+                }
+            ),
+        )
+        replayed = find_replayed_response(session, idempotency)
+        if replayed is not None:
+            return replayed[1]
+
+    try:
+        edited = create_manual_edit_version(
+            session,
+            project=project,
+            source_version=version,
+            path=path,
+            content=content,
+        )
+        detail = version_detail(session, edited)
+        response_body = {"version": detail, "build": None}
+        if idempotency is not None:
+            save_idempotent_response(
+                session,
+                idempotency,
+                status_code=201,
+                response_body=response_body,
+            )
+        session.commit()
+    except AppError:
+        session.rollback()
+        raise
+    _enqueue_manual_edit_version(str(edited.id))
+    return response_body
 
 
 @router.get(

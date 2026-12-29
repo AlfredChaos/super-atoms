@@ -149,7 +149,7 @@ Milo 在显式 `chat`/`home` 消息的对话轮中可调用 24 个系统工具�
 
 | type | `data` 关键字段 | 触发 |
 |---|---|---|
-| `agent.updated` | `agent_id`, `revision`, `changed`（`instructions/model_config/skills/tool_grants` 等） | PATCH Agent / PUT skills / PUT tool-grants |
+| `agent.updated` | `agent_id`, `revision`, `changed`（`instructions/soul/model_config/skills/tool_grants` 等） | PATCH Agent / PUT skills / PUT tool-grants |
 | `schedule.created` | `schedule`（摘要） | POST schedule |
 | `schedule.updated` | `schedule`（enabled/next_run_at 等） | PATCH schedule（含 run-now 不改变计划） |
 | `schedule.deleted` | `schedule_id` | DELETE schedule |

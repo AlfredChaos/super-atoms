@@ -46,6 +46,7 @@ from app.domain.serialize import (
     message_dict,
 )
 from app.domain.tickets import (
+    TERMINAL_TICKET_STAGES,
     fail_attempt,
     mandate_of,
     stop_ticket,
@@ -1172,3 +1173,295 @@ def restore_version(
 
     ensure_version_nodes(session, project, restored)
     return restored
+
+
+# --------------------------------------------------------------------------- #
+# Manual file edit (W8, docs/api/05 §2.1)
+# --------------------------------------------------------------------------- #
+MAX_MANUAL_EDIT_FILE_BYTES = 256 * 1024
+
+
+def validate_manual_edit_path(version: Version, path: Any) -> str:
+    """Validate an editable source path; returns the current content."""
+    if not isinstance(path, str) or not _is_safe_file_path(path):
+        raise AppError(
+            "invalid_file_path",
+            "File path is not allowed",
+            status_code=422,
+            details={"field": "path"},
+        )
+    raw_files = version.files if isinstance(version.files, dict) else {}
+    if path not in raw_files or not isinstance(raw_files[path], str):
+        raise AppError("file_not_found", "File not found", status_code=404)
+    return raw_files[path]
+
+
+def validate_manual_edit_content(value: Any) -> tuple[str, bytes]:
+    if not isinstance(value, str):
+        raise AppError(
+            "invalid_file_content",
+            "content must be a string",
+            status_code=422,
+            details={"field": "content"},
+        )
+    if "\x00" in value:
+        raise AppError(
+            "invalid_file_content",
+            "content must not contain NUL characters",
+            status_code=422,
+            details={"field": "content"},
+        )
+    try:
+        encoded = value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise AppError(
+            "invalid_file_content",
+            "content must be valid UTF-8 text",
+            status_code=422,
+            details={"field": "content"},
+        ) from exc
+    if len(encoded) > MAX_MANUAL_EDIT_FILE_BYTES:
+        raise AppError(
+            "file_too_large",
+            f"File content must be at most {MAX_MANUAL_EDIT_FILE_BYTES} bytes",
+            status_code=413,
+            details={"max_bytes": MAX_MANUAL_EDIT_FILE_BYTES},
+        )
+    return value, encoded
+
+
+def _latest_build_for_version(session: Session, version_id: uuid.UUID) -> Build | None:
+    return session.scalar(
+        select(Build)
+        .where(Build.version_id == version_id)
+        .order_by(Build.created_at.desc(), Build.id.desc())
+        .limit(1)
+    )
+
+
+def version_is_building(session: Session, version: Version) -> bool:
+    latest = _latest_build_for_version(session, version.id)
+    if latest is not None and latest.status in ("pending", "running"):
+        return True
+    if version.source_type == "manual_edit" and version.status == "draft":
+        return True
+    if version.ticket_id is not None:
+        ticket = session.get(Ticket, version.ticket_id)
+        if ticket is not None and ticket.stage not in TERMINAL_TICKET_STAGES:
+            return True
+    return False
+
+
+def _resolve_edit_conversation(
+    session: Session, project: Project, source: Version
+) -> Conversation | None:
+    if source.conversation_id is not None:
+        conversation = session.get(Conversation, source.conversation_id)
+        if conversation is not None and conversation.project_id == project.id:
+            return conversation
+    return session.scalar(
+        select(Conversation)
+        .where(Conversation.project_id == project.id)
+        .order_by(Conversation.created_at.asc(), Conversation.id.asc())
+        .limit(1)
+    )
+
+
+def create_manual_edit_version(
+    session: Session,
+    *,
+    project: Project,
+    source_version: Version,
+    path: str,
+    content: str,
+) -> Version:
+    """Create a new draft version copying source files with one path replaced."""
+    lock_project(session, project.id)
+    source = session.scalar(
+        select(Version)
+        .where(Version.id == source_version.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if source is None or source.project_id != project.id:
+        raise AppError("version_not_found", "Version not found", status_code=404)
+    if version_is_building(session, source):
+        raise AppError(
+            "version_building",
+            "Version is currently building and cannot be edited",
+            status_code=409,
+        )
+    in_progress = session.scalar(
+        select(Version)
+        .where(
+            Version.project_id == project.id,
+            Version.source_type == "manual_edit",
+            Version.status == "draft",
+            Version.id != source.id,
+        )
+        .order_by(Version.number.desc())
+        .limit(1)
+    )
+    if in_progress is not None:
+        raise AppError(
+            "edit_in_progress",
+            "Another manual edit build is still in progress for this project",
+            status_code=409,
+            details={"version_id": str(in_progress.id)},
+        )
+    validate_manual_edit_path(source, path)
+    validate_manual_edit_content(content)
+    conversation = _resolve_edit_conversation(session, project, source)
+    max_number = session.scalar(
+        select(func.max(Version.number)).where(Version.project_id == project.id)
+    )
+    now = datetime.now(UTC)
+    files = copy.deepcopy(source.files if isinstance(source.files, dict) else {})
+    files[path] = content
+    pages = (
+        copy.deepcopy(source.pages)
+        if isinstance(source.pages, list)
+        else [{"path": "/"}]
+    )
+    version = Version(
+        project_id=project.id,
+        number=int(max_number or 0) + 1,
+        status="draft",
+        branch=source.branch or project.default_branch or "main",
+        parent_version_id=source.id,
+        source_type="manual_edit",
+        source_id=None,
+        ticket_id=None,
+        conversation_id=conversation.id if conversation is not None else None,
+        summary=f"手动编辑：{path}",
+        files=files,
+        entry_file=source.entry_file or "index.html",
+        pages=pages,
+        eval_score=None,
+        eval_detail=None,
+        preview_slug=None,
+        preview_enabled=True,
+        verified_at=None,
+        created_at=now,
+        updated_at=now,
+    )
+    session.add(version)
+    session.flush()
+    emit_version_created(
+        session,
+        version,
+        conversation_id=conversation.id if conversation is not None else None,
+    )
+    return version
+
+
+def finalize_manual_edit_verified_in_session(
+    session: Session,
+    *,
+    version: Version,
+    project: Project,
+    conversation: Conversation | None,
+    assessment: dict[str, Any],
+) -> str:
+    """Mark a manual-edit draft verified and update pointers (published untouched)."""
+    if version.status == "verified":
+        return "verified"
+    if version.status != "draft":
+        return "idempotent"
+    now = datetime.now(UTC)
+    detail = assessment.get("eval_detail")
+    version.status = "verified"
+    version.verified_at = now
+    version.eval_score = str(assessment.get("eval_score") or "")
+    version.eval_detail = detail if isinstance(detail, dict) else {}
+    version.updated_at = now
+    session.flush()
+    emit_version_updated(
+        session, version, conversation_id=version.conversation_id
+    )
+
+    if conversation is not None and conversation.project_id == project.id:
+        changed = False
+        if conversation.current_version_id != version.id:
+            conversation.current_version_id = version.id
+            changed = True
+        if conversation.current_branch != version.branch:
+            conversation.current_branch = version.branch
+            changed = True
+        if changed:
+            conversation.updated_at = now
+            session.flush()
+            append_event(
+                session,
+                project.id,
+                "conversation.updated",
+                conversation_id=conversation.id,
+                data={
+                    "conversation": conversation_dict(session, conversation),
+                    "summary": "会话当前版本更新",
+                },
+            )
+
+    if version.branch == project.default_branch and project.head_version_id != version.id:
+        project.head_version_id = version.id
+        project.updated_at = now
+        session.flush()
+        append_event(
+            session,
+            project.id,
+            "project.updated",
+            conversation_id=version.conversation_id,
+            data={
+                "project_id": str(project.id),
+                "name": project.name,
+                "status": project.status,
+                "priority": project.priority,
+                "slug": project.slug,
+                "head_version_id": str(project.head_version_id),
+                "published_version_id": (
+                    str(project.published_version_id)
+                    if project.published_version_id
+                    else None
+                ),
+                "summary": "项目 head 版本更新",
+            },
+        )
+
+    ensure_version_nodes(session, project, version)
+    return "verified"
+
+
+def finalize_manual_edit_failed_in_session(
+    session: Session,
+    *,
+    version: Version,
+    project: Project,
+    conversation: Conversation | None,
+    assessment: dict[str, Any],
+    error_code: str,
+    error_message: str,
+) -> str:
+    """Mark a manual-edit draft failed with the failure recorded in eval_detail."""
+    if version.status == "failed":
+        return "failed"
+    if version.status != "draft":
+        return "idempotent"
+    now = datetime.now(UTC)
+    raw_detail = assessment.get("eval_detail")
+    detail = dict(raw_detail) if isinstance(raw_detail, dict) else {}
+    detail["error"] = {
+        "code": str(error_code or "eval_failed")[:64],
+        "message": str(error_message or "验收未通过")[:500],
+    }
+    detail["failures"] = [
+        str(item) for item in (assessment.get("failures") or [])
+    ][:20]
+    version.status = "failed"
+    version.eval_score = str(assessment.get("eval_score") or "")
+    version.eval_detail = detail
+    version.updated_at = now
+    session.flush()
+    emit_version_updated(
+        session, version, conversation_id=version.conversation_id
+    )
+    return "failed"

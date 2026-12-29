@@ -44,7 +44,7 @@ EXPECTED_OPERATIONS = {
     "/api/projects/{project_id}/versions/{version_id}/restore": {"post"},
     "/api/versions/{version_id}": {"get"},
     "/api/versions/{version_id}/files": {"get"},
-    "/api/versions/{version_id}/files/{path}": {"get"},
+    "/api/versions/{version_id}/files/{path}": {"get", "put"},
     "/api/versions/{version_id}/diff": {"get"},
     "/api/projects/{project_id}/publish": {"get", "post"},
     "/api/projects/{project_id}/unpublish": {"post"},

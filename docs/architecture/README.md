@@ -1,8 +1,8 @@
 # Super Atoms 架构文档
 
-> **版本**：v1.5 · 2026-12-28（W7-DOCS 实现一致性核对：架构/ADR/API 与 W4–W6 实现对齐，记录见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）  
+> **版本**：v1.6 · 2026-12-29（W9-D #93：补设计深潜索引与 ADR-0018–0020 引用；架构章节未改，实现补充以深潜文档与 ADR 文末为准）  
 > **方法**：ARC42（章节结构）+ C4 Model（L1 系统上下文 / L2 容器 / L3 组件）  
-> **基线**：[`docs/proposal.md`](../proposal.md) v0.5、[`docs/adr/`](../adr/) ADR-0001–0016（全部 Accepted）、[`docs/api/`](../api/README.md) API 契约  
+> **基线**：[`docs/proposal.md`](../proposal.md) v0.5、[`docs/adr/`](../adr/) ADR-0001–0020（全部 Accepted）、[`docs/api/`](../api/README.md) API 契约  
 > **状态**：架构基线与当前实现已核对（2026-12-28 W7-DOCS）；未验证/仍为计划的内容逐处标注。**2026-12-28 已补齐原型复核中列出的 10 类缺口（附录 A.7），实现后差异见附录 A.8。**
 
 ## 1. 文档地图
@@ -20,6 +20,7 @@
 | [`07-risks-glossary.md`](07-risks-glossary.md) | §11 风险与技术债、§12 术语表 | 风险登记、技术债与待验证项、演进路线、术语 | 风险矩阵、演进路线表、术语表 |
 | [`08-prototype-v03-review.md`](08-prototype-v03-review.md) | 附录 A：原型 v03/v04 对齐复核与缺口关闭 | 原型新增面、Issues、Skills、预览手机框、CodeMirror、对象存储 P1、10 类缺口关闭清单、实现后补充（A.8） | 复核表、Issues ER、Skills 流程、G1–G10 清单 |
 | [`../api/README.md`](../api/README.md) | API 契约（独立文档集） | 认证/bootstrap、项目/Issue、会话/队列/附件、Agent/技能/Provider、版本/预览/发布、画布/资产、定时/连接器/Eval、公开应用/atomsdb、SSE/错误/内部沙箱 | API 索引、端点矩阵、Schema/错误/SSE |
+| [`../engineering/`](../engineering/README.md) | 设计深潜（W9-D #93，与本章交叉引用而非重复） | [上下文与记忆](../engineering/context-and-memory.md)、[生命周期状态机](../engineering/lifecycle-state-machines.md)、[幂等与一致性](../engineering/idempotency.md)、[提示词/Skills/连接器](../engineering/prompting-skills-connectors.md)、[World Canvas 与 AIGC](../engineering/world-canvas-and-aigc.md)、[Super-agent 架构](../engineering/super-agent-architecture.md) | 状态机/对照表/路线表 |
 
 ### 1.2 阅读路径
 

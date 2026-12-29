@@ -2,11 +2,11 @@
 
 > **状态**：2026-12-29（W9-D #93）。以当前 `main` 代码为准：`app/agent_runtime/{prompts.py,factory.py,skills.py,materialize.py,mcp.py,milo_tools.py}`、`app/domain/{agents.py,skills.py,connectors.py,connector_catalog.py}`、`app/api/{agents.py,skills.py,connectors.py,tool_grants.py}`、`skills/builtin/`、`alembic/versions/*`。  
 > **相关**：[上下文与记忆](context-and-memory.md)、[生命周期与状态机](lifecycle-state-machines.md)、[安全边界](identity-and-isolation.md)、[ADR-0008](../adr/0008-connector-grants.md)、[ADR-0012](../adr/0012-skills-marketplace.md)、[ADR-0002](../adr/0002-agno-adoption-boundary.md)。  
-> **口径**：`Composio` 真实 provider 目前只有“配置 + 模板适配”骨架，真实 OAuth/token 交换未实现；文中把 W9-C 的 v3.1 流程标为**设计目标**，不当作现状。
+> **口径**：真实 Composio provider 已随 W9-C（`fc27a49`）合入：只需 `COMPOSIO_API_KEY`（+ 可选 `COMPOSIO_API_BASE`；`COMPOSIO_MCP_URL_TEMPLATE`/`COMPOSIO_OAUTH_URL_TEMPLATE` 已废弃），流程为 connect link → 回调校验 `ACTIVE` → Session MCP；真实 API 冒烟通过，**浏览器 OAuth 同意往返未实测**；mock 仅用于开发/测试。
 
 ## 0. 一句话结论
 
-提示词 = **系统模板（角色/规则）→ 补充指令（项目可改）→ Soul（人设）→ 运行环境与工具白名单 → 任务（Ticket/Issue）→ 上下文（项目背景/历史/记忆）→ 输出 schema**；Skills 是**按 Agent 绑定、按运行物化的幂等快照**（正文渐进披露，`scripts/**` 永不物化且不可执行）；连接器是**owner 账号 + Agent 级 grant（默认拒绝）**，写工具审批；真实 Composio 接入尚未完成。
+提示词 = **系统模板（角色/规则）→ 补充指令（项目可改）→ Soul（人设）→ 运行环境与工具白名单 → 任务（Ticket/Issue）→ 上下文（项目背景/历史/记忆）→ 输出 schema**；Skills 是**按 Agent 绑定、按运行物化的幂等快照**（正文渐进披露，`scripts/**` 永不物化且不可执行）；连接器是**owner 账号 + Agent 级 grant（默认拒绝）**，写工具审批；真实 Composio 已接入（connect link → Session MCP；浏览器 OAuth 同意往返未实测）。
 
 ---
 
@@ -95,7 +95,7 @@
 ### 3.2 运行时构造（`app/agent_runtime/mcp.py`）
 
 - `build_mcp_tools_for_agent`：读取 enabled 的 connector grants；**无 grant 返回 `[]`，连 MCP 依赖都不 import**。
-- 校验：账号存在、`owner_token_hash` 匹配、toolkit 归一化匹配、`status=connected`、真实账号要求 `CONNECTOR_PROVIDER=composio` 且配置了 `COMPOSIO_API_KEY` + `COMPOSIO_MCP_URL_TEMPLATE`（否则 `connector_unavailable`）；账号无 `mcp_url` → `connector_account_unavailable`。
+- 校验：账号存在、`owner_token_hash` 匹配、toolkit 归一化匹配、`status=connected`、真实账号要求 `CONNECTOR_PROVIDER=composio` 且配置了 `COMPOSIO_API_KEY`（URL 模板已废弃；否则 `connector_unavailable`）；账号无 `mcp_url` → `connector_account_unavailable`。
 - 构造 Agno `MCPTools(name=connector_{toolkit}_{account_id}, url, transport="streamable-http", include_tools=effective, requires_confirmation_tools=写工具, header_provider=..., timeout_seconds=15)`；每次 run 显式 `connect()` 并验证预期工具可见，`finally close()`。
 - `write_policy=deny` 的写工具从 `effective` 剔除；若全被拒则跳过该 grant；写工具 `write_policy=approval` 通过 `requires_confirmation_tools` 进入 Agno HITL → `requests/cards` 审批 → `resume_requirement`。
 - **`header_provider` 不在 DB 落密钥**：mock 账号发 `x-connector-account`、`x-mock-connector`、`x-mock-session`；真实账号在调用时从运行时配置读取 `COMPOSIO_API_KEY` 放 `x-api-key`（不写回 DB、不出现在 API 响应）；`extra_headers` 来自 metadata（仅测试/内部）。
@@ -106,27 +106,27 @@
 
 | 场景 | 行为 |
 |---|---|
-| owner 连接账号 | `/settings/connectors` 发起 OAuth → `requests(kind=oauth)` + `connector_auth` 卡；mock 授权经 `GET /api/connectors/oauth/mock-authorize` 302 回调；回调只更新 `connector_accounts`，**不自动给任何 Agent 授权** |
+| owner 连接账号 | `/settings/connectors` 发起 OAuth → `requests(kind=oauth)` + `connector_auth` 卡；真实 Composio：`POST /connected_accounts/link` 返回 `redirect_url` 作为 `auth_url`（pending 账号 `is_mock=false`）→ 回调校验 `ACTIVE` 后建 Session MCP；mock 授权经 `GET /api/connectors/oauth/mock-authorize` 302 回调；回调只更新 `connector_accounts`，**不自动给任何 Agent 授权** |
 | 给 Agent 授权 | 团队 → Agent 配置的「工具 / 连接器」：选账号 + 勾选工具 + 写策略（approval/deny）；`PUT /api/agents/{aid}/tool-grants` 校验账号归属与工具目录；`revision++` 并清缓存 |
 | 无 grant | MCPTools 为空；Agent 看不到也调不到；Eval `connector-6` 设计指标含“无 grant 时工具不可见/不可调用” |
 | 写工具审批 | Agno 暂停 → `approval` 卡（影响范围写在前）→ `POST /api/requests/{id}/respond` → 批准则执行、拒绝则不执行；`always_allow` 写 `policies.rules`（上限 100 条/32KB） |
 | 账号删除 | 级联删除其 grants 并 `revision++` 受影响 Agent；返回 `affected_agent_ids` |
 | 连接器探测 | `GET/POST /api/connectors/{aid}/verify`：mock 直接 ok；真实则 `probe_mcp_endpoint` 失败返回 `{ok:false, error:{code:"connector_auth_failed", message}}`（HTTP 200） |
-| 配置缺失 | `CONNECTOR_PROVIDER=composio` 但缺 `COMPOSIO_API_KEY` / URL 模板 → 连接/授权返回 `503 connector_unavailable`；**不伪造已接通** |
+| 配置缺失 | `CONNECTOR_PROVIDER=composio` 但缺 `COMPOSIO_API_KEY` → 连接/授权/运行时返回 `503 connector_unavailable`；**不伪造已接通** |
 
-### 3.4 Mock provider 与真实 Composio
+### 3.4 Mock provider 与真实 Composio（W9-C `fc27a49` 已合入）
 
-| 项 | 现状（`main`） | W9-C 设计目标（**未合入，合入后核对**） |
+| 项 | mock（开发/测试） | 真实 Composio（`fc27a49` 已实现） |
 |---|---|---|
-| 默认通道 | `CONNECTOR_PROVIDER=mock`：本地 mock MCP 服务（同 MCP 协议与工具名），`DEMO_TOOLS_ENABLED=true` 时 bootstrap 创建 `is_mock=true` 账号 | 保留 mock 为开发/降级；生产切 `composio` |
-| 配置 | `COMPOSIO_API_KEY`（`SecretStr`）、`COMPOSIO_MCP_URL_TEMPLATE`、`COMPOSIO_OAUTH_URL_TEMPLATE`、`CONNECTOR_OAUTH_TTL_SECONDS` | 同一组环境变量；缺配置显式 503 |
-| OAuth 授权 | mock：302 本地回调 → 账号 `connected`；`composio`：`_finish_oauth_success` 明确抛 `503 connector_unavailable`（“真实 token exchange 不在本构建范围”） | 调 Composio `POST /api/v3.1/connected_accounts/link` 生成授权链接 → 回调后校验 connected account `status=ACTIVE` → 写 `connector_accounts(external_account_id, status=connected, is_mock=false)` |
-| Session MCP 地址 | 模板占位（`COMPOSIO_MCP_URL_TEMPLATE` 渲染） | 调 `POST /api/v3.1/tool_router/session`（direct-tools preset，只暴露 grant 工具）拿到 `session.mcp.url`，存 metadata（接口不返回）；`header_provider` 附 `x-api-key` |
-| 工具白名单 | `TOOL_CATALOG` 本地目录校验 | 与 Composio 工具 slug 对齐，仍先过本地目录，未知工具拒绝 |
-| 密钥与遥测 | 密钥只放 Secret / 运行时 env；日志脱敏 | 同一原则；不把 session token 写入 `tool_calls` 摘要或日志 |
-| 验证状态 | mock 路径有测试与本地栈证据；真实 Composio **未验证** | W9-C 合入后需补：真实 OAuth 链接、ACTIVE 校验、session URL、读工具成功、写工具审批、无 grant 不可见 |
+| 默认通道 | `CONNECTOR_PROVIDER=mock`：本地 mock MCP 服务（同 MCP 协议与工具名），`DEMO_TOOLS_ENABLED=true` 时 bootstrap 创建 `is_mock=true` 账号 | 生产 `CONNECTOR_PROVIDER=composio` + `COMPOSIO_API_KEY`；保留 mock 仅用于开发/测试与降级 |
+| 配置 | 本地 mock MCP URL | 只需 `COMPOSIO_API_KEY`（`SecretStr`）+ 可选 `COMPOSIO_API_BASE`（默认 `https://backend.composio.dev/api/v3.1`）；`COMPOSIO_MCP_URL_TEMPLATE`/`COMPOSIO_OAUTH_URL_TEMPLATE` 已废弃不再要求；缺 `COMPOSIO_API_KEY` 显式 `503 connector_unavailable` |
+| OAuth 授权 | 302 本地回调 → 账号 `connected` + `is_mock=true` | `app/domain/composio_client.py`：`resolve_auth_config` 查/建 managed auth config（进程内缓存）→ `POST /api/v3.1/connected_accounts/link`（`auth_config_id` + `user_id` + `callback_url`）返回 `redirect_url` 作为 202 `auth_url`；pending 账号 `is_mock=false`，metadata 记 `composio_user_id/composio_slug/auth_config_id/link_token/connected_account_id` |
+| 回调与 Session MCP | mock 回调直接置 `connected` | `GET /api/connectors/oauth/callback` 带 `connected_account_id`/`status=success` → `GET /connected_accounts/{id}` 校验 `status=ACTIVE` 且 `toolkit.slug` 匹配 → `POST /api/v3.1/tool_router/session`（direct-tools 预设；`toolkits.enable=[slug]`、`tools.enable` 为该 toolkit 的 `TOOL_CATALOG` 目录工具、`connected_accounts={slug:[ca_id]}`、`manage_connections/workbench/search` 关闭、`preload.tools=all`）拿 `session_id` + `mcp.url` → 写 `connector_accounts(external_account_id, status=connected, is_mock=false)` 与 metadata `mcp_url/session_id`（接口不返回）；卡片「已完成」`POST /api/requests/{id}/respond`（`action=complete`）亦按 metadata 或 `GET /connected_accounts?user_ids=...&toolkit_slugs=...` 找最新 ACTIVE 账号再建 Session |
+| 工具白名单 | `TOOL_CATALOG` 本地目录校验 | 与 Composio 工具 slug 对齐，仍先过本地目录，未知工具拒绝；运行时按 grant 的 `tools` / `write_policy` 过滤 |
+| 密钥与遥测 | 密钥只放 Secret / 运行时 env；日志脱敏 | 同一原则：`x-api-key` 由 `header_provider` 在调用时从运行时配置读取，不写回 DB；不把 session token 写入 `tool_calls` 摘要或日志；`verify_account` 做真实 MCP probe，`delete_account` best-effort 调 `DELETE /connected_accounts/{id}` |
+| 验证状态 | mock 路径有测试与本地栈证据 | **真实 API 冒烟通过**：auth config 解析 / connect link / Session MCP probe / `GMAIL_FETCH_EMAILS` 真实调用。**未验证**：浏览器 OAuth 同意往返、真实写工具审批端到端 |
 
-**关于“W9-C 正在实现”**：当前 worktree 没有 W9-C 代码；`app/domain/connectors.py` 与 `app/core/config.py` 只有上述配置与模板骨架。因此本文不把 v3.1 流程写成已完成。
+> **实现状态（W9-C `fc27a49`）**：真实 Composio provider 已合入（`app/domain/composio_client.py`、`app/domain/connectors.py`）；mock 保留用于开发/测试。`COMPOSIO_MCP_URL_TEMPLATE`/`COMPOSIO_OAUTH_URL_TEMPLATE` 已废弃；不再把 URL 模板写成必需配置。
 
 ---
 
@@ -151,7 +151,7 @@
 | `memory_notes` 注入 | 参数与单测有；Worker 未接线（见 [context-and-memory](context-and-memory.md)） |
 | 技能脚本执行 | **刻意禁用**（不物化 + `SafeSkills` 拒绝）；不是缺口 |
 | 真实 GitHub 技能安装 | 实现有抓取器与校验；生产网络路径未验证 |
-| 真实 Composio OAuth/Session MCP | 未实现（返回 503）；仅 mock 路径验证；W9-C 设计目标见 §3.4 |
+| 真实 Composio OAuth/Session MCP | 已实现（W9-C `fc27a49`）；真实 API 冒烟通过（auth config 解析 / connect link / Session MCP probe / GMAIL_FETCH_EMAILS 真实调用）；未验证：浏览器 OAuth 同意往返、真实写工具审批端到端 |
 | 真实 AIGC provider | 仅 mock adapter；`ProviderConfig.kind=media` 解析存在，真实厂商未接 |
 | Skill 版本升级/回滚 | 仅按快照安装/卸载；未做技能版本号与自动更新 |
 | 多连接器同 run 的错误隔离 | 构造期校验冲突；运行期单连接器失败的表现由 Agno 错误路径决定，未单独压测 |

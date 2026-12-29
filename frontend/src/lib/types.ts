@@ -8,12 +8,6 @@ export interface Page<T> {
   next_cursor: string | null;
 }
 
-export interface ErrorBody {
-  code: string;
-  message: string;
-  details?: unknown;
-}
-
 /* ------------------------------------------------------------------ */
 /* Session / Home (docs/api/01-auth-session.md)                        */
 /* ------------------------------------------------------------------ */
@@ -447,19 +441,6 @@ export interface SuggestionChip {
   action?: string;
 }
 
-export interface SuggestionChipsPayload {
-  suggestions?: Array<string | SuggestionChip>;
-}
-
-export interface DecisionPayload {
-  decision_id?: string;
-  outcome?: string;
-  reason?: string;
-  matched_rule?: string;
-  evidence?: string | string[];
-  suggestions?: Array<string | SuggestionChip>;
-}
-
 export interface ToolResultPayload {
   tool?: string;
   ok?: boolean;
@@ -658,12 +639,6 @@ export interface ToolGrant {
 export type IssueStatus = "todo" | "in_progress" | "in_review" | "done";
 export type IssuePriority = "low" | "medium" | "high";
 export type IssueAssigneeType = "agent" | "owner" | "none";
-
-export interface IssueChecklistItem {
-  id: string;
-  text: string;
-  done: boolean;
-}
 
 export interface IssueChecklistInput {
   id?: string;
@@ -869,10 +844,6 @@ export interface SkillFileMeta {
   path: string;
   bytes: number;
   sha256: string;
-}
-
-export interface SkillCatalogDetail extends SkillCatalogItem {
-  files_preview: SkillFileMeta[];
 }
 
 export interface SkillCatalogListResponse {

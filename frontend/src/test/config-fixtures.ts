@@ -7,9 +7,7 @@ import type {
   Schedule,
   SkillCatalogItem,
 } from "@/lib/types";
-import { PROJECT_ID, SESSION } from "./fixtures";
-
-export const CONFIG_SESSION = SESSION;
+import { PROJECT_ID } from "./fixtures";
 
 export const SYSTEM_LLM_PROVIDER: ProviderConfig = {
   id: "sys_deepseek",

@@ -20,7 +20,6 @@ import type {
   SchedulePatchBody,
   SchedulePreviewResponse,
   ScheduleRunNowResponse,
-  SkillCatalogDetail,
   SkillCatalogListResponse,
   SkillFileContent,
   SkillInstallResponse,
@@ -95,10 +94,6 @@ export function getSkillCatalog(params: {
   return getJson<SkillCatalogListResponse>(
     `/api/skills/catalog${query({ category: params.category, q: params.q, limit: params.limit ?? 100 })}`,
   );
-}
-
-export function getSkillCatalogItem(skillId: string): Promise<SkillCatalogDetail> {
-  return getJson<SkillCatalogDetail>(`/api/skills/catalog/${enc(skillId)}`);
 }
 
 export function installSkill(skillId: string): Promise<SkillInstallResponse> {

@@ -51,25 +51,6 @@ export const NEEDS_YOU_KIND_LABELS: Record<string, string> = {
   system_problem: "系统问题",
 };
 
-export const DECISION_MODE_LABELS: Record<string, string> = {
-  observe: "observe（观察）",
-  auto: "auto（自动）",
-};
-
-export const DECISION_OUTCOME_TEXT: Record<string, string> = {
-  accept: "接受",
-  ignore: "忽略",
-  stop: "停止",
-  would_accept: "would_accept（观察）",
-};
-
-export const DECISION_CORRECTION_OPTIONS: LabeledOption[] = [
-  { value: "accept", label: "accept（接受）" },
-  { value: "ignore", label: "ignore（忽略）" },
-  { value: "stop", label: "stop（停止）" },
-  { value: "would_accept", label: "would_accept（观察）" },
-];
-
 export function labelFor(options: LabeledOption[], value: string | null | undefined): string {
   if (!value) return "—";
   return options.find((item) => item.value === value)?.label ?? value;
@@ -199,7 +180,6 @@ export function validatePolicyDraft(draft: PolicyDraft): PolicyValidationResult 
 
 /* Memory files -------------------------------------------------------- */
 
-export const MEMORY_FILE_NAMES = ["instructions", "notes", "progress", "reported"] as const;
 export const MEMORY_FILE_LABELS: Record<string, string> = {
   instructions: "项目指令",
   notes: "笔记",
@@ -207,10 +187,6 @@ export const MEMORY_FILE_LABELS: Record<string, string> = {
   reported: "汇报",
 };
 export const MAX_MEMORY_BYTES = 64 * 1024;
-
-export function memoryFileLabel(name: string): string {
-  return MEMORY_FILE_LABELS[name] ? `${MEMORY_FILE_LABELS[name]}（${name}）` : name;
-}
 
 export function memoryByteLength(content: string): number {
   return new TextEncoder().encode(content).length;

@@ -1,4 +1,4 @@
-import type { EvalDisagreement, EvalRun, EvalSuite } from "@/lib/types";
+import type { EvalRun, EvalSuite } from "@/lib/types";
 import type { LabeledOption } from "@/lib/console-helpers";
 
 export type EvalTabId = "artifact" | "agent";
@@ -19,11 +19,6 @@ export const SUITE_KIND_LABELS: Record<string, string> = {
 export function suiteKindLabel(kind: string | null | undefined): string {
   if (!kind) return "—";
   return SUITE_KIND_LABELS[kind] ?? kind;
-}
-
-export function suiteTabIdForKind(kind: string | null | undefined): EvalTabId | null {
-  if (!kind) return null;
-  return EVAL_TABS.find((tab) => tab.kinds.includes(kind))?.id ?? null;
 }
 
 export function suitesForTab(suites: EvalSuite[], tab: EvalTabId): EvalSuite[] {
@@ -236,8 +231,4 @@ export function validateFeedbackDraft(draft: FeedbackDraft): FeedbackValidationR
       note: trimmedNote || null,
     },
   };
-}
-
-export function feedbackContextLabel(disagreement: EvalDisagreement): string {
-  return `${disagreement.suite} · ${disagreement.case_id}`;
 }

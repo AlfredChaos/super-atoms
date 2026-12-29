@@ -37,17 +37,6 @@ export const ISSUE_PRIORITY_ORDER: Record<IssuePriority, number> = {
   low: 2,
 };
 
-export const TICKET_STAGE_LABELS: Record<string, string> = {
-  queued: "排队中",
-  working: "执行中",
-  awaiting_answer: "等待回答",
-  awaiting_review: "等待验收",
-  blocked: "已阻塞",
-  failed: "失败",
-  done: "已完成",
-  cancelled: "已取消",
-};
-
 /** dnd-kit droppable id for a kanban column. */
 export function columnDroppableId(status: IssueStatus): string {
   return `column:${status}`;

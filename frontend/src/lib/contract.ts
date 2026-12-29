@@ -16,7 +16,6 @@ import type {
   Conversation,
   CreateProjectBody,
   Decision,
-  DispatchResponse,
   EvalDisagreement,
   EvalRun,
   EvalRunDetail,
@@ -196,30 +195,6 @@ export function patchIssue(issueId: string, body: IssuePatchBody): Promise<Issue
   return patchJson<Issue>(`/api/issues/${encodeURIComponent(issueId)}`, body);
 }
 
-export function addIssueDependency(issueId: string, dependsOnIssueId: string): Promise<Issue> {
-  return postJson<Issue>(`/api/issues/${encodeURIComponent(issueId)}/dependencies`, {
-    depends_on_issue_id: dependsOnIssueId,
-  });
-}
-
-export function removeIssueDependency(issueId: string, dependsOnIssueId: string): Promise<Issue> {
-  return deleteJson<Issue>(
-    `/api/issues/${encodeURIComponent(issueId)}/dependencies/${encodeURIComponent(dependsOnIssueId)}`,
-  );
-}
-
-export function dispatchIssue(
-  issueId: string,
-  body: { conversation_id?: string | null; instruction?: string } = {},
-  idempotencyKey?: string,
-): Promise<DispatchResponse> {
-  return postJson<DispatchResponse>(
-    `/api/issues/${encodeURIComponent(issueId)}/dispatch`,
-    body,
-    idempotent(idempotencyKey),
-  );
-}
-
 /* Conversations & messages -------------------------------------------- */
 
 export function getConversations(projectId: string): Promise<Page<Conversation>> {
@@ -240,21 +215,11 @@ export function createConversation(
   );
 }
 
-export function getConversation(conversationId: string): Promise<Conversation> {
-  return getJson<Conversation>(`/api/conversations/${encodeURIComponent(conversationId)}`);
-}
-
 export function patchConversation(
   conversationId: string,
   body: { title?: string; current_branch?: string; current_version_id?: string | null },
 ): Promise<Conversation> {
   return patchJson<Conversation>(`/api/conversations/${encodeURIComponent(conversationId)}`, body);
-}
-
-export function getConversationTeam(conversationId: string): Promise<AgentSummary[]> {
-  return getJson<{ items: AgentSummary[] }>(
-    `/api/conversations/${encodeURIComponent(conversationId)}/team`,
-  ).then((response) => response.items);
 }
 
 export function putConversationTeam(
@@ -367,10 +332,6 @@ export function getCards(
   );
 }
 
-export function getCard(cardId: string): Promise<Card> {
-  return getJson<Card>(`/api/cards/${encodeURIComponent(cardId)}`);
-}
-
 export function postCardAction(
   cardId: string,
   body: { action: string; payload?: Record<string, unknown> },
@@ -426,13 +387,6 @@ export function createPreviewLink(
     `/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/preview-link`,
     body,
   );
-}
-
-export function deletePreviewLink(
-  projectId: string,
-  versionId: string,
-): Promise<{ version_id: string; preview_enabled: boolean }> {
-  return deleteJson(`/api/projects/${encodeURIComponent(projectId)}/versions/${encodeURIComponent(versionId)}/preview-link`);
 }
 
 export function getPublishState(projectId: string): Promise<PublishState> {

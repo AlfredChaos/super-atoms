@@ -113,7 +113,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
                 aria-selected={active}
                 data-testid={`eval-tab-${item.id}`}
                 onClick={() => setView(item.id)}
-                className={`rounded-full px-3 py-1.5 text-xs transition-colors ${
+                className={`ux-press rounded-full px-3 py-1.5 text-xs ${
                   active
                     ? "bg-secondary font-medium text-foreground"
                     : "text-body hover:bg-muted hover:text-foreground"
@@ -129,7 +129,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
             aria-selected={view === "more"}
             data-testid="eval-tab-more"
             onClick={() => setView("more")}
-            className={`rounded-full px-3 py-1.5 text-xs transition-colors ${
+            className={`ux-press rounded-full px-3 py-1.5 text-xs ${
               view === "more"
                 ? "bg-secondary font-medium text-foreground"
                 : "text-body hover:bg-muted hover:text-foreground"
@@ -144,9 +144,10 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
             <GateSummaryPanel onOpenRun={openRun} />
 
             <div
+              key={`${tab}:${mockRun ? "mock" : "live"}`}
               role="tabpanel"
               aria-label={EVAL_TABS.find((item) => item.id === tab)?.label}
-              className="grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]"
+              className="ux-panel-enter grid gap-4 lg:grid-cols-[minmax(0,420px)_minmax(0,1fr)]"
             >
               <SuitesPanel tab={tab} mockRun={mockRun} onRunCreated={openRun} />
               <RunsPanel tab={tab} selectedRunId={selectedRunId} onSelectRun={openRun} />
@@ -161,7 +162,7 @@ export default function EvalPage({ embedded = false }: { embedded?: boolean } = 
         )}
 
         {view === "more" && (
-          <div role="tabpanel" aria-label="分歧与反馈" className="space-y-4">
+          <div role="tabpanel" aria-label="分歧与反馈" className="ux-panel-enter space-y-4">
             <DisagreementsPanel onOpenRun={openRun} />
             <FeedbackPanel
               key={feedbackContext ? `${feedbackContext.runId}:${feedbackContext.caseId ?? "run"}` : "no-context"}

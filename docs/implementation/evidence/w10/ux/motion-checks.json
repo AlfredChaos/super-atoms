@@ -1,0 +1,20 @@
+{
+  "normal": {
+    "skeletonAnimation": "ux-skeleton-shimmer",
+    "skeletonDuration": "1.6s",
+    "delayedDelay": "0.16s",
+    "pressTransition": "transform, opacity, color, background-color, border-color, box-shadow, filter",
+    "pressDuration": "0.12s, 0.12s, 0.12s, 0.12s, 0.12s, 0.12s, 0.12s"
+  },
+  "reduced": {
+    "activityWidth": "40px",
+    "activityOpacity": "0.55",
+    "activityAnimation": "none",
+    "skeletonAnimation": "none",
+    "skeletonBackgroundImage": "none",
+    "panelAnimationDuration": "1e-05s",
+    "panelAnimationDelay": "0s",
+    "drawerTransform": "none",
+    "drawerAnimationDuration": "1e-05s"
+  }
+}

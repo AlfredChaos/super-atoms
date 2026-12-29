@@ -15,7 +15,7 @@ import {
   ProjectPriorityTag,
   ProjectStatusPill,
 } from "@/components/project/ProjectBadges";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton, LoadingState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { describeError } from "@/lib/error-text";
 import type { BoardDropTarget } from "@/lib/issue-board";
@@ -255,7 +255,7 @@ export default function ProjectIssuesPage() {
         {view === "board" ? (
           <>
             {issuesQuery.isLoading && (
-              <LoadingState label="正在加载 Issues…" className="min-h-60" />
+              <ListSkeleton rows={3} label="正在加载 Issues…" className="min-h-60" />
             )}
             {issuesQuery.error && (
               <ErrorState

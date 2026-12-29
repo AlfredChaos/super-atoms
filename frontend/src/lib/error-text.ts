@@ -75,6 +75,16 @@ const ERROR_MESSAGES: Record<string, string> = {
   disagreement_not_found: "分歧记录不存在。",
   disagreement_already_resolved: "该分歧已用不同结论裁决，请刷新查看最新结果。",
   payload_too_large: "内容超过大小限制（记忆文件上限 64 KB）。",
+  // Runtime pipeline failures surfaced on chat messages (S1 SSE): never leave
+  // raw English worker text as the only explanation.
+  build_failed: "构建失败，请检查版本文件后重试。",
+  verify_failed: "自检未通过，请查看自检详情或重试。",
+  run_failed: "运行失败，请稍后重试。",
+  runtime_failed: "运行失败，请稍后重试。",
+  agent_failed: "智能体执行失败，请稍后重试。",
+  turn_failed: "本轮处理失败，请重试。",
+  timed_out: "运行超时，请重试或换一种更具体的描述。",
+  cancelled: "运行已停止。",
 };
 
 /** Human-readable message for an ApiError / unknown error; keeps the envelope code visible. */
@@ -91,4 +101,35 @@ export function describeError(error: unknown, fallback = "操作失败，请重�
 
 export function errorCode(error: unknown): string | null {
   return error instanceof ApiError ? error.code : null;
+}
+
+export interface MessageFailure {
+  /** Primary sentence shown to the user (Chinese when the code is known). */
+  text: string;
+  /** Envelope code, rendered as a secondary mono chip instead of duplicated in prose. */
+  code: string | null;
+  /** Original worker text when it differs from `text`, folded under 技术详情. */
+  raw: string | null;
+}
+
+/** Map a chat message error to one Chinese sentence plus a separate code chip. */
+export function describeMessageError(
+  error: { code?: string | null; message?: string | null } | null | undefined,
+): MessageFailure {
+  const code = error?.code ?? null;
+  const raw = (error?.message ?? "").trim();
+  const mapped = code ? ERROR_MESSAGES[code] : undefined;
+  if (mapped) {
+    return {
+      text: mapped,
+      code,
+      raw: raw && raw !== mapped ? raw : null,
+    };
+  }
+  if (!raw) return { text: "消息处理失败，请重试。", code, raw: null };
+  let text = raw.replace(/\s*[（(][a-z0-9_]+[）)]\s*$/i, "").trim();
+  if (code && text.toLowerCase().startsWith(code.toLowerCase())) {
+    text = text.slice(code.length).replace(/^[\s:：-]+/, "").trim();
+  }
+  return { text: text || "消息处理失败，请重试。", code, raw: text || null };
 }

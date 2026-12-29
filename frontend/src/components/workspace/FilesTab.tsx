@@ -9,7 +9,8 @@ import {
 import { cn } from "cn";
 
 import { FileTree } from "@/components/ai-elements/file-tree";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton, LoadingState } from "@/components/states";
+import { StatusToast } from "@/components/status-ui";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
 import { describeBuildError, describeWorkspaceError, formatUnknownValue } from "@/lib/workspace-errors";
@@ -121,7 +122,7 @@ export default function FilesTab({ projectId }: FilesTabProps) {
   }
 
   if (versionsQuery.isLoading) {
-    return <LoadingState label="正在加载版本列表…" className="min-h-60" />;
+    return <ListSkeleton rows={2} label="正在加载版本列表…" className="min-h-60 p-3" />;
   }
 
   return (
@@ -180,10 +181,11 @@ export default function FilesTab({ projectId }: FilesTabProps) {
             )}
           </div>
           {notice && (
-            <div
-              role="status"
+            <StatusToast
+              tone="success"
               data-testid="files-save-notice"
-              className="ux-toast mx-3 mb-2 flex items-start gap-2 rounded-lg bg-success-soft px-2.5 py-1.5 text-xs text-success"
+              onDismiss={() => setNotice(null)}
+              className="mx-3 mb-2 flex items-start gap-2 px-2.5 py-1.5"
             >
               <span className="min-w-0 flex-1 break-words">{notice}</span>
               <button
@@ -195,7 +197,7 @@ export default function FilesTab({ projectId }: FilesTabProps) {
               >
                 <XIcon className="size-3" aria-hidden="true" />
               </button>
-            </div>
+            </StatusToast>
           )}
           {pendingVersionId && (
             <div

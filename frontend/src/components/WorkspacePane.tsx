@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { cn } from "cn";
 
-import { RouteLoading } from "@/components/states";
+import { ListSkeleton } from "@/components/states";
 import type { CanvasBotInfo } from "@/components/workspace/canvas/canvas-types";
 import { useNarrowViewport } from "@/lib/use-media-query";
 import type { Card } from "@/lib/types";
@@ -33,6 +33,7 @@ export interface WorkspacePaneProps {
   onOpenBot?: (bot: CanvasBotInfo) => void;
   width?: number;
   maximized?: boolean;
+  resizing?: boolean;
   onCollapse?: () => void;
   onToggleMaximize?: () => void;
 }
@@ -71,6 +72,7 @@ export function WorkspacePane({
   onOpenBot,
   width,
   maximized = false,
+  resizing = false,
   onCollapse,
   onToggleMaximize,
 }: WorkspacePaneProps) {
@@ -107,6 +109,7 @@ export function WorkspacePane({
       aria-label="项目工作区"
       data-testid="workspace-pane"
       data-state={isMaximized ? "maximized" : "open"}
+      data-resizing={resizing ? "true" : undefined}
       style={!narrow && !isMaximized && width ? { width } : undefined}
       className={cn(
         "ux-pane flex h-full min-h-0 flex-col bg-background",
@@ -150,7 +153,7 @@ export function WorkspacePane({
                 data-tab={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  "relative inline-flex h-full shrink-0 items-center px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                  "ux-press relative inline-flex h-full shrink-0 items-center px-3 text-[13px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                   active
                     ? "font-bold text-foreground"
                     : "font-medium text-muted-foreground hover:text-foreground",
@@ -169,7 +172,7 @@ export function WorkspacePane({
               title={maximized ? "还原工作区" : "最大化工作区"}
               data-testid="workspace-maximize"
               onClick={onToggleMaximize}
-              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               {maximized ? (
                 <Minimize2Icon className="size-[15px]" aria-hidden="true" />
@@ -185,7 +188,7 @@ export function WorkspacePane({
               title="折叠侧栏"
               data-testid="workspace-collapse"
               onClick={onCollapse}
-              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <PanelRightGlyph className="size-4" />
             </button>
@@ -199,7 +202,15 @@ export function WorkspacePane({
         role="tabpanel"
         className="ux-panel-enter flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
-        <Suspense fallback={<RouteLoading label="加载分区…" />}>
+        <Suspense
+          fallback={
+            <ListSkeleton
+              rows={3}
+              label="加载分区…"
+              className="min-h-0 flex-1 overflow-hidden p-4"
+            />
+          }
+        >
           {activeTab === "overview" && (
             <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto px-[14px] pb-[18px] pt-3">
               <OverviewTab

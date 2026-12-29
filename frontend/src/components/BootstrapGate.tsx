@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangleIcon, RefreshCwIcon } from "lucide-react";
 
-import { LoadingState } from "@/components/states";
+import { BrandMark } from "@/components/BrandMark";
+import { Skeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/lib/api";
@@ -104,8 +105,25 @@ export function BootstrapGate({ children, enabled = envEnabled }: BootstrapGateP
 
   if (status === "loading") {
     return (
-      <div className="flex h-dvh items-center justify-center bg-background">
-        <LoadingState label="正在准备工作区…" />
+      <div
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+        data-testid="bootstrap-loading"
+        className="ux-delayed-enter flex h-dvh flex-col items-center justify-center gap-5 bg-background px-6"
+      >
+        <div className="flex items-center gap-2" aria-hidden="true">
+          <BrandMark className="size-6 text-primary" />
+          <span className="text-[17px] font-extrabold leading-none tracking-[-0.02em] text-foreground">
+            Super <span className="text-primary">Atoms</span>
+          </span>
+        </div>
+        <div aria-hidden="true" className="w-full max-w-[420px] space-y-2.5">
+          <Skeleton className="mx-auto h-3 w-40 rounded-full" />
+          <Skeleton className="h-16 w-full rounded-[18px]" />
+          <Skeleton className="mx-auto h-2.5 w-56 rounded-full" />
+        </div>
+        <span className="sr-only">正在准备工作区…</span>
       </div>
     );
   }

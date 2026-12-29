@@ -41,9 +41,9 @@
   background: #cbbfb2;
   opacity: 0.8;
   transition:
-    width 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 160ms ease,
-    opacity 160ms ease;
+    width var(--motion-base) var(--ease-soft),
+    background-color var(--motion-base) ease,
+    opacity var(--motion-base) ease;
 }
 .chat-rail-tick[data-kind="user"] .chat-rail-mark {
   width: 18px;
@@ -100,7 +100,7 @@
   z-index: 20;
   transition:
     opacity 140ms ease,
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 140ms var(--ease-soft),
     visibility 140ms;
 }
 .chat-rail-tick:hover .chat-rail-tip,
@@ -127,7 +127,7 @@
   color: var(--body);
 }
 
-/* Restrained motion primitives (140–220ms, ease-out, transform/opacity only). */
+/* Restrained motion primitives (120–220ms tokens, ease-out, transform/opacity only). */
 @keyframes ux-fade-in-up {
   from {
     opacity: 0;
@@ -146,44 +146,180 @@
     opacity: 1;
   }
 }
+@keyframes ux-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes ux-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+@keyframes ux-skeleton-shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes ux-typing-dot {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+@keyframes ux-caret-blink {
+  0%,
+  55% {
+    opacity: 1;
+  }
+  60%,
+  100% {
+    opacity: 0.2;
+  }
+}
+@keyframes ux-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.9);
+  }
+}
 .ux-panel-enter {
-  animation: ux-fade-in-up 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ux-fade-in-up var(--motion-base) var(--ease-soft) both;
 }
 .ux-toast {
-  animation: ux-fade-in-up 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ux-fade-in-up 140ms var(--ease-soft) both;
+}
+@keyframes ux-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.ux-toast-exit {
+  animation: ux-fade-out var(--motion-fast) ease-in both;
 }
 .ux-step-enter {
-  animation: ux-fade-in-up 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: ux-fade-in-up var(--motion-base) var(--ease-soft) both;
+}
+.ux-collapse-enter {
+  animation: ux-fade-in-up 180ms var(--ease-soft) both;
+}
+/* Route/panel loaders wait one fast beat before fading in, so cached responses never flash. */
+.ux-delayed-enter {
+  animation: ux-fade-in var(--motion-base) var(--ease-soft) var(--loader-delay) both;
+}
+.ux-drawer-enter {
+  animation: ux-slide-in-right var(--motion-drawer) var(--ease-soft) both;
+}
+.ux-dialog-enter {
+  animation: ux-dialog-in var(--motion-base) var(--ease-soft) both;
+}
+.ux-scrim-enter {
+  animation: ux-fade-in var(--motion-base) ease-out both;
 }
 .ux-press {
   transition:
-    transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 120ms ease;
+    transform var(--motion-fast) var(--ease-soft),
+    opacity var(--motion-fast) ease,
+    color var(--motion-fast) ease,
+    background-color var(--motion-fast) ease,
+    border-color var(--motion-fast) ease,
+    box-shadow var(--motion-fast) ease,
+    filter var(--motion-fast) ease;
 }
 .ux-press:active {
   transform: scale(0.98);
 }
 .ux-tab-indicator {
   transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 160ms ease;
+    transform var(--motion-base) var(--ease-soft),
+    opacity var(--motion-base) ease;
   transform-origin: left center;
 }
 .ux-pane {
   transition:
-    width 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    max-width 200ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms ease;
+    width var(--motion-slow) var(--ease-soft),
+    max-width var(--motion-slow) var(--ease-soft),
+    opacity var(--motion-slow) ease;
+}
+/* Dragging a resize handle updates width per pointermove: never let the
+   collapse transition trail the pointer (rubber-band). */
+.ux-pane[data-resizing="true"] {
+  transition: none;
+}
+/* Preview device switch: width/height/offset/scale move together instead of swapping. */
+.ux-preview-stage {
+  transition:
+    left var(--motion-slow) var(--ease-soft),
+    top var(--motion-slow) var(--ease-soft),
+    width var(--motion-slow) var(--ease-soft),
+    height var(--motion-slow) var(--ease-soft),
+    transform var(--motion-slow) var(--ease-soft);
 }
 .ux-progress-fill {
   transform-origin: left center;
-  transition: transform 220ms ease-out;
+  transition: transform var(--motion-slow) var(--ease-out);
 }
 .ux-ring {
-  transition: box-shadow 180ms ease-out;
+  transition: box-shadow 180ms var(--ease-out);
 }
-.ux-collapse-enter {
-  animation: ux-fade-in-up 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+
+/* Paper skeleton: static warm blocks under reduced motion, a quiet sheen otherwise. */
+.ux-skeleton {
+  border-radius: 8px;
+  background-color: #F1EAE2;
+}
+
+/* Continuous micro-motion only when the user allows motion. */
+@media (prefers-reduced-motion: no-preference) {
+  .ux-skeleton {
+    background-image: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0) 0%,
+      rgba(255, 255, 255, 0.6) 50%,
+      rgba(255, 255, 255, 0) 100%
+    );
+    background-repeat: no-repeat;
+    background-size: 200% 100%;
+    animation: ux-skeleton-shimmer 1.6s ease-in-out infinite;
+  }
+  .ux-typing-dot {
+    animation: ux-typing-dot 1.2s ease-in-out infinite;
+  }
+  .ux-caret {
+    animation: ux-caret-blink 1.05s steps(1, end) infinite;
+  }
+  .ux-breathe-dot {
+    animation: ux-breathe 1.8s ease-in-out infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -198,9 +334,21 @@
   }
   .ux-panel-enter,
   .ux-toast,
+  .ux-toast-exit,
   .ux-step-enter,
-  .ux-collapse-enter {
+  .ux-collapse-enter,
+  .ux-delayed-enter,
+  .ux-drawer-enter,
+  .ux-dialog-enter,
+  .ux-scrim-enter {
     animation: ux-fade-in 0.01ms both !important;
+  }
+  .ux-pane[data-resizing="true"],
+  .ux-preview-stage {
+    transition: none !important;
+  }
+  .ux-skeleton {
+    background-image: none !important;
   }
   .ux-press,
   .ux-press:active,

@@ -12,7 +12,7 @@ import {
   ProjectStatusPill,
 } from "@/components/project/ProjectBadges";
 import { ProjectBackground } from "@/components/project/ProjectBackground";
-import { EmptyState, ErrorState, LoadingState } from "@/components/states";
+import { EmptyState, ErrorState, ListSkeleton } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { describeError } from "@/lib/error-text";
 import {
@@ -67,7 +67,7 @@ export default function ProjectDetailPage() {
         data-testid="project-detail-page"
         className="scrollbar-thin h-full w-full overflow-y-auto bg-background"
       >
-        <LoadingState label="正在加载项目…" className="min-h-80" />
+        <ListSkeleton rows={3} label="正在加载项目…" className="min-h-80 p-4 sm:p-8" />
       </div>
     );
   }

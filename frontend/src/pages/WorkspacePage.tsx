@@ -53,6 +53,7 @@ export default function WorkspacePage() {
   const previousProjectRef = useRef(projectId);
   const narrow = useNarrowViewport();
   const [narrowTab, setNarrowTab] = useState<"chat" | "workspace">("chat");
+  const [rightResizing, setRightResizing] = useState(false);
 
   const [rightPaneState, setRightPaneState] = usePersistedState<RightPaneState>(
     LAYOUT_STORAGE_KEYS.rightPaneState,
@@ -122,6 +123,7 @@ export default function WorkspacePage() {
     const availableWidth = workspaceRef.current?.getBoundingClientRect().width ?? window.innerWidth;
     const previousCursor = document.body.style.cursor;
     document.body.style.cursor = "col-resize";
+    setRightResizing(true);
     const onMove = (moveEvent: globalThis.PointerEvent) => {
       setRightPaneWidth(
         clampRightPaneWidth(startWidth + (startX - moveEvent.clientX), availableWidth),
@@ -132,6 +134,7 @@ export default function WorkspacePage() {
       window.removeEventListener("pointerup", cleanup);
       window.removeEventListener("pointercancel", cleanup);
       document.body.style.cursor = previousCursor;
+      setRightResizing(false);
       rightResizeCleanupRef.current = null;
     };
     rightResizeCleanupRef.current = cleanup;
@@ -172,6 +175,7 @@ export default function WorkspacePage() {
       onOpenBot={openBot}
       width={effectiveRightWidth}
       maximized={rightMaximized}
+      resizing={rightResizing}
       onCollapse={() => setRightPaneState("collapsed")}
       onToggleMaximize={() =>
         setRightPaneState((current) => (current === "maximized" ? "open" : "maximized"))

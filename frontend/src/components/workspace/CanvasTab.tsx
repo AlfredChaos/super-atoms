@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 
 import { ErrorState, LoadingState } from "@/components/states";
+import { StatusToast } from "@/components/status-ui";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -360,10 +361,11 @@ export default function CanvasTab({
         </p>
       )}
       {actionNotice && (
-        <p
-          role="status"
+        <StatusToast
+          tone="success"
           data-testid="canvas-action-notice"
-          className="ux-toast mx-3 mt-2 flex items-start gap-2 rounded-lg bg-success-soft px-2.5 py-1.5 text-xs text-success"
+          onDismiss={() => setActionNotice(null)}
+          className="mx-3 mt-2 flex items-start gap-2 px-2.5 py-1.5"
         >
           <span className="min-w-0 flex-1 break-words">{actionNotice}</span>
           <button
@@ -374,7 +376,7 @@ export default function CanvasTab({
           >
             <XIcon className="size-3" aria-hidden="true" />
           </button>
-        </p>
+        </StatusToast>
       )}
 
       {state.status === "loading" && !snapshot && (

@@ -15,6 +15,7 @@ import { cn } from "cn";
 
 import { BrandMark } from "@/components/BrandMark";
 import { NavProjectItem } from "@/components/NavProjectItem";
+import { Skeleton } from "@/components/states";
 import { useProjects, useSession } from "@/lib/queries";
 
 const PRIMARY_NAV = [
@@ -27,7 +28,7 @@ const PRIMARY_NAV = [
 
 function navLinkClass({ isActive, collapsed }: { isActive: boolean; collapsed: boolean }): string {
   return cn(
-    "flex items-center outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
+    "ux-press flex items-center outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background",
     collapsed
       ? "size-8 justify-center rounded-[12px]"
       : "h-[34px] gap-[9px] rounded-[12px] px-[9px] text-[13px] font-medium",
@@ -41,6 +42,7 @@ export interface GlobalNavProps {
   className?: string;
   style?: CSSProperties;
   collapsed?: boolean;
+  resizing?: boolean;
   onToggleCollapse?: () => void;
 }
 
@@ -48,6 +50,7 @@ export function GlobalNav({
   className,
   style,
   collapsed = false,
+  resizing = false,
   onToggleCollapse,
 }: GlobalNavProps = {}) {
   const location = useLocation();
@@ -82,6 +85,7 @@ export function GlobalNav({
     <aside
       aria-label="全局导航"
       style={style}
+      data-resizing={resizing ? "true" : undefined}
       className={cn(
         "ux-pane flex h-full shrink-0 flex-col border-r border-[var(--sidebar-line)] bg-[var(--sidebar-bg)]",
         collapsed ? "px-2 pb-3 pt-3.5" : "px-3 pb-3 pt-3.5",
@@ -95,7 +99,7 @@ export function GlobalNav({
             to="/"
             aria-label="Super Atoms 首页"
             title="Super Atoms"
-            className="flex size-8 items-center justify-center rounded-lg text-primary outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+            className="ux-press flex size-8 items-center justify-center rounded-lg text-primary outline-none transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
           >
             <BrandMark className="size-[18px]" />
           </Link>
@@ -105,7 +109,7 @@ export function GlobalNav({
               aria-label="展开侧边栏"
               title="展开侧边栏"
               onClick={onToggleCollapse}
-              className="flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press flex size-7 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronRightIcon className="size-3.5" aria-hidden="true" />
             </button>
@@ -126,7 +130,7 @@ export function GlobalNav({
               aria-label="折叠侧边栏"
               title="折叠侧边栏"
               onClick={onToggleCollapse}
-              className="ml-auto flex size-[26px] items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press ml-auto flex size-[26px] items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <ChevronLeftIcon className="size-3.5" aria-hidden="true" />
             </button>
@@ -177,7 +181,7 @@ export function GlobalNav({
               to="/projects?new=1"
               aria-label="新建项目"
               title="新建项目"
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <PlusIcon className="size-3.5" aria-hidden="true" />
             </Link>
@@ -190,7 +194,7 @@ export function GlobalNav({
               to="/projects?new=1"
               aria-label="新建项目"
               title="新建项目"
-              className="ml-auto flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="ux-press ml-auto flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <PlusIcon className="size-3.5" aria-hidden="true" />
             </Link>
@@ -206,9 +210,15 @@ export function GlobalNav({
         >
           {projectsQuery.isLoading &&
             (collapsed ? (
-              <span className="py-2 text-[10px] text-muted-foreground">…</span>
+              <span role="status" aria-label="正在加载项目" className="py-2">
+                <Skeleton className="size-7 rounded-lg" />
+              </span>
             ) : (
-              <span className="px-2 py-2 text-[11px] text-muted-foreground">正在加载项目…</span>
+              <div role="status" aria-busy="true" className="flex flex-col gap-1.5 px-1 py-1.5">
+                <span className="sr-only">正在加载项目…</span>
+                <Skeleton className="h-8 w-full rounded-[10px]" />
+                <Skeleton className="h-8 w-[88%] rounded-[10px]" />
+              </div>
             ))}
           {projectsQuery.error &&
             (collapsed ? (
@@ -272,7 +282,7 @@ export function GlobalNav({
           aria-current={onSettings ? "page" : undefined}
           data-active={onSettings ? "true" : undefined}
           className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+            "ux-press flex size-7 shrink-0 items-center justify-center rounded-lg outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring",
             !collapsed && "ml-auto",
             onSettings
               ? "bg-[var(--selected-bg)] text-foreground"

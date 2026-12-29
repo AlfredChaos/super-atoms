@@ -4,7 +4,7 @@ import { GitBranchIcon } from "lucide-react";
 import { cn } from "cn";
 
 import { BotAvatar } from "@/components/BotAvatar";
-import { ErrorState, LoadingState } from "@/components/states";
+import { ErrorState, ListSkeleton } from "@/components/states";
 import { TeamConfigDialog } from "@/components/workspace/TeamConfigDialog";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import {
@@ -252,7 +252,7 @@ export default function OverviewTab({
   const [teamDialogOpen, setTeamDialogOpen] = useState(false);
 
   if (overviewQuery.isLoading) {
-    return <LoadingState label="正在加载项目概要…" className="min-h-60" />;
+    return <ListSkeleton rows={3} label="正在加载项目概要…" className="min-h-60" />;
   }
   if (overviewQuery.error) {
     return (

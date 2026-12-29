@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { describeError } from "@/lib/error-text";
+import { useDialogFocus } from "@/lib/use-dialog-focus";
 import {
   ISSUE_ASSIGNEE_TYPE_LABELS,
   ISSUE_COLUMNS,
@@ -40,7 +41,7 @@ export interface IssueDrawerProps {
 }
 
 const DRAWER_PANEL_CLASS =
-  "fixed inset-y-0 right-0 z-[60] flex w-[400px] max-w-[92vw] flex-col border-l border-[#EDE5DC] bg-white shadow-[-22px_0_60px_rgba(60,40,20,0.14)]";
+  "ux-drawer-enter fixed inset-y-0 right-0 z-[60] flex w-[400px] max-w-[92vw] flex-col border-l border-[#EDE5DC] bg-white shadow-[-22px_0_60px_rgba(60,40,20,0.14)]";
 
 const INLINE_SELECT_CLASS =
   "h-7 w-auto min-w-[96px] rounded-[8px] border-transparent bg-transparent px-1 text-[11.5px] font-medium text-body hover:bg-[#F8F3ED] focus-visible:ring-2";
@@ -73,6 +74,8 @@ function IssueDrawerBody({
   agents: AgentSummary[];
   onClose: () => void;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogFocus(panelRef, true);
   const patchMutation = usePatchIssue(projectId, detail.id);
 
   const [title, setTitle] = useState(detail.title);
@@ -294,6 +297,7 @@ function IssueDrawerBody({
 
   return (
     <aside
+      ref={panelRef}
       role="dialog"
       aria-label={`Issue ${detail.key} 详情`}
       data-testid="issue-drawer"

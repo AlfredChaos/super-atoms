@@ -134,7 +134,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
               className={cn(
                 "size-1.5 rounded-full",
                 group.status === "working"
-                  ? "animate-pulse bg-primary"
+                  ? "ux-breathe-dot bg-primary"
                   : group.status === "failed"
                     ? "bg-destructive"
                     : "bg-success",
@@ -150,7 +150,7 @@ export function ActivityCard({ group }: { group: ActivityGroup }) {
         </span>
       </button>
       {open && (
-        <div id={bodyId} className="border-t border-[#EDE4DA] px-3 pb-3 pt-0.5">
+        <div id={bodyId} className="ux-collapse-enter border-t border-[#EDE4DA] px-3 pb-3 pt-0.5">
           <ol>
             {visibleSteps.map((step, index) => (
               <li
@@ -245,13 +245,13 @@ export function ActivityPlaceholder({
       data-agent-key={agentKey}
       aria-label={label}
       aria-live="polite"
-      className="overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-[#FCF9F6]"
+      className="ux-step-enter overflow-hidden rounded-[16px] border border-[#EDE4DA] bg-[#FCF9F6]"
     >
       <div className="flex items-center gap-2 px-3 py-2.5">
         <BotAvatar agent={agentKey} state="thinking" size={20} label={`${agentName} avatar`} />
         <span className="text-xs font-semibold text-foreground">{label}</span>
         <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-semibold text-primary">
-          <span className="size-1.5 animate-pulse rounded-full bg-primary" aria-hidden="true" />
+          <span className="ux-breathe-dot size-1.5 rounded-full bg-primary" aria-hidden="true" />
           执行中
         </span>
       </div>

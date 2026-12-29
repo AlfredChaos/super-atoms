@@ -80,6 +80,7 @@ export function ConsoleHealth() {
             <Button
               size="xs"
               variant="outline"
+              loading={health.isFetching}
               onClick={() => void health.refetch()}
               disabled={health.isFetching}
             >

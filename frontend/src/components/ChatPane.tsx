@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type SubmitEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
   PaperclipIcon,
@@ -15,12 +16,14 @@ import { cn } from "cn";
 import { BotAvatar } from "@/components/BotAvatar";
 import { CardView } from "@/components/cards/CardView";
 import type { CardActions } from "@/components/cards/types";
+import { ChatThreadSkeleton } from "@/components/states";
 import { ActivityCard, ActivityPlaceholder } from "@/components/chat/ActivityCard";
 import {
   DraftAttachmentChips,
   MessageAttachmentChips,
 } from "@/components/chat/AttachmentChips";
 import { Markdown } from "@/components/chat/Markdown";
+import { StatusToast } from "@/components/status-ui";
 import { Button } from "@/components/ui/button";
 import { agentDisplayName, botProfileFor } from "@/lib/agent";
 import { ApiError } from "@/lib/api";
@@ -42,7 +45,7 @@ import {
   uploadAsset,
   waitForAssetReady,
 } from "@/lib/contract";
-import { describeError } from "@/lib/error-text";
+import { describeError, describeMessageError } from "@/lib/error-text";
 import { formatTime, MESSAGE_STATUS_LABELS } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import {
@@ -273,6 +276,7 @@ export function ChatPane({
   const submitKeyRef = useRef<string | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement>(null);
   const followBottomRef = useRef(true);
+  const [atLatest, setAtLatest] = useState(true);
   const scrollConversationRef = useRef<string | null>(null);
   const reducedMotion = usePrefersReducedMotion();
   const [activeRailKey, setActiveRailKey] = useState<string | null>(null);
@@ -306,6 +310,15 @@ export function ChatPane({
   const runtimeRunning =
     activeUserMessages.length > 0 ||
     conversationSteps.some((step) => isActiveRunStep(step, tickets));
+
+  useEffect(() => {
+    if (!runtimeRunning) return;
+    const previous = document.title;
+    document.title = "● 运行中 · Super Atoms";
+    return () => {
+      document.title = previous;
+    };
+  }, [runtimeRunning]);
   const activityGroups = useMemo(
     () => groupRunSteps(conversationSteps, tickets, { runActive: runtimeRunning }),
     [conversationSteps, tickets, runtimeRunning],
@@ -398,7 +411,9 @@ export function ChatPane({
     if (!container) return;
     const distance =
       container.scrollHeight - container.scrollTop - container.clientHeight;
-    followBottomRef.current = distance <= SCROLL_FOLLOW_THRESHOLD_PX;
+    const next = distance <= SCROLL_FOLLOW_THRESHOLD_PX;
+    followBottomRef.current = next;
+    setAtLatest((previous) => (previous === next ? previous : next));
   }
 
   useEffect(() => {
@@ -407,10 +422,26 @@ export function ChatPane({
     if (scrollConversationRef.current !== conversationId) {
       scrollConversationRef.current = conversationId;
       followBottomRef.current = true;
+      setAtLatest(true);
     }
     if (!followBottomRef.current) return;
     container.scrollTop = container.scrollHeight;
   }, [scrollSignature, conversationId]);
+
+  function scrollToLatest() {
+    const container = timelineScrollRef.current;
+    if (!container) return;
+    followBottomRef.current = true;
+    setAtLatest(true);
+    if (typeof container.scrollTo === "function") {
+      container.scrollTo({
+        top: container.scrollHeight,
+        behavior: reducedMotion ? "auto" : "smooth",
+      });
+    } else {
+      container.scrollTop = container.scrollHeight;
+    }
+  }
 
   const railItems = useMemo<RailItem[]>(() => {
     const items: RailItem[] = [];
@@ -1044,6 +1075,7 @@ export function ChatPane({
   }, [conversations, conversationId, closedTabIds]);
 
   function renderMessage(message: Message) {
+    const failure = describeMessageError(message.error);
     const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const statusLabel = MESSAGE_STATUS_LABELS[message.status] ?? message.status;
@@ -1068,7 +1100,7 @@ export function ChatPane({
 
     if (isSystem) {
       return (
-        <div key={message.id} data-testid={`message-${message.id}`} data-message-role="system" className="min-w-0">
+        <div key={message.id} data-testid={`message-${message.id}`} data-message-role="system" className="ux-step-enter min-w-0">
           <div className="rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs leading-relaxed text-body">
             <div className="mb-1 flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
               <span>系统</span>
@@ -1096,7 +1128,7 @@ export function ChatPane({
           data-testid={`message-${message.id}`}
           data-message-role="user"
           data-message-status={message.status}
-          className="flex min-w-0 flex-col items-end gap-1"
+          className="ux-step-enter flex min-w-0 flex-col items-end gap-1"
         >
           <div
             className={cn(
@@ -1231,7 +1263,7 @@ export function ChatPane({
         data-message-role="bot"
         data-message-status={message.status}
         data-streaming={isStreaming ? "true" : undefined}
-        className="flex min-w-0 items-start gap-2.5"
+        className="ux-step-enter flex min-w-0 items-start gap-2.5"
       >
         <BotAvatar
           agent={profile.id}
@@ -1268,7 +1300,7 @@ export function ChatPane({
                 {[0, 1, 2].map((index) => (
                   <span
                     key={index}
-                    className="size-1 animate-bounce rounded-full bg-primary"
+                    className="ux-typing-dot size-1 rounded-full bg-primary"
                     style={{ animationDelay: `${index * 140}ms` }}
                   />
                 ))}
@@ -1282,17 +1314,32 @@ export function ChatPane({
           {message.status === "failed" ? (
             <div
               data-testid="message-failed"
-              className="mt-1.5 flex max-w-full flex-wrap items-center gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
+              className="mt-1.5 flex max-w-full flex-col items-start gap-1 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive"
             >
-              <span className="break-words">
-                {message.error?.message ?? "消息处理失败"}
-                {message.error?.code ? `（${message.error.code}）` : ""}
+              <span className="flex flex-wrap items-center gap-1.5">
+                <span className="break-words font-medium">{failure.text}</span>
+                {failure.code && (
+                  <span className="rounded bg-destructive/10 px-1.5 py-px font-mono text-[10px]">
+                    {failure.code}
+                  </span>
+                )}
               </span>
+              {failure.raw && (
+                <details className="text-[10.5px] text-destructive/80">
+                  <summary className="cursor-pointer select-none">技术详情</summary>
+                  <p className="mt-1 whitespace-pre-wrap break-words font-mono">{failure.raw}</p>
+                </details>
+              )}
             </div>
           ) : (
             message.error && (
               <p className="mt-1 text-[11px] text-destructive">
-                {message.error.message}（{message.error.code}）
+                <span>{failure.text}</span>
+                {failure.code && (
+                  <span className="ml-1.5 rounded bg-destructive/10 px-1.5 py-px font-mono text-[10px]">
+                    {failure.code}
+                  </span>
+                )}
               </p>
             )
           )}
@@ -1348,7 +1395,7 @@ export function ChatPane({
                       onSelectConversation(conversation.id);
                     }
                   }}
-                  className="flex min-w-0 flex-1 items-center gap-[7px] outline-none"
+                  className="ux-press flex min-w-0 flex-1 items-center gap-[7px] rounded-[6px] outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="truncate">{title}</span>
                   {pendingCount > 0 && (
@@ -1371,7 +1418,7 @@ export function ChatPane({
                       event.stopPropagation();
                       closeConversationTab(conversation);
                     }}
-                    className="ml-1 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] text-muted-foreground opacity-60 transition-colors hover:bg-muted hover:text-foreground group-hover/stab:opacity-95"
+                    className="ux-press ml-1 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] text-muted-foreground opacity-60 transition-colors hover:bg-muted hover:text-foreground group-hover/stab:opacity-95"
                   >
                     <XIcon className="size-3" aria-hidden="true" />
                   </button>
@@ -1386,17 +1433,19 @@ export function ChatPane({
           title="新建会话"
           disabled={createConversationMutation.isPending}
           onClick={() => void createNewConversation()}
-          className="ml-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+          className="ux-press ml-1 flex size-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
         >
           <PlusIcon className="size-4" aria-hidden="true" />
         </button>
         {(runtimeRunning || stopping) && (
           <span
             data-testid={stopping ? "stopping-indicator" : "running-indicator"}
-            className="ml-2 hidden shrink-0 items-center gap-1 text-[11px] text-warning lg:inline-flex"
+            aria-label={stopping ? "正在停止" : "运行中"}
+            title={stopping ? "正在停止…" : "运行中"}
+            className="ml-2 inline-flex shrink-0 items-center gap-1 text-[11px] text-warning"
           >
-            <span className="size-1.5 animate-pulse rounded-full bg-warning" aria-hidden="true" />
-            {stopping ? "正在停止…" : "运行中"}
+            <span className="ux-breathe-dot size-1.5 rounded-full bg-warning" aria-hidden="true" />
+            <span className="hidden sm:inline">{stopping ? "正在停止…" : "运行中"}</span>
           </span>
         )}
       </header>
@@ -1417,7 +1466,7 @@ export function ChatPane({
           {messagesQuery.error && (
             <div
               role="alert"
-              className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
+              className="ux-toast flex flex-wrap items-center gap-2 rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive"
             >
               <span className="break-words">
                 消息加载失败：{describeError(messagesQuery.error)}
@@ -1431,19 +1480,15 @@ export function ChatPane({
             </div>
           )}
           {cardsQuery.error && (
-            <div role="alert" className="rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
+            <div role="alert" className="ux-toast rounded-xl border border-destructive/25 bg-destructive/5 px-3.5 py-2.5 text-xs text-destructive">
               卡片加载失败：{describeError(cardsQuery.error)}
             </div>
           )}
-          {messagesLoading && !hasContent && (
-            <p role="status" className="py-8 text-center text-xs text-muted-foreground">
-              正在加载消息…
-            </p>
-          )}
+          {messagesLoading && !hasContent && <ChatThreadSkeleton label="正在加载消息…" />}
           {!messagesLoading && !messagesQuery.error && !hasContent && (
             <div
               data-testid="chat-empty"
-              className="rounded-2xl border border-dashed border-border bg-background px-5 py-8 text-center"
+              className="ux-panel-enter rounded-2xl border border-dashed border-border bg-background px-5 py-8 text-center"
             >
               <p className="text-sm font-medium text-foreground">
                 {conversationId ? "这个会话还没有消息" : "描述你想做的产品，Milo 会开始接待"}
@@ -1457,7 +1502,7 @@ export function ChatPane({
                 <div
                   key={entry.key}
                   data-rail-key={entry.key}
-                  className="flex min-w-0 flex-col gap-2"
+                  className="ux-step-enter flex min-w-0 flex-col gap-2"
                 >
                   {renderMessage(entry.message)}
                   {entry.linkedCard && (
@@ -1475,13 +1520,13 @@ export function ChatPane({
             }
             if (entry.kind === "activity") {
               return (
-                <div key={entry.key} data-rail-key={entry.key} className="min-w-0">
+                <div key={entry.key} data-rail-key={entry.key} className="ux-step-enter min-w-0">
                   <ActivityCard group={entry.group} />
                 </div>
               );
             }
             return (
-              <div key={entry.key} data-rail-key={entry.key} className="min-w-0">
+              <div key={entry.key} data-rail-key={entry.key} className="ux-step-enter min-w-0">
                 <CardView
                   card={entry.card}
                   actions={cardActions}
@@ -1499,6 +1544,20 @@ export function ChatPane({
           )}
         </div>
       </div>
+
+      {!atLatest && (runtimeRunning || stopping) && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[128px] z-10 flex justify-center">
+          <button
+            type="button"
+            data-testid="chat-jump-latest"
+            onClick={scrollToLatest}
+            className="ux-toast pointer-events-auto inline-flex items-center gap-1 rounded-full border border-[#EDE4DA] bg-card px-3 py-1.5 text-[11px] font-medium text-foreground shadow-[0_8px_20px_rgba(104,62,38,0.12)] transition-colors hover:border-[#E2D0BE] hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowDownIcon className="size-3" aria-hidden="true" />
+            回到最新
+          </button>
+        </div>
+      )}
 
       {railItems.length > 0 && (
         <aside
@@ -1549,17 +1608,18 @@ export function ChatPane({
       <footer className="shrink-0 px-[22px] pb-4 pt-1">
         <div data-testid="chat-composer-inner" className={cn(!fullWidth && "mx-auto max-w-[640px]")}>
           {notice && (
-            <p
-              role="status"
+            <StatusToast
+              tone={notice.tone}
+              onDismiss={() => setNotice(null)}
               className={cn(
-                "ux-toast mb-2 rounded-lg px-3 py-2 text-xs",
+                "mb-2 px-3 py-2",
                 notice.tone === "success"
-                  ? "bg-success-soft text-success"
-                  : "bg-destructive/8 text-destructive",
+                  ? "border-transparent bg-success-soft text-success"
+                  : "border-transparent bg-destructive/8 text-destructive",
               )}
             >
               {notice.text}
-            </p>
+            </StatusToast>
           )}
           {stoppedDraftVersionId && (
             <p
@@ -1628,7 +1688,7 @@ export function ChatPane({
                   title={`上传图片或文本附件（最多 ${maxAttachments} 个）`}
                   disabled={sending || draftAttachments.length >= maxAttachments}
                   onClick={() => composerFileInputRef.current?.click()}
-                  className="flex size-[29px] items-center justify-center rounded-full border border-[#EDE4DA] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+                  className="ux-press flex size-[29px] items-center justify-center rounded-full border border-[#EDE4DA] text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
                 >
                   <PaperclipIcon className="size-[15px]" aria-hidden="true" />
                 </button>
@@ -1644,7 +1704,7 @@ export function ChatPane({
                       aria-label="停止当前运行"
                       disabled={!conversationId || stopMutation.isPending || stopping}
                       onClick={() => void stopRun()}
-                      className="inline-flex h-[29px] items-center gap-1.5 rounded-full border border-[#EDE4DA] bg-white px-2.5 font-mono text-[10px] tracking-[0.06em] text-body transition-colors hover:text-foreground disabled:opacity-50"
+                      className="ux-press inline-flex h-[29px] items-center gap-1.5 rounded-full border border-[#EDE4DA] bg-white px-2.5 font-mono text-[10px] tracking-[0.06em] text-body transition-colors hover:text-foreground disabled:opacity-50"
                     >
                       <span className="size-[7px] rounded-[2px] bg-muted-foreground" aria-hidden="true" />
                       {stopping || stopMutation.isPending ? "正在停止…" : "STOP"}

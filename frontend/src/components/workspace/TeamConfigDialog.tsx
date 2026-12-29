@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { XIcon } from "lucide-react";
 import { cn } from "cn";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { botProfileFor, normalizedBotId } from "@/lib/agent";
 import { BOT_IDS, BOT_PROFILES } from "@/lib/avatar-state";
 import { describeError } from "@/lib/error-text";
+import { useDialogFocus } from "@/lib/use-dialog-focus";
 import { useProjectAgents, usePutConversationTeam } from "@/lib/queries";
 import type { OverviewTeamMember } from "@/lib/types";
 
@@ -52,6 +53,8 @@ export function TeamConfigDialog({
     return next;
   })();
   const [selected, setSelected] = useState<Set<string>>(selectedInitially);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, true);
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
@@ -101,18 +104,19 @@ export function TeamConfigDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(42,35,32,0.32)] p-4"
+      className="ux-scrim-enter fixed inset-0 z-[80] flex items-center justify-center bg-[rgba(42,35,32,0.32)] p-4"
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="团队配置"
         data-testid="team-config-dialog"
-        className="w-full max-w-[360px] rounded-[20px] border border-[#EDE4DA] bg-card p-5 shadow-[0_18px_44px_rgba(104,62,38,0.18)]"
+        className="ux-dialog-enter w-full max-w-[360px] rounded-[20px] border border-[#EDE4DA] bg-card p-5 shadow-[0_18px_44px_rgba(104,62,38,0.18)]"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">

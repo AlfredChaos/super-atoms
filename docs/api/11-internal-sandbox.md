@@ -144,8 +144,9 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
   - `page_errors[]`：`{message, stack|null}`（`stack` 去掉本地 `http://127.0.0.1:<port>` 前缀）。
   - `failed_requests[]`：`{url, method, failure}`；`failure` 为 `HTTP <status>`、`blocked_external_network` 或浏览器错误文本；本地 URL 只保留 path。
   - `dom`：`{title, text_excerpt}`，`text_excerpt` 最长 500 字符。
-  - 验证期间所有非 `127.0.0.1`/`localhost` 请求被阻止并记入 `failed_requests`，因此验证不需要外网。
-- 响应中不出现沙箱临时目录、依赖缓存路径或环境变量；`build.log` 中工作目录替换为 `<workdir>`，缓存目录替换为 `<npm-cache>`。
+  - 验证期间所有非本地请求被阻止并记入 `failed_requests`，因此验证不需要外网。本地仅放行验证静态服务的实际端口（`127.0.0.1`/`localhost:<dist-port>`），其他本地端口按外部请求处理；WebSocket（`ws:`/`wss:`）由 Playwright `routeWebSocket('**')` 一律关闭并记为 `{method:"GET", failure:"blocked_external_network"}`（静态 dist 服务没有 WS 端点）；Chromium 另加 `--host-resolver-rules` 禁止解析外部主机（W10-FIX-D / S-03）。
+  - 响应中不出现沙箱临时目录、依赖缓存路径或环境变量；`build.log` 中工作目录替换为 `<workdir>`，缓存目录替换为 `<npm-cache>`。
+  - **并发与取消（W10-FIX-D / S-02、S-05）**：服务端并发信号量默认上限 2（`SANDBOX_MAX_CONCURRENCY`），超出时返回 HTTP 503 `{"error":{"code":"overloaded","message":"..."},"request_id":null}` 与 `Retry-After: 2`（worker 按 5xx 可重试一次）。客户端断开连接（`res` close 且响应未完成）时，服务端用 `AbortController` 终止 `npm install`/`vite build` 进程组与 Chromium 验证，并在 `finally` 清理临时目录；不再写响应。
 
 ### 4.2 请求校验、白名单与默认值（T0 冻结）
 
@@ -153,7 +154,14 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 - `files` 路径拒绝绝对路径、`.`、`..`、反斜杠、控制字符、空段、隐藏段（`.` 开头）、`node_modules/`、`dist/`；`public/assets/...` 只能通过 `assets` 数组提交。
 - `assets[].path` 必须位于 `public/assets/...`；base64 严格校验；解码后字节数计入 `max_assets_bytes`；路径穿越、路径冲突或越界返回 422 `path_invalid`。
 - `package.json` 校验：dependencies/devDependencies/optionalDependencies/peerDependencies 的包名必须在白名单内；版本 specifier 只接受简单 semver（拒绝 `npm:` alias、git/file/http URL 与 dist-tag）；拒绝 `workspaces`、`overrides`、`resolutions`、`bundleDependencies`/`bundledDependencies`；`scripts` 被忽略并重写为固定 `{dev:"vite", build:"tsc -b && vite build", preview:"vite preview"}`，不执行请求自带脚本。
-- 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
+ - 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
+- 源文件（JS/TS，含 `vite.config.ts` 等构建配置）静态危险 API 拦截（W10-FIX-D / S-01）：`process.getBuiltinModule`（`getBuiltin*`/`BuiltinModule`）、`process.binding`/`_linkedBinding`/`dlopen`/`mainModule`、`createRequire`、`child_process`、非字面量动态 `import()`/`require()`、`node:*` 字面量 → HTTP 422 `dependency_not_allowed`，`details.disallowed_apis` 列出 `{file, api}`。这是尽力而为的纵深防御（字符串拼接/混淆仍可能绕过），不能替代进程/uid 隔离。
 - 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`。离线缓存应包含白名单内全部依赖；缺少时 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
 - `limits` 取 `min(request, server_default)`；默认值：`max_files=200`、`max_source_bytes=2097152`、`max_dist_bytes=10485760`、`max_dist_files=500`、`timeout_ms=120000`、`max_assets_bytes=20971520`、`max_assets=30`、请求体上限 `41943040` 字节（40MB）。`dist` 文件数与总大小在构建完成后收集产物时校验。
-- 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。
+ - 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。
+
+### 4.3 已知残余风险（W10-FIX-D）
+
+- builder-sandbox 仍在**单个 Node 进程、同一 uid（10001）**下执行 `npm install --offline`、`vite build`（含用户 `vite.config.ts`）与 Chromium；同一 Pod 内并发请求的临时目录虽然都是 0700，但对同 uid 进程仍可互读/互写。静态扫描（§4.2）与只读根文件系统、禁止 ServiceAccount token、NetworkPolicy、无 Secret 是当前缓解；真正的每请求隔离（独立 uid/Pod、gVisor/Kata、nsjail）是后续项。
+- 未启用 Node `--permission`：实测 npm 11 在离线模式仍会改写缓存索引（cacache compact），且 `tsc`/`vite`/`npm run build` 需要跨多个路径读写并派生 shell/子进程，逐路径 `--allow-fs-*` 组合在不同 Node/npm 版本与镜像内未验证稳定；错误的 allowlist 会直接破坏构建。K8s 侧改用只读根文件系统 + 每次 Pod 启动复制一份可写 npm 缓存（`/cache` emptyDir）来降低缓存被篡改的影响。
+- 沙箱 manifest（`deploy/k8s/sandbox.yaml`）已设置：`automountServiceAccountToken: false`、`seccompProfile: RuntimeDefault`、`runAsUser/runAsGroup: 10001`、`readOnlyRootFilesystem: true`、`/tmp` emptyDir `sizeLimit: 2Gi`（`/tmp/build`）、`/cache` emptyDir `sizeLimit: 1Gi`、`ephemeral-storage` requests 1Gi/limits 2Gi。真实集群下的读写与 OOM/并发表现需部署后验证（`[未验证]`）。

@@ -1,0 +1,132 @@
+# Daily PostgreSQL backup CronJob + dedicated backup PVC (W10-FIX-D, I-02).
+#
+# Scope: `pg_dump --format=custom` of super_atoms to /backup/daily on a
+# local-path PVC, keeping BACKUP_RETENTION_DAYS daily dumps. This protects
+# against accidental drops / bad migrations; it lives on the same node as
+# `data`, so it is NOT an off-node disaster-recovery copy (see deploy.md §6).
+# Manifest only: apply/deploy is a manual SRE step (not deployed by this change).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backups
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: backup
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: pg-backup
+  namespace: super-atoms
+  labels:
+    app.kubernetes.io/part-of: super-atoms
+    app.kubernetes.io/component: backup
+spec:
+  # 02:17 UTC daily; concurrencyPolicy Forbid avoids overlapping dumps.
+  schedule: "17 2 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 3600
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 1800
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/part-of: super-atoms
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # local-path volume is root-owned; hand /backup to uid 10001 first
+          # (same pattern as web/worker init-data).
+          initContainers:
+            - name: init-backup
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              command: ["sh", "-c", "mkdir -p /backup/daily && chown -R 10001:10001 /backup"]
+              securityContext:
+                runAsUser: 0
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 100m
+                  memory: 128Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backup
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: pg-backup
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              envFrom:
+                - secretRef:
+                    name: db-credentials
+              env:
+                - name: BACKUP_DIR
+                  value: /backup
+                - name: BACKUP_RETENTION_DAYS
+                  value: "7"
+                - name: HOME
+                  value: /tmp
+              command:
+                - sh
+                - -c
+                - |
+                  set -eu
+                  stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+                  file="$BACKUP_DIR/daily/super-atoms-$stamp.dump"
+                  pg_dump --format=custom --no-owner --no-privileges \
+                    --dbname="$DATABASE_URL" --file="$file.partial"
+                  mv "$file.partial" "$file"
+                  find "$BACKUP_DIR/daily" -type f -name 'super-atoms-*.dump' \
+                    -mtime +"$BACKUP_RETENTION_DAYS" -delete
+                  echo "backup written: $file ($(du -h "$file" | cut -f1))"
+                  echo "retained daily dumps: $(find "$BACKUP_DIR/daily" -type f -name 'super-atoms-*.dump' | wc -l)"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+              securityContext:
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
+              volumeMounts:
+                - name: backups
+                  mountPath: /backup
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: backups
+            - name: tmp
+              emptyDir: {}

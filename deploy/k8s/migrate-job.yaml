@@ -21,6 +21,7 @@ spec:
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: Never
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -35,8 +36,6 @@ spec:
                 name: web-config
             - secretRef:
                 name: db-credentials
-            - secretRef:
-                name: llm-credentials
           resources:
             requests:
               cpu: 50m

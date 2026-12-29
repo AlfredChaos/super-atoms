@@ -301,7 +301,8 @@ function sanitizeUrl(rawUrl) {
  * which proves the verification needs no external network. The whole
  * verification is bounded by VERIFY_DEFAULTS.timeout_ms (fixed 30s budget).
  */
-export async function verifyDist({ distDir, entryFile, captureScreenshot, config }) {
+export async function verifyDist({ distDir, entryFile, captureScreenshot, config, signal }) {
+  if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
   const server = createDistServer(distDir);
   let port;
   try {
@@ -323,6 +324,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
   let browserVersion = null;
   let screenshotBytes = 0;
   let screenshotSkippedReason = null;
+  let onAbort = null;
 
   const pushFailedRequest = (entry) => {
     const key = `${entry.method}|${entry.url}|${entry.failure}`;
@@ -359,6 +361,9 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
             '--mute-audio',
             '--no-first-run',
             '--safebrowsing-disable-auto-update',
+            // Defense in depth on top of page.route: never resolve external
+            // hosts from DNS (S-03).
+            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
           ],
         }),
         remaining(),
@@ -369,10 +374,25 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       throw new VerifyInfraError(`Chromium launch failed: ${err.message}`);
     }
 
+    onAbort = () => {
+      void browser?.close().catch(() => {});
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
+
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: 1,
       serviceWorkers: 'block',
+    });
+    // WebSocket is not covered by page.route. Never forward any ws upgrade:
+    // the dist static server has no WebSocket endpoints, so all ws/wss
+    // connections are closed and reported as blocked (S-03).
+    await context.routeWebSocket('**', async (ws) => {
+      const rawUrl = ws.url();
+      blockedExternal.add(rawUrl);
+      pushFailedRequest({ url: sanitizeUrl(rawUrl), method: 'GET', failure: 'blocked_external_network' });
+      await ws.close().catch(() => {});
     });
     const page = await context.newPage();
     page.setDefaultTimeout(VERIFY_DEFAULTS.timeout_ms);
@@ -401,7 +421,10 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
         await route.abort('blockedbyclient');
         return;
       }
-      if (url.hostname === '127.0.0.1' || url.hostname === 'localhost') {
+      // Only the verification static server itself is local; other ports on
+      // 127.0.0.1/localhost are treated as external (S-03).
+      const localHost = url.hostname === '127.0.0.1' || url.hostname === 'localhost';
+      if (localHost && (url.port || '80') === String(port)) {
         await route.continue();
         return;
       }
@@ -427,12 +450,15 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       });
     });
 
+    if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
     const target = `${baseUrl}/${entryFile}`;
     try {
       await page.goto(target, { waitUntil: 'load', timeout: remaining() });
     } catch (err) {
+      if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
       pageErrors.push({ message: sanitizeMessage(`navigation failed: ${err.message}`, baseUrl), stack: null });
     }
+    if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
 
     if (pageErrors.length === 0 && deadline > Date.now()) {
       await page
@@ -506,6 +532,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       screenshot_skipped_reason: screenshotSkippedReason,
     };
   } finally {
+    if (onAbort) signal?.removeEventListener('abort', onAbort);
     if (browser) {
       await withTimeout(browser.close(), 5000, 'browser close').catch(() => {});
     }

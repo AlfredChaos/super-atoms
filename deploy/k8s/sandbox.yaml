@@ -23,6 +23,45 @@ spec:
         app.kubernetes.io/part-of: super-atoms
         app.kubernetes.io/component: builder-sandbox
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # /opt/npm-cache in the image is read-only under readOnlyRootFilesystem,
+      # and npm 11 rewrites cache index entries (cacache compact) even in
+      # --offline mode. Seed a writable copy into an emptyDir once per Pod
+      # start; user build code can only corrupt its own Pod's ephemeral copy.
+      initContainers:
+        - name: seed-npm-cache
+          image: ghcr.io/alfredchaos/super-atoms-sandbox:__IMAGE_TAG__
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - mkdir -p /cache/npm-cache && cp -a /opt/npm-cache/. /cache/npm-cache/
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: npm-cache
+              mountPath: /cache
       terminationGracePeriodSeconds: 30
       containers:
         - name: builder-sandbox
@@ -37,6 +76,12 @@ spec:
               value: "8080"
             - name: NODE_ENV
               value: production
+            - name: SANDBOX_NPM_CACHE
+              value: /cache/npm-cache
+            - name: SANDBOX_TMP_ROOT
+              value: /tmp/build
+            - name: SANDBOX_MAX_CONCURRENCY
+              value: "2"
           # Exec probes (not HTTP) so NetworkPolicy ingress rules cannot block
           # kubelet probes. Requires Node >= 18 (global fetch) in the image.
           readinessProbe:
@@ -63,17 +108,36 @@ spec:
             requests:
               cpu: 250m
               memory: 512Mi
+              ephemeral-storage: 1Gi
             limits:
               cpu: 1000m
               memory: 1536Mi
+              ephemeral-storage: 2Gi
           securityContext:
             runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
             allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: npm-cache
+              mountPath: /cache
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: npm-cache
+          emptyDir:
+            sizeLimit: 1Gi
       # No imagePullSecrets: packages are expected to be public or use a
       # namespace default; see deploy.md if GHCR packages stay private.
-      # No volumes: no DB, no DATA_DIR, no secrets.
+      # No DB, no DATA_DIR, no secrets; only ephemeral /tmp and /cache.
 ---
 apiVersion: v1
 kind: Service

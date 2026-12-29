@@ -3,6 +3,7 @@ import { Maximize2Icon, Minimize2Icon } from "lucide-react";
 import { cn } from "cn";
 
 import { ListSkeleton } from "@/components/states";
+import EventsBadge from "@/components/workspace/EventsBadge";
 import type { CanvasBotInfo } from "@/components/workspace/canvas/canvas-types";
 import { useNarrowViewport } from "@/lib/use-media-query";
 import type { Card } from "@/lib/types";
@@ -165,6 +166,7 @@ export function WorkspacePane({
           })}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-0.5">
+          <EventsBadge />
           {!narrow && onToggleMaximize && (
             <button
               type="button"

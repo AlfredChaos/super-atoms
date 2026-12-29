@@ -3,13 +3,14 @@ import { pathToFileURL } from 'node:url';
 import { resolveConfig } from './config.js';
 import { handleBuildAndVerify, handleHealthz } from './sandbox.js';
 
-function sendJson(res, httpStatus, body) {
-  if (res.writableEnded) return;
+function sendJson(res, httpStatus, body, extraHeaders = {}) {
+  if (res.writableEnded || res.destroyed) return;
   const payload = JSON.stringify(body);
   res.writeHead(httpStatus, {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(payload),
     'cache-control': 'no-store',
+    ...extraHeaders,
   });
   res.end(payload);
 }
@@ -82,6 +83,7 @@ function readJsonBody(req, maxBytes) {
 
 export function createSandboxServer(overrides = {}) {
   const config = resolveConfig(overrides);
+  let inFlight = 0;
 
   const server = http.createServer(async (req, res) => {
     try {
@@ -103,14 +105,44 @@ export function createSandboxServer(overrides = {}) {
           return;
         }
 
-        const parsed = await readJsonBody(req, config.maxBodyBytes);
-        if (!parsed.ok) {
-          sendJson(res, parsed.httpStatus, { error: parsed.error, request_id: null });
+        if (inFlight >= config.maxConcurrency) {
+          sendJson(
+            res,
+            503,
+            {
+              error: {
+                code: 'overloaded',
+                message: `sandbox is busy (max_concurrency=${config.maxConcurrency}); retry later`,
+              },
+              request_id: null,
+            },
+            { 'retry-after': '2' },
+          );
           return;
         }
 
-        const result = await handleBuildAndVerify(parsed.body, config);
-        sendJson(res, result.httpStatus, result.body);
+        inFlight += 1;
+        try {
+          const parsed = await readJsonBody(req, config.maxBodyBytes);
+          if (!parsed.ok) {
+            sendJson(res, parsed.httpStatus, { error: parsed.error, request_id: null });
+            return;
+          }
+
+          const controller = new AbortController();
+          const onClose = () => {
+            if (!res.writableEnded) controller.abort();
+          };
+          res.on('close', onClose);
+          try {
+            const result = await handleBuildAndVerify(parsed.body, config, { signal: controller.signal });
+            sendJson(res, result.httpStatus, result.body);
+          } finally {
+            res.removeListener('close', onClose);
+          }
+        } finally {
+          inFlight -= 1;
+        }
         return;
       }
 
@@ -127,6 +159,8 @@ export function createSandboxServer(overrides = {}) {
   });
   server.requestTimeout = 180000;
   server.headersTimeout = 65000;
+  server.maxConcurrency = config.maxConcurrency;
+  server.getInFlight = () => inFlight;
   return server;
 }
 

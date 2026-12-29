@@ -13,5 +13,6 @@ resources:
   - worker.yaml
   - sandbox.yaml
   - migrate-job.yaml
+  - backup-cronjob.yaml
   - ingress.yaml
   - networkpolicy.yaml

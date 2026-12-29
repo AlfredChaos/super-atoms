@@ -43,6 +43,22 @@ const ASSET_MIME_BY_EXT = Object.freeze({
   '.wav': 'audio/wav',
 });
 const SCRIPT_CONTENT_PREFIXES = ['<!doctype html', '<html', '<svg', '<script', '<?php', '<%', '#!'];
+// Static blocklist for build-time Node escape hatches (S-01). The import scanner
+// above only sees literal `import ... from` / `require('...')` specifiers;
+// `process.getBuiltinModule('node:fs')` (Node >= 22.3) and friends bypass it.
+// This is best-effort defense in depth: per-request processes still share one
+// uid inside the Pod until builds get their own Pod/uid (see README residual).
+const FORBIDDEN_SOURCE_PATTERNS = Object.freeze([
+  { api: 'process.getBuiltinModule', pattern: /\b(?:getBuiltin\w*|BuiltinModule)\b/ },
+  {
+    api: 'process.binding',
+    pattern: /\bprocess\b[^\n]{0,80}\.\s*(?:binding|_linkedBinding|dlopen|mainModule)\s*\(/,
+  },
+  { api: 'module.createRequire', pattern: /\bcreateRequire\b/ },
+  { api: 'child_process', pattern: /\bchild_process\b/ },
+  { api: 'dynamic import/require', pattern: /\b(?:import|require)\s*\(\s*(?!['"])/ },
+  { api: 'node builtin specifier', pattern: /['"`]node:[a-z][a-z0-9_./-]*['"`]/i },
+]);
 
 class ValidationError extends Error {
   constructor(httpStatus, code, message, details) {
@@ -309,6 +325,20 @@ export function validateRequest(payload) {
       fail(422, 'dependency_not_allowed', 'source files import modules outside the sandbox whitelist', {
         disallowed: disallowedImports,
         allowed: ALLOWED_DEPENDENCIES,
+      });
+    }
+
+    // Build-time Node escape hatches in JS/TS sources (including vite.config.ts).
+    const disallowedApis = [];
+    for (const [filePath, content] of Object.entries(files)) {
+      if (!JS_EXTENSIONS.has(path.posix.extname(filePath).toLowerCase())) continue;
+      for (const { api, pattern } of FORBIDDEN_SOURCE_PATTERNS) {
+        if (pattern.test(content)) disallowedApis.push({ file: filePath, api });
+      }
+    }
+    if (disallowedApis.length > 0) {
+      fail(422, 'dependency_not_allowed', 'source files use Node APIs that are not allowed in the sandbox', {
+        disallowed_apis: disallowedApis,
       });
     }
 

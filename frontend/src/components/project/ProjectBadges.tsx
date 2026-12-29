@@ -4,7 +4,7 @@ import { PROJECT_PRIORITY_LABELS, PROJECT_STATUS_LABELS } from "@/lib/format";
 import type { ProjectPriority, ProjectStatus } from "@/lib/types";
 
 const STATUS_PILL_CLASS: Record<ProjectStatus, string> = {
-  in_progress: "bg-primary/10 text-primary",
+  in_progress: "bg-[#FBEDE1] text-[#95400F]",
   awaiting_confirm: "bg-warning-soft text-warning",
   completed: "bg-success-soft text-success",
   draft: "bg-secondary text-muted-foreground",
@@ -88,7 +88,7 @@ export function ProjectOwnerBadge({
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1.5 text-xs text-body", className)}>
       <span
-        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-secondary text-[10px] font-semibold text-secondary-foreground"
+        className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#EEE9E3] font-display text-[9px] font-bold text-primary"
         aria-hidden="true"
       >
         {initial}

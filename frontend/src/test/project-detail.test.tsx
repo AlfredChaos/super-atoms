@@ -114,9 +114,10 @@ describe("ProjectDetailPage", () => {
     renderDetail();
 
     const header = await screen.findByTestId("project-detail-header");
-    expect(header).toHaveTextContent("SA");
     expect(header).toHaveTextContent("P1");
     expect(header).not.toHaveTextContent("默认项目");
+    expect(screen.getByTestId("project-key")).toHaveTextContent("SA");
+    expect(screen.getByTestId("project-meta").children).toHaveLength(6);
     expect(screen.getByTestId("project-tags")).toHaveTextContent("官网");
     expect(screen.getByTestId("project-current-branch")).toHaveTextContent("main");
     expect(screen.getByTestId("project-current-version")).toHaveTextContent(

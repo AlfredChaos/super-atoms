@@ -52,11 +52,11 @@ export function ProjectBackground({
   return (
     <section
       data-testid="project-background"
-      className="mb-4 rounded-xl border border-border bg-card p-4 sm:p-5"
+      className="mb-4 rounded-[16px] border border-[#EDE4DA] bg-white px-4 py-3.5 shadow-[0_4px_14px_rgba(104,62,38,0.035)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-[13px] font-semibold text-foreground">项目背景</h2>
+          <h2 className="text-[13px] font-bold text-foreground">项目背景</h2>
           {saved && !editing && (
             <span role="status" className="text-[10.5px] text-success">
               已保存
@@ -114,7 +114,7 @@ export function ProjectBackground({
           <p
             data-testid="project-background-text"
             className={cn(
-              "mt-2 whitespace-pre-wrap break-words text-[13px] leading-6 text-body",
+              "mt-2 max-w-[72ch] text-[12.5px] leading-[1.75] whitespace-pre-wrap break-words text-body",
               isLong && !expanded && "line-clamp-4",
             )}
           >

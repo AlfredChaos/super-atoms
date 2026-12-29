@@ -12,12 +12,11 @@ import {
   type DragEndEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
-import { CircleAlertIcon, GitBranchIcon, MessageSquareIcon, UserIcon } from "lucide-react";
+import { CircleAlertIcon, Link2Icon, ListChecksIcon, UserIcon } from "lucide-react";
 import { cn } from "cn";
 
-import { Badge } from "@/components/ui/badge";
+import { BotAvatar } from "@/components/BotAvatar";
 import {
-  ISSUE_ASSIGNEE_TYPE_LABELS,
   ISSUE_COLUMNS,
   ISSUE_PRIORITY_LABELS,
   assigneeLabel,
@@ -26,63 +25,158 @@ import {
   resolveBoardDrop,
   type BoardDropTarget,
 } from "@/lib/issue-board";
-import type { Issue } from "@/lib/types";
+import type { Issue, IssuePriority, IssueStatus } from "@/lib/types";
+
+const STATUS_DOT: Record<IssueStatus, string> = {
+  todo: "#B9ADA0",
+  in_progress: "#B04619",
+  in_review: "#B5852E",
+  done: "#2A6E52",
+};
+
+const PRIORITY_POWER: Record<IssuePriority, number> = {
+  high: 3,
+  medium: 2,
+  low: 1,
+};
+
+export function IssuePriorityTag({
+  priority,
+  className,
+}: {
+  priority: IssuePriority;
+  className?: string;
+}) {
+  const power = PRIORITY_POWER[priority] ?? 2;
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-[5px] whitespace-nowrap font-mono text-[9.5px] text-muted-foreground",
+        className,
+      )}
+    >
+      <span className="inline-flex h-2.5 items-end gap-px" aria-hidden="true">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className={cn(
+              "w-0.5 rounded-full",
+              index === 0 && "h-1",
+              index === 1 && "h-[7px]",
+              index === 2 && "h-2.5",
+              index < power
+                ? priority === "high"
+                  ? "bg-primary"
+                  : "bg-body"
+                : "bg-muted-foreground/30",
+            )}
+          />
+        ))}
+      </span>
+      {ISSUE_PRIORITY_LABELS[priority] ?? priority}
+    </span>
+  );
+}
+
+function IssueAssigneeAvatar({
+  issue,
+  agentNames,
+  size = 19,
+}: {
+  issue: Issue;
+  agentNames?: Map<string, string>;
+  size?: number;
+}) {
+  const label = assigneeLabel(issue, agentNames);
+  if (issue.assignee_type === "agent" && issue.assignee_agent_key) {
+    return (
+      <BotAvatar
+        agent={issue.assignee_agent_key}
+        size={size}
+        label={`${label} avatar`}
+        className="shrink-0"
+      />
+    );
+  }
+  if (issue.assignee_type === "owner") {
+    return (
+      <span
+        className="grid shrink-0 place-items-center rounded-full bg-[#EEE9E3] font-display font-bold text-primary"
+        style={{ width: size, height: size, fontSize: size * 0.45 }}
+        aria-hidden="true"
+      >
+        {label.trim().charAt(0) || "O"}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="grid shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground"
+      style={{ width: size, height: size }}
+      aria-hidden="true"
+    >
+      <UserIcon className="size-3" />
+    </span>
+  );
+}
 
 function IssueCardBody({ issue, agentNames }: { issue: Issue; agentNames?: Map<string, string> }) {
   const checklistTotal = issue.acceptance_checklist?.length ?? 0;
   const checklistDone = issue.acceptance_checklist?.filter((item) => item.done).length ?? 0;
+  const depsCount = issue.depends_on?.length ?? 0;
+  const labels = issue.labels.slice(0, 3);
+  const assignee = assigneeLabel(issue, agentNames);
   return (
     <>
-      <span className="flex items-center gap-1.5">
-        <span className="font-mono text-[10px] text-muted-foreground">{issue.key}</span>
-        <Badge
-          variant={issue.priority === "high" ? "destructive" : "outline"}
-          className="h-4 px-1.5 text-[10px]"
-        >
-          {ISSUE_PRIORITY_LABELS[issue.priority]}
-        </Badge>
+      <span className="flex items-center gap-1.5 font-mono text-[9.5px] text-muted-foreground">
+        <span
+          className="size-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: STATUS_DOT[issue.status] }}
+          aria-hidden="true"
+        />
+        <span>{issue.key}</span>
+        <IssuePriorityTag priority={issue.priority} className="ml-auto" />
         {issue.blocked && issue.status !== "done" && (
-          <Badge variant="destructive" className="h-4 gap-0.5 px-1.5 text-[10px]">
+          <span className="inline-flex items-center gap-0.5 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[9.5px] font-medium text-destructive">
             <CircleAlertIcon className="size-2.5" aria-hidden="true" />
             阻塞
-          </Badge>
+          </span>
         )}
       </span>
-      <span className="block text-left text-[13px] font-medium leading-snug text-foreground">
+      <span className="line-clamp-3 text-left text-[12.5px] font-semibold leading-[1.45] text-foreground">
         {issue.title}
       </span>
-      {issue.labels.length > 0 && (
+      {labels.length > 0 && (
         <span className="flex flex-wrap gap-1">
-          {issue.labels.map((label) => (
+          {labels.map((label) => (
             <span
               key={label}
-              className="rounded-full bg-secondary px-1.5 py-0.5 text-[10px] text-secondary-foreground"
+              className="rounded-[5px] bg-[#2A2320]/[0.055] px-1.5 py-px text-[9.5px] text-muted-foreground"
             >
               {label}
             </span>
           ))}
         </span>
       )}
-      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10.5px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1">
-          <UserIcon className="size-3" aria-hidden="true" />
-          {issue.assignee_type === "owner"
-            ? ISSUE_ASSIGNEE_TYPE_LABELS.owner
-            : assigneeLabel(issue, agentNames)}
-        </span>
-        {issue.estimate !== null && issue.estimate !== undefined && (
-          <span className="font-mono">{issue.estimate} pt</span>
-        )}
-        {checklistTotal > 0 && (
-          <span className="inline-flex items-center gap-1">
-            <MessageSquareIcon className="size-3" aria-hidden="true" />
-            {checklistDone}/{checklistTotal}
+      <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-muted-foreground">
+        <IssueAssigneeAvatar issue={issue} agentNames={agentNames} />
+        <span className="truncate text-[10.5px] text-body">{assignee}</span>
+        {depsCount > 0 && (
+          <span
+            className="inline-flex items-center gap-0.5 font-mono text-[9px]"
+            title={`依赖 ${depsCount} 项`}
+          >
+            <Link2Icon className="size-2.5" aria-hidden="true" />
+            {depsCount}
           </span>
         )}
-        {issue.branch && (
-          <span className="inline-flex max-w-[140px] items-center gap-1 truncate">
-            <GitBranchIcon className="size-3 shrink-0" aria-hidden="true" />
-            <span className="truncate font-mono">{issue.branch}</span>
+        {checklistTotal > 0 && (
+          <span
+            className="inline-flex items-center gap-0.5 font-mono text-[9px]"
+            title={`验收项 ${checklistDone}/${checklistTotal}`}
+          >
+            <ListChecksIcon className="size-2.5" aria-hidden="true" />
+            {checklistDone}/{checklistTotal}
           </span>
         )}
       </span>
@@ -117,8 +211,8 @@ function DraggableIssueCard({
           : undefined
       }
       className={cn(
-        "flex w-full touch-none flex-col gap-1.5 rounded-xl border border-border bg-card p-2.5 text-left shadow-sm transition-shadow hover:shadow-md",
-        isDragging && "z-20 opacity-60 shadow-lg",
+        "flex w-full touch-none flex-col gap-[7px] rounded-[14px] border border-[#EDE4DA] bg-white px-[11px] pt-[10px] pb-[9px] text-left shadow-[0_4px_12px_rgba(104,62,38,0.045)] transition-[transform,box-shadow,border-color] duration-150 hover:-translate-y-px hover:border-[#E2D0BE] hover:shadow-[0_9px_20px_rgba(104,62,38,0.09)]",
+        isDragging && "z-20 opacity-60 shadow-[0_9px_20px_rgba(104,62,38,0.09)]",
       )}
     >
       <IssueCardBody issue={issue} agentNames={agentNames} />
@@ -133,7 +227,7 @@ function IssueColumn({
   agentNames,
   onOpen,
 }: {
-  status: Issue["status"];
+  status: IssueStatus;
   label: string;
   issues: Issue[];
   agentNames?: Map<string, string>;
@@ -146,19 +240,25 @@ function IssueColumn({
       data-testid={`board-column-${status}`}
       aria-label={`${label}（${issues.length}）`}
       className={cn(
-        "flex min-w-0 flex-col gap-2 rounded-xl border border-border bg-background/60 p-2 transition-colors",
-        isOver && "border-primary/60 bg-primary/5",
+        "flex min-w-0 flex-col gap-2 rounded-[16px] bg-[#F8F3ED] p-2.5 transition-colors",
+        isOver && "bg-primary/[0.07] ring-1 ring-inset ring-primary/30",
       )}
+      style={{ minHeight: 180 }}
     >
-      <header className="flex items-center justify-between px-1 pt-0.5">
-        <h3 className="text-xs font-semibold text-foreground">{label}</h3>
-        <span className="rounded-full bg-secondary px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+      <header className="flex items-center gap-[7px] px-1 pt-0.5 pb-0.5 text-xs font-semibold text-foreground">
+        <span
+          className="size-[7px] shrink-0 rounded-full"
+          style={{ backgroundColor: STATUS_DOT[status] }}
+          aria-hidden="true"
+        />
+        <h3>{label}</h3>
+        <span className="ml-auto font-mono text-[10px] font-medium text-muted-foreground">
           {issues.length}
         </span>
       </header>
       <div className="flex flex-col gap-2">
         {issues.length === 0 ? (
-          <p className="px-1 pb-1 text-[11px] text-muted-foreground">暂无</p>
+          <p className="px-1.5 py-3 text-center text-[11px] text-muted-foreground">暂无 Issue</p>
         ) : (
           issues.map((issue) => (
             <DraggableIssueCard
@@ -232,7 +332,7 @@ export default function IssueBoard({
       </div>
       <DragOverlay>
         {activeIssue ? (
-          <div className="flex w-[260px] flex-col gap-1.5 rounded-xl border border-primary/50 bg-card p-2.5 shadow-xl">
+          <div className="flex w-[240px] flex-col gap-[7px] rounded-[14px] border border-primary/50 bg-white px-[11px] pt-[10px] pb-[9px] shadow-[0_16px_36px_rgba(104,62,38,0.16)]">
             <IssueCardBody issue={activeIssue} agentNames={agentNames} />
           </div>
         ) : null}

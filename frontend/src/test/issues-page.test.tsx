@@ -315,7 +315,7 @@ afterEach(() => {
 });
 
 describe("ProjectIssuesPage", () => {
-  it("renders project detail and board, then edits the issue, manages dependencies and dispatches with ticket feedback", async () => {
+  it("renders the board and simplifies the issue drawer to instant-save metadata, title, and checklist", async () => {
     const { fetchMock } = installIssuesApi();
     renderIssuesPage();
 
@@ -334,78 +334,118 @@ describe("ProjectIssuesPage", () => {
     expect(within(blockedCard).getByText("阻塞")).toBeInTheDocument();
     expect(within(screen.getByTestId("board-column-todo")).getAllByRole("button")).toHaveLength(2);
 
-    // Open blocked issue drawer: derived blocked banner, dependency, disabled dispatch.
+    // Open blocked issue drawer: blocked badge + read-only dependency row, no scrim.
     fireEvent.click(blockedCard);
     expect(await screen.findByTestId("issue-drawer")).toBeInTheDocument();
     expect(await screen.findByTestId("issue-blocked-banner")).toHaveTextContent("已阻塞");
     expect(screen.getByTestId("issue-blocked-banner")).toHaveTextContent("SA-1");
     expect(screen.getByTestId("issue-dependencies")).toHaveTextContent("初始化项目");
-    expect(screen.getByRole("button", { name: /派发 Issue/ })).toBeDisabled();
+    expect(screen.queryByText("添加依赖")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Issue 分支")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Issue 工作量")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /派发 Issue/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("关联 Tickets")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "保存修改" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("issue-workspace-link")).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT_ID}/workspace`,
+    );
 
-    // Save edited fields via PATCH.
+    // Title is read-only until double-clicked; Enter sends {title} immediately.
+    expect(screen.queryByLabelText("Issue 标题")).not.toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByTestId("issue-drawer-title"));
     const titleInput = screen.getByLabelText("Issue 标题");
     fireEvent.change(titleInput, { target: { value: "预约表单 v2" } });
-    chooseSelectOption(screen.getByLabelText("Issue 优先级"), "低");
-    fireEvent.click(screen.getByLabelText("验收项完成 1"));
-    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
-    await waitFor(() => {
-      const patchCall = fetchCalls(fetchMock).find(
-        ([url, init]) => url === "/api/issues/i2" && init.method === "PATCH",
-      );
-      expect(patchCall).toBeTruthy();
-      const patchBody = JSON.parse(patchCall![1].body as string);
-      expect(patchBody.title).toBe("预约表单 v2");
-      expect(patchBody.priority).toBe("low");
-      expect(patchBody.status).toBe("todo");
-      expect(patchBody.acceptance_checklist[0]).toMatchObject({ id: "c1", done: true });
-    });
-    expect(await screen.findByText("已保存")).toBeInTheDocument();
-
-    // Add a dependency and remove the old one.
-    chooseSelectOption(screen.getByLabelText("添加依赖"), /SA-3/);
-    fireEvent.click(screen.getByRole("button", { name: "添加依赖" }));
-    await waitFor(() => {
-      const call = fetchCalls(fetchMock).find(
-        ([url, init]) => url === "/api/issues/i2/dependencies" && init.method === "POST",
-      );
-      expect(call).toBeTruthy();
-      expect(JSON.parse(call![1].body as string)).toEqual({ depends_on_issue_id: "i3" });
-    });
-    expect(await screen.findByLabelText("移除依赖 SA-3")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByLabelText("移除依赖 SA-1"));
+    fireEvent.keyDown(titleInput, { key: "Enter" });
     await waitFor(() => {
       const call = fetchCalls(fetchMock).find(
         ([url, init]) =>
-          url === "/api/issues/i2/dependencies/i1" && init.method === "DELETE",
+          url === "/api/issues/i2" &&
+          init.method === "PATCH" &&
+          JSON.parse(init.body as string).title === "预约表单 v2",
       );
       expect(call).toBeTruthy();
+      expect(JSON.parse(call![1].body as string)).toEqual({ title: "预约表单 v2" });
     });
     await waitFor(() =>
-      expect(screen.queryByLabelText("移除依赖 SA-1")).not.toBeInTheDocument(),
+      expect(screen.getByTestId("issue-drawer-title")).toHaveTextContent("预约表单 v2"),
     );
 
-    // Close drawer and dispatch an unblocked assigned issue.
+    // Status/priority/assignee auto-save inline; no form submit button exists.
+    chooseSelectOption(screen.getByLabelText("Issue 优先级"), "低");
+    await waitFor(() => {
+      const call = fetchCalls(fetchMock).find(([url, init]) => {
+        if (url !== "/api/issues/i2" || init.method !== "PATCH") return false;
+        return JSON.parse(init.body as string).priority === "low";
+      });
+      expect(call).toBeTruthy();
+      expect(JSON.parse(call![1].body as string)).toEqual({ priority: "low" });
+    });
+
+    // Checklist toggles save immediately.
+    await waitFor(() =>
+      expect(screen.getByLabelText("验收项完成 1")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByLabelText("验收项完成 1"));
+    await waitFor(() => {
+      const call = fetchCalls(fetchMock).find(([url, init]) => {
+        if (url !== "/api/issues/i2" || init.method !== "PATCH") return false;
+        const body = JSON.parse(init.body as string);
+        return body.acceptance_checklist?.some(
+          (item: { id?: string; done?: boolean }) => item.id === "c1" && item.done === true,
+        );
+      });
+      expect(call).toBeTruthy();
+      const body = JSON.parse(call![1].body as string);
+      expect(body).toEqual({
+        acceptance_checklist: [
+          { id: "c1", text: "必填校验", done: true },
+          { id: "c2", text: "提交反馈", done: false },
+        ],
+      });
+    });
+
+    // Add and delete acceptance items with immediate PATCH.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "添加验收项" })).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "添加验收项" }));
+    const newItemInput = await screen.findByLabelText("新验收项");
+    fireEvent.change(newItemInput, { target: { value: "提交成功提示" } });
+    fireEvent.keyDown(newItemInput, { key: "Enter" });
+    await waitFor(() => {
+      const call = fetchCalls(fetchMock).find(([url, init]) => {
+        if (url !== "/api/issues/i2" || init.method !== "PATCH") return false;
+        const body = JSON.parse(init.body as string);
+        return body.acceptance_checklist?.length === 3;
+      });
+      expect(call).toBeTruthy();
+    });
+    expect(await screen.findByText("提交成功提示")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText("删除验收项 3")).toBeEnabled(),
+    );
+    fireEvent.click(screen.getByLabelText("删除验收项 3"));
+    await waitFor(() => {
+      const call = fetchCalls(fetchMock).find(([url, init]) => {
+        if (url !== "/api/issues/i2" || init.method !== "PATCH") return false;
+        const body = JSON.parse(init.body as string);
+        const list = body.acceptance_checklist as Array<{ text: string }> | undefined;
+        return Array.isArray(list) && list.length === 2 && !list.some((item) => item.text === "提交成功提示");
+      });
+      expect(call).toBeTruthy();
+    });
+    expect(screen.queryByText("提交成功提示")).not.toBeInTheDocument();
+
+    // Close drawer and reopen an unblocked issue: blocked badge is absent.
     fireEvent.click(screen.getByLabelText("关闭 Issue 抽屉"));
+    expect(screen.queryByTestId("issue-drawer")).not.toBeInTheDocument();
     fireEvent.click(await screen.findByTestId("issue-card-i1"));
     await waitFor(() =>
       expect(screen.getByTestId("issue-drawer")).toHaveTextContent("初始化项目"),
     );
-    expect(await screen.findByText("暂无关联 Ticket")).toBeInTheDocument();
-    const dispatchButton = screen.getByRole("button", { name: /派发 Issue/ });
-    expect(dispatchButton).toBeEnabled();
-    fireEvent.click(dispatchButton);
-    await waitFor(() => {
-      const call = fetchCalls(fetchMock).find(
-        ([url, init]) => url === "/api/issues/i1/dispatch" && init.method === "POST",
-      );
-      expect(call).toBeTruthy();
-      expect(new Headers(call![1].headers).get("Idempotency-Key")).toBeTruthy();
-    });
-    expect(await screen.findByTestId("dispatch-success")).toHaveTextContent("ev_dispatch_1");
-    const dispatchedTicket = await screen.findByTestId("issue-ticket-t_dispatch_1");
-    expect(dispatchedTicket).toHaveTextContent("t_dispatch_1");
-    expect(screen.getByTestId("issue-tickets")).toHaveTextContent("执行中");
+    expect(screen.queryByTestId("issue-blocked-banner")).not.toBeInTheDocument();
+    expect(screen.getByTestId("issue-description")).toHaveTextContent("暂无描述");
   });
 
   it("validates the new-issue form and creates an issue assigned to Nova with a dependency", async () => {

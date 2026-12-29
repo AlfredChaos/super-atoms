@@ -59,6 +59,7 @@ from app.domain.models import (
     Assignment,
     Conversation,
     InboxEvent,
+    MemoryFile,
     Message,
     Project,
     Version,
@@ -75,6 +76,7 @@ from app.worker.common import (
 logger = logging.getLogger("super_atoms.worker.inbox")
 
 W2_01_SOURCES = ("issue", "dependency", "manual")
+MILO_MEMORY_NOTES_CHARS = 8000
 _EVENT_LOCKS: dict[str, threading.Lock] = {}
 _EVENT_LOCKS_GUARD = threading.Lock()
 
@@ -676,6 +678,21 @@ def _build_milo_snapshot(
         "default_branch": project.default_branch,
         "is_default": bool(project.is_default),
     }
+    memory_notes_row = session.scalar(
+        select(MemoryFile).where(
+            MemoryFile.project_id == event.project_id,
+            MemoryFile.bot == "",
+            MemoryFile.name == "notes",
+        )
+    )
+    memory_notes_raw = (
+        memory_notes_row.content.strip()
+        if memory_notes_row is not None and isinstance(memory_notes_row.content, str)
+        else ""
+    )
+    memory_notes = (
+        memory_notes_raw[:MILO_MEMORY_NOTES_CHARS] if memory_notes_raw else None
+    )
     return {
         "project_id": str(event.project_id),
         "owner_token_hash": project.owner_token_hash,
@@ -690,6 +707,7 @@ def _build_milo_snapshot(
         "project_doc": project_doc,
         "milo_definition": milo_doc,
         "history": history,
+        "memory_notes": memory_notes,
     }
 
 
@@ -731,6 +749,7 @@ def _call_milo(
         event=snapshot["event_doc"],
         policy=snapshot["policy_doc"],
         project=snapshot.get("project_doc"),
+        memory_notes=snapshot.get("memory_notes"),
     )
     started = time.perf_counter()
     try:
@@ -1070,6 +1089,7 @@ def _stream_milo_reply(
         project=snapshot.get("project_doc"),
         history=snapshot.get("history"),
         outcome=outcome,
+        memory_notes=snapshot.get("memory_notes"),
     )
     tool_token = set_milo_context(
         MiloToolContext(

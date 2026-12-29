@@ -151,6 +151,38 @@ def create_requests_from_requirements(
     expiry = expires_at or (now + DEFAULT_TTL)
     for raw in requirements:
         req = _normalize_requirement(raw)
+        if req.requirement_id:
+            scope = [
+                Request.project_id == project_id,
+                Request.run_id == run_id,
+                Request.requirement_id == req.requirement_id,
+            ]
+            if ticket_id is None:
+                scope.append(Request.ticket_id.is_(None))
+            else:
+                scope.append(Request.ticket_id == ticket_id)
+            existing = session.scalar(
+                select(Request).where(*scope).order_by(Request.created_at.asc()).limit(1)
+            )
+            if existing is not None:
+                card_id = existing.card_id
+                if card_id is None:
+                    card = session.scalar(
+                        select(Card)
+                        .where(Card.request_id == existing.id)
+                        .limit(1)
+                    )
+                    card_id = card.id if card is not None else None
+                created.append(
+                    CreatedRequest(
+                        request_id=str(existing.id),
+                        card_id=str(card_id) if card_id is not None else "",
+                        kind=existing.kind,
+                        requirement_id=req.requirement_id,
+                        run_id=existing.run_id,
+                    )
+                )
+                continue
         if req.pause_type == "external_execution":
             raise RequestResolutionError(
                 "unsupported_requirement",

@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -33,6 +34,34 @@ from app.domain.models import Asset, AssetJob, ProviderConfig
 from app.worker.common import redact_text
 
 logger = logging.getLogger("super_atoms.worker.asset_jobs")
+
+DEFAULT_ASSET_JOB_STALE_SECONDS = 900
+DEFAULT_ASSET_JOB_MAX_ATTEMPTS = 3
+
+
+def asset_job_stale_seconds() -> int:
+    """Lease timeout for a ``running`` asset job (re-delivery may reclaim it)."""
+    raw = os.environ.get("ASSET_JOB_STALE_SECONDS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return DEFAULT_ASSET_JOB_STALE_SECONDS
+
+
+def asset_job_max_attempts() -> int:
+    raw = os.environ.get("ASSET_JOB_MAX_ATTEMPTS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return DEFAULT_ASSET_JOB_MAX_ATTEMPTS
 
 
 class AssetJobError(Exception):
@@ -142,7 +171,31 @@ def process_asset_job(job_id: str) -> str:
             return "not_found"
         if job.status == "cancelled":
             return "cancelled"
-        if job.status != "queued":
+        now = datetime.now(UTC)
+        if job.status in ("succeeded", "failed"):
+            return "idempotent"
+        if job.status == "running":
+            started = job.started_at
+            if started is not None and started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+            lease_seconds = asset_job_stale_seconds()
+            if started is not None and now - started < timedelta(seconds=lease_seconds):
+                # Another worker holds a fresh lease on this job.
+                return "idempotent"
+            if int(job.attempts or 0) >= asset_job_max_attempts():
+                job.status = "failed"
+                job.finished_at = now
+                job.error = json.dumps(
+                    {
+                        "code": "asset_job_abandoned",
+                        "message": "Asset job exceeded max attempts after repeated crashes",
+                    },
+                    ensure_ascii=False,
+                )
+                session.flush()
+                emit_job_updated(session, job)
+                return "abandoned"
+        elif job.status != "queued":
             return "idempotent"
         asset = session.scalar(
             select(Asset)
@@ -161,7 +214,6 @@ def process_asset_job(job_id: str) -> str:
             session.flush()
             emit_job_updated(session, job)
             return "failed"
-        now = datetime.now(UTC)
         job.status = "running"
         job.attempts = int(job.attempts or 0) + 1
         job.started_at = now

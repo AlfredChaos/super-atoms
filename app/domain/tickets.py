@@ -61,6 +61,16 @@ def mandate_of(ticket: Ticket) -> dict[str, Any]:
     return {}
 
 
+def clear_active_run(ticket: Ticket) -> None:
+    """Drop the run claim/lease recorded on the ticket mandate (idempotent)."""
+    mandate = mandate_of(ticket)
+    runtime = dict(mandate.get("runtime") or {})
+    if "active_run" in runtime:
+        runtime.pop("active_run", None)
+        mandate["runtime"] = runtime
+        ticket.mandate = mandate
+
+
 def create_system_problem_card(
     session: Session,
     *,
@@ -246,7 +256,9 @@ def record_pause(
     mandate = mandate_of(ticket)
     runtime = dict(mandate.get("runtime") or {})
     runtime["state"] = "paused"
+    runtime["paused_at"] = now.isoformat()
     runtime["pending_request_ids"] = list(pending_request_ids)
+    runtime.pop("active_run", None)
     mandate["runtime"] = runtime
     ticket.mandate = mandate
     for request, card in created:
@@ -330,6 +342,7 @@ def fail_attempt(
     mandate = mandate_of(ticket)
     runtime = dict(mandate.get("runtime") or {})
     runtime["state"] = "failed"
+    runtime.pop("active_run", None)
     mandate["runtime"] = runtime
     mandate["error"] = {"code": error_code, "message": error_message}
     ticket.mandate = mandate
@@ -388,6 +401,7 @@ def mark_attempt_done(
     mandate = mandate_of(ticket)
     runtime = dict(mandate.get("runtime") or {})
     runtime["state"] = "done"
+    runtime.pop("active_run", None)
     mandate["runtime"] = runtime
     ticket.mandate = mandate
     session.flush()
@@ -592,6 +606,7 @@ def stop_ticket(
         )
 
     runtime["state"] = "stopped"
+    runtime.pop("active_run", None)
     mandate["runtime"] = runtime
     mandate["follow_ups"] = follow_ups
     ticket.mandate = mandate
@@ -653,6 +668,7 @@ def reset_ticket_for_retry(session: Session, ticket: Ticket) -> Assignment | Non
     mandate.pop("error", None)
     runtime = dict(mandate.get("runtime") or {})
     runtime["state"] = "queued"
+    runtime.pop("active_run", None)
     mandate["runtime"] = runtime
     ticket.mandate = mandate
     session.flush()

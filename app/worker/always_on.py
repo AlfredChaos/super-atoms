@@ -8,7 +8,8 @@ touches pending UI messages, watchdog skips terminal/blocked tickets.
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+import os
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from procrastinate import JobContext
@@ -17,7 +18,139 @@ from app.worker.app import get_worker_app
 
 logger = logging.getLogger("super_atoms.worker.always_on")
 
+DEFAULT_STALLED_JOB_TIMEOUT_SECONDS = 60
+DEFAULT_STALLED_JOB_MAX_ATTEMPTS = 3
+
 app = get_worker_app()
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return default
+
+
+def recover_stalled_jobs_once(
+    *,
+    timeout_seconds: int | None = None,
+    max_attempts: int | None = None,
+) -> dict[str, Any]:
+    """Requeue Procrastinate ``doing`` jobs whose worker died/stopped heartbeating.
+
+    Procrastinate only prunes stalled workers at startup and never re-delivers a
+    SIGKILLed job by itself. A job is stalled when its worker is missing or its
+    heartbeat is older than ``timeout_seconds``. Bounded per-job recoveries:
+    after ``max_attempts`` resets the job is closed as ``failed`` instead of
+    looping forever. Jobs with a matching ``todo`` queueing_lock are skipped
+    (the waiting job already covers the work).
+    """
+    from sqlalchemy import text
+
+    from app.core.db import session_scope
+
+    timeout = (
+        int(timeout_seconds)
+        if timeout_seconds is not None
+        else _env_int("WORKER_STALLED_JOB_TIMEOUT_SECONDS", DEFAULT_STALLED_JOB_TIMEOUT_SECONDS)
+    )
+    limit_attempts = (
+        int(max_attempts)
+        if max_attempts is not None
+        else _env_int("WORKER_STALLED_JOB_MAX_ATTEMPTS", DEFAULT_STALLED_JOB_MAX_ATTEMPTS)
+    )
+    stalled_cte = """
+        WITH stalled AS (
+            SELECT j.id, j.attempts
+            FROM procrastinate_jobs j
+            LEFT JOIN procrastinate_workers w ON w.id = j.worker_id
+            WHERE j.status = 'doing'
+              AND (
+                  j.worker_id IS NULL
+                  OR w.id IS NULL
+                  OR w.last_heartbeat < now() - (:timeout * interval '1 second')
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM procrastinate_jobs o
+                  WHERE o.status = 'todo'
+                    AND o.queueing_lock IS NOT NULL
+                    AND o.queueing_lock = j.queueing_lock
+              )
+            FOR UPDATE OF j SKIP LOCKED
+        )
+    """
+    requeued: list[int] = []
+    exhausted: list[int] = []
+    with session_scope() as session:
+        rows = session.execute(
+            text(
+                stalled_cte
+                + "UPDATE procrastinate_jobs j SET status = 'todo', worker_id = NULL, "
+                "scheduled_at = now(), attempts = j.attempts + 1 "
+                "FROM stalled s WHERE j.id = s.id AND s.attempts < :max_attempts "
+                "RETURNING j.id"
+            ),
+            {"timeout": timeout, "max_attempts": limit_attempts},
+        ).all()
+        requeued = [int(row[0]) for row in rows]
+        rows = session.execute(
+            text(
+                stalled_cte
+                + "UPDATE procrastinate_jobs j SET status = 'failed', worker_id = NULL, "
+                "attempts = j.attempts + 1 "
+                "FROM stalled s WHERE j.id = s.id AND s.attempts >= :max_attempts "
+                "RETURNING j.id"
+            ),
+            {"timeout": timeout, "max_attempts": limit_attempts},
+        ).all()
+        exhausted = [int(row[0]) for row in rows]
+    return {
+        "requeued": requeued,
+        "failed_exhausted": exhausted,
+        "created": len(requeued) + len(exhausted),
+    }
+
+
+def recover_stale_asset_jobs_once(
+    *, stale_seconds: int | None = None, limit: int = 50
+) -> dict[str, Any]:
+    """Re-enqueue ``running`` asset jobs whose lease expired (worker crash)."""
+    from sqlalchemy import select
+
+    from app.core.db import session_scope
+    from app.domain.models import AssetJob
+    from app.worker.asset_jobs import asset_job_stale_seconds
+
+    stale = (
+        int(stale_seconds)
+        if stale_seconds is not None
+        else _env_int("ASSET_JOB_STALE_SECONDS", asset_job_stale_seconds())
+    )
+    cutoff = datetime.now(UTC) - timedelta(seconds=max(stale, 1))
+    job_ids: list[str] = []
+    with session_scope() as session:
+        jobs = list(
+            session.scalars(
+                select(AssetJob)
+                .where(AssetJob.status == "running", AssetJob.started_at <= cutoff)
+                .order_by(AssetJob.started_at.asc())
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+                .execution_options(populate_existing=True)
+            ).all()
+        )
+        job_ids = [str(job.id) for job in jobs]
+    if job_ids:
+        from app.worker import tasks as worker_tasks
+
+        for job_id in job_ids:
+            worker_tasks.enqueue_asset_job(job_id=job_id)
+    return {"created": len(job_ids), "job_ids": job_ids}
 
 
 def schedule_scan_once(*, now: datetime | None = None) -> dict[str, Any]:
@@ -55,7 +188,11 @@ def watchdog_tick_once(
             run_timeout_seconds=run_timeout_seconds,
             queue_timeout_seconds=queue_timeout_seconds,
         )
-        return result.as_dict()
+        outcome = result.as_dict()
+    asset_recovery = recover_stale_asset_jobs_once()
+    outcome["recovered_asset_jobs"] = asset_recovery["job_ids"]
+    outcome["recovered_asset_job_count"] = asset_recovery["created"]
+    return outcome
 
 
 def dispatch_outbox_once(*, limit: int = 100) -> dict[str, Any]:
@@ -177,6 +314,16 @@ def watchdog_tick(context: JobContext) -> dict[str, Any]:
     return outcome
 
 
+@app.task(name="recover_stalled_jobs", pass_context=True)
+def recover_stalled_jobs(context: JobContext) -> dict[str, Any]:
+    outcome = recover_stalled_jobs_once()
+    logger.info(
+        "recover_stalled_jobs completed",
+        extra=_log_extra("recover_stalled_jobs_completed", context, outcome),
+    )
+    return outcome
+
+
 @app.task(name="dispatch_outbox", pass_context=True)
 def dispatch_outbox_task(context: JobContext) -> dict[str, Any]:
     outcome = dispatch_outbox_once()
@@ -209,6 +356,13 @@ def schedule_scan_periodic(context: JobContext, timestamp: int) -> dict[str, Any
 def watchdog_tick_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
     del timestamp
     return watchdog_tick(context)
+
+
+@app.periodic(cron="* * * * *", periodic_id="recover_stalled_jobs")
+@app.task(name="recover_stalled_jobs_periodic", pass_context=True)
+def recover_stalled_jobs_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
+    del timestamp
+    return recover_stalled_jobs(context)
 
 
 @app.periodic(cron="* * * * *", periodic_id="dispatch_outbox")
@@ -265,6 +419,10 @@ __all__ = [
     "look_around_all",
     "look_around_project",
     "look_around_task",
+    "recover_stale_asset_jobs_once",
+    "recover_stalled_jobs",
+    "recover_stalled_jobs_once",
+    "recover_stalled_jobs_periodic",
     "schedule_scan",
     "schedule_scan_once",
     "watchdog_tick",

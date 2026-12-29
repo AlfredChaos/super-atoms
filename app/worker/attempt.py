@@ -12,8 +12,9 @@ assignment/run ids.
 from __future__ import annotations
 
 import logging
+import os
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -51,6 +52,7 @@ from app.domain.serialize import message_dict
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
     assignment_summary,
+    clear_active_run,
     fail_attempt,
     mandate_of,
     mark_attempt_done,
@@ -99,6 +101,85 @@ def _parse_uuid(value: Any) -> uuid.UUID | None:
         return uuid.UUID(str(value))
     except (ValueError, TypeError):
         return None
+
+
+DEFAULT_RUN_LEASE_SECONDS = 1800
+
+
+def _run_lease_seconds() -> int:
+    raw = os.environ.get("WATCHDOG_RUN_TIMEOUT_SECONDS", "").strip()
+    if raw:
+        try:
+            value = int(raw)
+        except ValueError:
+            value = 0
+        if value > 0:
+            return value
+    return DEFAULT_RUN_LEASE_SECONDS
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _active_run_claim(ticket: Ticket) -> dict[str, Any] | None:
+    runtime = _runtime_meta(ticket)
+    claim = runtime.get("active_run")
+    return claim if isinstance(claim, dict) else None
+
+
+def _claim_is_fresh(claim: dict[str, Any] | None, now: datetime | None = None) -> bool:
+    if not claim:
+        return False
+    current = now or datetime.now(UTC)
+    expires_at = _parse_iso(claim.get("expires_at"))
+    if expires_at is None:
+        started_at = _parse_iso(claim.get("started_at"))
+        if started_at is None:
+            return False
+        expires_at = started_at + timedelta(seconds=_run_lease_seconds())
+    return expires_at > current
+
+
+def _set_active_run(
+    session: Session,
+    *,
+    ticket: Ticket,
+    assignment: Assignment,
+    run_id: str,
+    now: datetime | None = None,
+    resumed: bool = False,
+) -> None:
+    """Record the DB-visible run claim/lease on the ticket mandate.
+
+    Duplicate deliveries reload the ticket under the conversation/project lock
+    and see a fresh claim -> ``already_running``; expired claims are reclaimed.
+    """
+    current = now or datetime.now(UTC)
+    mandate = mandate_of(ticket)
+    runtime = dict(mandate.get("runtime") or {})
+    runtime["active_run"] = {
+        "run_id": run_id,
+        "assignment_id": str(assignment.id),
+        "started_at": current.isoformat(),
+        "expires_at": (
+            current + timedelta(seconds=_run_lease_seconds())
+        ).isoformat(),
+    }
+    if resumed:
+        runtime["resumed_at"] = current.isoformat()
+    mandate["runtime"] = runtime
+    ticket.mandate = mandate
+    ticket.updated_at = current
+    session.flush()
 
 
 def _lock_scope(session: Session, ticket: Ticket) -> None:
@@ -675,6 +756,12 @@ def _run_generation_pipeline(
                     current_message_id=message_id,
                     state="running",
                 )
+                _set_active_run(
+                    session,
+                    ticket=ticket,
+                    assignment=assignment,
+                    run_id=run_id,
+                )
                 repair_snapshot = {
                     "project": project,
                     "ticket": ticket,
@@ -834,6 +921,12 @@ def _drain_followups_and_finalize(
                     current_message_id=entry_message_id,
                     state="running",
                 )
+                _set_active_run(
+                    session,
+                    ticket=ticket,
+                    assignment=assignment,
+                    run_id=run_id,
+                )
                 task_text = _nova_task_text(ticket, follow_message)
                 acceptance = (
                     list(mandate.get("acceptance"))
@@ -903,27 +996,37 @@ def _drain_followups_and_finalize(
 def _ticket_admission_context(
     ticket_id: uuid.UUID, assignment_id: uuid.UUID | None
 ) -> dict[str, Any] | None:
-    """Return owner hash + whether this job would start a queued attempt."""
+    """Return owner hash + whether this job would actually start/continue a run.
+
+    Every path that can enter ``_run_ticket_attempt`` and start a Nova run —
+    including ``working`` recovery deliveries — must acquire the run slots.
+    Pure drain/stop/waiting deliveries return ``runnable=False`` because they
+    never start a run (so skipping the limiter cannot bypass admission).
+    """
     with session_scope() as session:
-        row = session.execute(
-            select(Project.owner_token_hash, Ticket.stage, Ticket.cancel_requested_at)
-            .join(Project, Project.id == Ticket.project_id)
-            .where(Ticket.id == ticket_id)
-        ).first()
-        if row is None:
+        ticket = session.get(Ticket, ticket_id)
+        if ticket is None:
             return None
-        owner_hash, stage, cancel_requested_at = row
-        if stage != "queued" or cancel_requested_at is not None:
+        project = session.get(Project, ticket.project_id)
+        owner_hash = project.owner_token_hash if project is not None else None
+        if ticket.stage in TERMINAL_TICKET_STAGES or ticket.stage in (
+            "awaiting_answer",
+            "awaiting_review",
+        ):
+            return {"owner_token_hash": owner_hash, "runnable": False}
+        if ticket.cancel_requested_at is not None:
+            return {"owner_token_hash": owner_hash, "runnable": False}
+        if _claim_is_fresh(_active_run_claim(ticket)):
             return {"owner_token_hash": owner_hash, "runnable": False}
         if assignment_id is not None:
             assignment = session.get(Assignment, assignment_id)
-            runnable = (
+            active = (
                 assignment is not None
                 and assignment.ticket_id == ticket_id
                 and assignment.status in ("queued", "running")
             )
         else:
-            runnable = (
+            active = (
                 session.scalar(
                     select(Assignment.id)
                     .where(
@@ -934,7 +1037,16 @@ def _ticket_admission_context(
                 )
                 is not None
             )
-        return {"owner_token_hash": owner_hash, "runnable": runnable}
+        if not active:
+            return {"owner_token_hash": owner_hash, "runnable": False}
+        mandate = mandate_of(ticket)
+        raw_message_id = mandate.get("message_id")
+        message_uuid = _parse_uuid(raw_message_id)
+        if message_uuid is not None:
+            message = session.get(Message, message_uuid)
+            if message is not None and message.status in ("cancelled", "completed"):
+                return {"owner_token_hash": owner_hash, "runnable": False}
+        return {"owner_token_hash": owner_hash, "runnable": True}
 
 
 def run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None) -> str:
@@ -1012,6 +1124,8 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
             return "not_found"
         if ticket.stage in TERMINAL_TICKET_STAGES:
             return ticket.outcome or "idempotent"
+        if ticket.stage in ("awaiting_answer", "awaiting_review"):
+            return "waiting"
         if assignment_filter is not None:
             assignment = _reload_assignment(session, assignment_filter)
         else:
@@ -1039,8 +1153,6 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
             return "no_assignment"
         if assignment.status in ("done", "failed", "cancelled"):
             return "idempotent"
-        if ticket.stage in ("awaiting_answer", "awaiting_review"):
-            return "waiting"
         if ticket.cancel_requested_at is not None:
             summary = stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
             stopped_refs = summary.run_refs
@@ -1054,8 +1166,15 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
                 stopped_refs = summary.run_refs
             elif primary_message is not None and primary_message.status == "completed":
                 # Result already applied before a crash; only finish/drain.
+                clear_active_run(ticket)
                 run_meta = None
             else:
+                active_claim = _active_run_claim(ticket)
+                if _claim_is_fresh(active_claim):
+                    return "already_running"
+                if active_claim is not None:
+                    # Old lease expired (worker crashed mid-run): reclaim it.
+                    clear_active_run(ticket)
                 project = session.get(Project, ticket.project_id)
                 owner_hash = project.owner_token_hash if project is not None else None
                 try:
@@ -1113,6 +1232,12 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
                         primary_message.id if primary_message is not None else None
                     ),
                     state="running",
+                )
+                _set_active_run(
+                    session,
+                    ticket=ticket,
+                    assignment=assignment,
+                    run_id=run_id,
                 )
                 start_attempt(
                     session,
@@ -1265,14 +1390,23 @@ def resume_requirement(request_id_str: str) -> str:
         if not request.action:
             session.rollback()
             return "skipped"
+        claim_now = datetime.now(UTC)
         runtime_meta["worker_resume_claimed"] = {
-            "at": datetime.now(UTC).isoformat(),
+            "at": claim_now.isoformat(),
             "request_id": str(request.id),
         }
         payload["_runtime"] = runtime_meta
         request.payload = payload
         request.status = "pending"
         session.flush()
+        _set_active_run(
+            session,
+            ticket=ticket,
+            assignment=assignment,
+            run_id=assignment.run_id or "",
+            now=claim_now,
+            resumed=True,
+        )
 
         project = session.get(Project, ticket.project_id)
         message_id = _current_message_id(ticket)
@@ -1438,23 +1572,53 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
         if event_uuid is None:
             return "invalid_target"
         with session_scope() as session:
+            from app.domain.inbox import (
+                conversation_for_event,
+                existing_ticket_for_event,
+                message_for_event,
+            )
             from app.domain.models import InboxEvent
+            from app.domain.serialize import ticket_summary
 
             event = session.get(InboxEvent, event_uuid)
             if event is None or event.project_id != project_id:
                 return "not_found"
+            hint_message = message_for_event(session, event)
+            hint_conversation = conversation_for_event(session, event, hint_message)
+            if hint_conversation is not None:
+                lock_conversation(session, hint_conversation.id)
+            else:
+                lock_project(session, project_id)
+            event = session.scalar(
+                select(InboxEvent)
+                .where(InboxEvent.id == event_uuid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if event is None or event.project_id != project_id:
+                return "not_found"
             if event.status != "failed":
                 return "idempotent"
+            ticket = existing_ticket_for_event(session, event)
+            if ticket is not None:
+                ticket = session.scalar(
+                    select(Ticket)
+                    .where(Ticket.id == ticket.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            if ticket is not None and (
+                ticket.cancel_requested_at is not None
+                or ticket.stage not in ("failed", "blocked")
+            ):
+                # A concurrent STOP/finalize owns the ticket: never revive it.
+                return "cancelled"
             event.status = "received"
             event.processed_at = None
             payload = dict(event.payload) if isinstance(event.payload, dict) else {}
             payload["retry_requested"] = True
             payload.pop("error", None)
             event.payload = payload
-            from app.domain.inbox import existing_ticket_for_event
-            from app.domain.serialize import ticket_summary
-
-            ticket = existing_ticket_for_event(session, event)
             if ticket is not None and ticket.stage == "failed":
                 now = datetime.now(UTC)
                 ticket.stage = "queued"
@@ -1471,7 +1635,12 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
                 message_id = mandate.get("message_id")
                 parsed_message_id = _parse_uuid(message_id)
                 if parsed_message_id is not None:
-                    message = session.get(Message, parsed_message_id)
+                    message = session.scalar(
+                        select(Message)
+                        .where(Message.id == parsed_message_id)
+                        .with_for_update()
+                        .execution_options(populate_existing=True)
+                    )
                     if message is not None and message.status == "failed":
                         message.status = "queued"
                         message.error = None

@@ -53,7 +53,7 @@ stateDiagram-v2
 | 编辑/取消 | 仅 `queued` 消息可 PATCH/DELETE；否则 `409 message_not_editable / message_not_cancellable` |
 | 顺序 | Worker 按 `queue_order ASC, created_at ASC` 取最早 queued 用户消息；同一会话由 advisory lock 串行 |
 | STOP | `POST /api/conversations/{cid}/stop`：设置活跃 Ticket 的 `cancel_requested_at`、取消 `processing` 消息、默认取消排队消息（`cancel_queued` 参数可保留）、保留草稿、不改变 current/published；返回 `{stopped, ticket_id, cancelled_message_ids, preserved_draft_version_id}` |
-| 流式例外 | Milo 对话回复先建 `processing` + 空 content，经 `message.delta` 增量更新，最终 `completed` 或 `failed` |
+| 流式例外 | Milo 对话回复先建 `processing` + 空 content，经 `message.delta` 增量更新，最终 `completed` 或 `failed`。若 Worker 在流式期间崩溃：`start_milo_reply` 仅当旧 `processing` 行 `updated_at` 超过 `MILO_REPLY_STALE_SECONDS`（默认 1800s）时回收（清空旧 content 重新生成）；否则跳过。Watchdog 也会把超过 `WATCHDOG_PROCESSING_TIMEOUT_SECONDS`（默认 1800s）的 Bot `processing` 消息和 `processing` Inbox 事件收敛为 `failed`（事件附带可重试 `inbox:<id>` 卡片），不再永远显示「正在输入」 |
 
 ---
 
@@ -123,8 +123,9 @@ stateDiagram-v2
 | 活跃阶段 | `ACTIVE_TICKET_STAGES = (queued, working, awaiting_answer, awaiting_review)`；终态 = `done, failed` |
 | `awaiting_review` | 枚举存在，但当前主链的交付确认由 Pip/owner 发布 API 承担；代码中未把它作为生成主链的必经阶段（简化） |
 | Assignment attempt | 一次 Ticket 可有多次 attempt；失败重试创建新 Assignment 或复用 queued；暂停时 assignment 保持 `running`，`run_id/session_id/root` 写入 ticket mandate，`requests` 行是恢复锚点（`app/domain/tickets.py` 文件头） |
-| 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)）；惰性过期分支由 `respond_to_request` 只 `flush`，API 层在 `request_expired` 时提交后再返回 410（W10-FIX-C） |
+| 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)）；惰性过期分支由 `respond_to_request` 只 `flush`，API 层在 `request_expired` 时提交后再返回 410（W10-FIX-C）。**运行超时计时**：`_fail_timed_out_assignments` 跳过 `awaiting_answer`/`awaiting_review`（等待用户不是卡住；恢复超时由 `_fail_stale_awaiting_answer` 按 claim/answered 时间单独收敛）；`resume_requirement` 认领请求时在 `ticket.mandate.runtime.resumed_at` 记录恢复时间，watchdog 以 `max(assignment.started_at, resumed_at)` 作为运行超时基准；`runtime.active_run` 记录 run claim/租约（见下） |
 | 重试 | 只允许 `failed/blocked` Ticket 重试（否则 `409 ticket_not_retryable`）；把 stage 置回 `queued`；`cancelled` 的 ticket 不存在于枚举而是 `done+stopped` |
+| 并发 run claim | `_run_ticket_attempt` 在会话/项目锁内重新加载 Ticket 后检查 `mandate.runtime.active_run`（`run_id/assignment_id/started_at/expires_at`，租约默认取 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`）：租约有效时重复投递返回 `already_running`，不启动第二个 Nova run；租约过期（Worker 崩溃）允许回收。暂停/失败/完成/停止/重试都会清除 claim。立即入队的 `run_ticket_attempt` 带 per-ticket `queueing_lock`；`create_requests_from_requirements` 按 `(project_id, run_id, requirement_id, ticket_id)` 幂等去重（重复暂停回调不重复建 request/card） |
 | 追问 | `mandate.follow_ups` 记录同线程追加消息；Ticket 收尾时 `_drain_followups_and_finalize` 处理 |
 | System problem | 失败/超时/卡住写 `system_problem` 卡（同 ticket 只保留一张 pending，可重试），不把失败伪装成成功 |
 
@@ -227,12 +228,13 @@ stateDiagram-v2
 | 任务 | 周期 | 行为 | 幂等/去重 |
 |---|---|---|---|
 | `schedule_scan`（`app/worker/always_on.py`） | 每分钟 `* * * * *` | 取到期 `schedules`，写 `inbox_events(source=schedule)`，推进 `next_run_at` | `dedupe_key = schedule:tick:{schedule.id}:{instant}`，唯一约束 `(project_id, dedupe_key)`；扫描对 due 行加锁；`schedule:manual` 用随机 UUID（每次手动运行都新建） |
-| `watchdog_tick` | 每 5 分钟 `*/5 * * * *` | ① 过期 pending requests → `expired`；② 运行超时 assignment（默认 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`）→ ticket `failed` + `system_problem` 卡；③ 排队超时（默认 `WATCHDOG_QUEUE_TIMEOUT_SECONDS=900`）→ ticket `blocked` + 可重试卡；④ `working` 但无 running assignment、以及 `awaiting_answer` 且无 pending request 超时 → 清理/失败 | 全部幂等；终态/blocked 跳过；使用 `SELECT ... FOR UPDATE SKIP LOCKED`；**不是 LLM 判断跑偏**，只检查时间窗与状态一致性 |
+| `watchdog_tick` | 每 5 分钟 `*/5 * * * *` | ① 过期 pending requests → `expired`；② 运行超时 assignment（默认 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`，跳过 `awaiting_answer/awaiting_review`，并按 `resumed_at` 刷新基准）→ ticket `failed` + `system_problem` 卡；③ 排队超时（默认 `WATCHDOG_QUEUE_TIMEOUT_SECONDS=900`）→ 若已有 `cancel_requested_at` 先走 `stop_ticket`（`done+stopped`，不清除 STOP 标记），否则 ticket `blocked` + 可重试卡；④ `working` 但无 running assignment、以及 `awaiting_answer` 且无 pending request 超时 → 清理/失败；⑤ 超时 `processing` 的 Bot Milo 消息与 Inbox 事件 → `failed`（事件附可重试卡）；⑥ 超过 `ASSET_JOB_STALE_SECONDS`（默认 900s）仍 `running` 的 `asset_jobs` → 重新入队 `asset_job` | 全部幂等；终态/blocked 跳过；使用 `SELECT ... FOR UPDATE SKIP LOCKED`；**不是 LLM 判断跑偏**，只检查时间窗与状态一致性 |
+| `recover_stalled_jobs` | 每分钟 `* * * * *` | 扫描 Procrastinate `doing` job：worker 缺失或心跳超过 `WORKER_STALLED_JOB_TIMEOUT_SECONDS`（默认 60s）→ 重置为 `todo` 并 `attempts+1` 重新入队；达到 `WORKER_STALLED_JOB_MAX_ATTEMPTS`（默认 3）→ 标记 `failed` | 不依赖 `get_stalled_jobs`（3.12 为 async manager API）；同一 `queueing_lock` 已有 `todo` job 时跳过；在 `procrastinate_jobs` 行锁 `SKIP LOCKED` 内执行 |
 | `dispatch_outbox` | 每分钟 | `ui` 通道消息写入即 `sent` 并广播 `system.notice`；`email` / `composio` 保持 `pending` 占位（不调外部服务） | 只处理 pending；每次最多 100 条 |
 | `look_around` | 每天 09:00（另有项目级按需） | 确定性只读巡检：读当前版本/Issue/工单/卡片/定时摘要，出 `suggestion_chips` 卡；不改业务状态、不调 LLM | 结果幂等由卡片/事件路径保证 |
 | Procrastinate 周期任务 | 各任务 `periodic_id` | 跨副本只需启动多个 worker | 依赖 `procrastinate_periodic_defers` 唯一约束 `(task_name, periodic_id, defer_timestamp)` + `ON CONFLICT DO NOTHING`（T0 证据：`docs/implementation/spikes/T0-02.md`） |
 
-> 多 worker / 多副本的 run 并发准入（owner 2 / 全局 4，进程内信号量）见 [`limits.md`](limits.md)；失效重投靠 `queued` 状态与幂等任务。
+> 多 worker / 多副本的 run 并发准入（owner 2 / 全局 4，进程内信号量）见 [`limits.md`](limits.md)；失效重投靠 `queued` 状态与幂等任务。幂等任务配置有界异常重试（`RetryStrategy(max_attempts=3, wait=2, linear_wait=2)`，`auto_name` 保持 `retry=0`），SIGKILL 留下的 `doing` job 由 `recover_stalled_jobs` 周期回收。
 
 ---
 

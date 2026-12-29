@@ -23,10 +23,23 @@ from typing import Any
 
 from procrastinate import JobContext
 from procrastinate.exceptions import AlreadyEnqueued
+from procrastinate.retry import RetryStrategy
 
 from app.worker.app import get_defer_app, get_worker_app
 
 logger = logging.getLogger("super_atoms.worker.tasks")
+
+# Idempotent worker tasks are retried a bounded number of times on unexpected
+# exceptions (linear backoff 2s, 4s, 6s). auto_name keeps retry=0 because a
+# failed naming attempt leaves the placeholder name untouched.
+TASK_RETRY_MAX_ATTEMPTS = 3
+TASK_RETRY_WAIT_SECONDS = 2
+TASK_RETRY_LINEAR_SECONDS = 2
+IDEMPOTENT_RETRY = RetryStrategy(
+    max_attempts=TASK_RETRY_MAX_ATTEMPTS,
+    wait=TASK_RETRY_WAIT_SECONDS,
+    linear_wait=TASK_RETRY_LINEAR_SECONDS,
+)
 
 app = get_worker_app()
 # Enqueue-only app backed by SyncPsycopgConnector; never the worker async app.
@@ -88,7 +101,7 @@ async def ping(context: JobContext, message: str = "pong", delay: float = 0.0) -
     return f"pong:{message}"
 
 
-@app.task(name="process_inbox", pass_context=True)
+@app.task(name="process_inbox", pass_context=True, retry=IDEMPOTENT_RETRY)
 def process_inbox(context: JobContext, inbox_event_id: str) -> str:
     from app.worker.inbox_processor import process_inbox_event
 
@@ -106,7 +119,7 @@ def process_inbox(context: JobContext, inbox_event_id: str) -> str:
     return f"process_inbox:{inbox_event_id}:{outcome}"
 
 
-@app.task(name="run_ticket_attempt", pass_context=True)
+@app.task(name="run_ticket_attempt", pass_context=True, retry=IDEMPOTENT_RETRY)
 def run_ticket_attempt(
     context: JobContext,
     ticket_id: str,
@@ -129,7 +142,7 @@ def run_ticket_attempt(
     return f"run_ticket_attempt:{ticket_id}:{outcome}"
 
 
-@app.task(name="resume_requirement", pass_context=True)
+@app.task(name="resume_requirement", pass_context=True, retry=IDEMPOTENT_RETRY)
 def resume_requirement(context: JobContext, request_id: str) -> str:
     from app.worker.attempt import resume_requirement as resume
 
@@ -147,7 +160,7 @@ def resume_requirement(context: JobContext, request_id: str) -> str:
     return f"resume_requirement:{request_id}:{outcome}"
 
 
-@app.task(name="cancel_ticket", pass_context=True)
+@app.task(name="cancel_ticket", pass_context=True, retry=IDEMPOTENT_RETRY)
 def cancel_ticket(
     context: JobContext,
     ticket_id: str,
@@ -170,7 +183,7 @@ def cancel_ticket(
     return f"cancel_ticket:{ticket_id}:{outcome}"
 
 
-@app.task(name="build_version", pass_context=True)
+@app.task(name="build_version", pass_context=True, retry=IDEMPOTENT_RETRY)
 def build_version(
     context: JobContext,
     version_id: str,
@@ -220,7 +233,7 @@ def build_version(
     return f"build_version:{version_id}:{outcome.build_id}:{outcome.status}"
 
 
-@app.task(name="retry_card_action", pass_context=True)
+@app.task(name="retry_card_action", pass_context=True, retry=IDEMPOTENT_RETRY)
 def retry_card_action(
     context: JobContext,
     card_id: str,
@@ -244,7 +257,7 @@ def retry_card_action(
     return f"retry_card_action:{card_id}:{retry_target}:{outcome}"
 
 
-@app.task(name="run_eval", pass_context=True)
+@app.task(name="run_eval", pass_context=True, retry=IDEMPOTENT_RETRY)
 def run_eval(context: JobContext, run_id: str) -> str:
     from app.worker.eval_runner import run_eval as execute
 
@@ -262,7 +275,7 @@ def run_eval(context: JobContext, run_id: str) -> str:
     return f"run_eval:{run_id}:{outcome.get('status')}"
 
 
-@app.task(name="asset_job", pass_context=True)
+@app.task(name="asset_job", pass_context=True, retry=IDEMPOTENT_RETRY)
 def asset_job(context: JobContext, job_id: str) -> str:
     from app.worker.asset_jobs import process_asset_job
 
@@ -362,7 +375,15 @@ def enqueue_run_ticket_attempt(
             delay_seconds=delay_seconds,
             **kwargs,
         )
-    return _defer(run_ticket_attempt, "run_ticket_attempt", **kwargs)
+    # Per-ticket queueing lock on the immediate path: duplicate follow-up /
+    # retry enqueues collapse into one waiting job; the DB run claim fences
+    # concurrent execution.
+    return _defer(
+        run_ticket_attempt,
+        "run_ticket_attempt",
+        queueing_lock=f"run_ticket_attempt:{ticket_id}",
+        **kwargs,
+    )
 
 
 def enqueue_resume_requirement(request_id: str) -> int | None:
@@ -399,7 +420,12 @@ def enqueue_build_version(
 
 
 def enqueue_asset_job(job_id: str) -> int | None:
-    return _defer(asset_job, "asset_job", job_id=job_id)
+    return _defer(
+        asset_job,
+        "asset_job",
+        queueing_lock=f"asset_job:{job_id}",
+        job_id=job_id,
+    )
 
 
 def enqueue_retry_card_action(

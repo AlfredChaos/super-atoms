@@ -19,7 +19,7 @@
 | W10-9 | [`09-persona-ux-test.md`](09-persona-ux-test.md) | 人物志 UX 测试（线上站点） | #104 | 多角色线上走查、缺陷与截图证据 |
 | W10-10 | [`10-doc-drift.md`](10-doc-drift.md) | 文档 vs 实现一致性核对 | #105 | 26 条差异 D01–D26（API 契约、工程常量、部署手册、ADR 状态、README 文案） |
 
-> 总览与遗留清单见 [`SUMMARY.md`](SUMMARY.md)（本轮已修项 + 仍存在缺陷/后续迭代列表）。
+> 总览与遗留清单见 [`SUMMARY.md`](SUMMARY.md)（本轮已修项 + 仍存在缺陷/后续迭代列表）；P1 / P2 结构化跟踪表见 [`follow-ups.md`](follow-ups.md)（含 §0 密钥泄露风险确认与修复结果）。
 
 ## 2. 证据目录
 
@@ -39,6 +39,7 @@
 | #108 W10-FIX-C | 状态/完整性：Milo `update_issue(status=done)` 拒绝、dispatch 幂等、eval 全局写、依赖锁、request_hash | issue #108 |
 | #109 W10-FIX-D | 沙箱/基础设施加固 + SSE 重连 | issue #109 |
 | #110 W10-FIX-E | 文档与 OpenAPI 契约对齐（本目录 D01–D26 的文档侧修复） | issue #110 |
+| #111 SEC-LIVE | 公网演示 `fc27a49` 仍暴露 F-01（#106 修复未部署）——紧急部署 `1ba2633` + 复核 | issue #111 |
 
 ## 4. 使用方式
 

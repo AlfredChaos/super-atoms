@@ -1,12 +1,12 @@
 # GATE-FINAL 最终门禁结论（issue #36）
 
 > **日期**：2026-12-28 · **对应 issue**：[GitHub #36](https://github.com/AlfredChaos/super-atoms/issues/36)（GATE-FINAL）
-> **最终验证对象**：生产 `https://super-atoms.alfred-develop.online` 部署于 **`main@741543e`**（[`deploy.md`](deploy.md) §17；前置 `main@4580a4c` §16）；仓库当前 `main == origin/main == d000458`（`741543e` 的部署记录合并，代码与 `741543e` 相同）。
+> **最终验证对象**：生产 `https://super-atoms.alfred-develop.online` 部署于 **`main@741543e`**（[`deploy-log.md`](deploy-log.md) §17；前置 `main@4580a4c` §16）；仓库当前 `main == origin/main == d000458`（`741543e` 的部署记录合并，代码与 `741543e` 相同）。
 > **最终结论**：**GO（带残余风险）** — 见 **§9**（2026-12-28 终态复核）。真实 LLM 主链 E2E 已在生产 `4580a4c` 通过一次（#52，[`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)）；线上只读检查通过；残余风险与 owner 待办见 §9.4/§9.6。**§1–§8 为首轮（非 LLM）终检历史记录，保留当时的验证对象与证据；状态以上述最终结论与 §9 为准。**
-> **首轮验证对象（历史）**：`AlfredChaos/super-atoms` 的 `main@805a10a`；当时线上部署 `d5457c0`（[`deploy.md`](deploy.md) §14）。首轮分支 `gate-final`（base `main@805a10a`）；本次终态复核分支 `gate-final-2`（base `origin/main@d000458`，只改文档，不改业务代码）。
+> **首轮验证对象（历史）**：`AlfredChaos/super-atoms` 的 `main@805a10a`；当时线上部署 `d5457c0`（[`deploy-log.md`](deploy-log.md) §14）。首轮分支 `gate-final`（base `main@805a10a`）；本次终态复核分支 `gate-final-2`（base `origin/main@d000458`，只改文档，不改业务代码）。
 > **基线同步**：`main == origin/main == d000458`（本次未 push / 未开 PR）。
 > **任务约束（最终复核）**：不改 `app/`、`frontend/`、`builder_sandbox/`、`tests/`、`alembic/`、`deploy/`，不调用真实 LLM/Composio，不改 Secret，不 push/PR，不改飞书；只做文档更新、只读线上检查与仓库静态扫描。
-> **证据**：真实 LLM 线上 E2E [`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)（#52，20 张截图 + `checks.json` 等）；部署 [`deploy.md`](deploy.md) §16（`4580a4c`）与 §17（`741543e`）及 [`evidence/w4/followup-deploy/smoke.txt`](evidence/w4/followup-deploy/smoke.txt)；首轮本地终检 [`evidence/final/gate-final-verification.md`](evidence/final/gate-final-verification.md) 与 [`evidence/final/gate-final/`](evidence/final/gate-final/)。
+> **证据**：真实 LLM 线上 E2E [`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)（#52，20 张截图 + `checks.json` 等）；部署 [`deploy-log.md`](deploy-log.md) §16（`4580a4c`）与 §17（`741543e`）及 [`evidence/w4/followup-deploy/smoke.txt`](evidence/w4/followup-deploy/smoke.txt)；首轮本地终检 [`evidence/final/gate-final-verification.md`](evidence/final/gate-final-verification.md) 与 [`evidence/final/gate-final/`](evidence/final/gate-final/)。
 
 ## 0. 门禁摘要
 
@@ -90,7 +90,7 @@
 | `GET /health/live` | **200** `{"status":"alive","service":"super-atoms"}` |
 | `GET /` + 静态资源 | **200** `text/html` 601 B（`<title>Super Atoms</title>`、`<div id="root">`、入口 `/assets/index-nHXdp7Cn.js`、`HSTS` 头）；入口 JS **200** `text/javascript` **390,049 B**（与 W3-02 构建产物一致） |
 | 404 / 401 基线 | `/skills/foo` **404** `not_found`；`/api/nope` **404** `not_found`；无 Cookie `GET /api/projects` **401** `unauthenticated`；dashboard Host `GET /api/apps/foo/state` **404** `namespace_host_mismatch` |
-| `pv-*` / `<slug>` 子域路由 | **复用 [`deploy.md`](deploy.md) §14.3 的复测记录**（d5457c0 部署 smoke，seed 前置版本，非 LLM）：`preview_url=https://pv-f87c4a3f39241627.alfred-develop.online` `/` 200（CSP/nosniff/no-store、无 `Set-Cookie`）、`/sdk.js` 200、atomsdb PUT/GET 200（错误 namespace 404 `namespace_host_mismatch`）；发布 `w304-smoke-53015f` 后 `https://w304-smoke-53015f.alfred-develop.online` `/` 200、`/sdk.js`/`/assets/app.js` 200、atomsdb PUT/GET/LIST 200 并持久化。**本次线上复测**：未知 `pv-nonexistent-gatefinal.alfred-develop.online` 与 `nonexistent-gatefinal.alfred-develop.online` 均 **404 `app_not_found`**（JSON） |
+| `pv-*` / `<slug>` 子域路由 | **复用 [`deploy-log.md`](deploy-log.md) §14.3 的复测记录**（d5457c0 部署 smoke，seed 前置版本，非 LLM）：`preview_url=https://pv-f87c4a3f39241627.alfred-develop.online` `/` 200（CSP/nosniff/no-store、无 `Set-Cookie`）、`/sdk.js` 200、atomsdb PUT/GET 200（错误 namespace 404 `namespace_host_mismatch`）；发布 `w304-smoke-53015f` 后 `https://w304-smoke-53015f.alfred-develop.online` `/` 200、`/sdk.js`/`/assets/app.js` 200、atomsdb PUT/GET/LIST 200 并持久化。**本次线上复测**：未知 `pv-nonexistent-gatefinal.alfred-develop.online` 与 `nonexistent-gatefinal.alfred-develop.online` 均 **404 `app_not_found`**（JSON） |
 | GHCR 匿名拉取（d5457c0） | 无凭据 token 拉 manifest：`super-atoms-web:d5457c0…` **HTTP 200** digest `sha256:16d3edb581567f9fcc621c9049d9dd320c4c2d44b549c834ba43e75369f87bcc`；`super-atoms-sandbox:d5457c0…` **HTTP 200** digest `sha256:26776f9a18d51d9d6bcea5cb80911c7aeec6933327d7e758f53e8756f7217cda`（均与 §14.1 一致） |
 | 线上 SHA 与 repo 一致性（首轮） | 首轮时线上部署 `d5457c0` = `main` 在 W3-02 合并后的代码 SHA；当时 `main`/`origin/main` 为 `805a10a`，`git diff --name-only d5457c0..805a10a` 仅部署记录文档（无代码差异）。**最终**：线上 `741543e`，仓库 `d000458` 仅合并 `741543e` 部署记录（§9.1） |
 | 线上负向（Provider 缺失 503） | **未在线上执行**（需改线上配置/Secret，禁止）；由离线测试与 doctor 负向用例覆盖，线上状态 `[未验证]`（与 §14.4 一致） |
@@ -150,7 +150,7 @@
 
 | # | 交付物/检查 | 状态 | 证据/说明 |
 |---|---|---|---|
-| 1 | 线上可测试链接 | **PASS** | <https://super-atoms.alfred-develop.online>；生产 `main@741543e`（[`deploy.md`](deploy.md) §17）；`/health/ready` 200 四 ok，系统 Provider `openai_like` / `deepseek-v4.1-flash`；真实 LLM 主链 E2E 已在生产 `4580a4c` 通过一次（#52） |
+| 1 | 线上可测试链接 | **PASS** | <https://super-atoms.alfred-develop.online>；生产 `main@741543e`（[`deploy-log.md`](deploy-log.md) §17）；`/health/ready` 200 四 ok，系统 Provider `openai_like` / `deepseek-v4.1-flash`；真实 LLM 主链 E2E 已在生产 `4580a4c` 通过一次（#52） |
 | 2 | GitHub public 源码 | **PASS** | <https://github.com/AlfredChaos/super-atoms>；visibility PUBLIC；`main == origin/main == d000458`（`741543e` 部署记录合并，代码相同；本次未 push） |
 | 3 | README/DESIGN | **PASS（终态已按 §9 更新过时行）** | `README.md` + `docs/proposal.md` + `docs/architecture/README.md` + `docs/adr/README.md` + `docs/api/README.md`；链接检查见 §9.3 |
 | 4 | 评测报告 | **PASS** | `docs/eval-report.md`（mock 指标不变且明确标注；§8 单独记录生产真实 LLM E2E 通过，不编造真实 LLM 套件数字）；原始输出 `evidence/w3/eval-mock.json` + `logs/eval-mock.txt` |
@@ -181,7 +181,7 @@
 | 安全与限额说明 | 匿名 owner Cookie（HttpOnly/Secure/SameSite=Lax/无 Domain）、Origin+CSRF、跨 owner 404、应用子域隔离/CSP、沙箱无 DB/密钥/外网、连接器默认拒绝+写审批、Webhook HMAC+64KB、上传白名单/大小限制；产品级限流/预算拦截未实现（README §7）。 |
 | 许可 / 第三方声明 | MIT（`LICENSE`）；第三方依赖与 shadcn/ui、AI Elements 复制组件许可见 `THIRD_PARTY_NOTICES.md`；独立项目，非 DeepWisdom/Atoms 官方，未使用其品牌资产。 |
 | AI 工具账单截图（可选加分） | 由 owner 按实际使用情况补充；仓库不含账单/账户信息。 |
-| 已知限制/备注 | 线上部署 `main@741543e`（`deploy.md` §17；前置 `4580a4c` §16）；仓库头 `d000458` 仅合并部署记录。真实 LLM 主链 E2E 已在生产 `4580a4c` 通过一次（#52，仅 1 次生成 + 1 次闲聊，额度有限）；仍未验证：真实 Composio、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上（仅离线测试）、真实 LLM Eval 套件与 `planned` 套件；未配置的服务显式失败，不伪造成功；SRE 待办（§5.4）待 owner 处理。 |
+| 已知限制/备注 | 线上部署 `main@741543e`（`deploy-log.md` §17；前置 `4580a4c` §16）；仓库头 `d000458` 仅合并部署记录。真实 LLM 主链 E2E 已在生产 `4580a4c` 通过一次（#52，仅 1 次生成 + 1 次闲聊，额度有限）；仍未验证：真实 Composio、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上（仅离线测试）、真实 LLM Eval 套件与 `planned` 套件；未配置的服务显式失败，不伪造成功；SRE 待办（§5.4）待 owner 处理。 |
 
 **Owner 待办（提交前；终态）**：
 1. ✅ **item 137 已解决**（首轮待办）：owner 选定 `opencode-go-gmail`（`openai_like` / `deepseek-v4.1-flash`，#43 / `03b0701`），真实 LLM 线上主链 E2E 已在生产 `4580a4c` 通过（#52）；#50/#51、#53、#47 已修复部署。
@@ -209,12 +209,12 @@
 
 | 项 | 值 |
 |---|---|
-| 线上站点 | `https://super-atoms.alfred-develop.online`，生产部署 **`main@741543e`**（[`deploy.md`](deploy.md) §17；`/health/ready` 200，`database/migrations/system_provider/asset_store` 全 `ok`，`system_default` = `adapter=openai_like, default_model=deepseek-v4.1-flash`） |
+| 线上站点 | `https://super-atoms.alfred-develop.online`，生产部署 **`main@741543e`**（[`deploy-log.md`](deploy-log.md) §17；`/health/ready` 200，`database/migrations/system_provider/asset_store` 全 `ok`，`system_default` = `adapter=openai_like, default_model=deepseek-v4.1-flash`） |
 | 仓库 | `main == origin/main == d000458`（合并 `gate-final-2` 的基线；`d000458` 仅合并 `741543e` 的部署记录，代码与 `741543e` 相同）；本次分支 `gate-final-2` 只改文档，未 push / 未开 PR |
-| 前置生产 | `main@4580a4c`（[`deploy.md`](deploy.md) §16）：真实 LLM E2E 执行时所在版本 |
+| 前置生产 | `main@4580a4c`（[`deploy-log.md`](deploy-log.md) §16）：真实 LLM E2E 执行时所在版本 |
 | LLM Provider | owner item 137 选定 `opencode-go-gmail` 自定义 OpenAI 兼容 provider（`base_url https://opencode.ai/inference/go/v1`，模型 `deepseek-v4.1-flash`，必需头 `x-opencode-session` 经 `SYSTEM_LLM_EXTRA_HEADERS` 注入 ConfigMap/Secret；#43 / merge `03b0701`） |
 | 真实 LLM E2E 证据 | [`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)（issue #52，已关闭）：`checks.json`、`final-state.json`、`d2-before/after-reload.json`、`ui-timeline.json` 与 20 张截图 |
-| 部署与冒烟证据 | [`deploy.md`](deploy.md) §16（`4580a4c`）与 §17（`741543e`）；[`evidence/w4/followup-deploy/smoke.txt`](evidence/w4/followup-deploy/smoke.txt)、[`evidence/w4/fix-deploy/smoke.txt`](evidence/w4/fix-deploy/smoke.txt) |
+| 部署与冒烟证据 | [`deploy-log.md`](deploy-log.md) §16（`4580a4c`）与 §17（`741543e`）；[`evidence/w4/followup-deploy/smoke.txt`](evidence/w4/followup-deploy/smoke.txt)、[`evidence/w4/fix-deploy/smoke.txt`](evidence/w4/fix-deploy/smoke.txt) |
 
 ### 9.2 最终验收结果（issue #36 验收标准对照）
 

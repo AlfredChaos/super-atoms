@@ -1,6 +1,6 @@
 # 7. 部署视图
 
-> **对应 ARC42 §7**；上游依据：`docs/proposal.md` v0.5 §6.9/§10、ADR-0004–0016、API [`docs/api/`](../api/README.md)。环境细节（namespace、IngressClass、实例规格、存储）以 T0 SRE 实测为准。**P0 不部署对象存储，媒体资产使用本地目录/共享 PVC（ADR-0010）；原型 v03/v04 复核与缺口关闭见附录 A。**
+> **对应 ARC42 §7**；上游依据：`docs/proposal.md` v1.0 §6.9/§10、ADR-0004–0020、API [`docs/api/`](../api/README.md)。环境细节（namespace、IngressClass、实例规格、存储）以 T0 SRE 实测为准。**P0 不部署对象存储，媒体资产使用本地目录/共享 PVC（ADR-0010）；原型 v03/v04 复核与缺口关闭见附录 A。**
 
 ## 7.1 部署拓扑
 

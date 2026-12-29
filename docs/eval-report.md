@@ -143,14 +143,14 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 - **本次原始输出**：[`implementation/evidence/w3/eval-mock.json`](implementation/evidence/w3/eval-mock.json)。
 - **W2 门禁同一命令的历史证据**：[`implementation/evidence/w2/logs/eval-mock.txt`](implementation/evidence/w2/logs/eval-mock.txt)（`main@1f1dbff`，运行 ID `86723632-ab06-4f4a-a679-fecbccaa71e4` / `b9036b8b-d4bf-4a55-9d1e-58c40230609d`，相同 mock 指标与门禁，exit 0）。两轮结果一致，说明逗号分隔套件与 mock 运行可复现。
 - **套件/指标/API 定义**：[`api/08-eval-feedback.md`](api/08-eval-feedback.md)、`app/eval/suites.py`、`app/eval/metrics.py`、`app/eval/runner.py`。
-- **真实 LLM 线上 E2E 证据**：[`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（#52）；部署记录 [`implementation/deploy.md`](implementation/deploy.md) §16–§17。
+- **真实 LLM 线上 E2E 证据**：[`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（#52）；部署记录 [`implementation/deploy-log.md`](implementation/deploy-log.md) §16–§17。
 - **复现注意**：不要复用线上数据库；用临时库或本地一次性 PostgreSQL，并在结束后停止/删除临时库。运行 `app.db setup` 后再执行 Eval CLI。
 
 ## 8. 真实 LLM 线上 E2E（非 Eval 套件，单独证据）
 
 > **与上面 mock 指标分开看**：这一节记录生产站点的一次真实 LLM 端到端旅程，**不是** `triage-20`/`judge-12` 套件运行，也没有产出任何真实 LLM 的套件指标。
 
-- **时间/对象**：2026-12-28，生产 `https://super-atoms.example.com`，部署 `main@4580a4c`（[`implementation/deploy.md`](implementation/deploy.md) §16）；原始证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（issue #52，已关闭）。
+- **时间/对象**：2026-12-28，生产 `https://super-atoms.example.com`，部署 `main@4580a4c`（[`implementation/deploy-log.md`](implementation/deploy-log.md) §16）；原始证据 [`implementation/evidence/w4/e2e-retest/README.md`](implementation/evidence/w4/e2e-retest/README.md)（issue #52，已关闭）。
 - **Provider**：owner item 137 选定的 `opencode-go-gmail` 自定义 OpenAI 兼容 provider（`openai_like`，`deepseek-v4.1-flash`；#43 / merge `03b0701`）。
 - **真实调用规模**：只跑了 **1 次真实生成 + 1 次 Milo 闲聊**（`你好`），未重试，未做多次采样；模型额度/限流有限且未做产品级控制。
 - **通过项**：
@@ -159,5 +159,5 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
   - 中途刷新（D2）：刷新前后 13→13 步、步骤 key 0 丢失；终态 41 步 / 4 轮全部可见。
   - 终态 UI（D3）：无运行中指示、无 STOP、无 working 步骤。
   - 预览/发布/atomsdb：预览 iframe 渲染待办应用；发布 `w4-retest-oky4`；全新无 Cookie 浏览器上下文可添加/勾选/删除待办并跨刷新持久。
-- **后续修复**：#50/#51（D1/D2/D3）随 `4580a4c` 部署；#53 活动卡状态文案随 `741543e` 部署（[`deploy.md`](implementation/deploy.md) §17）。
+- **后续修复**：#50/#51（D1/D2/D3）随 `4580a4c` 部署；#53 活动卡状态文案随 `741543e` 部署（[`deploy-log.md`](implementation/deploy-log.md) §17）。
 - **仍未验证**：真实 LLM 在 Eval 套件上的指标、多次生成的稳定性与延迟分布、真实 Composio OAuth/连接器、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上行为。

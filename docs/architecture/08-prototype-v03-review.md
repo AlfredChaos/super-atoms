@@ -1,6 +1,6 @@
 # 附录 A：原型 v03/v04 对齐复核与缺口关闭（2026-12-28）
 
-> **性质**：对 ARC42 主文档（v1.4）与 `docs/proposal.md` v0.5 的原型复核补充；与主文档冲突时，以本附录引用的 ADR-0010–0016 为准（全部 Accepted）与 [`docs/api/`](../api/README.md) 为准。本附录保留 A.1–A.6 的原型差异记录，并在 A.7 给出 2026-12-28 架构缺口关闭清单。  
+> **性质**：对 ARC42 主文档与 `docs/proposal.md` v1.0 的原型复核补充；与主文档冲突时，以本附录引用的 ADR-0010–0016 为准（全部 Accepted）与 [`docs/api/`](../api/README.md) 为准。本附录保留 A.1–A.6 的原型差异记录，并在 A.7 给出 2026-12-28 架构缺口关闭清单。  
 > **依据**：`prototype/CONCEPT.md`、`prototype/direction-g.html`、`prototype/screenshots/*`；ADR-0010–0016；API 文档；浏览器实测（1440×900 与 1248×784）中的死按钮/差异项。
 
 ## A.1 原型 v03 相对基线的新增面

@@ -173,8 +173,11 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 
 ## 文档
 
+> 先看 [`docs/README.md`](docs/README.md)：文档地图、权威来源与阅读路径。
+
 | 文档 | 内容 |
 |---|---|
+| [`docs/README.md`](docs/README.md) | **文档地图**：哪份文档回答什么问题、阅读路径、维护约定 |
 | [`docs/architecture/README.md`](docs/architecture/README.md) | ARC42 + C4 架构基线（上下文 / 容器 / 组件 / 数据模型 / 运行时 / 部署 / 安全 / 质量） |
 | [`docs/api/README.md`](docs/api/README.md) | API 契约 v1.0 总览与分册索引 |
 | [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0020 |

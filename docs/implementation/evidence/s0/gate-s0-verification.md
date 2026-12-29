@@ -201,14 +201,14 @@ uvicorn 启动参数：`DATABASE_URL=…/super_atoms`、`DATA_DIR=<worktree>/.tm
 
 响应头：`server: cloudflare`、`strict-transport-security: max-age=31536000; includeSubDomains`、`x-request-id`。无密钥或连接串出现在记录中。
 
-### 8.3 部署与 blocker 关闭证据（来自 `docs/implementation/deploy.md §12`）
+### 8.3 部署与 blocker 关闭证据（来自 `docs/implementation/deploy-log.md §12`）
 
 - 部署对象 `main@a92b532`，GHCR 镜像 `ghcr.io/alfredchaos/super-atoms-web:a92b532f9f86c0b60ba104b45af56358e1bed55c` 与 `…-sandbox:a92b532f9f86c0b60ba104b45af56358e1bed55c`（public）；`web`、`worker`、`builder-sandbox` 1/1 Ready；`web`/`sandbox` 内部健康检查 200；T0-04 `hello-*` 资源已清理；迁移 Job 可重入（`alembic: head; procrastinate: installed` → `already-present`）。
 - B-1 CLOSED：`3c67708` + CI `52179049126` / `52180996537` 四个 job 全绿。
-- B-2 CLOSED：`2821f67`（warm-cache 148 packument / 55 tarball，干净缓存 `warm-cache` → `npm test` 69 passed / 0 failed；部署 Pod 内无锁 `npm install --offline --package-lock=false` 成功，`deploy.md §12.7`）。
+- B-2 CLOSED：`2821f67`（warm-cache 148 packument / 55 tarball，干净缓存 `warm-cache` → `npm test` 69 passed / 0 failed；部署 Pod 内无锁 `npm install --offline --package-lock=false` 成功，`deploy-log.md §12.7`）。
 - B-3 CLOSED：`836e3c5` + CI `images` 成功构建并推送镜像；线上 `builder-sandbox` 容器 `/healthz` 200（`chromium=ok`）。
-- 线上容器内 S-2 验证：合法 PNG 通过；`public/assets/x.html` + `text/html` 被拒（HTTP 400 `bad_request`，`deploy.md §12.7`）。
-- 部署记录非阻塞观察：web 日志在每次响应后有 uvicorn access logger 的 `--- Logging error ---`（`SecretRedactionFilter` 将 `record.args` 置 `None`，请求仍 200、结构化 JSON 日志正常）；归 S1 日志修复，不阻塞 GATE-S0（`deploy.md §12.5`）。
+- 线上容器内 S-2 验证：合法 PNG 通过；`public/assets/x.html` + `text/html` 被拒（HTTP 400 `bad_request`，`deploy-log.md §12.7`）。
+- 部署记录非阻塞观察：web 日志在每次响应后有 uvicorn access logger 的 `--- Logging error ---`（`SecretRedactionFilter` 将 `record.args` 置 `None`，请求仍 200、结构化 JSON 日志正常）；归 S1 日志修复，不阻塞 GATE-S0（`deploy-log.md §12.5`）。
 
 ### 8.4 复评后仍为未验证/保留项
 

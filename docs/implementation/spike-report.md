@@ -241,8 +241,8 @@
 
 ### 2.2 DB 基线
 
-- **冻结结论**：领域表以 [`architecture §5.4.4`](../architecture/03-building-blocks.md) 表清单与 §5.4.5 映射为基线，由自有 Alembic 管理，归属与 `S1-01` 范围一致（`projects`、`agent_definitions`、`provider_configs`、`conversations`、`messages`、`message_attachments`、`cards`、`requests`、`inbox_events`、`decisions`、`tickets`、`assignments`、`versions`、`builds`、`artifacts`、`policies`、`memory_files`、`project_events`、`app_state`、`schedules`、`webhook_endpoints`、`issues`/`issue_dependencies`、`conversation_agents`、`skill_catalog`/`owner_skills`/`skill_files`/`agent_skill_bindings`、`assets`/`asset_jobs`/`canvas_items`/`canvas_groups`/`version_assets`、`tool_calls`/`llm_calls`、`feedback`/`eval_runs`/`eval_disagreements`、`connector_accounts`/`agent_tool_grants`、`outbox_messages` 等）。关键约束：owner 隔离（`owner_token_hash`）、唯一/幂等键（默认项目唯一、`inbox_events.dedupe_key`、`(version_id, build_id)`、画布节点 `(project_id,item_type,ref_id)`、`requests` 回答按 `request_id`）、`project_events.seq bigserial` 项目内单调。框架表隔离：Agno 显式 schema `agno`（18 张 `agno_*` 表），Alembic 过滤 `agno_*`/非 `public`；Procrastinate 装 `public`，Alembic `include_name` 过滤 `procrastinate_*`；Procrastinate `apply_schema` 存在性检查 + advisory lock；迁移顺序先 Alembic 后启动 Agno 惰性 provision。
-- **证据来源**：[`architecture §5.4.4–5.4.6`](../architecture/03-building-blocks.md)、T0-01 §4.7、T0-02 §4.1/§4.2、[`plan.md`](plan.md) §4.2/§4.3。
+- **冻结结论**：领域表以 [`architecture §5.4.4`](../architecture/03-data-model.md) 表清单与 §5.4.5 映射为基线，由自有 Alembic 管理，归属与 `S1-01` 范围一致（`projects`、`agent_definitions`、`provider_configs`、`conversations`、`messages`、`message_attachments`、`cards`、`requests`、`inbox_events`、`decisions`、`tickets`、`assignments`、`versions`、`builds`、`artifacts`、`policies`、`memory_files`、`project_events`、`app_state`、`schedules`、`webhook_endpoints`、`issues`/`issue_dependencies`、`conversation_agents`、`skill_catalog`/`owner_skills`/`skill_files`/`agent_skill_bindings`、`assets`/`asset_jobs`/`canvas_items`/`canvas_groups`/`version_assets`、`tool_calls`/`llm_calls`、`feedback`/`eval_runs`/`eval_disagreements`、`connector_accounts`/`agent_tool_grants`、`outbox_messages` 等）。关键约束：owner 隔离（`owner_token_hash`）、唯一/幂等键（默认项目唯一、`inbox_events.dedupe_key`、`(version_id, build_id)`、画布节点 `(project_id,item_type,ref_id)`、`requests` 回答按 `request_id`）、`project_events.seq bigserial` 项目内单调。框架表隔离：Agno 显式 schema `agno`（18 张 `agno_*` 表），Alembic 过滤 `agno_*`/非 `public`；Procrastinate 装 `public`，Alembic `include_name` 过滤 `procrastinate_*`；Procrastinate `apply_schema` 存在性检查 + advisory lock；迁移顺序先 Alembic 后启动 Agno 惰性 provision。
+- **证据来源**：[`architecture §5.4.4–5.4.6`](../architecture/03-data-model.md)、T0-01 §4.7、T0-02 §4.1/§4.2、[`plan.md`](plan.md) §4.2/§4.3。
 - **归属 issue**：S0-01（Alembic/Procrastinate 基础设施）、S1-01（P0 全量 schema 与约束）、各后续迁移 owner。
 
 ### 2.3 SSE 协议
@@ -260,7 +260,7 @@
 ### 2.5 run↔ticket seam
 
 - **冻结结论**：`assignments.run_id/session_id` 记录一次 Worker attempt 的 Agno run/会话；`requests.run_id/requirement_id` 关联暂停 run 与 active requirement；`tickets.issue_id` 可空（普通执行订单）、`tickets.conversation_id` 关联会话；`tool_calls`/`llm_calls` 记录 `run_id` 与（工具）`ticket_id`/`assignment_id`。领域层不 import Agno，所有 Agno 调用经 `app/agent_runtime`；恢复调用签名 `continue_run(run_id=..., session_id=..., user_id=..., requirements=[req])`，`user_id` 绑定 owner；`requests.id` 可等于 `requirement_id` 或另存列，公开 API 不暴露 `requirement_id`。幂等键：`requests` 原子 claim；消息 `chat:{message_id}`；Inbox `dedupe_key`；构建 `(version_id, build_id)`。`tickets.kind/source_type/source_id` 与对话线程关系按 architecture §5.4。
-- **证据来源**：[`architecture §5.4.5`](../architecture/03-building-blocks.md)、T0-01 §5.2、[`docs/api/03`](../api/03-conversations.md)、[`docs/api/12`](../api/12-errors-enums-schemas.md) §1 幂等、ADR-0002。
+- **证据来源**：[`architecture §5.4.5`](../architecture/03-data-model.md)、T0-01 §5.2、[`docs/api/03`](../api/03-conversations.md)、[`docs/api/12`](../api/12-errors-enums-schemas.md) §1 幂等、ADR-0002。
 - **归属 issue**：S1-01（schema）、S1-02（requests/cards）、S1-03（agent_runtime/HITL）、S1-04（ticket/assignment 链路）。
 
 ### 2.6 Provider / secret

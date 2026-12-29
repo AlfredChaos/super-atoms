@@ -1,13 +1,13 @@
 # Super Atoms — 实施计划（Implementation Plan）
 
-> **状态**：v1.0 · 2026-12-28 · 实施规划基线（尚未开始运行时实现；等负责人批准后进入 T0）。  
+> **状态**：v1.0 · 2026-12-28 规划基线；**已执行完毕**（执行结果见下方「执行终态」）。  
 > **输入**：`docs/proposal.md` v0.5、`docs/architecture/` v1.4、`docs/adr/` ADR-0001–0016、`docs/api/` v1.0、`prototype/` v03。  
 > **完整切片清单与验收**：[`issues.md`](issues.md)（38 个切片，含 Goal / Scope / Acceptance / 依赖 / 并行标记）。  
 > **DAG 与并行波次**：见本文 §6 与本目录 [README](README.md)。  
 > **跟踪状态（2026-12-28）**：Linear 工作区免费版 issue 配额已满（275/250），仅创建 **ALF-353（T0-01）** 与 **ALF-354（T0-02）**；负责人选择 **GitHub Issues** 作为其余 36 个切片的跟踪方式，已全部导入 [AlfredChaos/super-atoms Issues](https://github.com/AlfredChaos/super-atoms/issues)（#1–#36，映射见附录 A）。  
 > **T0 门禁（2026-12-28）**：GATE-T0 已完成并通过（6/6 PASS，无回退触发），契约冻结清单与汇总见 [`spike-report.md`](spike-report.md)。  
 > **约束**：24 小时墙钟硬上限（T0 = 施工开始时刻）；AI coding 并行；设计不保守，但验收与门禁证据不能省。  
-> **执行终态（2026-12-28）**：本计划已执行完毕；生产站点 `https://super-atoms.alfred-develop.online` 运行 `main@741543e`（[`deploy.md`](deploy.md) §17；前置 `4580a4c` §16），仓库 `main`/`origin/main` 为 `d000458`（仅合并部署记录，代码与 `741543e` 相同）。LLM Provider 由 owner item 137 选定为 `opencode-go-gmail`（`openai_like` / `deepseek-v4.1-flash`，#43 / `03b0701`）；真实 LLM 线上主链 E2E 已于 2026-12-28 在生产 `4580a4c` 通过一次（#52：[`evidence/w4/e2e-retest/README.md`](evidence/w4/e2e-retest/README.md)：`你好` 闲聊 + Nova→Pip 276.6s → V1 `已验证` 10/10 → 预览/发布/atomsdb 持久；D2/D3 通过）。#50/#51（D1/D2/D3）随 `4580a4c`、#53 活动卡文案随 `741543e` 部署，#47 watchdog 1800s 与 Nova 提示预算收紧。最终门禁结论 **GO（带残余风险）** 与剩余未验证项（真实 Composio、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级线上、真实 LLM Eval 套件/`planned` 套件）见 [`gate-final.md`](gate-final.md) §9；本文 §1–§8 保留原规划与历史过程，**附录 A 的状态列为导入时快照（后续已推进，最终状态以 gate-final.md 与 deploy.md 为准）**。
+> **执行终态（2026-12-28）**：本计划已执行完毕，最终门禁 **GO（带残余风险）**。完整结果、未验证项与残余风险见 [`gate-final.md`](gate-final.md) §9 与 [`retrospective.md`](../retrospective.md)；各次部署记录见 [`deploy-log.md`](deploy-log.md)。§1–§8 保留原规划口径（历史记录，不再改写）。
 
 ---
 
@@ -50,7 +50,7 @@
 |---|---|---|---|---|---|
 | **T0** Spikes + 契约冻结 | T0–T+2h | 用可丢弃 spike 验证 6 个高风险集成点；冻结 API/DB/SSE/card/run↔ticket/Provider/Host/启动脚本 | **GATE-T0**：全部 spike 有证据或书面回退，契约冻结清单勾选 | 6 路（T0-01..06） | 每项有预置回退（见 §4.3）；不一致项在 gate 记录 |
 | **S0** 脚手架 | T+2–T+4h | FastAPI+DB+Procrastinate 骨架；前端 Vite+React 19+AppShell；`builder-sandbox` 服务；CI/CD+K8s 冒烟 | **GATE-S0**：干净环境可启动所有组件 + 部署冒烟 + 集中 review | 4 路（S0-01..04） | 沙箱/部署未就绪不阻塞前端；按 T0 回退 |
-| **S1** 唯一纵向主链 | T+4–T+10h | 一条真实可演示主链：匿名首访→首页提示→Milo→Nova→构建→Pip→版本→预览→发布→atomsdb | **GATE-S1（T+10）**：verify-super-atoms 主链通过 + 集中 review/QA；无 blocker | 后端关键链（S1-01→03→04→05→06）+ 前端 S1-07 并行 + verify skill | 按 proposal §10.2 砍单；主链不过不进入 W2 |
+| **S1** 唯一纵向主链 | T+4–T+10h | 一条真实可演示主链：匿名首访→首页提示→Milo→Nova→构建→Pip→版本→预览→发布→atomsdb | **GATE-S1（T+10）**：verify-super-atoms 主链通过 + 集中 review/QA；无 blocker | 后端关键链（S1-01→03→04→05→06）+ 前端 S1-07 并行 + verify skill | 按 §8 砍单线执行；主链不过不进入 W2 |
 | **W2** 并行铺开 | T+10–T+18h | 补齐 P0：Issues、Canvas/资产、Always-on、连接器/grants、配置/技能、Eval 2.0、前端完整页面 | **GATE-W2（T+18）**：扩展 verify + 安全基线 + 集中 Code Review/QA；功能冻结范围确认 | 11 路（后端 6 + 前端 5）+ 前置依赖 | 未完成项明确 deferred；功能冻结 T+21 |
 | **W3** 加固与交付 | T+18–T+24h | 安全/隔离测试、P0 bugfix、UX/性能打磨、最终部署、文档/Eval 报告/演示脚本 | **GATE-FINAL**：verify 全量 + review/QA 签字 + 提交材料检查 | 4 路（W3-01..04） | T+21 冻结功能；T+24 提交 |
 
@@ -441,24 +441,15 @@ flowchart LR
 
 > **门禁评审执行**：GATE-S1/W2/FINAL 由 Conductor 组织 Reviewer + QA（可用 Orca worker 或 bot）；GATE-T0/S0 至少由 Conductor 自检 + 一次集中 review。所有 findings 必须分诊（fix now / 下一阶段 issue / defer 有 owner & 期限）；零发现不新建 issue。
 
-### 7.3 质量场景映射（architecture §10.2）
+### 7.3 质量场景映射
 
-| 场景 | 关键质量 | 主要在哪个门禁/issue 验证 |
-|---|---|---|
-| Q1 完整交付 | 生成→构建→验证→预览→发布 | S1-05/06/07 + GATE-S1 |
-| Q2 安全隔离 | 跨 owner / 应用页读不到 dashboard token | W3-01 + GATE-W2（基线） |
-| Q3 可恢复性 | HITL 暂停后 worker 崩溃重启继续 | T0-01 + S1-03 + GATE-S1 |
-| Q4 故障处理 | 沙箱失败结构化错误 + 修复≤2 轮 | S1-05 + W3-02 |
-| Q5 安全写入 | 写工具必须审批，未批准写入=0 | W2-04 + W3-01 + GATE-W2 |
-| Q6 可审计 | 事件→决策→Ticket→run→Eval 可追溯 | S1-03/04/05 + W2-06 |
-| Q7 可演化 | 改 prompt/rubric 跑回归，门禁阻断 | W2-06 + GATE-W2 |
-| Q8 可用性 | 队列/构建中可停止；SSE 重连补事件 | S1-02/07 + W3-02 |
-| Q9 资产一致性 | 删画布节点不影响已发布版本；被引用资产归档 | W2-02 + W3-01 |
-| Q10 授权正确性 | 授权 A 可用、未授权 B 不可见 | W2-04 + W3-01 |
-| Q11 会话可靠性 | 运行中连发按序、无丢失、STOP 保 draft | S1-02 + W3-01/02 |
-| Q12 首访可用性 | 无痕首次无需 key 即可生成 | S1-01 + GATE-S1 + W3-04 |
-| Q13 版本边界 | 恢复生成新版本不发布；预览可轮换/关闭 | S1-06 + GATE-S1 + W3-01 |
-| Q14 画布一致性 | 并发拖动 409 重取；删节点不删资产 | W2-02 + W2-F1 + W3-01 |
+质量场景 Q1–Q14 的定义与当前验证状态见 [architecture §10.2](../architecture/06-decisions-quality.md)；门禁与切片对应关系见 §7.2 与本表：
+
+| 门禁 | 覆盖场景 |
+|---|---|
+| GATE-S1 | Q1 完整交付、Q3 可恢复性、Q12 首访可用性、Q13 版本边界 |
+| GATE-W2 | Q2 安全隔离、Q5 安全写入、Q7 可演化、Q9–Q11、Q14 |
+| GATE-FINAL | Q1–Q14 全量回归与残余风险确认 |
 
 ### 7.4 测试与命令约定（实现时按此）
 
@@ -478,7 +469,7 @@ flowchart LR
 | 多文件生成质量/修复失控 | build-5 首次通过率低、修复轮数高 | starter + 白名单 + 修复 ≤2 + 静态多文件兜底 | S1-05/W3-02 |
 | 沙箱逃逸/资源耗尽 | 超时/拒绝样本失败 | 无 DB/无密钥/无外网/非 root/限制；P2 microVM | S0-03/W3-01 |
 | 通配 TLS/Ingress 不通 | 子域证书/路由失败 | 主域 path 回退（文档安全降级） | T0-04/S0-04 |
-| 24h 并行集成漂移 | T+10 主链未通 | 契约冻结 + 类型/接口测试 + 砍单线（proposal §10.2） | GATE-S1 |
+| 24h 并行集成漂移 | T+10 主链未通 | 契约冻结 + 类型/接口测试 + 砍单线（§8） | GATE-S1 |
 | 匿名公网无配额消耗 | 大量匿名请求/Token 消耗 | 已接受残余风险；字段占位不执行；输入/上传限制；可人工暂停 | architecture §11 R5；W3-03 文档写明 |
 | 提示注入/越权 | triage-20 注入样本失败/tool_calls 异常 | 外部输入不可信；Milo 无执行权；grant+写审批；W3-01 验证 | W2-04/W3-01 |
 | Composio/真实 provider 验收阶段才发现问题 | 验收时鉴权/协议不一致 | 开发期 mock 同协议；接口先行；验收清单与真实 key 申请提前列明 | T0-05/W2-04/W3-04 |
@@ -493,7 +484,7 @@ flowchart LR
 
 ---
 
-## 9. 下一步（负责人批准后）
+## 9. 下一步（当时的启动指令，已执行）
 
 1. **立即启动 Wave 0（T0）**：优先 T0-01（Agno HITL）、T0-03（builder-sandbox）、T0-04（K8s/TLS）三条关键路径；同时 T0-02、T0-05、T0-06。每个 spike ≤2h，产出 `docs/implementation/spike-report.md`。
 2. **2h 后 GATE-T0**：冻结契约与回退，更新 ADR/契约。
@@ -501,7 +492,7 @@ flowchart LR
 4. **跟踪方式已定（2026-12-28）**：GitHub Issues #1–#36 已创建并互相链接依赖（T0-01/T0-02 仍为 Linear ALF-353/354，并在 GitHub 依赖中已引用）；开工时直接领取对应 GitHub/Linear issue。
 5. **每个门禁**：按 §7.2 执行 verify-super-atoms + 集中 Code Review/QA，证据落盘。
 
-> 当前尚未派单、尚未写实现代码（等负责人确认本计划与 T0 启动）。  
+> （历史记录）本节为当时规划的启动指令；实际已按此执行完毕，结果见 [`gate-final.md`](gate-final.md)。  
 > **跟踪状态（2026-12-28）**：36 个切片已导入 [GitHub Issues #1–#36](https://github.com/AlfredChaos/super-atoms/issues)并完成依赖交叉链接；T0-01/T0-02 保留在 Linear（ALF-353、ALF-354），并在 GitHub 依赖中引用。原 Linear 免费版配额限制（275/250）不再阻塞。
 
 ---

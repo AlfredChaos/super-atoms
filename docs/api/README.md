@@ -1,7 +1,7 @@
 # Super Atoms API 契约
 
 > **契约版本**：v1.0 · 2026-12-28（已按实现核对，W7-DOCS）  
-> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.5、ADR-0001–0016  
+> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.7、ADR-0001–0020  
 > **状态**：已实现并与代码对齐（2026-12-28 W7-DOCS 核对，范围与方法见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）；路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。OpenAPI 由 FastAPI 生成（`app.main:app`），与本文档集保持一致。
 
 ## 1. 服务地址与 Host 路由
@@ -54,8 +54,23 @@
 }
 ```
 
-错误码/HTTP 状态全集见 [12-errors-enums-schemas.md](12-errors-enums-schemas.md)。常见：
-`400 bad_request`、`401 unauthenticated`、`403 forbidden / invalid_origin`、`404 not_found`、`409 conflict`（已存在/状态冲突/幂等冲突/`canvas_revision_conflict`）、`413 payload_too_large`、`415 unsupported_media_type`、`422 validation_error`、`429 rate_limited`（通用 API/消息/Webhook/SSE 限流）、`429 token_budget_exceeded / global_token_budget_exceeded`（每日 token 预算耗尽）、`500 internal_error`、`502 upstream_error`、`503 provider_not_configured / service_unavailable`。
+错误码 / HTTP 状态全集见 [12-errors-enums-schemas.md](12-errors-enums-schemas.md)。常见：
+
+| HTTP | code | 场景 |
+|---|---|---|
+| 400 | `bad_request` | 参数格式错误 |
+| 401 | `unauthenticated` | 无有效 owner Cookie |
+| 403 | `forbidden` / `invalid_origin` | 越权 / 修改请求 Origin 不匹配 |
+| 404 | `not_found` | 资源不存在或跨 owner |
+| 409 | `conflict` / `canvas_revision_conflict` | 已存在、状态冲突、幂等冲突、画布乐观锁冲突 |
+| 413 | `payload_too_large` | 请求体或上传超限 |
+| 415 | `unsupported_media_type` | 上传类型不在白名单 |
+| 422 | `validation_error` | 字段校验失败 |
+| 429 | `rate_limited` | API / 消息 / Webhook / SSE 限流 |
+| 429 | `token_budget_exceeded` / `global_token_budget_exceeded` | 每日 token 预算耗尽 |
+| 500 | `internal_error` | 未预期错误 |
+| 502 | `upstream_error` | 上游服务（模型 / MCP / 沙箱）失败 |
+| 503 | `provider_not_configured` / `service_unavailable` | 系统 Provider 未配置 / 依赖不可用 |
 
 ### 3.3 幂等与并发
 

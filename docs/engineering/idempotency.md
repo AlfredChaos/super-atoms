@@ -8,6 +8,14 @@
 
 一致性靠四层：① **入口幂等**（`Idempotency-Key` + 24h 重放，目前仅 home/messages/手动编辑/restore/issues dispatch 支持）；② **入站去重**（`inbox_events(project_id, dedupe_key)` 唯一约束 + webhook HMAC/64KB/±300s）；③ **状态机 + 行锁/唯一约束**（会话 advisory lock、project advisory lock、版本号、Issue 编号、`build_id`、`request.id` 一次性回答、`canvas_revision` 乐观锁）；④ **原子提交 + 提交后入队**（Web 只写库与任务表，Worker 任务可重放）。**没有**全局 exactly-once；`idempotency_keys.request_hash` 只记录不校验（§6）。
 
+```mermaid
+flowchart LR
+  R["请求 / 事件"] --> L1["① 入口幂等<br/>Idempotency-Key · 24h 重放"]
+  L1 --> L2["② 入站去重<br/>inbox_events(project_id, dedupe_key)"]
+  L2 --> L3["③ 状态机 + 锁 / 唯一约束<br/>advisory lock · 版本号 · request.id · canvas_revision"]
+  L3 --> L4["④ 提交事务 → 提交后入队<br/>Worker 任务可重放"]
+```
+
 ---
 
 ## 1. Idempotency-Key 服务

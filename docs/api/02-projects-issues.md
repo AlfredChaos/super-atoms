@@ -276,7 +276,7 @@ Body `{"depends_on_issue_id": "i_..."}`；校验同项目、非自环、加入�
 
 ### `DELETE /api/issues/{issue_id}/dependencies/{depends_on_issue_id}`
 
-删除依赖边（幂等：不存在返回 404？决定：不存在返回 404 `dependency_not_found`）。返回更新后的 Issue（200）。
+删除依赖边；不存在返回 **404 `dependency_not_found`**；成功返回更新后的 Issue（200）。
 
 ### `POST /api/issues/{issue_id}/dispatch`
 

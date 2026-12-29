@@ -182,7 +182,7 @@ ghcr.io/alfredchaos/super-atoms-web:d5457c058c262441e1d2917d4a4bb718b91ef20b    
 ghcr.io/alfredchaos/super-atoms-sandbox:d5457c058c262441e1d2917d4a4bb718b91ef20b -> HTTP/2 200; digest=sha256:26776f9a18d51d9d6bcea5cb80911c7aeec6933327d7e758f53e8756f7217cda
 ```
 
-- `pv-*`/`<slug>` 正向路由（预览 200 + `/sdk.js` + atomsdb PUT/GET；发布 200 + `/sdk.js`/`/assets/app.js` + atomsdb PUT/GET/LIST 持久化；CSP/nosniff/no-store/无 `Set-Cookie`）引用 [`docs/implementation/deploy.md`](../../deploy.md) §14.3 的 d5457c0 复测记录；本次只读复测了未知 `pv-*`/`<slug>` 的 404 `app_not_found`。未在线上创建新 owner、未写线上数据。
+- `pv-*`/`<slug>` 正向路由（预览 200 + `/sdk.js` + atomsdb PUT/GET；发布 200 + `/sdk.js`/`/assets/app.js` + atomsdb PUT/GET/LIST 持久化；CSP/nosniff/no-store/无 `Set-Cookie`）引用 [`docs/implementation/deploy-log.md`](../../deploy-log.md) §14.3 的 d5457c0 复测记录；本次只读复测了未知 `pv-*`/`<slug>` 的 404 `app_not_found`。未在线上创建新 owner、未写线上数据。
 - `git diff --name-only d5457c0..main` → `docs/implementation/deploy.md`、`docs/implementation/evidence/final/w3-04-deploy-smoke.txt`、`docs/implementation/evidence/final/w3-04-unmet.md`（仅部署记录，无代码/配置差异）。
 
 ## 5. 仓库 / 提交材料 / 安全扫描

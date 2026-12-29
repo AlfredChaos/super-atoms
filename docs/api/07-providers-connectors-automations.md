@@ -142,7 +142,7 @@
 }
 ```
 
-P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。W2-04 实现：每项额外返回 `is_mock`（`true` 表示当前由内置 mock MCP 提供，不是真实账号）；`CONNECTOR_PROVIDER=composio` 未完整配置（`COMPOSIO_API_KEY` + MCP/OAuth URL 模板）时 `available:false` 且 connect 返回 503 `connector_unavailable`。
+P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收阶段补；开发期可 mock，工具名保持同协议）。未配置真实 Composio 时 `available` 可按 mock 能力标记；不得把 mock 显示为真实接通（`is_mock` 标识）。W2-04 实现：每项额外返回 `is_mock`（`true` 表示当前由内置 mock MCP 提供，不是真实账号）；`CONNECTOR_PROVIDER=composio` 未配置 `COMPOSIO_API_KEY` 时 `available:false` 且 connect 返回 503 `connector_unavailable`（W9-C 起不再要求 URL 模板）。
 
 ### ConnectorAccount
 
@@ -191,29 +191,32 @@ P0 示例工具包：`gmail`、`google_calendar`、`slack`（真实 OAuth 验收
 ```
 
 - 前端打开 `auth_url`；OAuth 回调更新账号与请求状态（SSE `request.updated`/`card.updated`）。真实 Composio 配置缺失返回 503 `connector_unavailable`；未知 toolkit 422 `unsupported_toolkit`。
-- OAuth 模式由 `CONNECTOR_PROVIDER` 选择：`mock`（默认，本地确定性流程，`auth_url` 指向 `GET /api/connectors/oauth/mock-authorize?state=...` 并 302 到回调；仅开发/测试）或 `composio`（需真实配置）。Secrets 只来自环境变量，不写入 `connector_accounts`/响应/日志；mock 账号 metadata 中的内部 `mcp_url`/`session_token` 不出现在 API 响应。
+- OAuth 模式由 `CONNECTOR_PROVIDER` 选择：`mock`（默认，本地确定性流程，`auth_url` 指向 `GET /api/connectors/oauth/mock-authorize?state=...` 并 302 到回调；仅开发/测试）或 `composio`（真实 Composio；见 §9）。Secrets 只来自环境变量，不写入 `connector_accounts`/响应/日志；账号 metadata 中的内部 `mcp_url`/`session_token`/`session_id`/`link_token` 不出现在 API 响应。
 
 ### `GET /api/connectors/oauth/callback`
 
-公开回调路由（OAuth provider 重定向；state 为签名一次性令牌，绑定 owner + toolkit + request）。查询 `state`、`code`、`error`。
+公开回调路由（OAuth provider 重定向；state 为签名一次性令牌，绑定 owner + toolkit + request）。查询 `state`、`code`、`error`；Composio 回调额外带 `connected_account_id`、`status`（`success`/`failed`，Composio 会保留 `callback_url` 上已有的 `state`）。
 
 - 成功：校验 state、完成交换（Composio/自管 token 存服务端），`connector_accounts.status=connected`（或更新 pending 记录）；`requests.status=answered`、卡片 `completed`；写 `project_events`；重定向到工作台或返回 JSON：
   - 浏览器：`302 Location: https://super-atoms.example.com/?connector=gmail&status=connected`
   - `Accept: application/json`：`200 {"ok":true,"account": ConnectorAccount}`
 - 失败/取消：request/card `cancelled`/`error`，账号 `error`；返回错误 JSON 或 302 `?connector=gmail&status=error`；不记录 token。W2-04 实现：`Accept: application/json` 失败返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied",...}}`（缺 code 为 400 `invalid_oauth_callback`），浏览器失败重定向 `?connector=<toolkit>&status=error`；state 单次有效，重放/过期/篡改均 400 `invalid_oauth_state`。
 - 过期/无效 state：400 `invalid_oauth_state`；不泄露内部错误细节。
+- W9-C Composio 回调：仅当 `status=success` 且带 `connected_account_id` 才进入成功分支；向 Composio 校验该 connected account `status=ACTIVE` 且 `toolkit.slug` 与账号绑定 slug 一致，再创建 Session MCP（绑定该 connected account 与 toolkit 全部目录工具）并写回账号 metadata；任一步失败（`status=failed`、缺参、非 ACTIVE、toolkit 不匹配、`error` 参数）走失败分支（request/card `cancelled`、账号 `error`），JSON 返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied"|"oauth_failed",...}}`，浏览器 302 `?connector=<toolkit>&status=error`；Composio REST 网络/非 2xx 错误返回 503 `connector_unavailable`（不伪造 connected）。
 
 ### `POST /api/connectors/accounts/{account_id}/verify`
 
-测试账号连接（轻量 `tools/list` / 健康调用）；**200** `{"ok": true, "checked_at": "..."};` 失败 `{"ok":false,"error":{"code":"connector_auth_failed","message":"..."}}`；不返回 token。
+测试账号连接（轻量 `tools/list` / 健康调用）；**200** `{"ok": true, "checked_at": "..."};` 失败 `{"ok":false,"error":{"code":"connector_auth_failed","message":"..."}}`；不返回 token。W9-C 起真实 Composio 账号用 metadata 中的 Session MCP URL + `x-api-key` 头做 MCP probe（探针错误信息中的 header 值会被脱敏）。
 
 ### `DELETE /api/connectors/accounts/{account_id}`
 
-断开并删除 owner 账号；级联删除引用它的 `agent_tool_grants`；不撤销外部平台（说明）；**200**：
+断开并删除 owner 账号；级联删除引用它的 `agent_tool_grants`；**200**：
 
 ```json
 {"removed": true, "account_id": "ca_...", "affected_agent_ids": ["a_..."]}
 ```
+
+W9-C 起真实 Composio 账号在删除时会 best-effort 调用 Composio `DELETE /connected_accounts/{id}` 撤销外部连接，失败不阻塞删除（mock 账号与未配置 key 时不调用）。
 
 ### 授权
 
@@ -436,7 +439,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 `outcome ∈ {accept, ignore, stop, would_accept}`；`mode ∈ {observe, auto}`。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`）。
 
 ## 6. 相关限制与未在本版
-- 真实 Composio key/OAuth、真实 AIGC provider 按负责人决定验收阶段补；开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
+- 真实 Composio 连接器（OAuth 连接、Session MCP、verify/delete）已于 W9-C 实现，见 §9；真实 AIGC provider 按负责人决定验收阶段补。开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。
 - 预算/限额/并发/每日 token 拦截已实现（W7-PLATFORM）：`quota_enforcement:"enforced"`；HTTP/消息/Webhook/SSE/run 并发限流与 owner/全站每日 token 预算，详见 `docs/engineering/limits.md`；记账保留在 `llm_calls`/`token_usage_daily`/`asset_jobs`。
 - 连接器 OAuth 回调不返回 token；连接器账号不跨 owner；已发布应用不能调这些端点（Host/认证隔离）。
 
@@ -495,3 +498,46 @@ Owner 手动触发只读巡检（worker 可用 `look_around` 任务或每日周�
 - Schedule `run-now` 事件 `payload={"schedule_id","triggered_by":"manual","explicit":true}`，`explicit:true` 在 policy `observe` 下仍执行为 `accept`（Fast Path 显式语义）；周期到期事件 `triggered_by:"tick"`、`explicit:false`，`dedupe_key=schedule:tick:<schedule_id>:<scheduled_for ISO>`。
 - `GET /api/projects/{project_id}/needs-you` 聚合所有 pending requests（approval/question/oauth）与无请求绑定的 pending `system_problem` 卡片；`items[]` 字段 `request_id`（卡片项为 null）、`card_id`、`kind`、`title`、`conversation_id`、`ticket_id`、`issue_id`、`auth_url`（仅 `kind=oauth` 且请求/卡片 payload 含授权链接时非空，其他为 null）、`created_at`。Console NeedsYou 用 `auth_url` 直接展示「打开授权链接」按钮，无需先跳到会话卡片。
 - Watchdog（`watchdog_tick` worker 任务）：过期 pending request → `expired`；运行中 assignment 超时 → ticket `failed/failed` + 可重试 `system_problem` 卡（`retry_target=ticket:<id>`）；排队超时 → ticket `blocked` + 可重试 `system_problem` 卡；超时阈值由 `WATCHDOG_RUN_TIMEOUT_SECONDS`（默认 1800s）/ `WATCHDOG_QUEUE_TIMEOUT_SECONDS`（默认 900s）配置。
+
+## 9. W9-C 真实 Composio 连接器实现补充（2026-12-29）
+
+### 配置
+
+- `CONNECTOR_PROVIDER=composio` + `COMPOSIO_API_KEY`（Secret）即可启用；不再要求 `COMPOSIO_MCP_URL_TEMPLATE` / `COMPOSIO_OAUTH_URL_TEMPLATE`（已废弃、字段保留但未使用）。
+- 可选 `COMPOSIO_API_BASE`（默认 `https://backend.composio.dev/api/v3.1`；仅测试/fake server 覆盖）。
+- `CONNECTOR_PROVIDER=composio` 但缺 key：`/api/connectors/toolkits` 各工具包 `available:false`、`is_mock:true`；`connect` 返回 503 `connector_unavailable`；agent 运行期构造真实账号 MCP 时返回 `connector_unavailable`。
+- 实现：`app/domain/composio_client.py`（标准库 `urllib`，15s 超时）；认证头 `x-api-key`；所有网络/非 2xx/非法响应统一映射为 `AppError("connector_unavailable", ..., status_code=503)`，错误消息与日志不包含 key。
+
+### 工具包 slug 映射
+
+| 本系统 `toolkit` | Composio `slug` | 目录工具（Session 创建时全量启用） |
+|---|---|---|
+| `gmail` | `gmail` | `GMAIL_FETCH_EMAILS`、`GMAIL_SEND_EMAIL` |
+| `google_calendar` | `googlecalendar` | `GOOGLECALENDAR_EVENTS_LIST`、`GOOGLECALENDAR_EVENTS_INSERT` |
+| `slack` | `slack` | `SLACK_LIST_CHANNELS`、`SLACK_SEND_MESSAGE` |
+
+### connect（202 `auth_url` 为真实 OAuth Connect Link）
+
+1. owner 稳定 Composio user id：`sa-<owner_token_hash 前 24 位>`（不用原始 token）。
+2. `GET /auth_configs?toolkit_slug=<slug>&is_composio_managed=true` 取第一个 managed `id`（进程内缓存）；无则 `POST /auth_configs` 创建 `use_composio_managed_auth`（命名 `super-atoms <slug>`）。
+3. pending 账号（`status=pending`、`is_mock=false`）metadata 写入 `provider/toolkit/composio_user_id/composio_slug/auth_config_id`。
+4. `POST /connected_accounts/link`（`auth_config_id`、`user_id`、`callback_url=https://<host>/api/connectors/oauth/callback?state=<state>`）→ 取 `redirect_url` 作为 `auth_url`（返回给前端/卡片）；metadata 额外保存 `link_token`、`connected_account_id`、`link_expires_at`（均不出现在 API 响应）。
+5. 后续 request/card 创建、NeedsYou `auth_url` 展示与 mock 路径一致。
+
+### 回调（`GET /api/connectors/oauth/callback`）
+
+- 新增查询参数 `connected_account_id`、`status`（Composio 在 `callback_url` 上追加，保留 `state`）。
+- 成功条件：`status == "success"` 且 `connected_account_id` 非空 → `GET /connected_accounts/{ca_id}` 校验 `status == "ACTIVE"` 且 `toolkit.slug == <composio_slug>` → `POST /tool_router/session`（必须带 `connected_accounts: {<slug>: [ca_id]}`，`tools: {<slug>: {"enable": <该 toolkit 全部目录工具>}}`，`preload.tools=all`、`search/workbench/manage_connections` 关闭）→ 写回 metadata `mcp_url`、`session_id`、`connected_account_id`，账号 `external_account_id=ca_...`、`status=connected`、`is_mock=false`、`display_name="<toolkit>@composio"` → request `answered` / card `completed` / 事件（与 mock 成功收尾一致）。
+- 失败：`error` 参数、`status != success`、缺 `connected_account_id`、账号非 `ACTIVE`、`toolkit` 不匹配 → `_finish_oauth_failure`（request/card `cancelled`、账号 `error`），绝不标 `connected`。JSON 返回 `200 {"ok":false,"status":"error","error":{"code":"oauth_denied"|"oauth_failed",...}}`；浏览器 302 `?connector=<toolkit>&status=error`。
+- 上游网络/非 2xx 异常返回 503 `connector_unavailable`，请求保持 pending 可重试。
+
+### 卡片「已完成」/「取消」（`POST /api/requests/{id}/respond`）
+
+- `action=complete`：对 composio oauth 请求，按账号 metadata 的 `connected_account_id`（先校验 ACTIVE）或 `GET /connected_accounts?user_ids=<uid>&toolkit_slugs=<slug>` 取最新 ACTIVE 账号 → 校验 toolkit slug → 创建 Session MCP → 账号 `connected`；找不到 ACTIVE 账号返回 **422 `connector_account_not_connected`**（不伪造 connected，请求保持 pending）。已 connected 的账号幂等通过。
+- `action=cancel`：pending 的 composio 账号标为 `error`；mock / 无账号的 oauth 请求行为不变。
+
+### 运行时与账号操作
+
+- `build_mcp_tools_for_agent`：真实账号要求 `connector_provider == "composio"` 且 `composio_api_key` 非空（去掉 URL 模板要求），使用 `metadata.mcp_url`；`header_provider` 追加 `x-api-key`（从进程环境读取，不落 DB/响应）；`include_tools` 仍严格按 grant 白名单。
+- `verify_account`：真实 Composio 账号对 `metadata.mcp_url` 做 MCP `tools/list` probe（`x-connector-account`、`x-mock-connector:false`、`x-api-key`）；失败返回 `connector_auth_failed`。
+- `delete_account`：真实 Composio 账号 best-effort 调 `DELETE /connected_accounts/{id}`；失败不阻塞本地删除与 grant 级联清理。

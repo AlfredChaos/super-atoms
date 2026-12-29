@@ -63,6 +63,8 @@ spec:
                 name: db-credentials
             - secretRef:
                 name: llm-credentials
+            - secretRef:
+                name: composio-credentials
           resources:
             requests:
               cpu: 100m

@@ -11,7 +11,9 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.errors import AppError
+from app.domain.connectors import finalize_connector_oauth_request
 from app.domain.events import append_event
 from app.domain.models import Card, Policy, Project, Request
 from app.domain.serialize import card_dict, iso, public_request_payload, request_dict
@@ -214,6 +216,11 @@ def respond_to_request(
 
     if request.status != "pending":
         raise AppError("conflict", "Request state does not allow this action", status_code=409)
+
+    if request.kind == "oauth" and action in ("complete", "cancel"):
+        finalize_connector_oauth_request(
+            session, request, action=action, settings=get_settings()
+        )
 
     if action == "always_allow":
         _append_always_allow_rule(session, request, now=now, note=value)

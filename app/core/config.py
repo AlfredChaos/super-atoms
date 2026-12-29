@@ -136,10 +136,13 @@ class Settings(BaseSettings):
     demo_shared_owner: bool = False
     demo_shared_owner_token: SecretStr = SecretStr(DEMO_SHARED_OWNER_TOKEN_DEFAULT)
     # Connector provider: "mock" (deterministic local MCP + mock OAuth flow) or
-    # "composio" (real Composio Session MCP; requires COMPOSIO_* config or the
-    # API fails explicitly with connector_unavailable, never fakes connected).
+    # "composio" (real Composio REST API + Session MCP; requires COMPOSIO_API_KEY
+    # or connect fails explicitly with connector_unavailable, never fakes connected).
     connector_provider: Literal["mock", "composio"] = "mock"
     composio_api_key: SecretStr | None = None
+    composio_api_base: str = "https://backend.composio.dev/api/v3.1"
+    # Deprecated and unused since W9-C (Composio REST replace URL templates).
+    # Kept so existing deployments/configs do not fail to load.
     composio_mcp_url_template: str | None = None
     composio_oauth_url_template: str | None = None
     mock_mcp_url: str = "http://127.0.0.1:8765/mcp"
@@ -239,6 +242,9 @@ class Settings(BaseSettings):
         "system_llm_api_key",
         "webhook_secret_key",
         "worker_shutdown_grace_seconds",
+        "composio_api_key",
+        "composio_mcp_url_template",
+        "composio_oauth_url_template",
         mode="before",
     )
     @classmethod

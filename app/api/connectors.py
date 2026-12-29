@@ -121,6 +121,8 @@ def oauth_callback(
     state: str | None = Query(default=None),
     code: str | None = Query(default=None),
     error: str | None = Query(default=None),
+    connected_account_id: str | None = Query(default=None),
+    status: str | None = Query(default=None),
     session: Session = Depends(get_db),
 ) -> Any:
     settings = get_settings()
@@ -129,6 +131,8 @@ def oauth_callback(
         state=state,
         code=code,
         error=error,
+        connected_account_id=connected_account_id,
+        status=status,
         wants_json=_wants_json(request),
         settings=settings,
     )
@@ -162,6 +166,8 @@ def delete_connector_account(
     owner_token_hash: str = Depends(get_owner_token_hash),
     session: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    result = delete_account(session, owner_token_hash, account_id)
+    result = delete_account(
+        session, owner_token_hash, account_id, settings=get_settings()
+    )
     session.commit()
     return result

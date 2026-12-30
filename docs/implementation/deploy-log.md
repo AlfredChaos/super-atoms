@@ -808,3 +808,20 @@ Job 镜像与 web 相同；日志无连接串或密钥。
 - **回滚参考**：上一线上 SHA `fc27a49…`（§24）。数据库无 schema 变化（仍 `0007_milo_clarify_outcome`），无需回退迁移；镜像回滚：`kubectl -n super-atoms set image deploy/web web=ghcr.io/alfredchaos/super-atoms-web:fc27a498de10ae2998c435fa153979e7e4310126`，`deploy/worker` 同镜像、`deploy/builder-sandbox` 回 `ghcr.io/alfredchaos/super-atoms-sandbox:fc27a498de10ae2998c435fa153979e7e4310126`，随后 `rollout status`；新增 `pvc/backups` 与 `cronjob/pg-backup` 可保留（回滚镜像不影响）或 `kubectl -n super-atoms delete cronjob pg-backup pvc backups`；**注意：回滚到 `fc27a49` 会重新打开 F-01（SYSTEM_LLM_API_KEY 外带风险），非必要不回滚**；数据备份见 §25.2。
 - **已知限制**：§7 SRE 待办中 PG 定时备份已由本次部署的 `pg-backup` CronJob（同节点 PVC，非离节点灾备）覆盖首版；#7 `DATA_DIR` 备份/清理策略、#8 ResourceQuota/LimitRange、#10 NodePort `31522` 防火墙仍待办；本次一次性备份位于 bangkok `~/backups/super-atoms-pre-w10-20261229T113454Z.dump`，建议纳入轮转。
 
+
+---
+
+## 26. 备份修复（issue #112，2026-12-30）
+
+> 范围：仅 `deploy/k8s/backup-cronjob.yaml`（CronJob `pg-backup`），未触碰 web/worker/sandbox/Secret/`pvc/data`。
+
+| 项 | 结果 |
+|---|---|
+| 现象 | CronJob 首次运行 Job `pg-backup-29976137`（北京时间 02:17 触发，节点时区 CST，`17 2 * * *` 未声明 timeZone）为 **Failed**；02:06Z 手动复现 Pod `Init:CreateContainerConfigError`，init 容器 `init-backup` 报 `container's runAsUser breaks non-root policy`。自部署以来无任何备份产出。 |
+| 根因 | Pod 级 `securityContext.runAsNonRoot: true`，init 容器为执行 `chown` 设了 `runAsUser: 0`，kubelet 拒绝创建容器；`pvc/backups`（5Gi，local-path）已 Bound，但 init 未跑、主容器未启动。 |
+| 修复 | ① init 容器删除 `runAsUser: 0` 与 `chown`，改为与主容器一致的非 root（`runAsNonRoot`/uid 10001/`readOnlyRootFilesystem`/drop ALL/`seccompProfile: RuntimeDefault`），只保留 `mkdir -p /backup/daily`；依赖 Pod 级 `fsGroup: 10001` 让 local-path 卷对 gid 10001 可写。② CronJob 显式声明 `timeZone: "Asia/Shanghai"`（集群 kubectl `v1.35.5+k3s1` ≥1.27），`17 2 * * *` 即北京时间 02:17（18:17 UTC），不再随节点时区漂移。③ 保持 `set -eu` 与 `pg_dump` 非零退出。未去掉 Pod 级 `runAsNonRoot`。 |
+| 非 root 写入实测 | 先用一次性 Pod（`postgres:16-alpine`、uid/gid/fsGroup 10001、挂 `pvc/backups`）验证：`mkdir -p /backup/daily` 成功，`/backup` 为 `drwxrwsrwx root 10001`、`/backup/daily` 为 `drwxr-sr-x 10001 10001`，`touch /backup/daily/.probe` 成功并输出 `WRITE_OK`（Pod 已删除）。因此不需要「一次性 root Job 修正权限」的备选方案。 |
+| 服务端 dry-run 与 apply | `kubectl -n super-atoms apply --dry-run=server -f /tmp/backup-cronjob.yaml`：`persistentvolumeclaim/backups unchanged`、`cronjob.batch/pg-backup configured`；随后只 apply 该文件：`pvc/backups unchanged`、`cronjob.batch/pg-backup configured`。线上 CronJob 核对：`17 2 * * *`、`timeZone=Asia/Shanghai`、init 容器 `runAsNonRoot=true`/`runAsUser=10001`。 |
+| 手动运行 | `kubectl -n super-atoms create job --from=cronjob/pg-backup pg-backup-verify-20261230041238` → Pod `pg-backup-verify-20261230041238-9xtjq` **Completed 0/1→1/1（7s）**；日志：`backup written: /backup/daily/super-atoms-20261230T041244Z.dump (7.3M)`、`retained daily dumps: 1`。该 verify Job 保留在集群（历史失败 Job `pg-backup-29976137` 未删除）。 |
+| 可恢复性抽检 | 一次性 Pod（`postgres:16-alpine`、uid 10001、`runAsNonRoot`、`restartPolicy: Never`、`automountServiceAccountToken: false`、挂 `pvc/backups` 只读）执行 `pg_restore --list`：文件 `/backup/daily/super-atoms-20261230T041244Z.dump`，大小 **7,702,878 B**（7.3M），权限 `-rw-r--r-- 10001 10001`，归档头 `Format: CUSTOM`、`TOC Entries: 414`（`pg_restore --list` 非注释行 410）；检查 Pod 已删除。 |
+| 验证结果 | 非 root init 可用、定时备份真正产出可恢复 dump；Pod 级 `runAsNonRoot` 保留。**仍未解决**：PVC 为节点本地（与 `pvc/data` 同节点），无离节点副本；DeepSeek Key 轮换仍待 Alfred 处理（见 §25.4）。 |

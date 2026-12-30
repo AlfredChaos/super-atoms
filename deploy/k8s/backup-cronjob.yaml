@@ -4,7 +4,7 @@
 # local-path PVC, keeping BACKUP_RETENTION_DAYS daily dumps. This protects
 # against accidental drops / bad migrations; it lives on the same node as
 # `data`, so it is NOT an off-node disaster-recovery copy (see deploy.md §6).
-# Manifest only: apply/deploy is a manual SRE step (not deployed by this change).
+# Apply/deploy is a manual SRE step (issue #112 fixed the non-root init failure).
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -30,8 +30,11 @@ metadata:
     app.kubernetes.io/part-of: super-atoms
     app.kubernetes.io/component: backup
 spec:
-  # 02:17 UTC daily; concurrencyPolicy Forbid avoids overlapping dumps.
+  # 02:17 Asia/Shanghai (18:17 UTC) daily; explicit timeZone so the schedule
+  # does not depend on the node's local zone (issue #112). concurrencyPolicy
+  # Forbid avoids overlapping dumps.
   schedule: "17 2 * * *"
+  timeZone: "Asia/Shanghai"
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 3
   failedJobsHistoryLimit: 3
@@ -48,15 +51,24 @@ spec:
         spec:
           restartPolicy: Never
           automountServiceAccountToken: false
-          # local-path volume is root-owned; hand /backup to uid 10001 first
-          # (same pattern as web/worker init-data).
+          # Runs as uid 10001 like the main container; Pod-level fsGroup 10001
+          # makes the local-path volume group-writable, so no root chown is
+          # needed (verified on cluster, issue #112).
           initContainers:
             - name: init-backup
               image: postgres:16-alpine
               imagePullPolicy: IfNotPresent
-              command: ["sh", "-c", "mkdir -p /backup/daily && chown -R 10001:10001 /backup"]
+              command: ["sh", "-c", "mkdir -p /backup/daily"]
               securityContext:
-                runAsUser: 0
+                runAsNonRoot: true
+                runAsUser: 10001
+                runAsGroup: 10001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
               resources:
                 requests:
                   cpu: 10m
@@ -71,6 +83,8 @@ spec:
             runAsNonRoot: true
             runAsUser: 10001
             runAsGroup: 10001
+            # fsGroup makes the mounted local-path volume writable by gid
+            # 10001 (kubelet applies it), replacing the root init chown.
             fsGroup: 10001
             seccompProfile:
               type: RuntimeDefault

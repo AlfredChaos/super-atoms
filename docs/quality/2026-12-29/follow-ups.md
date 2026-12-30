@@ -24,7 +24,7 @@
 | P1-2 | owner 没有自己的密钥存储 | FIX-A 后 owner Provider 只能引用「未配置」的非运维 ref（运行期 `provider_key_missing`）；要支持自带模型 key 需真正的 owner secret store | F-01 修复副作用 | 设计 owner secret store（加密存储/按 owner 隔离），或系统代理 endpoint 白名单；补迁移与 API | L |
 | P1-3 | 沙箱隔离不彻底 | S-01 只做构建期静态拦截，同 uid 同进程仍可访问 `/tmp/build` 兄弟目录；WebSocket 仅静态校验；Pod 加固 manifest 未部署验证 | S-01、FIX-D 残余 | 每请求 Pod / 独立 uid / gVisor/nsjail；部署后验证 sandbox Pod securityContext | L |
 | P1-4 | 多副本前提失效 | 限流、事件锁、SSE 槽位、run 并发信号量均为**进程内**；扩到多副本会 N× 限流并绕过 run 准入（ticket 级 run claim 已 DB 化） | HA-01/19/36 | 限流/锁/槽位迁到 DB 或 Redis；加副本=2 集成测试 | M |
-| P1-5 | 自动备份未落地 | `backup-cronjob.yaml` 已随 `1ba2633` 部署（`pvc/backups` + `cronjob/pg-backup`，deploy-log §25）；**首次运行（02:17 UTC）与 PVC 绑定待验证**；PVC 节点本地无离节点副本 | I-02、FIX-D 未完成部分 | 验证首次备份成功；离节点副本 + 恢复演练；纳入部署检查 | S |
+| P1-5 | 自动备份未落地 | **已修复**（issue #112，deploy-log §26）：init 容器改非 root（依赖 `fsGroup: 10001`）+ `timeZone: Asia/Shanghai`；手动 Job `pg-backup-verify-20261230041238` 产出 `super-atoms-20261230T041244Z.dump`（7,702,878 B，`pg_restore --list` TOC 414 条，可恢复性抽检通过）；**离节点副本仍未解决**（PVC 与 `pvc/data` 同节点） | I-02、FIX-D 未完成部分 | 补离节点副本 + 定期恢复演练；纳入部署检查 | S |
 | P1-6 | 孤儿 inbox 事件停在 `received` | 非 transactional outbox；`_enqueue_*` 失败只 warning；`recover_stalled_jobs` 只覆盖 `doing` job | FIX-B 残余、F-03 | 周期重扫 `received` 事件 + 指标；回归测试 | S |
 | P1-7 | TLA+ 规格陈旧 / 缺模型 | `HitlResume.tla`（缺 watchdog failed、两步 STOP）、`PublishPointer.tla`（缺 failed 版本/preview link）未刷新；Version/Build 管线与 Idempotency 无模型；CI 未跑 TLC | `03-formal-gaps.md` | 刷新 2 个规格 + 新增 2 个模型；CI 跑 TLC（或 nightly） | M |
 | P1-8 | 锁序不一致可致 40P01 死锁 | `restore_version` 与 manual edit 落库路径锁序相反 | F-08 | 统一锁获取顺序（先 version 后 project 等）并加并发回归测试 | S |

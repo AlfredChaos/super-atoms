@@ -70,9 +70,11 @@ def clear_app_asset_cache() -> None:
 def dashboard_frame_src(settings: Settings | None) -> str:
     """``frame-src`` limited to preview/publish subdomains of PUBLIC_APP_DOMAIN.
 
-    App URLs are always ``https://<label>.<domain>`` (see ``app_url``), so only
-    single-subdomain host sources under the configured domain are allowed.
-    Fails closed when no domain is configured.
+    CSP host-source ``https://*.<domain>`` matches subdomains at any depth;
+    real app hosts only resolve at a single level because DNS/Ingress wildcards
+    and TLS cover one level (see ``app_url`` / docs HA-12). Falls back to
+    ``'none'`` only when settings are unavailable (``None``), since the default
+    ``Settings.public_app_domain`` always yields a configured domain.
     """
     domain = app_domain(settings)
     return f"https://*.{domain}" if domain else "'none'"

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import PreviewTab, { type PreviewTabProps } from "@/components/workspace/PreviewTab";
@@ -170,18 +170,19 @@ describe("PreviewTab device frame + page selection", () => {
       violatedDirective: "frame-src",
       blockedURI: new URL(iframe.getAttribute("src")!).origin,
     });
-    document.dispatchEvent(violation);
+    // Dispatch the block and a late load in the same act while the iframe is
+    // still mounted: without the onLoad guard, the load handler would
+    // overwrite the recorded error and flip the status back to LIVE.
+    act(() => {
+      document.dispatchEvent(violation);
+      fireEvent.load(iframe);
+    });
 
     expect(await screen.findByTestId("preview-frame-error")).toHaveTextContent(
       "浏览器安全策略（CSP）拦截",
     );
     expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载失败");
     expect(screen.getByTestId("open-preview-new-tab")).toHaveAttribute("href", VERSION.preview_url);
-
-    // A late load event after a recorded block must not flip back to LIVE.
-    const lateLoad = new Event("load");
-    iframe.dispatchEvent(lateLoad);
-    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载失败");
   });
 
   it("selects a discovered page route for the iframe/new-tab while sharing the base preview_url", async () => {

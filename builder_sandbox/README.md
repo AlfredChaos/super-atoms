@@ -14,12 +14,15 @@
 | `lib/validate.js` | 请求校验：字段/limits 夹紧、路径规则、必填文件、`package.json` 白名单与 specifier、裸 import 扫描、危险 Node API 静态拦截（`getBuiltinModule`/`process.binding`/`child_process`/动态非字面量 import 等）、assets base64/路径/字节/MIME+扩展名白名单 |
 | `lib/builder.js` | 每请求临时目录（0700）→ `npm install --offline --ignore-scripts` → `npm run build` → dist 收集（拒绝 symlink、文件数/字节上限）；超时/请求取消杀进程组；日志路径脱敏 |
 | `lib/verify.js` | 本地静态服务 + Playwright headless Chromium：console/pageerror/失败请求/DOM 摘要/可选截图；阻止外网 HTTP（仅放行 dist 端口）、关闭全部 WebSocket、`--host-resolver-rules` 禁外部 DNS；固定 30s 验证预算；支持请求取消 |
+| `lib/profile.js` | 加载并校验单一来源 profile（`profiles/l1-react-vite-ts.json`）；semver 区间解析与缓存覆盖匹配 |
 | `lib/sandbox.js` | 按 §4 错误落点组装 HTTP 响应；传递 `AbortSignal` |
 | `lib/server.js` | 零依赖 `node:http`：`GET /healthz`、`POST /internal/build-and-verify`、请求体上限、并发信号量、客户端断开取消、SIGTERM 优雅退出 |
 | `lib/chromium.js` | 解析 `SANDBOX_CHROMIUM_PATH` / Playwright 缓存（`chromium-*`、`chromium_headless_shell-*`）/ 系统 Chromium |
-| `lib/config.js` | 冻结默认值、白名单、canonical scripts、verify 常量、环境变量解析 |
-| `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json`；启动时校验 `fixtures/warm/package.json` 全部为精确版本且恰好覆盖白名单 |
-| `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理） |
+| `lib/config.js` | 从 profile 派生默认值、白名单、canonical scripts、entry/输出约定、verify 常量；环境变量解析 |
+| `profiles/l1-react-vite-ts.json` | L1 React profile 单一来源：白名单与版本区间、离线缓存精确版本、构建命令/入口/输出、验收检查、limits、security（ADR-0021） |
+| `scripts/ensure-test-env.mjs` | `npm test` 前置：依赖缺失时 `npm ci`，离线缓存缺失时自动预热或从 `SANDBOX_NPM_CACHE_SEED` 复制（#124） |
+| `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json`；启动时校验 `fixtures/warm/package.json` 全部为精确版本且恰好等于 profile `offline_cache` |
+| `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理/profile 校验/缓存覆盖拒绝） |
 | `fixtures/starter/` | 测试用官方 Vite `react-ts` 模板源文件（15 文件含 lockfile） |
 | `fixtures/warm/` | 预热缓存的完整白名单 `package.json`（全部精确版本，离线缓存版本唯一来源）+ 锁定版本 `package-lock.json` |
 | `Dockerfile` | 多阶段镜像：离线缓存全白名单 + Chromium headless shell + 非 root |
@@ -30,14 +33,25 @@
 
 ```bash
 cd builder_sandbox
-npm ci --ignore-scripts --no-audit --no-fund   # 安装 playwright-core@1.63.0
-npm run warm-cache                             # 一次性联网：预热 .cache/npm-cache（实测约 52s / 275 MB；148 packument + 55 tarball）
+npm test                                       # 一条命令验收（约 70–140s，83 项用例）：缺依赖/缓存时自动准备，测试本身离线
 npm run start                                  # 启动服务，默认 0.0.0.0:8080
 curl -s http://127.0.0.1:8080/healthz
-npm test                                       # 离线验收（约 70–130s，77 项用例，含并发/取消/WebSocket/危险 API/缓存锁版回归）
 ```
 
-`npm test` 把原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。
+`npm test` 先跑 `scripts/ensure-test-env.mjs`：`node_modules` 缺失时执行 `npm ci`；`.cache/npm-cache` 缺失时自动运行 `warm-cache.mjs`（首次联网，约 52s / 275 MB；也可用 `SANDBOX_NPM_CACHE_SEED=<已预热缓存目录>` 离线复制）。缓存已存在时直接跑离线验收；测试阶段只使用 `npm install --offline`，不访问外网。原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。`npm run warm-cache` 仍可单独刷新缓存与 `fixtures/warm/package-lock.json`。
+
+## Profile 配置（ADR-0021，CAP-3）
+
+React L1 的白名单、版本区间、离线缓存精确版本、构建命令、入口、输出要求、验收检查、limits 与 security 统一写在 `profiles/l1-react-vite-ts.json`。沙箱（`lib/profile.js` → `lib/config.js`/`validate.js`/`builder.js`/`verify.js`/`warm-cache.mjs`）与 Python（`app/domain/profile.py` → `app/domain/pip.py`、`app/agent_runtime/starter.py`、Nova/Pip 提示词、`app/worker/sandbox.py`）都读取同一份文件；profile 在加载时校验 schema 与一致性（未知字段、缺失/多余缓存 pin、区间不覆盖 pin、非法 semver、放宽 security 均直接报错）。
+
+依赖校验遵循 **可接受版本 = `deps.allow` 白名单 ∩ `offline_cache` 精确版本**：请求 `package.json` 的 specifier 必须是简单 semver（精确、`^`、`~`、`>=`、`<=`、`>`、`<`、x-range 如 `19.x`/`*`；拒绝 prerelease、alias、git/file/URL、dist-tag、hyphen/复合区间），且区间必须覆盖缓存 pin。未覆盖的版本（如 `react@^18.2.0`）在预检阶段返回 HTTP 422 `dependency_not_allowed`，`details.rejected[]` 带 `name`、`requested`、`reason`、`cached_version`、`accepted_range`、`suggestion`（如 `react@19.3.1`），不会进入 `npm install --offline`；覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin，保证无 lockfile 的离线安装确定性。
+
+**新增一个 profile（如 Vue/PWA）**：
+
+1. 在 `profiles/` 新增 `<id>.json`，复制现有结构并填写 `id`/`display_name`/`tier`/`status`/`app_shapes`/`runtime`/`entry`/`build`/`deps`/`offline_cache`/`acceptance`/`limits`/`security`；`planned` profile 只用于能力矩阵展示，不接单。
+2. 更新 `lib/profile.js` 与 `app/domain/profile.py` 的活动 profile 常量（当前 `l1-react-vite-ts`）。
+3. 准备该 profile 的预热依赖 fixture/离线缓存（`fixtures/warm/package.json` 必须等于 `offline_cache`，运行 `warm-cache.mjs` 生成 lockfile），以及 starter fixture（如适用）与 Python starter 模板。
+4. 补 profile 加载/一致性测试、沙箱构建与页面验证用例；不需要复制业务逻辑，消费方按同一契约读取。
 
 ## 环境变量（均非密钥）
 
@@ -119,6 +133,6 @@ docker exec <container> node scripts/run-tests.mjs
 - **截图压缩**：> 1 MB 直接置 `null`；复杂页面缩略图压缩/裁剪留待后续。
 - **裸 import / 危险 API 扫描**：正则尽力而为（可被混淆绕过）；离线安装、只读根文件系统、无网络/密钥与 Vite 构建为后续防线，不能替代进程/uid 隔离。
 - **日志长度**：`build.log` 截断到 256 KiB（与 T0 校准一致）。
-- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 若要求缓存中不存在的版本，`npm install --offline` 失败并返回 200 `build_failed`（`details.stage:"install"`）。测试侧的无 lockfile 请求一律使用 `fixtures/warm/package.json` 的精确版本，`offline_cache_fixture_pins` 回归用例校验 warm 精确锁版、warm/starter lockfile 版本覆盖与测试请求引脚一致；`fixtures/warm/package.json` 出现范围符或与白名单/lockfile 漂移会直接失败（issue #170）。
+- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 不在缓存覆盖范围（如 `react@^18.2.0`）现在于预检阶段返回 HTTP 422 `dependency_not_allowed`（`details.rejected[]` 带 `cached_version`/`accepted_range`/`suggestion`），不再进入 install 阶段触发 `ENOTCACHED`；覆盖 pin 的区间会按缓存精确 pin 安装。缓存本身缺包/损坏仍属基础设施故障（`build_failed`，`details.stage:"install"`）。profile/warm/starter fixture 与 lockfile 的一致性由 `profile_matches_warm_and_starter_fixtures`、`offline_cache_fixture_pins` 与 Python `test_capability_profile.py` 覆盖。
 - **资产类型**：白名单仅覆盖上述二进制扩展名与对应 MIME；注入脚本/HTML/SVG 或 MIME 与扩展名不匹配的请求在预检阶段返回 400 `bad_request`，不进入构建。
-- **白名单范围**：冻结 14 个包，不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后同步 `ALLOWED_DEPENDENCIES` 与 warm fixture。
+- **白名单范围**：冻结 14 个包（来自 `profiles/l1-react-vite-ts.json`），不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后更新 profile 的 `deps.allow`/`offline_cache` 并同步 warm fixture 与 lockfile。

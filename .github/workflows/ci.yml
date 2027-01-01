@@ -139,19 +139,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # run-tests.mjs requires the offline npm cache; populate it once here
-      # (the image warms the same cache in its own build stage).
-      - name: Warm offline npm cache
-        run: |
-          npm run warm-cache
-          # Tests resolve caret/tilde ranges offline, which needs registry
-          # metadata (packuments) in the cache; warm those without a lockfile.
-          cache_dir="$PWD/.cache/npm-cache"
-          mkdir -p .cache/warm-meta
-          cp fixtures/warm/package.json .cache/warm-meta/package.json
-          (cd .cache/warm-meta && npm install --ignore-scripts --no-audit --no-fund --no-progress --package-lock=false --cache "$cache_dir")
-          rm -rf .cache/warm-meta
-
+      # `npm test` auto-prepares the offline npm cache (warm-cache.mjs) when
+      # absent, so the same single command works locally and in CI (#124).
       - name: Test
         run: npm test
 

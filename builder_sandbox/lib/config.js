@@ -1,54 +1,43 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { PROFILE, PROFILE_PATH } from './profile.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const SERVICE_ROOT = ROOT;
 export const STARTER_FIXTURE_DIR = path.join(ROOT, 'fixtures', 'starter');
 export const WARM_FIXTURE_DIR = path.join(ROOT, 'fixtures', 'warm');
+export { PROFILE, PROFILE_PATH };
 
-// Sandbox-side hard caps from docs/api/11-internal-sandbox.md. Request limits are
-// clamped with Math.min(request, SERVER_DEFAULTS).
+// Profile-driven sandbox contract (ADR-0021). Request limits are clamped with
+// Math.min(request, SERVER_DEFAULTS); everything below derives from the single
+// profile file so whitelist/cache/limits/acceptance cannot drift.
 export const SERVER_DEFAULTS = Object.freeze({
-  max_body_bytes: 40 * 1024 * 1024,
-  max_files: 200,
-  max_source_bytes: 2 * 1024 * 1024,
-  max_dist_bytes: 10 * 1024 * 1024,
-  max_dist_files: 500,
-  timeout_ms: 120000,
-  max_assets_bytes: 20 * 1024 * 1024,
-  max_assets: 30,
+  max_body_bytes: PROFILE.limits.max_body_bytes,
+  max_files: PROFILE.limits.max_files,
+  max_source_bytes: PROFILE.limits.max_source_bytes,
+  max_dist_bytes: PROFILE.limits.max_dist_bytes,
+  max_dist_files: PROFILE.limits.max_dist_files,
+  timeout_ms: PROFILE.limits.timeout_ms,
+  max_assets_bytes: PROFILE.limits.max_assets_bytes,
+  max_assets: PROFILE.limits.max_assets,
 });
 
-// Frozen for S0 (ADR-0003 / ADR-0005 / docs/api/11 §4). Only these package names
-// may appear in package.json dependencies or bare source imports.
-export const ALLOWED_DEPENDENCIES = Object.freeze([
-  'react',
-  'react-dom',
-  'vite',
-  '@vitejs/plugin-react',
-  'typescript',
-  '@types/react',
-  '@types/react-dom',
-  '@types/node',
-  'tailwindcss',
-  '@tailwindcss/vite',
-  'postcss',
-  'autoprefixer',
-  'lucide-react',
-  'clsx',
-]);
+// Only these package names may appear in package.json dependencies or bare
+// source imports.
+export const ALLOWED_DEPENDENCIES = Object.freeze(PROFILE.deps.allow.map((dep) => dep.name));
 
 // The sandbox never executes package.json scripts as authored; it rewrites
 // package.json to this canonical script set before running `npm run build`.
-export const CANONICAL_SCRIPTS = Object.freeze({
-  dev: 'vite',
-  build: 'tsc -b && vite build',
-  preview: 'vite preview',
-});
+export const CANONICAL_SCRIPTS = Object.freeze({ ...PROFILE.build.scripts });
+
+export const ENTRY_FILE = PROFILE.entry;
+export const REQUIRED_FILES = Object.freeze([...PROFILE.acceptance.static.required_files]);
+export const BUILD_OUTPUT_DIR = PROFILE.build.output_dir;
+export const REQUIRED_OUTPUT = Object.freeze([...PROFILE.build.required_output]);
 
 export const VERIFY_DEFAULTS = Object.freeze({
-  timeout_ms: 30000,
+  timeout_ms: PROFILE.limits.verify_timeout_ms,
   screenshot_max_bytes: 1024 * 1024,
   dom_text_excerpt_max: 500,
   settle_ms: 500,
@@ -63,7 +52,7 @@ export function resolveConfig(overrides = {}) {
     host: process.env.SANDBOX_HOST || '0.0.0.0',
     port: positiveInt(process.env.PORT, 8080),
     maxBodyBytes: positiveInt(process.env.SANDBOX_MAX_BODY_BYTES, SERVER_DEFAULTS.max_body_bytes),
-    maxConcurrency: positiveInt(process.env.SANDBOX_MAX_CONCURRENCY, 2),
+    maxConcurrency: positiveInt(process.env.SANDBOX_MAX_CONCURRENCY, PROFILE.limits.sandbox_concurrency),
     npmCommand: process.env.SANDBOX_NPM_BIN || 'npm',
     ...overrides,
   };

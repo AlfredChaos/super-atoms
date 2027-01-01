@@ -15,50 +15,31 @@ from pathlib import Path
 from typing import Any
 
 from app.agent_runtime.tools import normalize_relative_path
+from app.domain.profile import ACTIVE_PROFILE, ALLOWED_DEPENDENCIES
 
-# Frozen sandbox dependency whitelist (docs/api/11 §4.2).
-SANDBOX_ALLOWED_DEPENDENCIES: frozenset[str] = frozenset(
-    {
-        "react",
-        "react-dom",
-        "vite",
-        "@vitejs/plugin-react",
-        "typescript",
-        "@types/react",
-        "@types/react-dom",
-        "@types/node",
-        "tailwindcss",
-        "@tailwindcss/vite",
-        "postcss",
-        "autoprefixer",
-        "lucide-react",
-        "clsx",
+# Sandbox dependency whitelist from the single-source profile (ADR-0021).
+SANDBOX_ALLOWED_DEPENDENCIES: frozenset[str] = ALLOWED_DEPENDENCIES
+
+
+def _starter_package_json() -> dict[str, Any]:
+    manifest: dict[str, Any] = {
+        "name": "super-atoms-starter",
+        "private": True,
+        "version": "0.0.0",
+        "type": "module",
+        "scripts": dict(ACTIVE_PROFILE["build"]["scripts"]),
+        "dependencies": {},
+        "devDependencies": {},
     }
-)
+    for dep in ACTIVE_PROFILE["deps"]["allow"]:
+        starter = dep.get("starter")
+        if not starter:
+            continue
+        manifest[starter["section"]][dep["name"]] = starter["range"]
+    return manifest
 
-PACKAGE_JSON: dict[str, Any] = {
-    "name": "super-atoms-starter",
-    "private": True,
-    "version": "0.0.0",
-    "type": "module",
-    "scripts": {
-        "dev": "vite",
-        "build": "tsc -b && vite build",
-        "preview": "vite preview",
-    },
-    "dependencies": {
-        "react": "^19.3.1",
-        "react-dom": "^19.3.1",
-    },
-    "devDependencies": {
-        "@types/node": "^26.6.12",
-        "@types/react": "^19.3.4",
-        "@types/react-dom": "^19.3.0",
-        "@vitejs/plugin-react": "^6.3.1",
-        "typescript": "~7.1.2",
-        "vite": "^8.4.5",
-    },
-}
+
+PACKAGE_JSON: dict[str, Any] = _starter_package_json()
 
 INDEX_HTML = """<!doctype html>
 <html lang="zh-CN">

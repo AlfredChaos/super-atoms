@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -26,6 +25,7 @@ from app.agent_runtime.starter import (
     validate_starter_dependencies,
     write_starter,
 )
+from app.domain.profile import load_profile
 
 
 def _run_output(content: object) -> object:
@@ -293,15 +293,12 @@ def test_starter_files_dependency_whitelist_and_safety(tmp_path: Path) -> None:
     assert {"react", "react-dom", "vite", "@vitejs/plugin-react", "typescript"} <= declared
     assert declared <= SANDBOX_ALLOWED_DEPENDENCIES
 
-    # Cross-check the frozen sandbox whitelist in builder_sandbox config.
-    config_js = (
-        Path(__file__).resolve().parents[2] / "builder_sandbox" / "lib" / "config.js"
-    ).read_text(encoding="utf-8")
-    match = re.search(r"ALLOWED_DEPENDENCIES = Object\.freeze\(\[(.*?)\]\)", config_js, re.S)
-    assert match is not None
-    sandbox_allowed = set(re.findall(r"'([^']+)'", match.group(1)))
-    assert declared <= sandbox_allowed
-    assert sandbox_allowed == SANDBOX_ALLOWED_DEPENDENCIES
+    # Cross-check the single-source profile shared with the Node sandbox.
+    profile = load_profile()
+    profile_allowed = {dep["name"] for dep in profile["deps"]["allow"]}
+    assert declared <= profile_allowed
+    assert profile_allowed == SANDBOX_ALLOWED_DEPENDENCIES
+    assert set(profile["offline_cache"]) == profile_allowed
 
     assert validate_starter_dependencies(
         {"dependencies": {"react": "19", "evil-package": "1"}}

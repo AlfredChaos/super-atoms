@@ -26,7 +26,6 @@ from app.agent_runtime.hitl import (
     resume_from_request,
 )
 from app.agent_runtime.prompts import build_nova_instruction_prompt
-from app.agent_runtime.starter import SANDBOX_ALLOWED_DEPENDENCIES
 from app.agent_runtime.types import RunResult
 from app.core.db import get_session_factory, session_scope
 from app.core.ratelimit import (
@@ -49,6 +48,7 @@ from app.domain.models import (
     Ticket,
     Version,
 )
+from app.domain.profile import ACTIVE_PROFILE, DEPENDENCY_POLICIES
 from app.domain.serialize import message_dict
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
@@ -271,11 +271,20 @@ def _cancelled_check(ticket_id: uuid.UUID):
 
 
 def _nova_constraints(feedback: str | None = None) -> list[str]:
-    allowed = ", ".join(sorted(SANDBOX_ALLOWED_DEPENDENCIES))
+    allowed = ", ".join(
+        f"{name}@{policy['pinned']}"
+        for name, policy in sorted(DEPENDENCY_POLICIES.items())
+    )
+    allowed_ranges = ", ".join(
+        f"{name} {policy['range']}"
+        for name, policy in sorted(DEPENDENCY_POLICIES.items())
+    )
     constraints = [
         "Work only through file tools in the draft tree.",
         "Do not run shell commands or deploy.",
-        f"Build a static Vite + React + TypeScript app; allowed dependencies only: {allowed}.",
+        f"Build a static {ACTIVE_PROFILE['display_name']} app; allowed dependencies only "
+        f"(cached pinned versions): {allowed}. Allowed semver ranges: {allowed_ranges}. "
+        "Versions outside the cached pins are rejected before build.",
         "No backend, no external network requests, no extra npm packages.",
         'index.html must include <script src="/sdk.js"></script>; /sdk.js is provided by the '
         "platform host: do not create public/sdk.js and do not implement window.atomsdb "

@@ -21,19 +21,12 @@ from typing import Any
 import httpx
 
 from app.domain.pip import DIST_LIMITS, is_safe_relative_path
+from app.domain.profile import SANDBOX_HTTP_TIMEOUT_SECONDS, SANDBOX_REQUEST_LIMITS
 
 DEFAULT_BASE_URL = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
-DEFAULT_TIMEOUT_SECONDS = 160.0
+DEFAULT_TIMEOUT_SECONDS = SANDBOX_HTTP_TIMEOUT_SECONDS
 
-DEFAULT_LIMITS: dict[str, int] = {
-    "max_files": 200,
-    "max_source_bytes": 2097152,
-    "max_dist_bytes": 10485760,
-    "max_dist_files": 500,
-    "timeout_ms": 120000,
-    "max_assets_bytes": 20971520,
-    "max_assets": 30,
-}
+DEFAULT_LIMITS: dict[str, int] = dict(SANDBOX_REQUEST_LIMITS)
 
 ALLOWED_ERROR_CODES = frozenset(
     {

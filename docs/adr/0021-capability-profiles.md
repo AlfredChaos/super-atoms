@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2027-01-01（**方向决策**）。当前只实现 **L1 React 静态模板** 一种运行时；L0、Vue、L2 PWA、L3 平台动作、L4 托管后端均为**计划，未实现**；profile 契约本身也**未收敛为单一配置**（现状常量分散在 `app/domain/pip.py`、`app/agent_runtime/starter.py`、`builder_sandbox/`）。
+Accepted — 2027-01-01（**方向决策**）。当前只实现 **L1 React 静态模板** 一种运行时；L0、Vue、L2 PWA、L3 平台动作、L4 托管后端均为**计划，未实现**。CAP-3（#161）已把现有 React 行为收敛为单一配置 `builder_sandbox/profiles/l1-react-vite-ts.json`，沙箱、Pip、Nova/starter 与缓存预热均读取该文件；其余档位仍为计划。
 
 对应 [GitHub #159](https://github.com/AlfredChaos/super-atoms/issues/159)（CAP-1），隶属 [Epic #158](https://github.com/AlfredChaos/super-atoms/issues/158)。资源配额与生命周期见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md)（[GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)）。相关文档：[`../engineering/limits.md`](../engineering/limits.md)、[`../architecture/README.md`](../architecture/README.md)、[ADR 索引](README.md)。
 
@@ -219,10 +219,10 @@ security: 同 L1 React 安全默认
 
 | 项 | 状态 |
 |---|---|
-| L1 React（当前唯一实现） | 已实现；profile 契约未收敛 |
+| L1 React（当前唯一实现） | 已实现；单一来源 profile `builder_sandbox/profiles/l1-react-vite-ts.json` |
 | 入口能力路由（CAP-2 / #160） | 未实现 |
-| 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 未实现；当前仅校验包名与 semver 语法，未缓存版本到 install 阶段才失败（#155） |
-| 沙箱与验收 profile 化（CAP-3 / #161） | 未实现 |
+| 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 已实现：预检阶段 422 `dependency_not_allowed`（`cached_version`/`accepted_range`/`suggestion`），见 [`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md) §4.2 |
+| 沙箱与验收 profile 化（CAP-3 / #161） | 已实现（沙箱、Pip 硬规则、Nova/Starter、warm 缓存与测试均按 profile 加载） |
 | L0 纯静态（CAP-4 / #162） | 未实现 |
 | L1 Vue 3（CAP-5 / #163） | 未实现 |
 | L2 PWA（CAP-6 / #164） | 未实现 |

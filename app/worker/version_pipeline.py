@@ -52,6 +52,7 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pip import (
+    MAX_SOURCE_FILE_BYTES,
     SOURCE_LIMITS,
     build_checklist,
     build_repair_guidance,
@@ -83,7 +84,6 @@ from app.worker.sandbox import (
 )
 
 MAX_REPAIR_ROUNDS = 2
-MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:

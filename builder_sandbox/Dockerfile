@@ -23,6 +23,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund \
 FROM node:24-bookworm-slim AS warm
 WORKDIR /app
 COPY lib ./lib
+COPY profiles ./profiles
 COPY scripts/warm-cache.mjs ./scripts/warm-cache.mjs
 COPY fixtures/warm ./fixtures/warm
 ENV SANDBOX_NPM_CACHE=/opt/npm-cache \
@@ -50,6 +51,7 @@ RUN mkdir -p /tmp/build \
 COPY --from=warm /opt/npm-cache /opt/npm-cache
 COPY package.json package-lock.json ./
 COPY lib ./lib
+COPY profiles ./profiles
 COPY scripts ./scripts
 COPY fixtures ./fixtures
 RUN groupadd --system --gid 10001 sandbox \

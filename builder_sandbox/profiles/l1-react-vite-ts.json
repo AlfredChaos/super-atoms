@@ -1,0 +1,131 @@
+{
+  "schema_version": 1,
+  "id": "l1-react-vite-ts",
+  "display_name": "React + Vite + TypeScript",
+  "tier": "L1",
+  "status": "implemented",
+  "app_shapes": ["spa", "static-site"],
+  "runtime": "static",
+  "entry": "index.html",
+  "build": {
+    "command": "tsc -b && vite build",
+    "output_dir": "dist",
+    "required_output": ["dist/index.html"],
+    "scripts": {
+      "dev": "vite",
+      "build": "tsc -b && vite build",
+      "preview": "vite preview"
+    }
+  },
+  "deps": {
+    "version_policy": "semver-only",
+    "allow": [
+      {
+        "name": "react",
+        "range": "^19.3.1",
+        "starter": { "section": "dependencies", "range": "^19.3.1" }
+      },
+      {
+        "name": "react-dom",
+        "range": "^19.3.1",
+        "starter": { "section": "dependencies", "range": "^19.3.1" }
+      },
+      { "name": "vite", "range": "^8.4.6", "starter": { "section": "devDependencies", "range": "^8.4.5" } },
+      {
+        "name": "@vitejs/plugin-react",
+        "range": "^6.4.0",
+        "starter": { "section": "devDependencies", "range": "^6.3.1" }
+      },
+      {
+        "name": "typescript",
+        "range": "~7.1.2",
+        "starter": { "section": "devDependencies", "range": "~7.1.2" }
+      },
+      {
+        "name": "@types/react",
+        "range": "^19.3.4",
+        "starter": { "section": "devDependencies", "range": "^19.3.4" }
+      },
+      {
+        "name": "@types/react-dom",
+        "range": "^19.3.0",
+        "starter": { "section": "devDependencies", "range": "^19.3.0" }
+      },
+      {
+        "name": "@types/node",
+        "range": "^26.6.12",
+        "starter": { "section": "devDependencies", "range": "^26.6.12" }
+      },
+      { "name": "tailwindcss", "range": "^4.3.5" },
+      { "name": "@tailwindcss/vite", "range": "^4.3.5" },
+      { "name": "postcss", "range": "^8.5.35" },
+      { "name": "autoprefixer", "range": "^10.7.1" },
+      { "name": "lucide-react", "range": "^1.96.0" },
+      { "name": "clsx", "range": "^2.1.1" }
+    ]
+  },
+  "offline_cache": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.6",
+    "@vitejs/plugin-react": "6.4.0",
+    "typescript": "7.1.2",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@types/node": "26.6.12",
+    "tailwindcss": "4.3.5",
+    "@tailwindcss/vite": "4.3.5",
+    "postcss": "8.5.35",
+    "autoprefixer": "10.7.1",
+    "lucide-react": "1.96.0",
+    "clsx": "2.1.1"
+  },
+  "acceptance": {
+    "static": {
+      "required_files": ["package.json", "index.html"],
+      "path_rules": true,
+      "dependency_whitelist": true,
+      "offline_cache_coverage": true,
+      "bare_import_whitelist": true,
+      "forbidden_node_apis": true,
+      "sdk_script_in_index": true,
+      "atomsdb_calls_required": true
+    },
+    "build": {
+      "install_offline": true,
+      "ignore_scripts": true,
+      "required_output": ["dist/index.html"],
+      "dist_limits": true
+    },
+    "playwright": {
+      "entry": "index.html",
+      "fail_on_console_errors": true,
+      "fail_on_page_errors": true,
+      "fail_on_failed_requests": true,
+      "block_external_network": true,
+      "block_web_sockets": true,
+      "require_dom_content": true
+    }
+  },
+  "limits": {
+    "max_body_bytes": 41943040,
+    "max_files": 200,
+    "max_source_bytes": 2097152,
+    "max_source_file_bytes": 2097152,
+    "max_dist_bytes": 10485760,
+    "max_dist_files": 500,
+    "timeout_ms": 120000,
+    "verify_timeout_ms": 30000,
+    "sandbox_concurrency": 2,
+    "max_assets": 30,
+    "max_assets_bytes": 20971520
+  },
+  "security": {
+    "network": "none",
+    "non_root_uid": 10001,
+    "read_only_rootfs": true,
+    "secrets_injected": false,
+    "tmp_size_limit": "2Gi",
+    "cache_size_limit": "1Gi"
+  }
+}

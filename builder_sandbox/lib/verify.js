@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
 import { findChromiumExecutable } from './chromium.js';
-import { VERIFY_DEFAULTS } from './config.js';
+import { PROFILE, VERIFY_DEFAULTS } from './config.js';
 
 export class VerifyInfraError extends Error {}
 
@@ -494,7 +494,11 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       }
     }
 
-    const hardFailure = consoleErrors.length > 0 || pageErrors.length > 0 || failedRequests.length > 0;
+    const playwrightAcceptance = PROFILE.acceptance.playwright;
+    const hardFailure =
+      (playwrightAcceptance.fail_on_console_errors && consoleErrors.length > 0) ||
+      (playwrightAcceptance.fail_on_page_errors && pageErrors.length > 0) ||
+      (playwrightAcceptance.fail_on_failed_requests && failedRequests.length > 0);
 
     let screenshotPngBase64 = null;
     if (captureScreenshot && !hardFailure) {

@@ -2,8 +2,11 @@ import path from 'node:path';
 import {
   ALLOWED_DEPENDENCIES,
   CANONICAL_SCRIPTS,
+  ENTRY_FILE,
+  REQUIRED_FILES,
   SERVER_DEFAULTS,
 } from './config.js';
+import { DEPENDENCY_POLICIES, evaluateSpecifier } from './profile.js';
 
 const ALLOWED_DEP = new Set(ALLOWED_DEPENDENCIES);
 const LIMIT_KEYS = [
@@ -15,12 +18,8 @@ const LIMIT_KEYS = [
   'max_assets_bytes',
   'max_assets',
 ];
-const REQUIRED_FILES = ['package.json', 'index.html'];
 const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
 const CSS_EXTENSIONS = new Set(['.css', '.scss', '.sass', '.less']);
-// Simple semver ranges only: exact, ^, ~, >=, <=, >, <, x-ranges. Aliases,
-// git/file/http URLs and dist-tags are rejected (they could pull unvetted code).
-const SIMPLE_SEMVER = /^\s*(?:\^|~|>=|<=|>|<)?\s*\d+(?:\.(?:\d+|[xX*])){0,2}(?:-[0-9A-Za-z.-]+)?\s*$/;
 const BASE64_STRICT = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 // Baked assets are binary-only: MIME must match the extension exactly, and the
 // extension must be on this frozen whitelist. verify.js serves the same MIME
@@ -148,6 +147,14 @@ function scanImports(filePath, content) {
   return specs;
 }
 
+function describeRejected(item) {
+  if (item.reason === 'version not covered by offline cache') {
+    return `${item.name}@${item.requested} (cached ${item.cached_version}; use ${item.suggestion})`;
+  }
+  if (item.version !== undefined) return `${item.name}@${item.version} (${item.reason})`;
+  return `${item.name} (${item.reason})`;
+}
+
 function validatePackageJson(content) {
   let pkg;
   try {
@@ -171,24 +178,50 @@ function validatePackageJson(content) {
     if (value === undefined) continue;
     if (!isPlainObject(value)) fail(400, 'bad_request', `package.json ${section} must be an object`);
     for (const [name, version] of Object.entries(value)) {
-      if (!ALLOWED_DEP.has(name)) {
+      const policy = DEPENDENCY_POLICIES.get(name);
+      if (!policy) {
         rejected.push({ name, reason: 'not in whitelist' });
         continue;
       }
-      if (typeof version !== 'string' || !SIMPLE_SEMVER.test(version)) {
-        rejected.push({ name, reason: 'unsupported version specifier', version: String(version) });
+      const evaluation = typeof version === 'string' ? evaluateSpecifier(version, policy.pinned) : { ok: false, reason: 'unsupported_version_specifier' };
+      if (!evaluation.ok) {
+        const reason =
+          evaluation.reason === 'prerelease_not_supported'
+            ? 'prerelease version specifier is not supported'
+            : 'unsupported version specifier';
+        rejected.push({ name, reason, version: String(version) });
+        continue;
+      }
+      if (!evaluation.covered) {
+        // Accepted versions = deps whitelist ∩ offline cache pins (ADR-0021).
+        // Reject before npm so offline resolution never hits ENOTCACHED.
+        rejected.push({
+          name,
+          requested: version.trim(),
+          reason: 'version not covered by offline cache',
+          cached_version: policy.pinned,
+          accepted_range: policy.range,
+          suggestion: `${name}@${policy.pinned}`,
+        });
         continue;
       }
       if (section === 'dependencies' || section === 'devDependencies') {
-        accepted[section][name] = version.trim();
+        // Rewrite to the exact cached pin so lockless offline installs cannot
+        // resolve newer registry versions that are absent from the cache.
+        accepted[section][name] = policy.pinned;
       }
     }
   }
   if (rejected.length > 0) {
-    fail(422, 'dependency_not_allowed', 'package.json contains dependencies outside the sandbox whitelist', {
-      rejected,
-      allowed: ALLOWED_DEPENDENCIES,
-    });
+    fail(
+      422,
+      'dependency_not_allowed',
+      `package.json contains rejected dependencies: ${rejected.slice(0, 5).map(describeRejected).join(', ')}`,
+      {
+        rejected,
+        allowed: ALLOWED_DEPENDENCIES,
+      },
+    );
   }
 
   const sanitized = {
@@ -262,7 +295,7 @@ export function validateRequest(payload) {
       fail(400, 'bad_request', 'options.capture_screenshot must be a boolean');
     }
 
-    const entryFile = payload.entry_file ?? 'index.html';
+    const entryFile = payload.entry_file ?? ENTRY_FILE;
     if (typeof entryFile !== 'string') fail(400, 'bad_request', 'entry_file must be a string');
 
     const limits = resolveLimits(payload.limits);
@@ -301,8 +334,8 @@ export function validateRequest(payload) {
     if (missing.length > 0) {
       fail(422, 'path_invalid', `missing required file(s): ${missing.join(', ')}`, { missing });
     }
-    if (entryFile !== 'index.html') {
-      fail(422, 'path_invalid', 'P0 sandbox only supports entry_file "index.html"', { entry_file: entryFile, supported: ['index.html'] });
+    if (entryFile !== ENTRY_FILE) {
+      fail(422, 'path_invalid', `sandbox profile only supports entry_file "${ENTRY_FILE}"`, { entry_file: entryFile, supported: [ENTRY_FILE] });
     }
 
     // package.json whitelist + sanitized rewrite.

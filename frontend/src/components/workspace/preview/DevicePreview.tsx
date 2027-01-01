@@ -63,6 +63,18 @@ export function DevicePreview({
   onRetry,
 }: DevicePreviewProps) {
   const { ref, width, height } = useContainerSize();
+  const frameRef = useRef<HTMLIFrameElement>(null);
+
+  // React does not wire `onError` for iframes, so listen natively to surface
+  // load failures; CSP-blocked frames usually do not fire `error` at all and
+  // are covered by the timeout / `securitypolicyviolation` paths instead.
+  useEffect(() => {
+    const element = frameRef.current;
+    if (!element) return;
+    element.addEventListener("error", onError);
+    return () => element.removeEventListener("error", onError);
+  }, [onError, url, frameKey]);
+
   const isMobile = device === "mobile";
   const designWidth = isMobile
     ? PREVIEW_DEVICE_DIMENSIONS.mobile.width
@@ -139,6 +151,7 @@ export function DevicePreview({
       >
         <iframe
           key={`${url}-${frameKey}`}
+          ref={frameRef}
           data-testid="preview-iframe"
           data-device={device}
           data-preview-width={designWidth}

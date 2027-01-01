@@ -49,6 +49,7 @@ def test_preview_host_serves_dist_headers_and_caching(
         assert "frame-ancestors 'self'" in csp
         assert "script-src 'self'" in csp
         assert "cloudflareinsights" not in csp
+        assert "frame-src" not in csp
         assert "object-src 'none'" in csp
         assert index.headers["x-content-type-options"] == "nosniff"
         assert index.headers["x-request-id"].startswith("req_")
@@ -680,6 +681,7 @@ def test_app_host_health_and_atomsdb_with_owner_cookie(
         assert "default-src 'self'" in dashboard_csp
         assert "frame-ancestors 'none'" in dashboard_csp
         assert "object-src 'none'" in dashboard_csp
+        assert f"frame-src https://*.{APP_DOMAIN}" in dashboard_csp
         assert dashboard_live.headers["x-content-type-options"] == "nosniff"
         assert dashboard_live.headers["referrer-policy"] == "no-referrer"
         dashboard_ready = client.get("/health/ready", headers=dashboard_headers)

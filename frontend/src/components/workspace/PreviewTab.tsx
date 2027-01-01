@@ -172,6 +172,38 @@ export default function PreviewTab({
     return () => window.clearTimeout(timer);
   }, [previewFrameUrl, frameIdentity]);
 
+  // A CSP `frame-src` block (issue #153) does not reliably fire iframe error
+  // events; listen for the parent document's securitypolicyviolation instead.
+  useEffect(() => {
+    if (!previewFrameUrl) return;
+    const identity = frameIdentity;
+    let frameOrigin: string;
+    try {
+      frameOrigin = new URL(previewFrameUrl, window.location.origin).origin;
+    } catch {
+      return;
+    }
+    function handleViolation(event: SecurityPolicyViolationEvent) {
+      const directive = event.effectiveDirective || event.violatedDirective || "";
+      if (!directive.startsWith("frame-src")) return;
+      let blockedOrigin: string;
+      try {
+        blockedOrigin = new URL(event.blockedURI, window.location.origin).origin;
+      } catch {
+        return;
+      }
+      if (blockedOrigin !== frameOrigin) return;
+      setFrameState({
+        key: identity,
+        loaded: false,
+        error: "预览被浏览器安全策略（CSP）拦截，请刷新页面或在新标签打开。",
+      });
+    }
+    document.addEventListener("securitypolicyviolation", handleViolation);
+    return () =>
+      document.removeEventListener("securitypolicyviolation", handleViolation);
+  }, [previewFrameUrl, frameIdentity]);
+
   useEffect(() => {
     if (!copied) return;
     const timer = window.setTimeout(() => setCopied(null), 2000);
@@ -710,10 +742,29 @@ export default function PreviewTab({
             {hostLabel ? `${hostLabel} / ${pageLabel}` : "暂无预览"}
           </span>
           {previewUrl && selectedVersion?.status === "verified" ? (
-            <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] tracking-[0.08em] text-success">
-              <i className="size-[5px] rounded-full bg-success" aria-hidden="true" />
-              LIVE
-            </span>
+            frameError ? (
+              <span
+                data-testid="preview-frame-status"
+                className="shrink-0 font-mono text-[9.5px] tracking-[0.08em] text-destructive"
+              >
+                加载失败
+              </span>
+            ) : frameLoaded ? (
+              <span
+                data-testid="preview-frame-status"
+                className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] tracking-[0.08em] text-success"
+              >
+                <i className="size-[5px] rounded-full bg-success" aria-hidden="true" />
+                LIVE
+              </span>
+            ) : (
+              <span
+                data-testid="preview-frame-status"
+                className="shrink-0 font-mono text-[9.5px] tracking-[0.08em] text-muted-foreground"
+              >
+                加载中
+              </span>
+            )
           ) : (
             <span className="shrink-0 font-mono text-[9.5px] tracking-[0.08em] text-muted-foreground">
               预览
@@ -810,7 +861,11 @@ export default function PreviewTab({
                 loaded={frameLoaded}
                 error={frameError}
                 onLoad={() =>
-                  setFrameState({ key: frameIdentity, loaded: true, error: null })
+                  setFrameState((previous) =>
+                    previous.key === frameIdentity && previous.error
+                      ? previous
+                      : { key: frameIdentity, loaded: true, error: null },
+                  )
                 }
                 onError={() =>
                   setFrameState({

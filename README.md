@@ -47,7 +47,7 @@ builder-sandbox（Node 无状态 HTTP：离线 Vite 构建 + Playwright Chromium
 - **身份边界**：首访 `POST /api/session/bootstrap` 创建匿名 owner 并下发 host-only `HttpOnly; Secure; SameSite=Lax` Cookie；连接器、定时器与设置按 owner 隔离。
 - **生成主链**：`bootstrap → 首页消息 → Inbox → Milo 准入 → Ticket/Assignment → Nova 文件工具 → builder-sandbox 构建 + Playwright 验证 → Pip 检查 → Version → 预览 → 发布 → atomsdb 持久化`。
 
-架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。
+架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。应用能力档位（L0–L4，当前仅 React L1 已实现）见 [ADR-0021](docs/adr/0021-capability-profiles.md)，配额与资源生命周期见 [capability-lifecycle.md](docs/engineering/capability-lifecycle.md)。
 
 ## 技术栈
 

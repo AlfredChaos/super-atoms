@@ -60,6 +60,13 @@ export function labelFor(options: LabeledOption[], value: string | null | undefi
 
 const TERMINAL_TICKET_STAGES: Record<string, true> = { done: true, failed: true };
 
+function ticketErrorRetryable(ticket: { mandate?: Record<string, unknown> }): boolean {
+  const error = ticket.mandate?.error;
+  if (!error || typeof error !== "object") return true;
+  if ("retryable" in error && typeof error.retryable === "boolean") return error.retryable;
+  return true;
+}
+
 export function isTicketTerminal(stage: string | null | undefined): boolean {
   return Boolean(stage && TERMINAL_TICKET_STAGES[stage]);
 }
@@ -74,13 +81,19 @@ export interface TicketActions {
 }
 
 export function ticketActions(
-  ticket: Pick<Ticket, "stage" | "outcome" | "cancel_requested_at"> | null | undefined,
+  ticket:
+    | (Pick<Ticket, "stage" | "outcome" | "cancel_requested_at"> & {
+        mandate?: Record<string, unknown>;
+      })
+    | null
+    | undefined,
 ): TicketActions {
   if (!ticket) return { canStop: false, canRetry: false, waitingStop: false };
   const waitingStop = Boolean(ticket.cancel_requested_at);
   return {
     canStop: !isTicketTerminal(ticket.stage) && !waitingStop,
-    canRetry: ticket.stage === "failed" || ticket.stage === "blocked",
+    canRetry:
+      (ticket.stage === "failed" || ticket.stage === "blocked") && ticketErrorRetryable(ticket),
     waitingStop,
   };
 }

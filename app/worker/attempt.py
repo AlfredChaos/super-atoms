@@ -1611,7 +1611,7 @@ def retry_card_action(card_id_str: str, retry_target: str, project_id_str: str) 
 
             assignment = reset_ticket_for_retry(session, ticket)
             if assignment is None:
-                return "idempotent"
+                return "not_retryable"
             assignment_id = assignment.id
         if assignment_id is not None:
             from app.worker import tasks

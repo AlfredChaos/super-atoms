@@ -19,6 +19,7 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.domain.capability import failure_is_retryable
 from app.domain.events import append_event
 from app.domain.models import (
     AgentDefinition,
@@ -339,17 +340,26 @@ def fail_attempt(
     ticket.outcome = "failed"
     ticket.closed_at = now
     ticket.updated_at = now
+    retryable = failure_is_retryable(error_code)
     mandate = mandate_of(ticket)
     runtime = dict(mandate.get("runtime") or {})
     runtime["state"] = "failed"
     runtime.pop("active_run", None)
     mandate["runtime"] = runtime
-    mandate["error"] = {"code": error_code, "message": error_message}
+    mandate["error"] = {
+        "code": error_code,
+        "message": error_message,
+        "retryable": retryable,
+    }
     ticket.mandate = mandate
     session.flush()
     if message is not None and message.status != "failed":
         message.status = "failed"
-        message.error = {"code": error_code, "message": error_message}
+        message.error = {
+            "code": error_code,
+            "message": error_message,
+            "retryable": retryable,
+        }
         message.updated_at = now
         session.flush()
         append_event(
@@ -367,7 +377,7 @@ def fail_attempt(
         ticket_id=ticket.id,
         title=title,
         detail=error_message,
-        retryable=True,
+        retryable=retryable,
         retry_target=f"ticket:{ticket.id}",
     )
     append_event(
@@ -638,6 +648,17 @@ def stop_ticket(
 def reset_ticket_for_retry(session: Session, ticket: Ticket) -> Assignment | None:
     if ticket.stage not in ("failed", "blocked"):
         return None
+    failed_mandate = mandate_of(ticket)
+    failed_error = failed_mandate.get("error")
+    if isinstance(failed_error, dict):
+        recorded = failed_error.get("retryable")
+        retryable = (
+            recorded
+            if isinstance(recorded, bool)
+            else failure_is_retryable(str(failed_error.get("code") or ""))
+        )
+        if not retryable:
+            return None
     now = datetime.now(UTC)
     max_attempt = session.scalar(
         select(func.max(Assignment.attempt)).where(Assignment.ticket_id == ticket.id)

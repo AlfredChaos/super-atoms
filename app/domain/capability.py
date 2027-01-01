@@ -1,0 +1,460 @@
+# ruff: noqa: RUF001 - Chinese user-facing copy keeps its native punctuation.
+"""CAP-2 (#160) entry capability routing.
+
+Milo calls this deterministic router before a ticket/version is created for a
+request (chat/home and project conversations). Only profiles whose ADR-0021
+``status`` is ``implemented`` can be routed; planned/unopened tiers (L1 Vue,
+L2 PWA, L3/L4 backend) and non-goals (native app packaging) are rejected with
+curated Chinese copy and a concrete alternative. Accepted routes persist on the
+ticket mandate; every route/rejection is stored on the Decision in
+``capability_route`` so Eval (#167) can measure routing accuracy and
+misaccept rate.
+
+User copy lives in ``docs/engineering/capability-entry-routing.md``. Keep it
+Chinese, free of raw worker error codes and free of duplicated codes in prose
+(#156).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from app.domain.profile import PROFILES, profile_for_request_text
+
+CapabilityAction = Literal["route", "reject", "clarify"]
+CapabilityCategory = Literal[
+    "static_html",
+    "react",
+    "vue",
+    "pwa",
+    "native_app",
+    "backend",
+    "other_framework",
+    "unknown",
+]
+
+PROFILE_L0_STATIC = "l0-static"
+PROFILE_L1_REACT = "l1-react-vite-ts"
+
+# Failure codes that resending the same request cannot recover from (#154/#156).
+# Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
+# ticket mandate and system_problem card so clients never duplicate this list.
+NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
+
+COPY_VUE_PLANNED = (
+    "目前还不支持用 Vue 3 开发应用（Vue 档位尚未开放）。"
+    "可以改用 React 或纯静态 HTML/CSS/JS 实现同样的页面和交互；"
+    "如果要保留现有 Vue 代码，可以先导出源码自行部署。"
+)
+COPY_OTHER_FRAMEWORK = (
+    "目前只支持 React 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
+    "可以改用 React 或纯静态 HTML/CSS/JS 实现。"
+)
+COPY_PWA_PLANNED = (
+    "PWA（可安装到手机主屏、离线使用）还在准备中。"
+    "目前可以先做在手机浏览器里正常使用的响应式网页应用，后续再升级为 PWA。"
+)
+COPY_NATIVE_APP = (
+    "目前不支持打包原生手机 App（iOS/Android）。"
+    "可以先做适配手机的网页应用；PWA（可安装到主屏）也在准备中，"
+    "或者导出源码后自行打包。"
+)
+COPY_BACKEND_PLANNED = (
+    "目前不支持独立后端服务（如 Python、FastAPI 或需要服务端运行的接口），"
+    "平台暂时只能生成静态网页应用。"
+    "可以先用浏览器本地存储或平台数据能力（atomsdb）保存数据；"
+    "需要定时或服务端动作的能力还在准备中，也可以导出源码自行部署后端。"
+)
+COPY_PROFILE_PLANNED = (
+    "这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，可以改用这两类方案实现。"
+)
+COPY_VAGUE_REQUEST = (
+    "我还需要确认一下需求：你想做什么页面或功能？"
+    "希望用 React 还是纯静态 HTML/CSS/JS？"
+    "数据需要保存在哪里（浏览器本地或平台数据）？"
+)
+
+_NATIVE_TOKENS = (
+    "原生app",
+    "原生应用",
+    "原生开发",
+    "原生客户端",
+    "手机app",
+    "手机应用",
+    "手机客户端",
+    "移动app",
+    "应用商店",
+    "上架",
+    "打包成app",
+    "打包为app",
+    "打包app",
+)
+# Style adjectives like "iOS 风格" describe a web page, not a native app.
+_NATIVE_STYLE_RE = re.compile(r"(?:ios|android|安卓)\s*(?:风格|样式|风)")
+# Frameworks/tooling that unambiguously target native packaging.
+_NATIVE_STACK_WORD_RE = re.compile(
+    r"(?<![a-z0-9])(flutter|kotlin|swiftui|reactnative|react-native|apk|ipa)(?![a-z0-9])"
+)
+# OS names only imply a native app when paired with app/native-development words
+# ("iOS App", "Android 应用", "安卓客户端", "iOS 版本的 App"); bare mentions such
+# as "适配 iOS 和安卓手机的响应式页面" remain supported web requests.
+_NATIVE_OS_APP_RE = re.compile(
+    r"(?<![a-z0-9])(?:ios|android|安卓)(?:手机)?"
+    r"(?:\s|的|版本|版|做|原生|开发)*"
+    r"(?:app(?![a-z])|应用|客户端|软件|程序|开发)"
+)
+_BACKEND_FRAMEWORKS = (
+    "fastapi",
+    "flask",
+    "django",
+    "tornado",
+    "nestjs",
+    "springboot",
+    "spring boot",
+    "rubyonrails",
+    "ruby on rails",
+    "laravel",
+    "fastify",
+    "next.js",
+    "nextjs",
+    "express",
+    "koa",
+)
+_BACKEND_WORDS = (
+    "后端",
+    "服务端",
+    "服务器端",
+    "server-side",
+    "serverside",
+    "backend",
+    "全栈",
+    "fullstack",
+    "full-stack",
+    "数据库服务",
+    "数据库后端",
+    "api服务",
+    "restapi",
+    "rest api",
+    "接口服务",
+    "服务端接口",
+)
+_BACKEND_RUNTIMES = ("python", "nodejs", "node.js")
+_BACKEND_CUES = (
+    "服务",
+    "接口",
+    "api",
+    "脚本",
+    "爬虫",
+    "后端",
+    "服务端",
+    "数据库",
+    "命令行",
+    "cli",
+    "定时任务",
+    "webhook",
+    "框架",
+)
+_TEACHING_CUES = ("教程", "学习", "课程", "文档", "介绍", "科普", "面试题")
+_PWA_TOKENS = (
+    "pwa",
+    "渐进式web",
+    "渐进式应用",
+    "serviceworker",
+    "service worker",
+    "离线壳",
+    "可安装到主屏",
+    "安装到主屏",
+    "添加到主屏",
+    "添加到主屏幕",
+    "添加到桌面",
+    "manifest.json",
+)
+_VUE_TOKENS = ("vue", "nuxt", "element-plus", "elementplus", "vuetify", "pinia")
+_OTHER_FRAMEWORK_RE = re.compile(
+    r"(?<![a-z0-9])(svelte|sveltekit|angular|solidjs|solid\.js|qwik|ember|astro|backbone|preact)"
+    r"(?![a-z0-9])"
+)
+_REACT_TOKENS = (
+    "react",
+    "reactjs",
+    "vite",
+    "typescript",
+    "tsx",
+    "jsx",
+    "tailwind",
+    "lucide",
+    "npm",
+    "pnpm",
+    "yarn",
+)
+# Negated unsupported mentions (e.g. "不需要后端" / "禁止使用后端") must not
+# trip the rejection signals.
+_NEGATED_UNSUPPORTED_RE = re.compile(
+    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
+    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
+    r"不使用|不采用|不是|无|零|no|not|without)"
+    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建)?\s*"
+    r"(?:vue(?:\.?js)?\d*|nuxt|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
+    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
+    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)"
+)
+# Only clearly content-free requests are clarified deterministically; generic
+# but actionable requests (e.g. "做一个页面") keep the default L1 route.
+_VAGUE_PATTERNS = (
+    re.compile(
+        r"^(?:帮我|给我|请|麻烦)?(?:做|写|建|开发|搞|弄|生成|创建)"
+        r"(?:一些|一个|个|点)?(?:东西|玩意|好玩的)(?:吧|吗|啊|呢|。|！|!|？|\?)*$"
+    ),
+    re.compile(
+        r"^(?:帮我|给我|请|麻烦)?(?:随便|你看着办)(?:做|写|建|搞|弄)?"
+        r"(?:一些|一个|个|点)?(?:什么|东西|网页|网站|页面|应用|程序|项目|软件)?"
+        r"(?:吧|吗|啊|呢|。|！|!|？|\?)*$"
+    ),
+    re.compile(
+        r"^(?:帮我|给我|请|麻烦)?(?:做|写|建|搞)(?:一个|个)?"
+        r"(?:网页|网站|应用|程序|项目|软件)(?:吧|吗|啊|呢|。|！|!|？|\?)*$"
+    ),
+)
+
+
+@dataclass(frozen=True)
+class CapabilityRoute:
+    """One entry-routing result (deterministic, no LLM/worker imports)."""
+
+    action: CapabilityAction
+    category: CapabilityCategory
+    profile_id: str | None
+    reason_code: str
+    reason: str
+    reply: str | None = None
+
+    def observable(self) -> dict[str, Any]:
+        return {
+            "action": self.action,
+            "category": self.category,
+            "profile_id": self.profile_id,
+            "reason_code": self.reason_code,
+            "reason": self.reason,
+        }
+
+
+def _implemented(profile_id: str) -> bool:
+    profile = PROFILES.get(profile_id)
+    return isinstance(profile, dict) and profile.get("status") == "implemented"
+
+
+def _reject(
+    category: CapabilityCategory,
+    reason_code: str,
+    reason: str,
+    reply: str,
+) -> CapabilityRoute:
+    return CapabilityRoute(
+        action="reject",
+        category=category,
+        profile_id=None,
+        reason_code=reason_code,
+        reason=reason,
+        reply=reply,
+    )
+
+
+def _clarify(reason_code: str, reason: str, reply: str) -> CapabilityRoute:
+    return CapabilityRoute(
+        action="clarify",
+        category="unknown",
+        profile_id=None,
+        reason_code=reason_code,
+        reason=reason,
+        reply=reply,
+    )
+
+
+def _route(
+    category: CapabilityCategory,
+    profile_id: str,
+    reason_code: str,
+    reason: str,
+) -> CapabilityRoute:
+    if not _implemented(profile_id):
+        return _reject(
+            category,
+            "reject_profile_planned",
+            "目标能力档位尚未实现，不能接单。",
+            COPY_PROFILE_PLANNED,
+        )
+    return CapabilityRoute(
+        action="route",
+        category=category,
+        profile_id=profile_id,
+        reason_code=reason_code,
+        reason=reason,
+    )
+
+
+def _normalized(text: Any) -> tuple[str, str]:
+    raw = text.strip().lower() if isinstance(text, str) else ""
+    if not raw:
+        return "", ""
+    cleaned = _NEGATED_UNSUPPORTED_RE.sub(" ", raw)
+    return cleaned, re.sub(r"\s+", "", cleaned)
+
+
+def _is_native_app(lower: str, compact: str) -> bool:
+    stripped_lower = _NATIVE_STYLE_RE.sub(" ", lower)
+    stripped_compact = re.sub(r"\s+", "", _NATIVE_STYLE_RE.sub(" ", compact))
+    if any(token in stripped_compact for token in _NATIVE_TOKENS):
+        return True
+    return bool(
+        _NATIVE_STACK_WORD_RE.search(stripped_lower)
+        or _NATIVE_STACK_WORD_RE.search(stripped_compact)
+        or _NATIVE_OS_APP_RE.search(stripped_lower)
+        or _NATIVE_OS_APP_RE.search(stripped_compact)
+    )
+
+
+def _is_backend(lower: str, compact: str) -> bool:
+    if any(token in lower or token in compact for token in _BACKEND_FRAMEWORKS):
+        return True
+    if any(token in lower or token in compact for token in _BACKEND_WORDS):
+        return True
+    for runtime in _BACKEND_RUNTIMES:
+        if runtime not in lower and runtime not in compact:
+            continue
+        if runtime in ("python", "nodejs", "node.js") and any(
+            cue in lower or cue in compact for cue in _TEACHING_CUES
+        ):
+            continue
+        if runtime in ("python", "nodejs", "node.js"):
+            return True
+        if any(cue in lower or cue in compact for cue in _BACKEND_CUES):
+            return True
+    return False
+
+
+def _is_pwa(lower: str, compact: str) -> bool:
+    return any(token in lower or token in compact for token in _PWA_TOKENS)
+
+
+def _is_vue(lower: str, compact: str) -> bool:
+    return any(token in lower or token in compact for token in _VUE_TOKENS)
+
+
+def _is_other_framework(lower: str, compact: str) -> bool:
+    return bool(_OTHER_FRAMEWORK_RE.search(lower) or _OTHER_FRAMEWORK_RE.search(compact))
+
+
+def _is_vague(compact: str) -> bool:
+    return any(pattern.match(compact) for pattern in _VAGUE_PATTERNS)
+
+
+def route_request_capability(text: Any) -> CapabilityRoute:
+    """Classify request stack/shape before Milo accepts or creates a version."""
+    lower, compact = _normalized(text)
+    if not compact:
+        return _clarify(
+            "clarify_vague_request",
+            "请求内容为空或无法识别，需要先澄清。",
+            COPY_VAGUE_REQUEST,
+        )
+    if _is_native_app(lower, compact):
+        return _reject(
+            "native_app",
+            "reject_native_app",
+            "请求需要原生手机 App 打包，属于明确非目标。",
+            COPY_NATIVE_APP,
+        )
+    if _is_backend(lower, compact):
+        return _reject(
+            "backend",
+            "reject_backend_planned",
+            "请求需要独立后端服务，后端档位尚未开放（计划中的 L3/L4）。",
+            COPY_BACKEND_PLANNED,
+        )
+    if _is_pwa(lower, compact):
+        return _reject(
+            "pwa",
+            "reject_pwa_planned",
+            "请求需要 PWA 能力（可安装/离线壳），PWA 档位尚未开放（计划中的 L2）。",
+            COPY_PWA_PLANNED,
+        )
+    if _is_vue(lower, compact):
+        return _reject(
+            "vue",
+            "reject_vue_planned",
+            "请求要求使用 Vue，Vue 档位尚未开放（计划中的 L1 profile）。",
+            COPY_VUE_PLANNED,
+        )
+    if _is_other_framework(lower, compact):
+        return _reject(
+            "other_framework",
+            "reject_other_framework",
+            "请求要求使用当前未支持的前端框架。",
+            COPY_OTHER_FRAMEWORK,
+        )
+    if _is_vague(compact):
+        return _clarify(
+            "clarify_vague_request",
+            "请求过于含糊，无法确定要做什么，需要先澄清。",
+            COPY_VAGUE_REQUEST,
+        )
+    if profile_for_request_text(lower)["id"] == PROFILE_L0_STATIC:
+        return _route(
+            "static_html",
+            PROFILE_L0_STATIC,
+            "route_static_html",
+            "请求明确要求纯静态 HTML/CSS/JS，路由到 L0 纯静态档位。",
+        )
+    if any(token in compact for token in _REACT_TOKENS):
+        return _route(
+            "react",
+            PROFILE_L1_REACT,
+            "route_react",
+            "请求明确要求 React，路由到 L1 React 档位。",
+        )
+    return _route(
+        "unknown",
+        PROFILE_L1_REACT,
+        "route_unknown_default",
+        "未识别到具体技术栈，沿用项目现有档位或默认 React 档位。",
+    )
+
+
+def explicit_route_profile(route: Any) -> str | None:
+    """Profile id the router explicitly chose (only for explicit stack signals).
+
+    ``unknown`` defaults stay on the project's existing profile provenance so a
+    generic follow-up on an L0 project is not silently upgraded to L1.
+    """
+    if not isinstance(route, dict) or route.get("action") != "route":
+        return None
+    if route.get("category") not in ("static_html", "react"):
+        return None
+    profile_id = route.get("profile_id")
+    if isinstance(profile_id, str) and profile_id in PROFILES:
+        return profile_id
+    return None
+
+
+def capability_prompt_summary() -> str:
+    """Capability boundary text shared by Milo's triage and chat prompts."""
+    implemented = sorted(
+        f"{PROFILES[pid]['tier']} {PROFILES[pid]['display_name']}（{pid}）"
+        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT)
+        if _implemented(pid)
+    )
+    return (
+        "当前可交付的档位只有："
+        + "、".join(implemented)
+        + "。尚未开放、不要接单：Vue 3、PWA（可安装/离线壳）、"
+        "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架。"
+        "遇到未开放请求时用中文说明支持范围和最近替代方案"
+        "（如改用 React 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
+    )
+
+
+def failure_is_retryable(error_code: str | None) -> bool:
+    """Only recoverable failures can be retried as-is (#154/#156)."""
+    return (error_code or "").strip() not in NON_RETRYABLE_FAILURE_CODES

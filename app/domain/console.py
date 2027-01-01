@@ -87,6 +87,11 @@ def decision_dict(decision: Decision) -> dict[str, Any]:
         "matched_rule": decision.matched_rule,
         "confidence": decision.confidence,
         "needs_approval": bool(decision.needs_approval),
+        "capability_route": (
+            decision.capability_route
+            if isinstance(decision.capability_route, dict)
+            else None
+        ),
         "latency_ms": decision.latency_ms,
         "tokens": decision.tokens if isinstance(decision.tokens, dict) else {},
         "created_at": iso(decision.created_at),
@@ -650,9 +655,13 @@ def retry_ticket_api(
     if assignment is None:
         raise AppError(
             "ticket_not_retryable",
-            "Only failed or blocked tickets can be retried",
+            "Ticket failure is not retryable",
             status_code=409,
-            details={"stage": locked.stage, "outcome": locked.outcome},
+            details={
+                "stage": locked.stage,
+                "outcome": locked.outcome,
+                "reason": "error_not_retryable",
+            },
         )
     now = datetime.now(UTC)
     pending_problem_cards = list(

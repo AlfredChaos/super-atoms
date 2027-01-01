@@ -64,7 +64,7 @@
 - `role ∈ {user, bot, system}`；`agent_key ∈ {milo, nova, pip, scout}`（Bot/系统消息可空）；`status ∈ {queued, processing, completed, failed, cancelled}`。Bot/系统消息通常创建即 `completed`；Milo 的流式回复例外：先创建 `status=processing, content=""`（`message.created`），期间通过 SSE `message.delta` 推送增量并更新 `content`，完成置 `completed`（`message.updated` 携带最终完整内容），失败置 `failed` 并附脱敏 `error`（见 [10-events-sse.md](10-events-sse.md) §3.2.1）。
 - `queue_order`：同一会话内严格递增（正整数）；仅 `role=user` 需要排队状态。`reply_to_message_id`：Bot 回复对应的用户消息。
 - `attachments` 只读展开自 `message_attachments` + `assets`；`thumbnail_url` 仅图片/视频；`content_url` 由 `GET /api/assets/{aid}/content` 获取（需 owner Cookie）。
-- `error`：失败时 `{code, message}`（如 Milo 回复生成失败时的 `run_error`/`milo_failed` 等，已脱敏），否则 null。
+- `error`：失败时 `{code, message, retryable?}`（如 Milo 回复生成失败时的 `run_error`/`milo_failed` 等，已脱敏），否则 null。`retryable` 缺省为 true；`fail_attempt` 写入时由后端统一计算（当前不可恢复码为 `dependency_not_allowed`）；前端失败条只读取 `retryable === false`，不显示「重试」并提示调整需求或更换技术栈。
 - Milo 在显式 chat/home 对话中可通过系统工具操作 owner 的项目（全部按 owner/项目作用域校验）：只读工具包括项目列表/详情/概览、Issue 列表（可按 `status` 过滤）/详情/依赖 DAG、版本列表/详情（含自检 pass/total 与文件清单，不含文件正文）、定时任务、会话、Agent、已安装技能和已连接连接器；低风险写工具包括创建/更新项目、创建/更新 Issue、添加/移除依赖、创建/更新/启停定时任务、切换默认项目、以及 `remember` 追加项目记忆 notes。高风险操作（发布/下线、连接器 OAuth、Provider/密钥、Webhook 密钥轮换、运行 Eval）与破坏性/外部操作（删除、对外发消息、成员/计费、文件读写与执行代码）不暴露为 Milo 工具，需用户在对应页面操作或用卡片确认。`list_agents`/`list_skills`/`list_connectors` 只返回已授权/已连接元数据，不返回任何 secret/token 或完整密钥。工具调用审计记录在 `tool_calls`（`run_id`/`project_id`/`tool_name`/`tool_kind` read/write/`ok`/参数与结果摘要），相关项目/Issue/依赖/定时变化照常通过 `project.updated`、`issue.created`、`issue.updated`、`issue.dependencies.updated`、`schedule.*` 事件推送。
 
 ### Card
@@ -109,6 +109,7 @@
 - `ignore` / `would_accept`：不创建 Ticket/Assignment；显式对话由 Milo 正常回复。
 - `stop`：停止当前工作，不新建交付任务。
 - `clarify`：请求太含糊（缺核心目标/范围/关键信息，无法确定做什么）时 Milo 不接单、不建 Issue/Ticket/Assignment，用户消息置 `completed`，并用 1–3 个具体澄清问题在 Milo 回复里询问用户；`decision` 卡片仍记录 `outcome="clarify"`，历史 decision 可在反馈纠偏（`correction.outcome`）中使用 `clarify`。
+- **入口能力路由（CAP-2 / #160）**：Milo 在接单前对 chat/home 与项目会话（含同线程活跃工单追问）运行确定性能力路由，覆盖当前已实现的 `l0-static`（纯静态 HTML/CSS/JS）与 `l1-react-vite-ts`（React + Vite + TypeScript）；Vue、PWA、独立后端（Python/FastAPI 等）与原生手机 App 等未开放档位不会创建 Issue/Ticket/Assignment/Version，也不进入 2 轮自动修复。拒绝记录为 `outcome="ignore"`、`matched_rule` 为拒绝原因码，用户消息置 `completed`（无 `error`、无失败重试条），Milo 用中文回复支持范围与最近替代方案；模糊请求强制走 `clarify`。每条 decision 新增可空字段 `capability_route: {action, category, profile_id, reason_code, reason} | null`（`action ∈ {route, reject, clarify}`），被接受的请求同步写入 `Ticket.mandate.capability_route`，显式技术栈写入 `Ticket.mandate.profile_id`。拒绝/替代文案清单与字段契约见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md)。
 
 ### Request
 

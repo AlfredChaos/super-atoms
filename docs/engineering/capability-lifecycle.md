@@ -1,6 +1,6 @@
 # 能力档位与资源生命周期（配额、清理与 GC）
 
-> **状态**：2026-12-31 起为**设计稿（未实现）**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。文中“建议初始值”均为**推荐配置，不是已实现行为**；已实现的现有保护单独标注。
+> **状态**：2027-01-01 起为**设计稿（未实现）**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。文中“建议初始值”均为**推荐配置，不是已实现行为**；已实现的现有保护单独标注。
 > **相关**：[`limits.md`](limits.md)（已实现的 HTTP/队列/并发/token 限流）、[`lifecycle-state-machines.md`](lifecycle-state-machines.md)（业务状态机）、[`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)（沙箱现状）。
 
 ## 1. 范围与现状
@@ -11,12 +11,12 @@
 
 - HTTP / 消息 / Webhook / SSE / Agent run 并发限流与 owner/全站每日 token 预算（见 [`limits.md`](limits.md)）。
 - 上传单文件 25MB 上限、上传 MIME 白名单、图片去 EXIF（[`../api/06-canvas-assets.md`](../api/06-canvas-assets.md)）。
-- `app_state` 每 client 256 key / 64KB。
+- `app_state` 每 client 256 key、单 value ≤64KB。
 - 项目事件 SSE 保留 1000 条 / 7 天；HITL 请求 24h 过期（watchdog）。
-- builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi。
-- 版本 `files`/`artifacts` 不可变；已发布版本引用自有 dist；资产被版本/发布引用时不能删除、只能归档（资产删除接口已有，但无引用资产自动 GC）。
+- builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi；请求级文件数（≤200）、源码总大小（≤2 MiB）、资产数与大小（≤30 / ≤20 MiB）与依赖白名单校验在构建前执行；构建日志截断到 256KB。
+- 版本 `files`/`artifacts` 不可变；已发布版本引用自有 dist；资产被版本/发布引用时不能删除、只能归档（`DELETE /api/projects/{pid}/assets/{aid}` 已实现“被引用归档 / 无引用物理删除”）；预览链接支持生成/轮换/关闭，已发布应用支持 unpublish；版本删除与项目删除未实现；无引用资产的自动 GC 未实现。
 
-**尚未实现**：统一的 owner/项目/应用存储配额、数量配额、构建次数/并发配额、构建前大应用预检、预览链接 TTL、版本保留与回收站、无引用资产 GC、L4 休眠/唤醒、按 owner 的用量记录与配额错误码、watchdog 对运行实例/过期资源的周期收敛。
+**尚未实现**：统一的 owner/项目/应用存储配额、数量配额、构建次数/并发配额、入口级配额预检与队列等待超时、预览链接 TTL、版本保留与回收站（含版本删除）、无引用资产自动 GC、L4 休眠/唤醒、按 owner 的用量记录与配额错误码、watchdog 对运行实例/过期资源的周期收敛、构建日志保留期限与计入配额。
 
 ## 2. 应用档位与运行时生命周期
 
@@ -81,9 +81,10 @@ stateDiagram-v2
 | 每轮清理 | 无论成功、失败、超时还是客户端断开都在 `finally` 清理临时目录、终止子进程组（当前实现）；容器/进程级清理随每请求隔离补齐 | 部分已实现 |
 | 超时强杀 | 构建 120s、页面验证 30s、worker 整体 160s；超时后终止子进程并标记 `build.error.code=timeout` | 已实现 |
 | 资源上限 | 文件数、源码/产物字节、产物文件数、资产数与大小、沙箱并发；CPU/内存 cgroup 上限可配置 | 大小/并发已实现；CPU/内存依赖 K8s 限制（待实测） |
-| 构建前预检 | 构建前检查 owner/应用存储配额、每日构建次数、文件数与源码总大小；超限直接拒绝，不启动沙箱 | 未实现（大应用预检） |
+| 构建前预检（请求级） | 请求进入沙箱后、启动构建前校验路径、文件数（≤200）、源码总大小（≤2 MiB）与单文件大小、资产数与大小（≤30 / ≤20 MiB）、依赖白名单；Pip 静态规则复核源码上限 | 已实现（`builder_sandbox/lib/validate.js`、`app/domain/pip.py`） |
+| 构建前配额预检（owner/应用） | 入口或构建前检查 owner/应用存储配额、每日构建次数与并发；超限直接拒绝，不启动沙箱 | 未实现 |
 | 队列与等待 | owner 级构建并发/队列上限；排队超时返回可重试错误，不无限堆积；队列积压进观测 | 未实现 |
-| 日志 | 构建日志截断到上限并独立保留期限；日志字节计入存储配额 | 未实现（当前保留在 `builds.log`，无独立期限） |
+| 日志 | 构建日志截断到 256KB（`builder_sandbox/lib/builder.js` 的 `LOG_LIMIT`）；保留期限与日志字节计入存储配额 | 截断已实现；保留期限与配额未实现 |
 
 ## 5. 版本、资产与预览的保留与 GC
 
@@ -115,7 +116,9 @@ stateDiagram-v2
 
 ### 5.4 删除/归档项目或应用
 
-删除或归档项目时在同一清理流程中：撤销预览链接（`preview_enabled=false`/清 slug）、下线发布路由、停止运行实例（L3/L4）、释放源文件与版本、解除资产引用（无引用的进入 GC，被其他项目引用的不动）、清理构建产物与日志；删除可进入 7 天回收站，归档保留只读数据但停止实例与预览。当前仅支持删除版本/资产等局部操作，**项目级级联清理未实现**。
+删除或归档项目时在同一清理流程中：撤销预览链接（`preview_enabled=false`/清 slug）、下线发布路由、停止运行实例（L3/L4）、释放源文件与版本、解除资产引用（无引用的进入 GC，被其他项目引用的不动）、清理构建产物与日志；删除可进入 7 天回收站，归档保留只读数据但停止实例与预览。
+
+**现状**：当前只有局部能力——关闭预览链接（`DELETE .../preview-link`）、下线发布（`POST .../unpublish`）、删除画布节点（`DELETE .../canvas/nodes/{id}`）、资产删除/归档（`DELETE .../assets/{id}`）。**版本删除与项目级删除/归档均未实现**（`app/api/versions.py` 无 DELETE 接口），因此项目级级联清理也未实现。
 
 ## 6. 观测与错误码
 

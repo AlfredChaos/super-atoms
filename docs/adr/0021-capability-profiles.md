@@ -22,11 +22,13 @@ Accepted — 2027-01-01（**方向决策**）。当前只实现 **L1 React 静�
 | 档位 | 用户能做什么 | 支持的应用形态 | 运行时类型 | 依赖范围 | 当前状态 |
 |---|---|---|---|---|---|
 | **L0 纯静态** | HTML/CSS/JS 单页、落地页、文档、小游戏 | 静态站点 / 单页 | `static` | 不走 npm；不允许第三方包 | 计划（CAP-4 / #162） |
-| **L1 多栈静态 SPA** | React（现可用）、Vue 3；后续按需求增加 Svelte/Preact | SPA / 静态站点 | `static` | profile 白名单包 + 预热离线缓存 | **React 已实现**；Vue 计划（CAP-5 / #163） |
+| **L1 多栈静态 SPA** | React（现可用）、Vue 3；后续按需求增加 Svelte/Preact | SPA / 静态站点 | `static` | profile 白名单包 + 预热离线缓存（版本必须被缓存覆盖） | **React 已实现**；Vue 计划（CAP-5 / #163） |
 | **L2 PWA** | 可安装到手机主屏、离线壳的 Web 应用 | PWA | `static` | 同 L1，另加 manifest / service worker / icons 校验 | 计划（CAP-6 / #164） |
 | **L3 平台服务端能力** | 数据 CRUD、定时、Webhook、连接器/LLM 调用 | 复用 atomsdb / schedules / inbox / Composio 的受控动作 | `function`（请求级执行） | 平台动作白名单；不运行用户任意包 | 计划（CAP-7 / #165） |
 | **L4 托管后端** | 固定 FastAPI 模板的后端服务 + 持久卷 | 托管 API 服务 | `container`（平台固定镜像） | 平台模板依赖；不接受任意 Dockerfile / 任意 pip | 计划，仅需求验证后评估（CAP-8 / #166） |
 | **不做** | 原生 iOS/Android 打包、任意 Docker、任意 pip/npm | — | — | — | 明确非目标 |
+
+前置关系：L0（#162）与 Vue（#163）依赖 profile 契约与沙箱/Pip/Nova 的 profile 化（CAP-3 / #161）；L2（#164）依赖可用的 L1 档位；L3（#165）与 L4（#166）依赖配额与生命周期治理（CAP-10 / #168），L4 还需需求验证后评估。不支持的形态（原生 App、任意 Docker、任意 pip/npm、出网）见 §5。
 
 ### 2. profile 契约字段
 
@@ -37,9 +39,10 @@ profile 是档位的机器可读配置，**同一份 profile 驱动全部消费�
 | `id` | 稳定标识，如 `l1-react-vite-ts` | 全局唯一；发布后不改语义，只能新增 `id` |
 | `display_name` | 用户可见名称 | 能力矩阵、错误提示、Milo 回复使用同一文案 |
 | `tier` | 所属档位 `L0`–`L4` | 必须属于已定义档位 |
+| `status` | 生命周期状态：`implemented` 或 `planned` | 入口能力路由（CAP-2）只放行 `implemented` 的 profile；`planned` 只用于能力矩阵展示与拒绝/替代提示 |
 | `app_shapes` | 支持的应用形态（如 `spa`、`static-site`、`pwa`、`platform-actions`、`managed-backend`） | 入口路由据此判定是否接单 |
-| `deps` | 依赖白名单与版本约束：允许的包名、版本范围或锁定版本、拒绝项（`npm:` alias、git/file/URL、dist-tag、workspaces/overrides 等） | package.json 与裸 `import` 都在白名单内才允许构建；版本只接受简单 semver |
-| `offline_cache` | 预热缓存集合：预装到沙箱的包与锁定版本 | 必须覆盖 `deps` 白名单；缺包在 install 阶段失败，不允许联网补齐 |
+| `deps` | 依赖白名单与版本约束：允许的包名、简单 semver 范围、拒绝项（`npm:` alias、git/file/URL、dist-tag、workspaces/overrides 等） | package.json 与裸 `import` 都在白名单内；允许范围必须被 `offline_cache` 的锁定版本覆盖，未被缓存覆盖的版本在校验/预检阶段拒绝（422，带缺失包名与建议版本），不允许联网补齐 |
+| `offline_cache` | 预热缓存集合：预装到沙箱的每个包与精确锁定版本；当前唯一来源是 `builder_sandbox/fixtures/warm/package.json` | 与 `deps` 求交集得到实际可接受版本；缓存缺包属于镜像/基础设施故障（`build_failed`，install 阶段），不属于用户错误 |
 | `build` | 构建命令、输出目录、必需产物（如 `dist/index.html`）、产物大小/文件数上限 | 命令固定由 profile 给定；用户 `scripts` 被忽略并重写 |
 | `entry` | 入口文件或入口路由（静态档位为 `index.html`，L3/L4 为入口路由规则） | 必须存在；P0 固定 `index.html` |
 | `acceptance` | 验收检查清单：静态规则、构建检查、Playwright 页面验证、PWA 检查、后续 API 契约测试 | 每项检查必须有明确失败信号；未通过的版本不能成为 `verified` |
@@ -51,7 +54,7 @@ profile 是档位的机器可读配置，**同一份 profile 驱动全部消费�
 
 | 消费方 | 使用的 profile 字段 | 作用 |
 |---|---|---|
-| 入口能力路由（Milo，CAP-2 / #160） | `tier`、`display_name`、`app_shapes`、状态（已实现/计划） | 接单前把请求路由到可用 profile；不支持时明确拒绝或给替代方案 |
+| 入口能力路由（Milo，CAP-2 / #160） | `tier`、`display_name`、`app_shapes`、`status` | 接单前把请求路由到 `implemented` 的 profile；不支持时明确拒绝或给替代方案 |
 | Nova | `deps`、`build`、`entry`、`limits` | 生成文件不越出白名单与入口约定 |
 | Pip | `deps`、`acceptance` | 硬规则与验收清单与沙箱一致 |
 | builder-sandbox | `deps`、`offline_cache`、`build`、`entry`、`limits`、`security` | 白名单、离线缓存、构建命令、路径与大小校验 |
@@ -62,7 +65,7 @@ profile 是档位的机器可读配置，**同一份 profile 驱动全部消费�
 
 - 请求进入 Milo 后，由能力路由（CAP-2）把技术栈和产品形态映射到 profile 或判定为不支持；**不支持的请求不创建版本、不进入 Nova 构建与修复循环**。
 - 支持的请求按 profile 派发；对计划中但未实现的档位（如当前 Vue、PWA、L3、L4），入口明确说明尚未支持并给出可替代路径（如用 L1 静态实现、导出源码），而不是接单后失败。
-- 构建与验收都以 profile 为准；profile 未收录的依赖或命令在预检阶段拒绝（422 / 结构化失败），不浪费构建轮次。
+- 构建与验收都以 profile 为准；**实际可接受版本 = `deps` 白名单 ∩ `offline_cache` 锁定版本**。包名不在白名单、版本不被缓存覆盖、或不在 `deps` 范围内的依赖，在校验/预检阶段（构建前）拒绝为 422 `dependency_not_allowed`，details 给出缺失包名与建议版本；不启动构建，不进入修复轮。`npm install --offline` 失败只用于缓存/镜像损坏等基础设施故障，不再作为版本校验手段。
 
 ### 4. 安全默认（所有档位）
 
@@ -98,23 +101,39 @@ build:
   output_dir: dist
   required_output: [dist/index.html]
 deps:
+  # allow：允许的包名；template_range：starter 模板生成 package.json 时写出的范围；
+  # 实际可接受版本 = allow ∩ template_range ∩ offline_cache（缓存锁定版本），范围外在校验/预检阶段拒绝
   allow:
-    - react                      # 缓存版本 ^19.3.1
-    - react-dom                  # ^19.3.1
-    - vite                       # ^8.4.5
-    - "@vitejs/plugin-react"     # ^6.3.1
-    - typescript                 # ~7.1.2
-    - "@types/react"             # ^19.3.4
-    - "@types/react-dom"         # ^19.3.0
-    - "@types/node"              # ^26.6.12
-    - tailwindcss
+    - react                      # template_range ^19.3.1
+    - react-dom                  # template_range ^19.3.1
+    - vite                       # template_range ^8.4.5
+    - "@vitejs/plugin-react"     # template_range ^6.3.1
+    - typescript                 # template_range ~7.1.2
+    - "@types/react"             # template_range ^19.3.4
+    - "@types/react-dom"         # template_range ^19.3.0
+    - "@types/node"              # template_range ^26.6.12
+    - tailwindcss                # 仅白名单与缓存，starter 不默认声明
     - "@tailwindcss/vite"
     - postcss
     - autoprefixer
     - lucide-react
     - clsx
   version_policy: semver-only    # 拒绝 npm:/git/file/URL/dist-tag/workspaces/overrides
-offline_cache: 上述白名单包与锁定版本（builder-sandbox 预装 npm 缓存）
+offline_cache:                    # 精确锁定版本，来自 builder_sandbox/fixtures/warm/package.json
+  react: 19.3.1
+  react-dom: 19.3.1
+  vite: 8.4.6
+  "@vitejs/plugin-react": 6.4.0
+  typescript: 7.1.2
+  "@types/react": 19.3.4
+  "@types/react-dom": 19.3.0
+  "@types/node": 26.6.12
+  tailwindcss: 4.3.5
+  "@tailwindcss/vite": 4.3.5
+  postcss: 8.5.35
+  autoprefixer: 10.7.1
+  lucide-react: 1.96.0
+  clsx: 2.1.1
 acceptance:
   - static: 路径与保留名校验；package.json 白名单；危险 API 与 node:* 扫描
   - build: npm install --offline --ignore-scripts && npm run build（≤120 s）
@@ -127,6 +146,8 @@ limits:
   timeout_ms: 120000               # 构建 120 s
   verify_timeout_ms: 30000         # 页面验证 30 s
   sandbox_concurrency: 2
+  max_assets: 30                   # 单请求资产数上限
+  max_assets_bytes: 20971520       # 20 MiB，单请求资产总量上限
 security:
   network: none
   non_root_uid: 10001
@@ -159,7 +180,7 @@ deps:
     - vue-tsc
     - "@types/node"
   version_policy: semver-only
-offline_cache: 上述包的预装版本（待随沙箱镜像冻结）
+offline_cache: 上述包的精确锁定版本（待随沙箱镜像冻结；版本不在缓存内同样在校验/预检阶段拒绝）
 acceptance:
   - static: 路径、package.json 白名单、危险 API 扫描
   - build: 离线安装 + 构建，超时与产物上限同 L1 React
@@ -167,6 +188,8 @@ acceptance:
 limits: 同 L1 React 默认值
 security: 同 L1 React 安全默认
 ```
+
+> **现状与契约差异**：当前沙箱（`builder_sandbox/lib/validate.js`）只校验包名白名单与简单 semver 语法，未校验版本是否被离线缓存覆盖；未被缓存覆盖的版本会在 `npm install --offline` 阶段以 `build_failed`（`ENOTCACHED`）失败，这正是 #155 的成因。按缓存覆盖范围做校验/预检拒绝属于 CAP-3（#161）的落地内容，本 ADR 固定其口径。
 
 ## Consequences
 
@@ -198,6 +221,7 @@ security: 同 L1 React 安全默认
 |---|---|
 | L1 React（当前唯一实现） | 已实现；profile 契约未收敛 |
 | 入口能力路由（CAP-2 / #160） | 未实现 |
+| 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 未实现；当前仅校验包名与 semver 语法，未缓存版本到 install 阶段才失败（#155） |
 | 沙箱与验收 profile 化（CAP-3 / #161） | 未实现 |
 | L0 纯静态（CAP-4 / #162） | 未实现 |
 | L1 Vue 3（CAP-5 / #163） | 未实现 |

@@ -67,7 +67,7 @@
 
 ## 3. 已确认的关键决策
 
-> 全部 20 篇 ADR 见 [`docs/adr/`](adr/README.md)。下表只列影响面最大的决定；完整决策与退出策略见 [architecture §9](architecture/06-decisions-quality.md)。
+> 全部 21 篇 ADR 见 [`docs/adr/`](adr/README.md)。下表只列影响面最大的决定；完整决策与退出策略见 [architecture §9](architecture/06-decisions-quality.md)。
 
 | 主题 | 决定 | ADR |
 |---|---|---|
@@ -259,7 +259,7 @@ Session MCP（streamable HTTP）+ 工具路由 + 写操作 `requires_confirmatio
 
 ## 12. 决策状态与后置事项
 
-- **已确认**：见 [ADR 索引](adr/README.md)（ADR-0001–0020 全部 Accepted）与上表 §3。
+- **已确认**：见 [ADR 索引](adr/README.md)（ADR-0001–0021 全部 Accepted）与上表 §3。
 - **后置配置**（不阻塞交付）：真实 AIGC provider / 真实 GitHub 技能安装 / 浏览器 OAuth 同意往返 / 暂停 run 的浏览器内 HITL 恢复——均已标注 `[未验证]`；Composio 已接真实 API 并通过真实调用冒烟。
 - **公开边界**：连接器、定时器、owner 设置只对 owner 生效；已发布应用/匿名访客不可用；匿名访客可创建、预览、发布自己的项目。
 - **演示开关**：`DEMO_SHARED_OWNER` 用于演示期共享身份，结束后关闭（[ADR-0017](adr/0017-demo-shared-owner-mode.md)）。

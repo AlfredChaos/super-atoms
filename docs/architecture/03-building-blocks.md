@@ -1,6 +1,6 @@
 # 5. 构建块视图
 
-> **对应 ARC42 §5**；采用 C4 L2（容器）与 L3（组件）表达；上游依据：`docs/proposal.md` v1.0 §6、ADR-0001–0020、API [`docs/api/`](../api/README.md)。数据模型见 [03-data-model.md](03-data-model.md)。**原型 v03/v04 对齐与缺口关闭见 [附录 A](08-prototype-v03-review.md)；ADR-0001–0020 均已 Accepted。**
+> **对应 ARC42 §5**；采用 C4 L2（容器）与 L3（组件）表达；上游依据：`docs/proposal.md` v1.0 §6、ADR-0001–0021、API [`docs/api/`](../api/README.md)。数据模型见 [03-data-model.md](03-data-model.md)。**原型 v03/v04 对齐与缺口关闭见 [附录 A](08-prototype-v03-review.md)；ADR-0001–0021 均已 Accepted。**
 
 ## 5.1 C4 Level 2 容器视图
 

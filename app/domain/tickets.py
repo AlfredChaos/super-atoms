@@ -346,7 +346,11 @@ def fail_attempt(
     runtime["state"] = "failed"
     runtime.pop("active_run", None)
     mandate["runtime"] = runtime
-    mandate["error"] = {"code": error_code, "message": error_message}
+    mandate["error"] = {
+        "code": error_code,
+        "message": error_message,
+        "retryable": retryable,
+    }
     ticket.mandate = mandate
     session.flush()
     if message is not None and message.status != "failed":
@@ -646,10 +650,15 @@ def reset_ticket_for_retry(session: Session, ticket: Ticket) -> Assignment | Non
         return None
     failed_mandate = mandate_of(ticket)
     failed_error = failed_mandate.get("error")
-    if isinstance(failed_error, dict) and not failure_is_retryable(
-        str(failed_error.get("code") or "")
-    ):
-        return None
+    if isinstance(failed_error, dict):
+        recorded = failed_error.get("retryable")
+        retryable = (
+            recorded
+            if isinstance(recorded, bool)
+            else failure_is_retryable(str(failed_error.get("code") or ""))
+        )
+        if not retryable:
+            return None
     now = datetime.now(UTC)
     max_attempt = session.scalar(
         select(func.max(Assignment.attempt)).where(Assignment.ticket_id == ticket.id)

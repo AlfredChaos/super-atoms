@@ -80,7 +80,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   build_failed: "构建失败，请检查版本文件后重试。",
   verify_failed: "自检未通过，请查看自检详情或重试。",
   dependency_not_allowed: "使用了当前档位不支持的依赖或文件，请改用受支持的 React 或纯静态方案后重新发送。",
-  capability_not_supported: "当前能力暂不支持这类请求，请调整技术栈或方案后重新发送。",
   run_failed: "运行失败，请稍后重试。",
   runtime_failed: "运行失败，请稍后重试。",
   agent_failed: "智能体执行失败，请稍后重试。",
@@ -114,18 +113,11 @@ export interface MessageFailure {
   raw: string | null;
 }
 
-const NON_RETRYABLE_MESSAGE_CODES: Record<string, true> = {
-  dependency_not_allowed: true,
-  capability_not_supported: true,
-};
-
-/** Capability mismatches cannot recover by resending the same message (#154). */
+/** Backend computes `retryable` once; resending a non-retryable error cannot recover (#154). */
 export function isMessageRetryable(
   error: { code?: string | null; message?: string | null; retryable?: boolean } | null | undefined,
 ): boolean {
-  if (!error) return true;
-  if (error.retryable === false) return false;
-  return !(error.code && NON_RETRYABLE_MESSAGE_CODES[error.code]);
+  return error?.retryable !== false;
 }
 
 /** Map a chat message error to one Chinese sentence plus a separate code chip. */

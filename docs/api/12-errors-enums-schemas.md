@@ -76,7 +76,7 @@
 | 409 | `idempotency_key_conflict` | 同一 owner + 路由 + `Idempotency-Key` 在 24h 内被不同请求体复用 |
 | 409 | `request_already_answered` / `request_cancelled` | 请求已回答（不同答案）或已取消 |
 | 409 | `provider_in_use` | 删除仍被 Agent/默认引用的 Provider |
-| 409 | `ticket_not_retryable` | 非 failed/blocked Ticket 重试，或失败原因不可恢复（`dependency_not_allowed` / `capability_not_supported`） |
+| 409 | `ticket_not_retryable` | 非 failed/blocked Ticket 重试，或 `mandate.error.retryable=false`（当前为 `dependency_not_allowed`；`details.reason=error_not_retryable`） |
 | 409 | `job_not_retryable` / `job_not_cancellable` / `asset_not_retryable` | 资产/任务状态不允许 |
 | 409 | `asset_not_ready` / `asset_checksum_mismatch` | `use_asset` 引用非 ready/archived 资产；资产内容与记录 sha256 不一致 |
 | 409 | `media_provider_unavailable` | 未找到可用/启用的 media Provider（AIGC 生成） |

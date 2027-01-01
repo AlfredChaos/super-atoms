@@ -38,11 +38,10 @@ CapabilityCategory = Literal[
 PROFILE_L0_STATIC = "l0-static"
 PROFILE_L1_REACT = "l1-react-vite-ts"
 
-# Failure codes that resending the same request cannot recover from. Chat and
-# cards hide the retry action for them to avoid the #154 loop.
-NON_RETRYABLE_FAILURE_CODES = frozenset(
-    {"dependency_not_allowed", "capability_not_supported"}
-)
+# Failure codes that resending the same request cannot recover from (#154/#156).
+# Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
+# ticket mandate and system_problem card so clients never duplicate this list.
+NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
 
 COPY_VUE_PLANNED = (
     "目前还不支持用 Vue 3 开发应用（Vue 档位尚未开放）。"
@@ -87,15 +86,25 @@ _NATIVE_TOKENS = (
     "手机应用",
     "手机客户端",
     "移动app",
-    "安卓",
     "应用商店",
+    "上架",
     "打包成app",
     "打包为app",
     "打包app",
 )
-_NATIVE_WORD_RE = re.compile(
-    r"(?<![a-z0-9])(ios|android|flutter|kotlin|swiftui|reactnative|react-native|apk|ipa)"
-    r"(?![a-z0-9])"
+# Style adjectives like "iOS 风格" describe a web page, not a native app.
+_NATIVE_STYLE_RE = re.compile(r"(?:ios|android|安卓)\s*(?:风格|样式|风)")
+# Frameworks/tooling that unambiguously target native packaging.
+_NATIVE_STACK_WORD_RE = re.compile(
+    r"(?<![a-z0-9])(flutter|kotlin|swiftui|reactnative|react-native|apk|ipa)(?![a-z0-9])"
+)
+# OS names only imply a native app when paired with app/native-development words
+# ("iOS App", "Android 应用", "安卓客户端", "iOS 版本的 App"); bare mentions such
+# as "适配 iOS 和安卓手机的响应式页面" remain supported web requests.
+_NATIVE_OS_APP_RE = re.compile(
+    r"(?<![a-z0-9])(?:ios|android|安卓)(?:手机)?"
+    r"(?:\s|的|版本|版|做|原生|开发)*"
+    r"(?:app(?![a-z])|应用|客户端|软件|程序|开发)"
 )
 _BACKEND_FRAMEWORKS = (
     "fastapi",
@@ -181,14 +190,16 @@ _REACT_TOKENS = (
     "pnpm",
     "yarn",
 )
-# Negated unsupported mentions (e.g. "不需要后端" + static page) must not trip
-# the rejection signals.
+# Negated unsupported mentions (e.g. "不需要后端" / "禁止使用后端") must not
+# trip the rejection signals.
 _NEGATED_UNSUPPORTED_RE = re.compile(
-    r"(?:不需要|不想用|不用|不带|无需|没有|不含|不要|不做|去掉|别用|不使用|不采用|不是|无|零|no|not|without)"
-    r"\s*(?:用|使用|带|做|要)?\s*"
+    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
+    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
+    r"不使用|不采用|不是|无|零|no|not|without)"
+    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建)?\s*"
     r"(?:vue(?:\.?js)?\d*|nuxt|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
-    r"express|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
-    r"react[\s-]*native|flutter|android|ios|手机[\s]*app)"
+    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
+    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)"
 )
 # Only clearly content-free requests are clarified deterministically; generic
 # but actionable requests (e.g. "做一个页面") keep the default L1 route.
@@ -295,8 +306,12 @@ def _normalized(text: Any) -> tuple[str, str]:
 def _is_native_app(lower: str, compact: str) -> bool:
     if any(token in compact for token in _NATIVE_TOKENS):
         return True
-    stripped = re.sub(r"(?:ios|android)\s*(?:风格|样式|风)", " ", lower)
-    return bool(_NATIVE_WORD_RE.search(stripped) or _NATIVE_WORD_RE.search(compact))
+    return bool(
+        _NATIVE_STACK_WORD_RE.search(stripped_lower)
+        or _NATIVE_STACK_WORD_RE.search(stripped_compact)
+        or _NATIVE_OS_APP_RE.search(stripped_lower)
+        or _NATIVE_OS_APP_RE.search(stripped_compact)
+    )
 
 
 def _is_backend(lower: str, compact: str) -> bool:

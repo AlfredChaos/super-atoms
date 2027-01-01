@@ -69,9 +69,17 @@ describe("console helpers: ticket action mapping", () => {
         stage: "failed",
         outcome: "failed",
         cancel_requested_at: null,
-        mandate: { error: { code: "dependency_not_allowed" } },
+        mandate: { error: { code: "dependency_not_allowed", retryable: false } },
       }).canRetry,
     ).toBe(false);
+    expect(
+      ticketActions({
+        stage: "failed",
+        outcome: "failed",
+        cancel_requested_at: null,
+        mandate: { error: { code: "verify_failed", retryable: true } },
+      }).canRetry,
+    ).toBe(true);
     expect(isTicketTerminal("done")).toBe(true);
     expect(isTicketTerminal("failed")).toBe(true);
     expect(isTicketTerminal("blocked")).toBe(false);

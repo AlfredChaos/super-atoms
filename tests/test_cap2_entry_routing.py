@@ -42,6 +42,38 @@ from app.domain.capability import (
             "reject_backend_planned",
         ),
         ("帮我做一个手机 App", "reject", "native_app", None, "reject_native_app"),
+        ("用 React Native 做 App", "reject", "native_app", None, "reject_native_app"),
+        ("做一个 Android 应用", "reject", "native_app", None, "reject_native_app"),
+        ("做一个能上架的应用", "reject", "native_app", None, "reject_native_app"),
+        ("做一个 iOS 版本的 App", "reject", "native_app", None, "reject_native_app"),
+        (
+            "做一个 iOS 风格的天气页面",
+            "route",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
+        (
+            "适配 iOS 和安卓手机的响应式页面",
+            "route",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
+        (
+            "让页面在安卓手机上正常显示",
+            "route",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
+        (
+            "帮我做个 App",
+            "route",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
         (
             "用 React + Vite 做一个任务清单应用",
             "route",
@@ -93,6 +125,48 @@ def test_router_classifies_acceptance_samples(
         assert route.reply
 
 
+@pytest.mark.parametrize(
+    ("text", "category", "profile_id", "reason_code"),
+    [
+        (
+            "纯 HTML 计数器，不想要后端",
+            "static_html",
+            "l0-static",
+            "route_static_html",
+        ),
+        (
+            "React 页面，不想做后端",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "用 React 做一个页面，禁止使用后端",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "用纯 HTML/CSS/JS 做一个计数器，不能使用后端",
+            "static_html",
+            "l0-static",
+            "route_static_html",
+        ),
+    ],
+)
+def test_negated_backend_mentions_do_not_reject(
+    text: str,
+    category: str,
+    profile_id: str,
+    reason_code: str,
+) -> None:
+    route = route_request_capability(text)
+    assert route.action == "route"
+    assert route.category == category
+    assert route.profile_id == profile_id
+    assert route.reason_code == reason_code
+
+
 def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
     samples = [
         "用 Vue 3 做一个任务清单",
@@ -139,11 +213,11 @@ def test_router_never_accepts_a_planned_profile(monkeypatch: pytest.MonkeyPatch)
     assert route.reply
 
 
-def test_failure_retryability_distinguishes_capability_mismatch() -> None:
+def test_failure_retryability_distinguishes_non_recoverable_codes() -> None:
     assert failure_is_retryable("verify_failed") is True
     assert failure_is_retryable("build_failed") is True
+    assert failure_is_retryable("run_failed") is True
     assert failure_is_retryable("dependency_not_allowed") is False
-    assert failure_is_retryable("capability_not_supported") is False
 
 
 class _RoutingRuntime:
@@ -649,6 +723,11 @@ def test_fail_attempt_marks_capability_mismatch_not_retryable(cap2_env) -> None:
             db_url,
             "SELECT error->>'retryable' FROM messages WHERE id = %s",
             (message_id,),
+        ) == [(expected,)]
+        assert query(
+            db_url,
+            "SELECT mandate->'error'->>'retryable' FROM tickets WHERE id = %s",
+            (ticket_id,),
         ) == [(expected,)]
         assert query(
             db_url,

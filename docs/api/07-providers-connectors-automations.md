@@ -392,6 +392,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 - `stage ∈ {queued, working, awaiting_answer, awaiting_review, blocked, failed, done}`；`outcome ∈ {delivered, stopped, failed, null}`（停止=stage `done` + outcome `stopped`，ADR-0014；不新增 stage）。
 - `source_type ∈ {home, chat, schedule, webhook, connector, issue, dependency, manual, watchdog}`；`issue_id` 可空；无 Issue 的 Ticket 不出现在看板。
+- `mandate.error`：失败时为 `{code, message, retryable?}`；`retryable=false` 表示原样重试不可恢复（与 `Message.error.retryable`、`system_problem.payload.retryable` 同源，由 `fail_attempt` 一次计算；缺省按可恢复处理）。`mandate.capability_route` 记录入口能力路由，`mandate.profile_id` 记录显式技术栈（见下方 decisions 说明）。
 
 ### `GET /api/projects/{project_id}/tickets`
 
@@ -421,7 +422,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 ### `POST /api/tickets/{ticket_id}/retry`
 
-仅 `stage ∈ {failed, blocked}` 且最后失败码可恢复（`mandate.error.code` 非 `dependency_not_allowed` / `capability_not_supported`）的工单可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。能力不匹配导致的失败不提供原样重试（#154/#156）。
+仅 `stage ∈ {failed, blocked}` 且 `mandate.error.retryable` 不为 `false`（当前唯一不可恢复码为 `dependency_not_allowed`）的工单可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**（失败码不可恢复时 `details.reason="error_not_retryable"`）；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。能力不匹配导致的失败不提供原样重试（#154/#156）。
 
 ### `GET /api/projects/{project_id}/decisions`
 

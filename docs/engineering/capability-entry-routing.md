@@ -6,21 +6,21 @@
 
 路由在 Milo 接单前执行，覆盖 `chat` / `home` 来源的对话消息（首页入口 `POST /api/home/messages` 与项目会话 `POST /api/conversations/{id}/messages` 共用同一条 Inbox → Milo 路径；因此首页入口与项目会话都经过同一门禁），以及活跃工单同线程追问（追问若命中拒绝/澄清，不会追加给 Nova）。纯函数实现：`app/domain/capability.py` 的 `route_request_capability(text)`。
 
-判定顺序（先命中先返回；`不需要后端`、`不是 Vue` 等否定表达先剔除）：
+判定顺序（先命中先返回；`不需要后端`、`不想要后端`、`不想做后端`、`禁止使用后端`、`不是 Vue` 等否定表达先剔除）：
 
-| 顺序 | 类别 `category` | 识别信号（示例） | 结果 | `reason_code` |
+| 顺序 | 类别 `category` | 识别信号（实际 token / 正则，忽略空白后匹配） | 结果 | `reason_code` |
 |---|---|---|---|---|
-| 1 | `native_app` | 原生 App/应用、手机 App/应用、iOS、Android、Flutter、React Native、上架 | 拒绝（明确非目标） | `reject_native_app` |
-| 2 | `backend` | Python、FastAPI、Flask、Django、Express、Next.js/Nuxt、Node.js、后端、服务端、数据库服务、REST API | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
-| 3 | `pwa` | PWA、Service Worker、manifest.json、可安装到主屏、离线壳 | 拒绝（L2 计划中） | `reject_pwa_planned` |
-| 4 | `vue` | Vue / Vue 3 / Pinia / Vuetify / Element Plus 等 | 拒绝（L1 Vue 计划中） | `reject_vue_planned` |
-| 5 | `other_framework` | Svelte/Angular/Solid/Qwik/Ember/Astro/Preact | 拒绝 | `reject_other_framework` |
-| 6 | `unknown` + 模糊 | 只有「做个东西」「随便做点什么」「做个网站吧」等无具体目标 | 澄清（不接单） | `clarify_vague_request` |
-| 7 | `static_html` | 纯静态、纯 HTML、无框架、不用 npm、localStorage（无框架提示） | 路由到 `l0-static` | `route_static_html` |
-| 8 | `react` | React、Vite、TypeScript、TSX/JSX、Tailwind | 路由到 `l1-react-vite-ts` | `route_react` |
-| 9 | `unknown`（可执行请求） | 未提技术栈（如「做一个客户预约表单」） | 沿用项目现有档位；新项目默认 `l1-react-vite-ts` | `route_unknown_default` |
+| 1 | `native_app` | `原生App/原生应用/原生开发/原生客户端`、`手机App/手机应用/手机客户端`、`移动App`、`应用商店`、`上架`、`打包App/打包成App/打包为App`；`Flutter/Kotlin/SwiftUI/React Native/APK/IPA`；以及 `iOS/Android/安卓` 后接 `App/应用/客户端/软件/程序/开发`（可带 `手机/版本/版/的/做` 等连接词，如 `iOS App`、`Android 应用`、`安卓客户端`、`iOS 版本的 App`）。**排除** `iOS 风格/样式/风`、`适配 iOS 和安卓手机的响应式页面`、`安卓手机上正常显示` | 拒绝（明确非目标） | `reject_native_app` |
+| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口`。**不含 Nuxt**（命中下方 `vue`） | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
+| 3 | `pwa` | `PWA`、`渐进式 Web/应用`、`Service Worker`、`离线壳`、`可安装到主屏/安装到主屏/添加到主屏/添加到主屏幕/添加到桌面`、`manifest.json` | 拒绝（L2 计划中） | `reject_pwa_planned` |
+| 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`、**`Nuxt`** | 拒绝（L1 Vue 计划中） | `reject_vue_planned` |
+| 5 | `other_framework` | `Svelte/SvelteKit/Angular/Solid/Solid.js/Qwik/Ember/Astro/Backbone/Preact` | 拒绝 | `reject_other_framework` |
+| 6 | `unknown` + 模糊 | 仅「做个东西」「随便做点什么」「做个网站/页面/应用吧」等无具体目标的模板句 | 澄清（不接单） | `clarify_vague_request` |
+| 7 | `static_html` | `纯静态/纯 HTML/HTML/CSS/JS/HTML+CSS+JS/HTMLCSSJS/Vanilla HTML/Vanilla JS/Static HTML/无框架/不用框架/不使用框架/不用任何框架/不用 npm/无需 npm/不需要 npm/零依赖`；或 `localStorage` 且无 React/Vue/Vite/TypeScript/TSX/Svelte/Nuxt/Next.js/Tailwind/npm 提示 | 路由到 `l0-static` | `route_static_html` |
+| 8 | `react` | `React/ReactJS/Vite/TypeScript/TSX/JSX/Tailwind/Lucide/npm/pnpm/yarn` | 路由到 `l1-react-vite-ts` | `route_react` |
+| 9 | `unknown`（可执行请求） | 未提具体技术栈（如「做一个客户预约表单」「适配 iOS 和安卓手机的响应式页面」；裸「帮我做个 App」也走此档，不判 `native_app`） | 沿用项目现有档位；新项目默认 `l1-react-vite-ts` | `route_unknown_default` |
 
-约束：只放行 `builder_sandbox/profiles/*.json` 中 `status="implemented"` 的 profile；若目标 profile 变成 `planned`，返回拒绝 `reject_profile_planned`（`COPY_PROFILE_PLANNED`），不会误接受未来档位。支持时显式技术栈写入 `Ticket.mandate.profile_id`；`unknown` 默认不写，避免把 L0 项目的普通改动升级成 L1。
+约束：只放行 `builder_sandbox/profiles/*.json` 中 `status="implemented"` 的 profile；若目标 profile 变成 `planned`，返回拒绝 `reject_profile_planned`（`COPY_PROFILE_PLANNED`），不会误接受未来档位。支持时显式技术栈写入 `Ticket.mandate.profile_id`；`unknown` 默认不写，避免把 L0 项目的普通改动升级成 L1。`Decision.capability_route.profile_id` 记录入口判定时的目标档位；实际生成 draft 时若项目已有 L0 版本（`unknown` 沿用项目档位），`ensure_draft_version` 会把真实 profile 回写到 `Ticket.mandate.capability_route.profile_id`（例如 `l0-static`），便于 Eval 与实际产物对齐。
 
 ## 2. 拒绝 / 替代文案清单（用户可见）
 
@@ -82,10 +82,11 @@
 }
 ```
 
-- **Ticket.mandate.capability_route**：被接受的请求在 `Ticket.mandate` 保存同一结构；显式技术栈同时写入 `Ticket.mandate.profile_id`（`l0-static` 或 `l1-react-vite-ts`），驱动 draft 版本的 profile（`pipeline.profile_id`）。`GET /api/tickets/{ticket_id}` 可直接读取。
+- **Ticket.mandate.capability_route**：被接受的请求在 `Ticket.mandate` 保存同一结构；显式技术栈同时写入 `Ticket.mandate.profile_id`（`l0-static` 或 `l1-react-vite-ts`），驱动 draft 版本的 profile（`pipeline.profile_id`）。入口阶段 `unknown` 路由默认记 `l1-react-vite-ts`，实际 draft 落地时若沿用已有 L0 父版本，`Ticket.mandate.capability_route.profile_id` 会回写为实际 `l0-static`（`Decision` 保留入口判定结果）。`GET /api/tickets/{ticket_id}` 可直接读取。
 - **拒绝的 Decision.outcome**：保持现有枚举不变；能力拒绝记录为 `outcome="ignore"`、`matched_rule` 等于 `reason_code`、`reason` 为中文边界说明，`capability_route.action="reject"` 区分「能力不匹配」与普通闲聊忽略。Eval 统计误接受率时：`capability_route.action="route"` 且最终创建了 Ticket/Version 视为接受；`action="reject"`/`"clarify"` 不产生 Ticket/Version。
 - **模糊/未知请求**：路由命中模糊模板时 `capability_route.action="clarify"`、`outcome="clarify"`；Milo 自己判定 `clarify` 的请求同样记录 `capability_route`（不改变既有行为）。
-- **重试策略**：`Message.error.retryable` 可选布尔值（缺省 true）；`dependency_not_allowed`、`capability_not_supported` 置 `false`，`system_problem` 卡 `retryable=false`，聊天失败条不再显示「重试」，改为提示修改需求或更换技术栈。能力不匹配的入口拒绝是正常 Milo 回复（消息 `completed`、无 `error`），不出现失败红条，因此不会提供原样重试，也不会创建版本或进入 2 轮自动修复（#154 复现路径不再死循环）。
+- **重试策略（单一来源）**：`fail_attempt` 用 `app/domain/capability.py::failure_is_retryable` 一次计算 `retryable`，同时写入 `Message.error.retryable`、`Ticket.mandate.error.retryable` 与 `system_problem.payload.retryable`。当前不可恢复码只有 `dependency_not_allowed`（由沙箱/版本流水线真实产出，表示使用了档位不支持的依赖或文件）；`capability_not_supported` 没有产出方，已从错误码清单/文案/测试中移除（入口能力不匹配不会进入失败态，而是正常拒绝回复；未来若新增能力类失败，需同时提供产出方并加入 `NON_RETRYABLE_FAILURE_CODES`）。
+  前端不维护不可重试错误码清单：`ChatPane` 的 `isMessageRetryable` 只看 `error.retryable === false`；控制台 `ticketActions` 直接读 `mandate.error.retryable`；`SystemProblemCard` 读 `payload.retryable`（见 `SystemCards.tsx`）。不可恢复失败时聊天失败条/工单按钮隐藏「重试」，改为提示修改需求或更换技术栈；后端 `POST /api/tickets/{id}/retry` 返回 409 `ticket_not_retryable`（`details.reason="error_not_retryable"`），worker `retry_card_action` 对失败工单返回 `not_retryable`。能力不匹配的入口拒绝是正常 Milo 回复（消息 `completed`、无 `error`），不出现失败红条，因此不会提供原样重试，也不会创建版本或进入 2 轮自动修复（#154 复现路径不再死循环）。
 
 ## 4. 验收样本与期望
 
@@ -98,4 +99,4 @@
 | React 应用 | `react` | 路由 `l1-react-vite-ts` | 创建 L1 draft |
 | 模糊请求 | `unknown` | `clarify` + 澄清问题 | 不创建 |
 
-对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、不建版本/不进入修复、可重试性）与 `frontend/src/test/chat.test.tsx`（能力不匹配失败不显示重试、错误码只显示一次）。
+对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写）与 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。

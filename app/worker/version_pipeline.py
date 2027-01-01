@@ -61,7 +61,13 @@ from app.domain.pip import (
     failure_message,
     run_hard_rules,
 )
-from app.domain.profile import ENTRY_FILE
+from app.domain.profile import (
+    DEFAULT_PROFILE_ID,
+    ENTRY_FILE,
+    PROFILES,
+    profile_for_files,
+    profile_for_request_text,
+)
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -245,7 +251,13 @@ def collect_draft_files(root: str | Path) -> dict[str, str]:
     return files
 
 
-def _baseline_for_parent(session: Session, project: Project, parent_id: Any) -> dict[str, str]:
+def _baseline_for_parent(
+    session: Session,
+    project: Project,
+    parent_id: Any,
+    *,
+    starter_profile_id: str = DEFAULT_PROFILE_ID,
+) -> dict[str, str]:
     parsed = parse_uuid(parent_id)
     if parsed is not None:
         parent = session.get(Version, parsed)
@@ -266,7 +278,21 @@ def _baseline_for_parent(session: Session, project: Project, parent_id: Any) -> 
                 cleaned[relative] = content
             if cleaned:
                 return cleaned
-    return starter_files()
+    return starter_files(starter_profile_id)
+
+
+def _starter_profile_id(ticket: Ticket, message: Message | None) -> str:
+    mandate = mandate_of(ticket)
+    explicit = mandate.get("profile_id")
+    if isinstance(explicit, str) and explicit in PROFILES:
+        return explicit
+    parts: list[str] = []
+    if message is not None and isinstance(message.content, str) and message.content.strip():
+        parts.append(message.content)
+    goal = mandate.get("goal")
+    if isinstance(goal, str) and goal.strip():
+        parts.append(goal)
+    return profile_for_request_text("\n".join(parts))["id"]
 
 
 def _version_source_type(ticket: Ticket) -> str:
@@ -302,6 +328,7 @@ def ensure_draft_version(
     Idempotent: same ``pipeline.message_id`` + draft version reuses version/root.
     """
     pipeline = pipeline_of(ticket)
+    starter_profile_id = _starter_profile_id(ticket, message)
     msg_key = (
         str(message.id)
         if message is not None
@@ -326,7 +353,7 @@ def ensure_draft_version(
                 baseline = (
                     dict(existing.files)
                     if isinstance(existing.files, dict) and existing.files
-                    else starter_files()
+                    else starter_files(starter_profile_id)
                 )
                 _write_baseline_files(root_path, {str(k): str(v) for k, v in baseline.items()})
         except OSError:
@@ -361,7 +388,10 @@ def ensure_draft_version(
         parent_id = conversation.current_version_id
     elif project.head_version_id is not None:
         parent_id = project.head_version_id
-    baseline = _baseline_for_parent(session, project, parent_id)
+    baseline = _baseline_for_parent(
+        session, project, parent_id, starter_profile_id=starter_profile_id
+    )
+    baseline_profile = profile_for_files(baseline)
     version = Version(
         project_id=ticket.project_id,
         number=number,
@@ -374,7 +404,7 @@ def ensure_draft_version(
         conversation_id=ticket.conversation_id,
         summary=_summary_for(message, ticket),
         files=baseline,
-        entry_file=ENTRY_FILE,
+        entry_file=str(baseline_profile["entry"]),
         pages=[{"path": "/"}],
     )
     session.add(version)
@@ -385,6 +415,7 @@ def ensure_draft_version(
         "version_id": str(version.id),
         "message_id": msg_key,
         "root": str(root_path),
+        "profile_id": baseline_profile["id"],
         "repair_round": 0,
         "phase": "draft",
         "build_id": None,
@@ -573,11 +604,18 @@ def build_version(
                 session, build, conversation_id=conversation_id, ticket_id=ticket_id
             )
         resolved_build_id = build.id
+        profile = profile_for_files(
+            version.files if isinstance(version.files, dict) else {}
+        )
+        profile_id = str(profile["id"])
+        request_limits = {
+            key: int(profile["limits"][key]) for key in DEFAULT_LIMITS
+        }
         assets_payload, asset_error = load_version_asset_payloads(
             session,
             version.id,
-            max_assets=int(DEFAULT_LIMITS.get("max_assets", 30)),
-            max_bytes=int(DEFAULT_LIMITS.get("max_assets_bytes", 20 * 1024 * 1024)),
+            max_assets=int(request_limits.get("max_assets", 30)),
+            max_bytes=int(request_limits.get("max_assets_bytes", 20 * 1024 * 1024)),
         )
         if asset_error is not None:
             finish_build(
@@ -599,8 +637,9 @@ def build_version(
         payload = build_payload(
             version=version,
             build_id=build.id,
-            limits=DEFAULT_LIMITS,
+            limits=request_limits,
             assets=assets_payload,
+            profile_id=profile_id,
         )
 
     # Phase 2: HTTP call outside any DB transaction/connection.
@@ -642,7 +681,7 @@ def build_version(
                 outcome.dist.get("files") if isinstance(outcome.dist, dict) else None
             )
             normalized_dist, dist_error = validate_dist(
-                {"files": raw_files}, limits=DEFAULT_LIMITS
+                {"files": raw_files}, limits=request_limits, profile_id=profile_id
             )
             if dist_error is not None:
                 outcome = SandboxOutcome(
@@ -890,6 +929,7 @@ def _build_judge_prompt(
     verify: dict[str, Any] | None,
     files: dict[str, str],
     version: Version,
+    profile: dict[str, Any] | None = None,
 ) -> str:
     version_summary = (
         f"V{int(version.number)} branch={version.branch} "
@@ -900,6 +940,7 @@ def _build_judge_prompt(
         hard_rule_results=hard.get("hard_checks", {}),
         verify_report=verify,
         version_summary=version_summary,
+        profile=profile,
     )
     excerpt = _files_prompt_excerpt(files)
     if excerpt:
@@ -1300,12 +1341,14 @@ def evaluate_version(
         )
         version_snapshot = version_row
 
+    files_profile = profile_for_files(files_snapshot)
     if sync_error is None:
         hard = run_hard_rules(
             files=files_snapshot,
             build=build_dict,
             artifact=artifact_dict,
             verify=verify,
+            profile_id=str(files_profile["id"]),
         )
     else:
         hard = _sync_failure_hard(sync_error)
@@ -1322,7 +1365,7 @@ def evaluate_version(
 
     # 4. Pip LLM judge (still called on hard failures so evidence is preserved;
     # hard failures are never overturned).
-    checklist = build_checklist(acceptance)
+    checklist = build_checklist(acceptance, profile=files_profile)
     if sync_error is None and version_snapshot is not None:
         prompt = _build_judge_prompt(
             checklist=checklist,
@@ -1330,6 +1373,7 @@ def evaluate_version(
             verify=verify,
             files=files_snapshot,
             version=version_snapshot,
+            profile=files_profile,
         )
         if _check_cancelled(ticket_uuid):
             persister(
@@ -1609,19 +1653,22 @@ def evaluate_manual_edit_version(
             summary=version_row.summary,
         )
 
+    files_profile = profile_for_files(files_snapshot)
     hard = run_hard_rules(
         files=files_snapshot,
         build=build_dict,
         artifact=artifact_dict,
         verify=verify,
+        profile_id=str(files_profile["id"]),
     )
-    checklist = build_checklist(None)
+    checklist = build_checklist(None, profile=files_profile)
     prompt = _build_judge_prompt(
         checklist=checklist,
         hard=hard,
         verify=verify,
         files=files_snapshot,
         version=version_info,  # type: ignore[arg-type]
+        profile=files_profile,
     )
     persister = EventPersister(
         project_id=project_id,

@@ -320,7 +320,7 @@ function sanitizeUrl(rawUrl) {
  * which proves the verification needs no external network. The whole
  * verification is bounded by VERIFY_DEFAULTS.timeout_ms (fixed 30s budget).
  */
-export async function verifyDist({ distDir, entryFile, captureScreenshot, config, signal }) {
+export async function verifyDist({ distDir, entryFile, captureScreenshot, config, signal, profile = PROFILE }) {
   if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
   const server = createDistServer(distDir);
   let port;
@@ -332,7 +332,8 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
 
   const baseUrl = `http://127.0.0.1:${port}`;
   const verifyStarted = Date.now();
-  const deadline = verifyStarted + VERIFY_DEFAULTS.timeout_ms;
+  const verifyBudgetMs = Number(profile.limits?.verify_timeout_ms ?? VERIFY_DEFAULTS.timeout_ms);
+  const deadline = verifyStarted + verifyBudgetMs;
   const remaining = () => Math.max(1, deadline - Date.now());
   const consoleErrors = [];
   const pageErrors = [];
@@ -398,7 +399,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       await ws.close().catch(() => {});
     });
     const page = await context.newPage();
-    page.setDefaultTimeout(VERIFY_DEFAULTS.timeout_ms);
+    page.setDefaultTimeout(verifyBudgetMs);
 
     page.on('console', (msg) => {
       if (msg.type() !== 'error') return;
@@ -464,16 +465,18 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
     if (signal?.aborted) throw new VerifyInfraError('verification cancelled');
 
     if (pageErrors.length === 0 && deadline > Date.now()) {
-      await page
-        .waitForFunction(
-          () => {
-            const root = document.querySelector('#root');
-            return Boolean(root && root.childElementCount > 0);
-          },
-          undefined,
-          { timeout: Math.min(VERIFY_DEFAULTS.root_wait_ms, remaining()) },
-        )
-        .catch(() => {});
+      const waitForContent =
+        profile.build.kind === 'static'
+          ? () => Boolean((document.body?.innerText || '').trim().length > 0)
+          : () => {
+              const root = document.querySelector('#root');
+              return Boolean(root && root.childElementCount > 0);
+            };
+      const waitBudget =
+        profile.build.kind === 'static'
+          ? Math.min(500, remaining())
+          : Math.min(VERIFY_DEFAULTS.root_wait_ms, remaining());
+      await page.waitForFunction(waitForContent, undefined, { timeout: waitBudget }).catch(() => {});
       const settle = Math.min(VERIFY_DEFAULTS.settle_ms, Math.max(0, remaining() - 1));
       if (settle > 0) await page.waitForTimeout(settle);
     }
@@ -494,11 +497,18 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       }
     }
 
-    const playwrightAcceptance = PROFILE.acceptance.playwright;
+    const playwrightAcceptance = profile.acceptance.playwright;
+    // L0 static sites are verified end-to-end here, so an empty DOM is a hard
+    // failure with an actionable message. L1 keeps its existing sandbox contract
+    // (empty DOM is caught by Pip hard rules) for backward compatibility.
+    const enforceDomContent =
+      Boolean(playwrightAcceptance.require_dom_content) && profile.build.kind === 'static';
+    const domContentOk = Boolean(dom.title.trim()) && Boolean(dom.text_excerpt.trim());
     const hardFailure =
       (playwrightAcceptance.fail_on_console_errors && consoleErrors.length > 0) ||
       (playwrightAcceptance.fail_on_page_errors && pageErrors.length > 0) ||
-      (playwrightAcceptance.fail_on_failed_requests && failedRequests.length > 0);
+      (playwrightAcceptance.fail_on_failed_requests && failedRequests.length > 0) ||
+      (enforceDomContent && !domContentOk);
 
     let screenshotPngBase64 = null;
     if (captureScreenshot && !hardFailure) {

@@ -107,6 +107,7 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
 
     profile_rel = "builder_sandbox/profiles/l1-react-vite-ts.json"
     assert _dockerignore_ignores(profile_rel) is False
+    assert _dockerignore_ignores("builder_sandbox/profiles/l0-static.json") is False
     assert _dockerignore_ignores("builder_sandbox/package.json") is True
     assert _dockerignore_ignores("builder_sandbox/lib/validate.js") is True
     assert _dockerignore_ignores("builder_sandbox/fixtures/warm/package.json") is True
@@ -124,12 +125,15 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
     profiles_dir = layout / "builder_sandbox" / "profiles"
     profiles_dir.mkdir(parents=True)
     shutil.copy2(PROFILE_PATH, profiles_dir / PROFILE_PATH.name)
+    l0_profile = ROOT / "builder_sandbox" / "profiles" / "l0-static.json"
+    shutil.copy2(l0_profile, profiles_dir / l0_profile.name)
     result = subprocess.run(
         [
             sys.executable,
             "-c",
-            "from app.domain.profile import ACTIVE_PROFILE, PROFILE_PATH; "
-            "print(ACTIVE_PROFILE['id']); print(PROFILE_PATH)",
+            "from app.domain.profile import ACTIVE_PROFILE, PROFILE_PATH, get_profile; "
+            "print(ACTIVE_PROFILE['id']); print(PROFILE_PATH); "
+            "print(get_profile('l0-static')['id'])",
         ],
         cwd=layout,
         env={**os.environ, "PYTHONPATH": str(layout)},
@@ -141,6 +145,7 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
     lines = result.stdout.strip().splitlines()
     assert lines[0] == "l1-react-vite-ts"
     assert Path(lines[1]) == (profiles_dir / PROFILE_PATH.name).resolve()
+    assert lines[2] == "l0-static"
 
 
 def test_profile_loads_and_drives_all_consumers() -> None:

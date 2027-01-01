@@ -16,6 +16,29 @@ export function buildEnvelope(plan, { status, build, dist, verify, error }) {
   };
 }
 
+function staticVerifyFailureMessage(verify) {
+  const counts = {
+    console_errors: verify.console_errors?.length ?? 0,
+    page_errors: verify.page_errors?.length ?? 0,
+    failed_requests: verify.failed_requests?.length ?? 0,
+  };
+  const dom = verify.dom || {};
+  const parts = [];
+  if (counts.console_errors > 0) {
+    parts.push(`页面出现 ${counts.console_errors} 条 console 报错，请检查脚本错误并修复`);
+  }
+  if (counts.page_errors > 0) {
+    parts.push(`页面有 ${counts.page_errors} 个运行时报错，请检查 JS 语法或未定义变量`);
+  }
+  if (counts.failed_requests > 0) {
+    parts.push(`有 ${counts.failed_requests} 个资源请求失败，请确认所有 CSS/JS/图片都使用本地相对路径（如 ./styles.css、./app.js）且未访问外部网络`);
+  }
+  if (!String(dom.title || '').trim() || !String(dom.text_excerpt || '').trim()) {
+    parts.push('页面标题或正文为空，请确认 index.html 的 <title> 与页面主体渲染了可见内容');
+  }
+  return `页面验证失败：${parts.join('；') || '页面存在硬错误'}。修复后重试。`;
+}
+
 function cancelledResult(plan) {
   return {
     httpStatus: 499,
@@ -70,6 +93,7 @@ export async function handleBuildAndVerify(payload, config, options = {}) {
         captureScreenshot: plan.captureScreenshot,
         config,
         signal,
+        profile: plan.profile,
       });
       if (signal?.aborted) return cancelledResult(plan);
     } catch (err) {
@@ -99,7 +123,10 @@ export async function handleBuildAndVerify(payload, config, options = {}) {
         error: hardFailure
           ? {
               code: 'verify_failed',
-              message: 'page verification reported hard errors',
+              message:
+                plan.profile.build.kind === 'static'
+                  ? staticVerifyFailureMessage(verified.verify)
+                  : 'page verification reported hard errors',
               details: verified.counts,
             }
           : null,

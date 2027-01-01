@@ -10,18 +10,22 @@ export const WARM_FIXTURE_DIR = path.join(ROOT, 'fixtures', 'warm');
 export { PROFILE, PROFILE_PATH };
 
 // Profile-driven sandbox contract (ADR-0021). Request limits are clamped with
-// Math.min(request, SERVER_DEFAULTS); everything below derives from the single
+// Math.min(request, server defaults); everything below derives from the single
 // profile file so whitelist/cache/limits/acceptance cannot drift.
-export const SERVER_DEFAULTS = Object.freeze({
-  max_body_bytes: PROFILE.limits.max_body_bytes,
-  max_files: PROFILE.limits.max_files,
-  max_source_bytes: PROFILE.limits.max_source_bytes,
-  max_dist_bytes: PROFILE.limits.max_dist_bytes,
-  max_dist_files: PROFILE.limits.max_dist_files,
-  timeout_ms: PROFILE.limits.timeout_ms,
-  max_assets_bytes: PROFILE.limits.max_assets_bytes,
-  max_assets: PROFILE.limits.max_assets,
-});
+export function serverDefaultsForProfile(profile) {
+  return Object.freeze({
+    max_body_bytes: profile.limits.max_body_bytes,
+    max_files: profile.limits.max_files,
+    max_source_bytes: profile.limits.max_source_bytes,
+    max_dist_bytes: profile.limits.max_dist_bytes,
+    max_dist_files: profile.limits.max_dist_files,
+    timeout_ms: profile.limits.timeout_ms,
+    max_assets_bytes: profile.limits.max_assets_bytes,
+    max_assets: profile.limits.max_assets,
+  });
+}
+
+export const SERVER_DEFAULTS = serverDefaultsForProfile(PROFILE);
 
 // Only these package names may appear in package.json dependencies or bare
 // source imports.

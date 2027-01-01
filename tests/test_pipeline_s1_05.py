@@ -1937,3 +1937,65 @@ def test_build_version_task_entry_registered(env) -> None:
 
     assert "build_version" in tasks.app.tasks
     assert callable(tasks.enqueue_build_version)
+
+
+def test_l0_static_todo_uses_l0_starter_and_profile_end_to_end(env) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    sandbox: ScriptedSandbox = env["sandbox"]
+
+    def _write_l0_todo(root: str | None) -> None:
+        if not root:
+            return
+        base = Path(root)
+        (base / "index.html").write_text(
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<title>待办清单</title><link rel="stylesheet" href="./styles.css"></head>'
+            '<body><main><h1>待办清单</h1><p>localStorage 保存</p>'
+            '<form id="todo-form"><input id="todo-input">'
+            '<button type="submit">添加</button></form>'
+            '<ul id="todo-list"></ul></main>'
+            '<script type="module" src="./app.js"></script></body></html>',
+            encoding="utf-8",
+        )
+        (base / "styles.css").write_text("body { font-family: sans-serif; }\n", encoding="utf-8")
+        (base / "app.js").write_text(
+            "const KEY = 'todos'\n"
+            "const items = JSON.parse(localStorage.getItem(KEY) || '[]')\n"
+            "localStorage.setItem(KEY, JSON.stringify(items))\n",
+            encoding="utf-8",
+        )
+        for leftover in ("package.json", "vite.config.ts", "tsconfig.json", "src/App.tsx"):
+            path = base / leftover
+            if path.exists():
+                path.unlink()
+
+    runtime.nova_writer = _write_l0_todo
+    ids = _start_ticket(env, "用纯 HTML/CSS/JS 做一个待办清单")
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+
+    prompt = runtime.nova_calls[0]["prompt"]
+    assert "L0 纯静态档位规则" in prompt
+    assert "styles.css" in prompt and "app.js" in prompt
+    assert len(sandbox.requests) == 1
+    payload = sandbox.requests[0]
+    assert payload["profile_id"] == "l0-static"
+    assert "package.json" not in payload["files"]
+    assert set(payload["files"]) == {"index.html", "styles.css", "app.js"}
+
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    assert "package.json" not in version["files"]
+    assert version["entry_file"] == "index.html"
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "pass"
+    assert detail["hard_checks"]["all_passed"] is True
+    assert detail["hard_checks"]["manifest_ok"] is True
+    assert len(runtime.pip_calls) == 1
+    assert "l0-static" in runtime.pip_calls[0]["prompt"]
+    assert any(
+        check["item"].startswith("static：") for check in detail["checks"]
+    )

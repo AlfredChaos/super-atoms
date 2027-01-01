@@ -11,10 +11,11 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
-PROFILE_ID = "l1-react-vite-ts"
+DEFAULT_PROFILE_ID = "l1-react-vite-ts"
+PROFILE_ID = DEFAULT_PROFILE_ID
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "builder_sandbox" / "profiles"
 PROFILE_PATH = PROFILES_DIR / f"{PROFILE_ID}.json"
 
@@ -34,7 +35,10 @@ _TOP_KEYS = (
     "limits",
     "security",
 )
-_BUILD_KEYS = ("command", "output_dir", "required_output", "scripts")
+_BUILD_COMMON_KEYS = ("kind", "output_dir", "required_output")
+_BUILD_VITE_KEYS = ("kind", "command", "output_dir", "required_output", "scripts")
+_BUILD_STATIC_KEYS = _BUILD_COMMON_KEYS
+_BUILD_KINDS = frozenset({"vite", "static"})
 _DEPS_KEYS = ("version_policy", "allow")
 _DEP_KEYS = ("name", "range")
 _STARTER_KEYS = ("section", "range")
@@ -298,8 +302,12 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         _fail("profile.entry must be a normalized relative path")
 
     build = _expect_object(data["build"], "profile.build")
-    _expect_exact_keys(build, _BUILD_KEYS, "profile.build")
-    command = _expect_string(build["command"], "profile.build.command")
+    if build.get("kind") not in _BUILD_KINDS:
+        _fail("profile.build.kind must be vite or static")
+    static_build = build["kind"] == "static"
+    _expect_exact_keys(
+        build, _BUILD_STATIC_KEYS if static_build else _BUILD_VITE_KEYS, "profile.build"
+    )
     output_dir = _expect_string(build["output_dir"], "profile.build.output_dir")
     if "/" in output_dir or "\\" in output_dir or output_dir.startswith("."):
         _fail("profile.build.output_dir must be a single relative directory name")
@@ -309,23 +317,33 @@ def validate_profile(profile: Any) -> dict[str, Any]:
     for item in required_output:
         if not item.startswith(f"{output_dir}/") or ".." in item or item.startswith("/"):
             _fail(f"profile.build.required_output entry must be inside {output_dir}/: {item}")
-    scripts = _expect_object(build["scripts"], "profile.build.scripts")
-    if not scripts:
-        _fail("profile.build.scripts must not be empty")
-    for name, value in scripts.items():
-        _expect_string(value, f"profile.build.scripts.{name}")
-    if scripts.get("build") != command:
-        _fail("profile.build.scripts.build must equal profile.build.command")
+    if f"{output_dir}/{entry}" not in required_output:
+        _fail(f"profile.build.required_output must include {output_dir}/{entry}")
+    if not static_build:
+        command = _expect_string(build["command"], "profile.build.command")
+        scripts = _expect_object(build["scripts"], "profile.build.scripts")
+        if not scripts:
+            _fail("profile.build.scripts must not be empty")
+        for name, value in scripts.items():
+            _expect_string(value, f"profile.build.scripts.{name}")
+        if scripts.get("build") != command:
+            _fail("profile.build.scripts.build must equal profile.build.command")
 
     deps = _expect_object(data["deps"], "profile.deps")
     _expect_exact_keys(deps, _DEPS_KEYS, "profile.deps")
     if deps["version_policy"] != "semver-only":
         _fail("profile.deps.version_policy must be semver-only")
     allow = deps["allow"]
-    if not isinstance(allow, list) or not allow:
+    if not isinstance(allow, list):
+        _fail("profile.deps.allow must be an array")
+    if static_build and allow:
+        _fail("profile.deps.allow must be empty for static profiles")
+    if not static_build and not allow:
         _fail("profile.deps.allow must be a non-empty array")
 
     offline_cache = _expect_object(data["offline_cache"], "profile.offline_cache")
+    if static_build and offline_cache:
+        _fail("profile.offline_cache must be empty for static profiles")
     for name, version in offline_cache.items():
         if not isinstance(version, str) or parse_exact_version(version) is None:
             _fail(f"profile.offline_cache.{name} must be an exact X.Y.Z version")
@@ -372,7 +390,13 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         "profile.acceptance.static.required_files",
         non_empty=True,
     )
-    if "package.json" not in required_files:
+    if static_build:
+        if "package.json" in required_files:
+            _fail(
+                "profile.acceptance.static.required_files must not include "
+                "package.json for static profiles"
+            )
+    elif "package.json" not in required_files:
         _fail("profile.acceptance.static.required_files must include package.json")
     if entry not in required_files:
         _fail(f"profile.acceptance.static.required_files must include {entry}")
@@ -426,14 +450,137 @@ def load_profile(path: str | Path | None = None) -> dict[str, Any]:
     return validate_profile(data)
 
 
-ACTIVE_PROFILE: dict[str, Any] = load_profile()
-DEPENDENCY_POLICIES: dict[str, dict[str, Any]] = {
-    dep["name"]: {
-        **dep,
-        "pinned": ACTIVE_PROFILE["offline_cache"][dep["name"]],
+def list_profile_ids(profiles_dir: str | Path = PROFILES_DIR) -> list[str]:
+    base = Path(profiles_dir)
+    return sorted(path.stem for path in base.glob("*.json"))
+
+
+def load_profiles(profiles_dir: str | Path = PROFILES_DIR) -> dict[str, dict[str, Any]]:
+    base = Path(profiles_dir)
+    loaded: dict[str, dict[str, Any]] = {}
+    for path in sorted(base.glob("*.json")):
+        profile = load_profile(path)
+        if profile["id"] != path.stem:
+            raise ProfileValidationError(
+                f"profile id {profile['id']} does not match filename {path.name}"
+            )
+        if profile["id"] in loaded:
+            raise ProfileValidationError(f"duplicate profile id: {profile['id']}")
+        loaded[profile["id"]] = profile
+    if not loaded:
+        raise ProfileValidationError(f"no profiles found in {base}")
+    return loaded
+
+
+PROFILES: dict[str, dict[str, Any]] = load_profiles()
+
+
+def get_profile(profile_id: str | None = None) -> dict[str, Any]:
+    pid = profile_id or DEFAULT_PROFILE_ID
+    profile = PROFILES.get(pid)
+    if profile is None:
+        available = ", ".join(sorted(PROFILES))
+        raise ProfileValidationError(
+            f'unknown profile id "{pid}"; available: {available}'
+        )
+    return profile
+
+
+_L1_MARKER_EXTENSIONS = frozenset({".ts", ".tsx", ".jsx", ".mts", ".cts"})
+
+
+def _looks_like_vite_project_path(path: str) -> bool:
+    lower = path.lower()
+    name = PurePosixPath(lower).name
+    suffix = PurePosixPath(lower).suffix
+    return (
+        name == "package.json"
+        or suffix in _L1_MARKER_EXTENSIONS
+        or name.startswith("vite.config.")
+        or name.startswith("tsconfig")
+    )
+
+
+def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Pick the profile for a version from its file tree.
+
+    package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure HTML/CSS/JS
+    (no package.json or build markers) means L0 static. Empty maps keep the L1
+    default so legacy missing-manifest errors stay unchanged.
+    """
+    paths = [str(key).replace("\\", "/") for key in (files or {}) if isinstance(key, str)]
+    if not paths:
+        return get_profile(DEFAULT_PROFILE_ID)
+    if any(_looks_like_vite_project_path(path) for path in paths):
+        return get_profile("l1-react-vite-ts")
+    return get_profile("l0-static")
+
+
+_STATIC_REQUEST_SIGNALS = (
+    "纯静态",
+    "纯html",
+    "html/css/js",
+    "html+css+js",
+    "htmlcssjs",
+    "vanillahtml",
+    "vanillajs",
+    "statichtml",
+    "无框架",
+    "不用框架",
+    "不使用框架",
+    "不用任何框架",
+    "不用npm",
+    "无需npm",
+    "不需要npm",
+    "零依赖",
+)
+_L1_REQUEST_HINTS = (
+    "react",
+    "vue",
+    "vite",
+    "typescript",
+    "tsx",
+    "svelte",
+    "nuxt",
+    "next.js",
+    "tailwind",
+    "npm",
+)
+
+
+def profile_for_request_text(text: Any) -> dict[str, Any]:
+    """Smallest coherent L0 vs L1 starter choice before CAP-2 entry routing.
+
+    Only explicit pure-static / no-framework requests (or a localStorage request
+    with no framework/tooling hint) get the L0 starter; everything else keeps
+    the existing L1 React starter.
+    """
+    if isinstance(text, str) and text.strip():
+        lowered = text.lower()
+        compact = re.sub(r"\s+", "", lowered)
+        for signal in _STATIC_REQUEST_SIGNALS:
+            if signal in lowered or signal in compact:
+                return get_profile("l0-static")
+        if ("localstorage" in lowered or "localstorage" in compact) and not any(
+            hint in lowered for hint in _L1_REQUEST_HINTS
+        ):
+            return get_profile("l0-static")
+    return get_profile(DEFAULT_PROFILE_ID)
+
+
+def dependency_policies(profile: Mapping[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+    active = dict(profile) if profile is not None else get_profile(DEFAULT_PROFILE_ID)
+    return {
+        dep["name"]: {
+            **dep,
+            "pinned": active["offline_cache"][dep["name"]],
+        }
+        for dep in active["deps"]["allow"]
     }
-    for dep in ACTIVE_PROFILE["deps"]["allow"]
-}
+
+
+ACTIVE_PROFILE: dict[str, Any] = get_profile(DEFAULT_PROFILE_ID)
+DEPENDENCY_POLICIES: dict[str, dict[str, Any]] = dependency_policies(ACTIVE_PROFILE)
 ALLOWED_DEPENDENCIES: frozenset[str] = frozenset(DEPENDENCY_POLICIES)
 CACHED_VERSIONS: dict[str, str] = dict(ACTIVE_PROFILE["offline_cache"])
 BUILD_SCRIPTS: dict[str, str] = dict(ACTIVE_PROFILE["build"]["scripts"])

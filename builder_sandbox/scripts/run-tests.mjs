@@ -24,8 +24,11 @@ import { runBuild } from '../lib/builder.js';
 import { verifyDist, warmChromium } from '../lib/verify.js';
 import { chromiumAvailable } from '../lib/chromium.js';
 import {
+  DEFAULT_PROFILE_ID,
   PROFILE,
+  PROFILES,
   evaluateSpecifier,
+  getProfile,
   loadProfile,
   specifierCovers,
   validateProfile,
@@ -129,6 +132,114 @@ function makeSuccessRequest(overrides = {}) {
     options: { capture_screenshot: true },
     ...overrides,
   };
+}
+
+function l0TodoFiles() {
+  return {
+    'index.html': `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>待办清单</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <h1>待办清单</h1>
+      <p>纯 HTML/CSS/JS 与 localStorage 保存任务。</p>
+      <form id="todo-form">
+        <input id="todo-input" placeholder="添加待办" autocomplete="off" />
+        <button type="submit">添加</button>
+      </form>
+      <ul id="todo-list"></ul>
+      <img src="/assets/logo.png" alt="logo" width="16" height="16" />
+    </main>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
+`,
+    'styles.css': `body { margin: 0; font-family: system-ui, sans-serif; background: #f7f3ec; color: #2b2620; }
+.app { max-width: 560px; margin: 0 auto; padding: 32px 16px; }
+`,
+    'app.js': `const STORAGE_KEY = 'super-atoms-todos'
+const form = document.getElementById('todo-form')
+const input = document.getElementById('todo-input')
+const list = document.getElementById('todo-list')
+let items = []
+try { items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]') } catch { items = [] }
+function render() {
+  list.innerHTML = ''
+  if (items.length === 0) {
+    const empty = document.createElement('li')
+    empty.textContent = '暂无待办'
+    list.appendChild(empty)
+    return
+  }
+  for (const item of items) {
+    const li = document.createElement('li')
+    li.textContent = item
+    list.appendChild(li)
+  }
+}
+form.addEventListener('submit', (event) => {
+  event.preventDefault()
+  const value = input.value.trim()
+  if (!value) return
+  items.push(value)
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(items))
+  input.value = ''
+  render()
+})
+render()
+`,
+  };
+}
+
+function makeL0Request(overrides = {}) {
+  return {
+    request_id: 'bvr_test_l0_todo',
+    version_id: 'v_test_l0',
+    build_id: 'b_test_l0',
+    profile_id: 'l0-static',
+    entry_file: 'index.html',
+    files: l0TodoFiles(),
+    assets: [
+      {
+        path: 'public/assets/logo.png',
+        asset_id: 'as_l0_logo',
+        mime: 'image/png',
+        content_base64: TINY_PNG_B64,
+      },
+    ],
+    limits: {},
+    options: { capture_screenshot: false },
+    ...overrides,
+  };
+}
+
+function makeL0SdkRequest(overrides = {}) {
+  const request = makeL0Request({ request_id: 'bvr_test_l0_sdk', ...overrides });
+  request.files = { ...request.files };
+  request.files['index.html'] = request.files['index.html'].replace(
+    '</body>',
+    '  <script src="/sdk.js"></script>\n  </body>',
+  );
+  request.files['app.js'] = `const list = document.getElementById('todo-list')
+async function load() {
+  await window.atomsdb.set('todos:1', { text: '买咖啡豆', done: false })
+  const rows = await window.atomsdb.list('todos:')
+  list.innerHTML = ''
+  const li = document.createElement('li')
+  li.textContent = rows[0].value.text
+  list.appendChild(li)
+  const status = document.createElement('p')
+  status.textContent = 'SDK 待办 ' + rows.length
+  list.appendChild(status)
+}
+load().catch((err) => console.error(err))
+`;
+  return request;
 }
 
 function withPackageJsonMutation(mutator) {
@@ -570,6 +681,245 @@ async function main() {
         { starterRanges, expectedStarter },
       );
       return { summary: `profile == warm fixture (${Object.keys(warmPins).length} pins) == starter fixture ranges` };
+    });
+
+    await runCase('profile_l0_static_loads_and_validates', async () => {
+      const l0 = getProfile('l0-static');
+      const l1 = getProfile(DEFAULT_PROFILE_ID);
+      assert(PROFILES.size >= 2, 'expected at least l0 and l1 profiles loaded', [...PROFILES.keys()]);
+      assert(DEFAULT_PROFILE_ID === 'l1-react-vite-ts', 'default profile must stay L1', DEFAULT_PROFILE_ID);
+      assert(PROFILE.id === l1.id && PROFILE.build.kind === 'vite', 'L1 default profile must stay vite');
+      assert(l0.id === 'l0-static' && l0.tier === 'L0' && l0.status === 'implemented', 'unexpected L0 metadata', l0);
+      assert(l0.runtime === 'static' && l0.entry === 'index.html', 'unexpected L0 runtime/entry', l0);
+      assert(l0.build.kind === 'static', 'L0 build.kind must be static');
+      assert(!('command' in l0.build) && !('scripts' in l0.build), 'L0 build must not have command/scripts', l0.build);
+      assert(Array.isArray(l0.deps.allow) && l0.deps.allow.length === 0, 'L0 deps.allow must be empty', l0.deps);
+      assert(Object.keys(l0.offline_cache).length === 0, 'L0 offline_cache must be empty');
+      assert(l0.acceptance.static.required_files.length === 1 && l0.acceptance.static.required_files[0] === 'index.html', 'L0 required_files mismatch', l0.acceptance.static);
+      assert(l0.acceptance.static.sdk_script_in_index === false, 'L0 sdk_script_in_index must be false');
+      assert(l0.acceptance.static.atomsdb_calls_required === false, 'L0 atomsdb_calls_required must be false');
+      assert(l0.build.required_output.includes('dist/index.html'), 'L0 required_output must include dist/index.html');
+      const l0Cases = [
+        [(p) => { p.build.kind = 'wasm'; }, 'profile.build.kind'],
+        [(p) => { p.build.command = 'echo hi'; }, 'unknown field'],
+        [(p) => { p.deps.allow.push({ name: 'react', range: '^19.3.1' }); }, 'empty for static'],
+        [(p) => { p.offline_cache.react = '19.3.1'; }, 'empty for static'],
+        [(p) => { p.acceptance.static.required_files = ['index.html', 'package.json']; }, 'must not include package.json'],
+        [(p) => { p.build.required_output = ['dist/app.html']; }, 'must include dist/index.html'],
+      ];
+      for (const [mutate, fragment] of l0Cases) {
+        const candidate = JSON.parse(JSON.stringify(l0));
+        mutate(candidate);
+        let caught = null;
+        try {
+          validateProfile(candidate);
+        } catch (err) {
+          caught = err;
+        }
+        assert(caught, `L0 profile mutation should be rejected (${fragment})`);
+        assert(String(caught.message).includes(fragment), `L0 error missing "${fragment}": ${caught.message}`);
+      }
+      return {
+        summary: `${PROFILES.size} profiles loaded (${[...PROFILES.keys()].join(', ')}); L0 static schema + ${l0Cases.length} invalid mutations rejected`,
+      };
+    });
+
+    await runCase('l0_static_todo_builds_without_npm_and_verifies', async () => {
+      const request = makeL0Request();
+      const res = await postJson(baseUrl, { request });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
+      assertEnvelope(body);
+      assert(body.status === 'passed', `expected status passed, got ${body.status}`, { error: body.error, build: body.build?.error, verify: body.verify });
+      assert(body.build.status === 'passed' && body.build.error === null, 'build should pass with no error', body.build);
+      assert(body.build.log.includes('static build'), 'L0 log should describe static build', body.build.log);
+      assert(!/\bnpm\b/i.test(body.build.log) && !/vite/i.test(body.build.log), 'L0 build log must not contain npm/vite output', body.build.log);
+      assertDist(body.dist);
+      const paths = body.dist.files.map((f) => f.path).sort();
+      assert(JSON.stringify(paths) === JSON.stringify(['app.js', 'assets/logo.png', 'index.html', 'styles.css']), 'unexpected L0 dist paths', paths);
+      const png = body.dist.files.find((f) => f.path === 'assets/logo.png');
+      assert(png && png.encoding === 'base64' && png.content === TINY_PNG_B64, 'L0 asset missing/mismatch', png);
+      assertVerify(body.verify);
+      assert(body.verify.console_errors.length === 0, 'console_errors not empty', body.verify.console_errors);
+      assert(body.verify.page_errors.length === 0, 'page_errors not empty', body.verify.page_errors);
+      assert(body.verify.failed_requests.length === 0, 'failed_requests not empty', body.verify.failed_requests);
+      assert(body.verify.dom.title === '待办清单', `unexpected title "${body.verify.dom.title}"`);
+      assert(body.verify.dom.text_excerpt.includes('添加') && body.verify.dom.text_excerpt.includes('暂无待办'), `unexpected text_excerpt "${body.verify.dom.text_excerpt}"`);
+      assert(body.error === null, 'top-level error must be null');
+      assertNoPathLeak(body, 'L0 todo response');
+      examples.l0_static_response = truncateExample(body);
+      return {
+        http_status: res.httpStatus,
+        http_duration_ms: res.durationMs,
+        summary: `status=${body.status} log="${body.build.log.trim()}" dist=${paths.join(',')} dom="${body.verify.dom.text_excerpt.slice(0, 40)}"`,
+      };
+    });
+
+    await runCase('l0_static_sdk_js_todo_verifies_offline', async () => {
+      const request = makeL0SdkRequest();
+      const res = await postJson(baseUrl, { request });
+      const body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'passed', 'L0 SDK todo should pass', body?.build?.error || body?.error || body?.verify);
+      assert(!body.dist.files.some((f) => f.path === 'sdk.js'), 'sdk.js stub must not be written into dist');
+      assertVerify(body.verify);
+      assert(body.verify.console_errors.length === 0 && body.verify.page_errors.length === 0 && body.verify.failed_requests.length === 0, 'L0 SDK verify errors', body.verify);
+      assert(body.verify.dom.text_excerpt.includes('SDK 待办'), `unexpected SDK todo DOM "${body.verify.dom.text_excerpt}"`);
+      return { http_status: res.httpStatus, summary: `status=${body.status} /sdk.js stub contract verified; dom="${body.verify.dom.text_excerpt.slice(0, 50)}"` };
+    });
+
+    await runCase('l0_static_missing_index_html_chinese_error', async () => {
+      const request = makeL0Request();
+      delete request.files['index.html'];
+      const res = await postJson(baseUrl, { request });
+      assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: request.request_id });
+      const msg = res.body.error.message;
+      assert(msg.includes('index.html') && msg.includes('根目录') && msg.includes('相对路径'), 'missing index message not actionable Chinese', msg);
+      assert(Array.isArray(res.body.error.details?.missing) && res.body.error.details.missing.includes('index.html'), 'missing detail not reported', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: msg };
+    });
+
+    await runCase('l0_static_rejects_package_json_and_backend_files', async () => {
+      const cases = [
+        [() => ({ 'package.json': '{}' }), 'package.json'],
+        [() => ({ 'server.py': 'from fastapi import FastAPI\napp = FastAPI()\n' }), 'server.py'],
+        [() => ({ 'requirements.txt': 'fastapi==0.1\n' }), 'requirements.txt'],
+        [() => ({ 'app.js': "const express = require('express')\nconst app = express()\n" }), 'express'],
+        [() => ({ 'src/App.tsx': 'export default function App() { return null }\n' }), 'src/App.tsx'],
+      ];
+      for (const [extra, label] of cases) {
+        const request = makeL0Request({ request_id: `bvr_test_l0_reject_${label.replace(/[^a-z0-9]/gi, '_')}` });
+        Object.assign(request.files, extra());
+        const res = await postJson(baseUrl, { request });
+        assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: request.request_id });
+        const msg = res.body.error.message;
+        assert(msg.includes('L0') && msg.includes('不支持'), `L0 rejection message must be Chinese (${label})`, msg);
+        assert(msg.includes(label) || /npm|依赖|后端|服务端/.test(msg), `L0 rejection message must name issue (${label})`, msg);
+        assert(res.body.build === undefined && res.body.status === undefined, 'rejection must not attempt a build');
+      }
+      return { summary: `${cases.length} L0-incompatible files rejected as 422 dependency_not_allowed with Chinese guidance` };
+    });
+
+    await runCase('l0_static_path_and_asset_path_chinese_errors', async () => {
+      const fileCases = [
+        ['../evil.js', '路径穿越'],
+        ['/etc/passwd.js', '绝对路径'],
+        ['node_modules/pkg/index.js', 'node_modules'],
+        ['.hidden.js', '隐藏'],
+        ['dist/index.html', 'dist'],
+      ];
+      for (const [badPath, fragment] of fileCases) {
+        const request = makeL0Request({ request_id: `bvr_test_l0_path_${fragment}` });
+        request.files[badPath] = 'x';
+        const res = await postJson(baseUrl, { request });
+        assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: request.request_id });
+        const msg = res.body.error.message;
+        assert(msg.includes('文件路径不合法') && msg.includes(fragment), `L0 file path message missing Chinese fragment (${fragment})`, msg);
+        assert(res.body.error.details?.path === badPath, 'path detail missing', res.body.error);
+      }
+      const assetCases = [
+        ['public/assets/../../evil.png', '路径穿越'],
+        ['public/evil.png', 'public/assets'],
+      ];
+      for (const [badPath, fragment] of assetCases) {
+        const request = makeL0Request({ request_id: `bvr_test_l0_asset_path_${fragment}` });
+        request.assets = [{ path: badPath, asset_id: 'as_bad', mime: 'image/png', content_base64: TINY_PNG_B64 }];
+        const res = await postJson(baseUrl, { request });
+        assertStructuredError(res, { httpStatus: 422, code: 'path_invalid', requestId: request.request_id });
+        const msg = res.body.error.message;
+        assert(msg.includes('素材路径不合法') && msg.includes(fragment), `L0 asset path message missing Chinese fragment (${fragment})`, msg);
+      }
+      return { summary: `${fileCases.length} file paths + ${assetCases.length} asset paths rejected with Chinese path_invalid guidance` };
+    });
+
+    await runCase('l0_static_limits_chinese_errors', async () => {
+      let request = makeL0Request({ request_id: 'bvr_test_l0_max_files', limits: { max_files: 2 } });
+      let res = await postJson(baseUrl, { request });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: request.request_id });
+      assert(res.body.error.message.includes('文件数量超过上限') && res.body.error.message.includes('上限 2'), 'max_files Chinese message', res.body.error.message);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_max_source', limits: { max_source_bytes: 10 } });
+      res = await postJson(baseUrl, { request });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: request.request_id });
+      assert(res.body.error.message.includes('源码总大小超过上限'), 'max_source_bytes Chinese message', res.body.error.message);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_max_assets' });
+      request.assets = Array.from({ length: 31 }, (_, i) => ({
+        path: `public/assets/a${i}.png`,
+        asset_id: `as_l0_${i}`,
+        mime: 'image/png',
+        content_base64: TINY_PNG_B64,
+      }));
+      res = await postJson(baseUrl, { request });
+      assertStructuredError(res, { httpStatus: 413, code: 'limits_exceeded', requestId: request.request_id });
+      assert(res.body.error.message.includes('素材数量超过上限'), 'max_assets Chinese message', res.body.error.message);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_dist_files', limits: { max_dist_files: 2 } });
+      res = await postJson(baseUrl, { request });
+      let body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed', 'dist files limit should be 200 failed', body?.build?.error || body?.error);
+      assert(body.build.error?.code === 'limits_exceeded', 'expected limits_exceeded', body.build.error);
+      assert(body.build.error.details?.field === 'max_dist_files' && body.build.error.details?.stage === 'dist', 'dist files details missing', body.build.error);
+      assert(body.build.error.message.includes('产物文件数') && body.build.error.message.includes('超过上限'), 'dist files Chinese message', body.build.error.message);
+      assert(body.dist === null && body.verify === null && body.error === null, 'dist limit must leave dist/verify/error null');
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_dist_bytes', limits: { max_dist_bytes: 100 } });
+      res = await postJson(baseUrl, { request });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed', 'dist bytes limit should be 200 failed');
+      assert(body.build.error?.code === 'limits_exceeded' && body.build.error.details?.field === 'max_dist_bytes', 'dist bytes details missing', body.build.error);
+      assert(body.build.error.message.includes('产物总大小'), 'dist bytes Chinese message', body.build.error.message);
+      return { summary: 'L0 Chinese limit errors verified for max_files/max_source_bytes/max_assets/dist files/dist bytes' };
+    });
+
+    await runCase('l0_static_verify_failures_chinese', async () => {
+      let request = makeL0Request({ request_id: 'bvr_test_l0_verify_console' });
+      request.files['app.js'] = `${request.files['app.js']}\nconsole.error('l0 boom')\n`;
+      let res = await postJson(baseUrl, { request });
+      let body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.build.status === 'passed', 'console error should fail verify after build pass', body?.build?.error || body?.error);
+      assert(body.error?.code === 'verify_failed' && body.error.message.includes('console') && body.error.message.includes('修复'), 'console verify Chinese message', body.error);
+      assert(body.verify.console_errors.length > 0, 'console_errors missing', body.verify);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_verify_missing' });
+      request.files['index.html'] = request.files['index.html'].replace('</head>', '<link rel="stylesheet" href="./missing.css" />\n</head>');
+      res = await postJson(baseUrl, { request });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed', 'missing asset should fail verify', body?.build?.error || body?.error);
+      assert(body.error?.code === 'verify_failed' && body.error.message.includes('资源请求失败') && body.error.message.includes('相对路径'), 'missing asset Chinese message', body.error);
+      assert(body.verify.failed_requests.some((f) => f.url === '/missing.css' && f.failure === 'HTTP 404'), 'missing asset request missing', body.verify.failed_requests);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_verify_pageerror' });
+      request.files['app.js'] = "throw new Error('l0 page error')\n";
+      res = await postJson(baseUrl, { request });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.error?.code === 'verify_failed', 'page error should fail verify', body?.build?.error || body?.error);
+      assert(body.error.message.includes('运行时报错'), 'page error Chinese message', body.error);
+
+      request = makeL0Request({ request_id: 'bvr_test_l0_verify_empty_dom' });
+      request.files['index.html'] = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title></title></head><body></body></html>';
+      request.files['app.js'] = '/* no visible DOM */\n';
+      res = await postJson(baseUrl, { request });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.build.status === 'passed', 'empty DOM should fail L0 verify', body?.build?.error || body?.error);
+      assert(body.error?.code === 'verify_failed' && body.error.message.includes('标题或正文为空'), 'empty DOM Chinese message', body.error);
+      assert(body.verify.dom.title === '' && body.verify.dom.text_excerpt === '', 'empty DOM summary unexpected', body.verify.dom);
+      return { summary: 'L0 console/page/request/empty-DOM verify failures return actionable Chinese verify_failed messages' };
+    });
+
+    await runCase('profile_id_request_validation', async () => {
+      const unknown = makeL0Request({ request_id: 'bvr_test_unknown_profile' });
+      unknown.profile_id = 'nope';
+      let res = await postJson(baseUrl, { request: unknown });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: unknown.request_id });
+      assert(res.body.error.message.includes('unknown profile_id') && res.body.error.message.includes('l0-static') && res.body.error.message.includes('l1-react-vite-ts'), 'unknown profile message', res.body.error);
+      assert(res.body.error.details?.supported?.includes('l0-static'), 'supported profile list missing', res.body.error);
+
+      const badType = makeL0Request({ request_id: 'bvr_test_bad_profile_type' });
+      badType.profile_id = 123;
+      res = await postJson(baseUrl, { request: badType });
+      assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: badType.request_id });
+      assert(res.body.error.message.includes('profile_id'), 'profile type message', res.body.error);
+      return { summary: 'unknown/typed profile_id rejected as 400 bad_request with supported profile list' };
     });
 
     await runCase('success_offline_build_and_verify', async () => {

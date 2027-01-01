@@ -48,7 +48,12 @@ from app.domain.models import (
     Ticket,
     Version,
 )
-from app.domain.profile import ACTIVE_PROFILE, DEPENDENCY_POLICIES
+from app.domain.profile import (
+    ACTIVE_PROFILE,
+    DEPENDENCY_POLICIES,
+    get_profile,
+    profile_for_files,
+)
 from app.domain.serialize import message_dict
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
@@ -270,7 +275,44 @@ def _cancelled_check(ticket_id: uuid.UUID):
     return _check
 
 
-def _nova_constraints(feedback: str | None = None) -> list[str]:
+def _nova_constraints(
+    feedback: str | None = None, *, profile_id: str | None = None
+) -> list[str]:
+    profile = get_profile(profile_id) if profile_id else ACTIVE_PROFILE
+    if profile["build"]["kind"] == "static":
+        limits = profile["limits"]
+        max_mb = max(1, int(limits["max_source_bytes"]) // (1024 * 1024))
+        entry = profile["entry"]
+        constraints = [
+            "Work only through file tools in the draft tree.",
+            "Do not run shell commands or deploy.",
+            "Build a pure static L0 HTML/CSS/JS app (no npm, no package.json, no build step).",
+            f"{entry} must reference local CSS/JS with relative paths "
+            "(e.g. ./styles.css, ./app.js).",
+            "No backend/API/SSR/server files (e.g. server.py, requirements.txt, Express, "
+            "FastAPI); backend capabilities need a later tier. Do not create package.json, "
+            "package-lock.json, node_modules, or TypeScript/JSX/Vue files. No external "
+            "network requests.",
+            'Persist data with localStorage, or optionally include <script src="/sdk.js">'
+            "</script> and use window.atomsdb (the platform host provides /sdk.js: do not "
+            'create public/sdk.js). Example: await window.atomsdb.set("todos:" + id, row); '
+            'const rows = await window.atomsdb.list("todos:").',
+            f"All files are UTF-8 text at relative paths (<={limits['max_files']} files, "
+            f"<={max_mb}MB total); entry file is {entry}; do not add node_modules/dist.",
+            "Keep the app compact: build the minimum reasonable file set; do not create "
+            "unnecessary modules, libraries, or abstractions.",
+            "Do not re-read files you just wrote or already read in this run; read only "
+            "files you need to change.",
+            "Write each file completely in one tool call when practical; avoid piecemeal "
+            "edits or rewrites.",
+            "Budget total tool calls to <=30; prefer finishing the implementation over "
+            "exhaustive reading or extra polish.",
+        ]
+        if feedback:
+            constraints.append(
+                "Previous attempt failed verification. Fix these problems:\n" + feedback
+            )
+        return constraints
     allowed = ", ".join(
         f"{name}@{policy['pinned']}"
         for name, policy in sorted(DEPENDENCY_POLICIES.items())
@@ -326,6 +368,7 @@ def _invoke_nova(
     version_id: str | None = None,
     baseline_files: list[str] | None = None,
     feedback: str | None = None,
+    profile_id: str | None = None,
     persister: EventPersister,
 ) -> tuple[RunResult | None, tuple[str, str] | None]:
     project_context = None
@@ -343,8 +386,9 @@ def _invoke_nova(
         task=task_text,
         acceptance=acceptance,
         starter_files=baseline_files,
-        constraints=_nova_constraints(feedback),
+        constraints=_nova_constraints(feedback, profile_id=profile_id),
         project=project_context,
+        profile_id=profile_id,
     )
     budget_error = token_budget_error_for_project(
         str(ticket.project_id),
@@ -745,6 +789,11 @@ def _run_generation_pipeline(
                     if version_row is not None and isinstance(version_row.files, dict)
                     else None
                 )
+                repair_profile_id = profile_for_files(
+                    version_row.files
+                    if version_row is not None and isinstance(version_row.files, dict)
+                    else {}
+                )["id"]
                 save_run_refs(
                     session,
                     ticket=ticket,
@@ -775,6 +824,7 @@ def _run_generation_pipeline(
                     "run_id": run_id,
                     "version_id": version_id,
                     "baseline_files": baseline_files,
+                    "profile_id": repair_profile_id,
                     "feedback": outcome.repair_guidance,
                     "project_id": ticket.project_id,
                     "conversation_id": ticket.conversation_id,
@@ -818,6 +868,7 @@ def _run_generation_pipeline(
             version_id=repair_snapshot["version_id"],
             baseline_files=repair_snapshot["baseline_files"],
             feedback=repair_snapshot["feedback"],
+            profile_id=repair_snapshot["profile_id"],
             persister=repair_persister,
         )
         action = _apply_nova_result(
@@ -942,6 +993,7 @@ def _drain_followups_and_finalize(
                 project_snapshot = project
                 version_id = str(draft.version.id)
                 baseline_files = sorted(draft.files.keys())
+                profile_id = profile_for_files(draft.files)["id"]
                 draft_created = draft.created
                 draft_number = int(draft.version.number)
                 session.flush()
@@ -979,6 +1031,7 @@ def _drain_followups_and_finalize(
             run_id=run_id,
             version_id=version_id,
             baseline_files=baseline_files,
+            profile_id=profile_id,
             persister=persister,
         )
         action = _handle_nova_outcome(
@@ -1265,6 +1318,7 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
                     "project_id": ticket.project_id,
                     "version_id": str(draft.version.id),
                     "baseline_files": sorted(draft.files.keys()),
+                    "profile_id": profile_for_files(draft.files)["id"],
                     "draft_created": draft.created,
                     "draft_number": int(draft.version.number),
                 }
@@ -1306,6 +1360,7 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
             run_id=run_meta["run_id"],
             version_id=run_meta["version_id"],
             baseline_files=run_meta["baseline_files"],
+            profile_id=run_meta["profile_id"],
             persister=persister,
         )
         action = _handle_nova_outcome(

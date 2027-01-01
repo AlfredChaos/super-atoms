@@ -10,9 +10,31 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { resolveConfig, WARM_FIXTURE_DIR } from '../lib/config.js';
+import { ALLOWED_DEPENDENCIES, resolveConfig, WARM_FIXTURE_DIR } from '../lib/config.js';
 
 const config = resolveConfig();
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+// The offline cache can only serve the exact versions warmed here. Loose
+// ranges resolve to newer registry versions whose tarballs are absent
+// (issue #170); every whitelisted package must be an exact pin.
+function validateWarmFixture(pkg) {
+  const pinned = {};
+  for (const section of ['dependencies', 'devDependencies']) {
+    for (const [name, spec] of Object.entries(pkg[section] || {})) {
+      if (!EXACT_VERSION.test(spec)) {
+        throw new Error(`fixtures/warm/package.json ${section}.${name} must be an exact version, got "${spec}"`);
+      }
+      if (name in pinned) throw new Error(`fixtures/warm/package.json lists ${name} more than once`);
+      pinned[name] = spec;
+    }
+  }
+  const missing = ALLOWED_DEPENDENCIES.filter((name) => !(name in pinned));
+  const extra = Object.keys(pinned).filter((name) => !ALLOWED_DEPENDENCIES.includes(name));
+  if (missing.length > 0 || extra.length > 0) {
+    throw new Error(`fixtures/warm/package.json must cover ALLOWED_DEPENDENCIES exactly (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`);
+  }
+}
 const cacheDir = config.npmCacheDir;
 const tmpRoot = config.tmpRoot;
 
@@ -70,6 +92,7 @@ function runNpm(args, cwd, env) {
 }
 
 async function main() {
+  validateWarmFixture(JSON.parse(await fsp.readFile(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8')));
   await fsp.mkdir(cacheDir, { recursive: true });
   await fsp.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
   const workDir = await fsp.mkdtemp(path.join(tmpRoot, 'warm-'));

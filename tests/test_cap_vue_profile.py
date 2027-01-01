@@ -19,6 +19,7 @@ from app.agent_runtime.starter import (
     validate_starter_dependencies,
     write_starter,
 )
+from app.domain.capability import route_request_capability
 from app.domain.pip import build_checklist, parse_manifest, run_hard_rules
 from app.domain.profile import (
     ACTIVE_PROFILE,
@@ -171,10 +172,35 @@ def test_profile_for_files_and_request_text_detects_vue() -> None:
         "做一个项目管理看板，别用 vue",
         "做一个项目管理看板，无需 Vue",
         "build a dashboard without vue",
+        "build a dashboard, do not use Vue",
+        "build a dashboard, don't use Vue",
+        "build a dashboard, don’t use Vue",
+        "build a dashboard, never use Vue",
+        "build a dashboard, avoid Vue",
+        "build a dashboard, not using Vue",
     ],
 )
 def test_negated_vue_mentions_do_not_select_vue_starter(text: str) -> None:
     assert profile_for_request_text(text)["id"] == DEFAULT_PROFILE_ID
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "用 Vue 3 做任务清单，do not use SSR",
+        "用 Vue 3 做任务清单，don't use SSR",
+        "用 Vue 3 做任务清单，never use SSR",
+        "用 Vue 3 做任务清单，avoid SSR",
+        "用 Vue 3 做任务清单，not using SSR",
+    ],
+)
+def test_negated_ssr_mentions_keep_vue_route_and_starter(text: str) -> None:
+    route = route_request_capability(text)
+    assert route.action == "route"
+    assert route.category == "vue"
+    assert route.profile_id == VUE_PROFILE_ID
+    assert route.reason_code == "route_vue"
+    assert profile_for_request_text(text)["id"] == VUE_PROFILE_ID
 
 
 def test_vue_starter_files_are_vue_only(tmp_path: Path) -> None:

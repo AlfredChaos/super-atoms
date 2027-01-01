@@ -114,6 +114,7 @@ from app.domain.capability import (
         ("用 Nuxt 3 做一个官网", "reject", "backend", None, "reject_backend_planned"),
         ("用 Vue 3 做 SSR 网站", "reject", "backend", None, "reject_backend_planned"),
         ("用 Vue 3 做 Vue SSR 应用", "reject", "backend", None, "reject_backend_planned"),
+        ("用 Vue 3 做 VueSSR 应用", "reject", "backend", None, "reject_backend_planned"),
         ("用 Vue 3 做服务端渲染网站", "reject", "backend", None, "reject_backend_planned"),
     ],
 )
@@ -182,6 +183,11 @@ def test_negated_backend_mentions_do_not_reject(
         "用 Vue 3 做一个任务清单，不要 SSR",
         "用 Vue 3 做一个任务清单，无需 SSR",
         "用 Vue 3 做一个任务清单，不要服务端渲染",
+        "用 Vue 3 做任务清单，do not use SSR",
+        "用 Vue 3 做任务清单，don't use SSR",
+        "用 Vue 3 做任务清单，never use SSR",
+        "用 Vue 3 做任务清单，avoid SSR",
+        "用 Vue 3 做任务清单，not using SSR",
     ],
 )
 def test_negated_ssr_mentions_do_not_reject_vue(text: str) -> None:
@@ -190,6 +196,23 @@ def test_negated_ssr_mentions_do_not_reject_vue(text: str) -> None:
     assert route.category == "vue"
     assert route.profile_id == "l1-vue-vite-ts"
     assert route.reason_code == "route_vue"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "用 React 做一个 classroom 管理页面",
+        "用 React 做一个 pass rate 统计页面",
+        "用 React 做一个 class roster 页面",
+        "用 React 做一个 crossroad 导航页面",
+    ],
+)
+def test_ssr_inside_ordinary_words_does_not_reject_as_backend(text: str) -> None:
+    route = route_request_capability(text)
+    assert route.action == "route"
+    assert route.category == "react"
+    assert route.profile_id == "l1-react-vite-ts"
+    assert route.reason_code == "route_react"
 
 
 def test_vue_request_routes_without_rejection_copy() -> None:
@@ -603,6 +626,11 @@ def test_supported_requests_route_to_implemented_profile(
         "做一个项目管理看板，不要用 Vue",
         "做一个项目管理看板，别用 vue",
         "做一个项目管理看板，无需 Vue",
+        "build a dashboard, do not use Vue",
+        "build a dashboard, don't use Vue",
+        "build a dashboard, never use Vue",
+        "build a dashboard, avoid Vue",
+        "build a dashboard, not using Vue",
     ],
 )
 def test_negated_vue_request_keeps_react_starter(cap2_env, content: str) -> None:

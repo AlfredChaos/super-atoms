@@ -143,8 +143,12 @@ _BACKEND_WORDS = (
     "rest api",
     "接口服务",
     "服务端接口",
-    "ssr",
 )
+# "SSR" is a backend signal only as a standalone ASCII word (or attached to
+# "Vue"/"Vue3" in compact text); bare substring matching wrongly rejects
+# ordinary words like "classroom", "pass rate", "class roster" and "crossroad".
+_BACKEND_SSR_RE = re.compile(r"(?<![a-z0-9])ssr(?![a-z0-9])")
+_BACKEND_VUE_SSR_RE = re.compile(r"vue\s*3?[\s-]*ssr")
 _BACKEND_RUNTIMES = ("python", "nodejs", "node.js")
 _BACKEND_CUES = (
     "服务",
@@ -340,6 +344,13 @@ def _is_backend(lower: str, compact: str) -> bool:
     if any(token in lower or token in compact for token in _BACKEND_FRAMEWORKS):
         return True
     if any(token in lower or token in compact for token in _BACKEND_WORDS):
+        return True
+    if (
+        _BACKEND_SSR_RE.search(lower)
+        or _BACKEND_SSR_RE.search(compact)
+        or _BACKEND_VUE_SSR_RE.search(lower)
+        or _BACKEND_VUE_SSR_RE.search(compact)
+    ):
         return True
     for runtime in _BACKEND_RUNTIMES:
         if runtime not in lower and runtime not in compact:

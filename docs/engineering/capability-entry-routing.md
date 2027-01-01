@@ -6,12 +6,12 @@
 
 路由在 Milo 接单前执行，覆盖 `chat` / `home` 来源的对话消息（首页入口 `POST /api/home/messages` 与项目会话 `POST /api/conversations/{id}/messages` 共用同一条 Inbox → Milo 路径；因此首页入口与项目会话都经过同一门禁），以及活跃工单同线程追问（追问若命中拒绝/澄清，不会追加给 Nova）。纯函数实现：`app/domain/capability.py` 的 `route_request_capability(text)`。
 
-判定顺序（先命中先返回；`不需要后端`、`不想要后端`、`不想做后端`、`禁止使用后端`、`不是 Vue` 等否定表达先剔除）：
+判定顺序（先命中先返回；`不需要后端`、`不想要后端`、`不想做后端`、`禁止使用后端`、`不是 Vue` 以及英文 `do not use Vue` / `don't use SSR` / `never use Vue` / `avoid Vue` / `not using Vue` / `without Vue` 等否定表达先剔除，单一实现为 `app/domain/profile.py::strip_negated_unsupported`）：
 
 | 顺序 | 类别 `category` | 识别信号（实际 token / 正则，忽略空白后匹配） | 结果 | `reason_code` |
 |---|---|---|---|---|
 | 1 | `native_app` | `原生App/原生应用/原生开发/原生客户端`、`手机App/手机应用/手机客户端`、`移动App`、`应用商店`、`上架`、`打包App/打包成App/打包为App`；`Flutter/Kotlin/SwiftUI/React Native/APK/IPA`；以及 `iOS/Android/安卓` 后接 `App/应用/客户端/软件/程序/开发`（可带 `手机/版本/版/的/做` 等连接词，如 `iOS App`、`Android 应用`、`安卓客户端`、`iOS 版本的 App`）。**排除** `iOS 风格/样式/风`、`适配 iOS 和安卓手机的响应式页面`、`安卓手机上正常显示` | 拒绝（明确非目标） | `reject_native_app` |
-| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、**`Nuxt` / `SSR` / `服务端渲染`（Vue SSR 属明确非目标，按服务端框架拒绝）**、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口` | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
+| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、**`Nuxt` / `SSR`（ASCII 词边界，不误伤 `classroom`/`pass rate`/`class roster`/`crossroad`）/ `服务端渲染`（Vue SSR 属明确非目标，按服务端框架拒绝）**、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口` | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
 | 3 | `pwa` | `PWA`、`渐进式 Web/应用`、`Service Worker`、`离线壳`、`可安装到主屏/安装到主屏/添加到主屏/添加到主屏幕/添加到桌面`、`manifest.json` | 拒绝（L2 计划中） | `reject_pwa_planned` |
 | 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`（不含 `Nuxt` / `SSR`，见 `backend`） | 路由到 `l1-vue-vite-ts` | `route_vue` |
 | 5 | `other_framework` | `Svelte/SvelteKit/Angular/Solid/Solid.js/Qwik/Ember/Astro/Backbone/Preact` | 拒绝 | `reject_other_framework` |
@@ -24,7 +24,7 @@
 
 ## 2. 拒绝 / 替代文案清单（用户可见）
 
-以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。Vue 3 请求不再拒绝，而是路由到 `l1-vue-vite-ts`（Vite 静态前端）；Nuxt/SSR（含裸 `SSR`、`服务端渲染` 及 `不要 SSR` 等否定用法）属于明确非目标：肯定请求命中 `backend` 拒绝，否定请求不误拒。
+以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。Vue 3 请求不再拒绝，而是路由到 `l1-vue-vite-ts`（Vite 静态前端）；Nuxt/SSR（含裸 `SSR`、`服务端渲染` 及 `不要 SSR`、`do not use SSR` 等中英文否定用法）属于明确非目标：肯定请求命中 `backend` 拒绝，否定请求不误拒；`SSR` 按 ASCII 词边界匹配，普通英文词（`classroom`/`pass rate`/`class roster`/`crossroad`）不误拒。
 
 ### `reject_backend_planned`（Python / FastAPI / 服务端）
 
@@ -91,8 +91,9 @@
 | Python FastAPI 记账服务 | `backend` | 拒绝 + 替代文案 | 不创建 |
 | Nuxt 3 官网（Vue SSR） | `backend` | 拒绝 + 替代文案 | 不创建 |
 | 用 Vue 3 做 SSR 网站 / Vue SSR 应用 | `backend` | 拒绝 + 替代文案 | 不创建 |
-| 用 Vue 3 做一个任务清单，不要 SSR | `vue` | 路由 `l1-vue-vite-ts`（否定词剥离，不误拒） | 创建 L1 Vue draft |
-| 做一个项目管理看板，不要用 Vue | `unknown` | 默认 React，不选 Vue starter | 创建 L1 React draft |
+| 用 Vue 3 做一个任务清单，不要 SSR / do not use SSR | `vue` | 路由 `l1-vue-vite-ts`（中英文否定词剥离，不误拒） | 创建 L1 Vue draft |
+| 用 React 做一个 classroom 管理页面 | `react` | 路由 `l1-react-vite-ts`（`SSR` 词边界，不误拒） | 创建 L1 draft |
+| 做一个项目管理看板，不要用 Vue / build a dashboard, do not use Vue | `unknown` | 默认 React，不选 Vue starter | 创建 L1 React draft |
 | 手机 App 请求 | `native_app` | 拒绝 + 替代文案 | 不创建 |
 | React 应用 | `react` | 路由 `l1-react-vite-ts` | 创建 L1 draft |
 | 模糊请求 | `unknown` | `clarify` + 澄清问题 | 不创建 |

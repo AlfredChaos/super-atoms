@@ -13,6 +13,7 @@
 | World Canvas 与 AIGC | [`world-canvas-and-aigc.md`](world-canvas-and-aigc.md) | 画布现状、联动深度、AIGC 工作台路线与验收 |
 | Super-agent 架构对照 | [`super-agent-architecture.md`](super-agent-architecture.md) | 与 DeepSeek Harness 的五模块 / 14 领域对象逐项对照；差异与演进 |
 | 限流与预算 | [`limits.md`](limits.md) | 哪些限流/预算已实现？阈值、算法、失败模式、多副本路径 |
+| 能力档位与资源生命周期 | [`capability-lifecycle.md`](capability-lifecycle.md) | L0–L4 各档运行时生命周期、配额、构建清理、版本/资产/预览 GC 与落地顺序（设计，对应 ADR-0021） |
 | 身份与隔离 | [`identity-and-isolation.md`](identity-and-isolation.md) | 匿名 owner、跨 owner 404、`DEMO_SHARED_OWNER` 与未来鉴权 |
 | 可观测性 | [`observability.md`](observability.md) | SLI/SLO、指标、日志脱敏、告警与落地路线 |
 | 质量与形式化 | [`quality.md`](quality.md) · [`../../formal/README.md`](../../formal/README.md) | 静态分析、边界测试、TLA+ 三个模型、缺口与未做 |
@@ -21,10 +22,10 @@
 
 ## 2. 阅读路径
 
-- **后端 / 平台新人**：`lifecycle-state-machines` → `idempotency` → `context-and-memory` → `limits` → `identity-and-isolation`
+- **后端 / 平台新人**：`lifecycle-state-machines` → `idempotency` → `context-and-memory` → `limits` → `capability-lifecycle` → `identity-and-isolation`
 - **做能力扩展 / 对接外部**：`prompting-skills-connectors` → `world-canvas-and-aigc` → `super-agent-architecture`
 - **Reviewer / QA**：`quality` → `performance` → `limits` → `docs-audit`
-- **运维**：`limits` → `observability` → `identity-and-isolation`（配合 [`../implementation/deploy.md`](../implementation/deploy.md)）
+- **运维**：`limits` → `capability-lifecycle` → `observability` → `identity-and-isolation`（配合 [`../implementation/deploy.md`](../implementation/deploy.md)）
 
 ## 3. 相关文档
 

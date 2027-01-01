@@ -1,7 +1,7 @@
 # Super Atoms API 契约
 
 > **契约版本**：v1.0 · 2026-12-28（已按实现核对，W7-DOCS）  
-> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.7、ADR-0001–0020  
+> **对应架构**：[ARC42 + C4](../architecture/README.md) v1.7、ADR-0001–0021  
 > **状态**：已实现并与代码对齐（2026-12-28 W7-DOCS 核对，范围与方法见 [`../engineering/docs-audit.md`](../engineering/docs-audit.md)）；路径统一用 `/api` 前缀（无 `/v1` 路径段；破坏性变更走新路径/字段弃用流程）。OpenAPI 由 FastAPI 生成（`app.main:app`），与本文档集保持一致。
 
 ## 1. 服务地址与 Host 路由

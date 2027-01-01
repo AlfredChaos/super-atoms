@@ -47,7 +47,7 @@ builder-sandbox（Node 无状态 HTTP：离线 Vite 构建 + Playwright Chromium
 - **身份边界**：首访 `POST /api/session/bootstrap` 创建匿名 owner 并下发 host-only `HttpOnly; Secure; SameSite=Lax` Cookie；连接器、定时器与设置按 owner 隔离。
 - **生成主链**：`bootstrap → 首页消息 → Inbox → Milo 准入 → Ticket/Assignment → Nova 文件工具 → builder-sandbox 构建 + Playwright 验证 → Pip 检查 → Version → 预览 → 发布 → atomsdb 持久化`。
 
-架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。
+架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。应用能力档位（L0–L4，当前仅 React L1 已实现）见 [ADR-0021](docs/adr/0021-capability-profiles.md)，配额与资源生命周期见 [capability-lifecycle.md](docs/engineering/capability-lifecycle.md)。
 
 ## 技术栈
 
@@ -180,7 +180,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 | [`docs/README.md`](docs/README.md) | **文档地图**：哪份文档回答什么问题、阅读路径、维护约定 |
 | [`docs/architecture/README.md`](docs/architecture/README.md) | ARC42 + C4 架构基线（上下文 / 容器 / 组件 / 数据模型 / 运行时 / 部署 / 安全 / 质量） |
 | [`docs/api/README.md`](docs/api/README.md) | API 契约 v1.0 总览与分册索引 |
-| [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0020 |
+| [`docs/adr/README.md`](docs/adr/README.md) | 架构决策记录 ADR-0001–0021 |
 | [`docs/engineering/README.md`](docs/engineering/README.md) | 工程深潜：上下文与记忆、生命周期状态机、幂等、提示词/Skills/连接器、World Canvas 与 AIGC、Super-agent 架构 |
 | [`docs/retrospective.md`](docs/retrospective.md) | 项目复盘：五维自评、时间线、工程取舍、后续优先级与风险 |
 | [`docs/video-proposal.md`](docs/video-proposal.md) | 演示视频提案：方案对比、分镜脚本、录制清单与关键画面 |

@@ -1,8 +1,8 @@
 # Super Atoms 架构文档
 
-> **版本**：v1.7 · 2026-12-29（可读性整理：拆分数据模型为 03-data-model；README 减重）· 2026-12-29 W9-D #93 深潜索引与 ADR-0018–0020 引用  
+> **版本**：v1.7 · 2026-12-29（可读性整理：拆分数据模型为 03-data-model；README 减重）· 2026-12-29 W9-D #93 深潜索引与 ADR-0018–0020 引用 · 2027-01-01 增补 ADR-0021 能力档位与资源生命周期引用  
 > **方法**：ARC42（章节结构）+ C4 Model（L1 系统上下文 / L2 容器 / L3 组件）  
-> **基线**：[`docs/proposal.md`](../proposal.md) v1.0（收敛版）、[`docs/adr/`](../adr/) ADR-0001–0020（全部 Accepted）、[`docs/api/`](../api/README.md) API 契约  
+> **基线**：[`docs/proposal.md`](../proposal.md) v1.0（收敛版）、[`docs/adr/`](../adr/) ADR-0001–0021（全部 Accepted）、[`docs/api/`](../api/README.md) API 契约  
 > **状态**：架构基线与当前实现已核对（2026-12-28 W7-DOCS）；未验证/仍为计划的内容逐处标注。**2026-12-28 已补齐原型复核中列出的 10 类缺口（附录 A.7），实现后差异见附录 A.8。**
 
 ## 1. 文档地图
@@ -21,7 +21,8 @@
 | [`07-risks-glossary.md`](07-risks-glossary.md) | §11 风险与技术债、§12 术语表 | 风险登记、技术债与待验证项、演进路线、术语 | 风险矩阵、演进路线表、术语表 |
 | [`08-prototype-v03-review.md`](08-prototype-v03-review.md) | 附录 A：原型 v03/v04 对齐复核与缺口关闭 | 原型新增面、Issues、Skills、预览手机框、CodeMirror、对象存储 P1、10 类缺口关闭清单、实现后补充（A.8） | 复核表、Issues ER、Skills 流程、G1–G10 清单 |
 | [`../api/README.md`](../api/README.md) | API 契约（独立文档集） | 认证/bootstrap、项目/Issue、会话/队列/附件、Agent/技能/Provider、版本/预览/发布、画布/资产、定时/连接器/Eval、公开应用/atomsdb、SSE/错误/内部沙箱 | API 索引、端点矩阵、Schema/错误/SSE |
-| [`../engineering/`](../engineering/README.md) | 设计深潜（W9-D #93，与本章交叉引用而非重复） | [上下文与记忆](../engineering/context-and-memory.md)、[生命周期状态机](../engineering/lifecycle-state-machines.md)、[幂等与一致性](../engineering/idempotency.md)、[提示词/Skills/连接器](../engineering/prompting-skills-connectors.md)、[World Canvas 与 AIGC](../engineering/world-canvas-and-aigc.md)、[Super-agent 架构](../engineering/super-agent-architecture.md) | 状态机/对照表/路线表 |
+| [`../engineering/`](../engineering/README.md) | 设计深潜（W9-D #93，与本章交叉引用而非重复） | [上下文与记忆](../engineering/context-and-memory.md)、[生命周期状态机](../engineering/lifecycle-state-machines.md)、[幂等与一致性](../engineering/idempotency.md)、[提示词/Skills/连接器](../engineering/prompting-skills-connectors.md)、[World Canvas 与 AIGC](../engineering/world-canvas-and-aigc.md)、[Super-agent 架构](../engineering/super-agent-architecture.md)、[能力档位与资源生命周期](../engineering/capability-lifecycle.md) | 状态机/对照表/路线表 |
+| [`../adr/0021-capability-profiles.md`](../adr/0021-capability-profiles.md) | 能力档位与 profile 契约 | L0–L4 档位范围、非目标、profile 字段、安全默认与实现状态（当前仅 L1 React 已实现） | 能力矩阵表、React/Vue profile 示例 |
 
 ### 1.2 阅读路径
 
@@ -30,7 +31,7 @@
 | 架构评审 / 面试官 | §1 → §3.1 C4 L1 → §5.1 C4 L2 → §6.1–6.3 → §9 | 为什么这样拆、主链路怎么跑 |
 | 后端实现者 | §3 → §4 → §5.2 → §5.4 → §6 → §8 | 模块边界、表、接口、幂等与状态机 |
 | 前端实现者 | §4 → §5.2.3 → §5.5 → §6.2–6.3 → §7.3 | 三栏工作区、卡片协议、SSE、子域 |
-| SRE / 上线负责人 | §2 → §5.1 → §7 → §8.6 → §11 | 部署拓扑、域名、密钥、对象存储、风险与回落 |
+| SRE / 上线负责人 | §2 → §5.1 → §7 → §8.6 → §11 | 部署拓扑、域名、密钥、对象存储、风险与回落；配额与生命周期见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md) |
 | Reviewer | §6.3（HITL）→ §6.5（连接器 grants）→ §6.11（队列/停止）→ §6.13（首访/Provider）→ §8.2（安全）→ §8.4（一致性）→ §10 | 暂停恢复、权限边界、越权与失败路径、首访可用性 |
 | API 实现者 | [`../api/README.md`](../api/README.md) → §5.4 → §6 → §8.4 | 端点/字段/错误/幂等/事件 seq；与 FastAPI OpenAPI 对齐 |
 

@@ -3,6 +3,7 @@
 > **状态**：2026-12-28 实现并接入（`app/core/ratelimit.py`、`app/domain/token_usage.py`、`app/api/middleware.py`、`app/worker/*`）。
 > **对应契约**：[docs/api/12-errors-enums-schemas.md](../api/12-errors-enums-schemas.md)、[observability.md](observability.md)。
 > **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，以及 owner 级与全站级每日 token 预算。
+> **全局配额与生命周期**：owner/项目/应用存储与数量配额、构建清理、版本/资产/预览 GC 见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；本文只记录已实现的限流与预算。
 
 ## 1. 背景与约束
 

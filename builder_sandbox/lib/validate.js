@@ -27,7 +27,7 @@ const LIMIT_KEYS = [
   'max_assets_bytes',
   'max_assets',
 ];
-const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
+const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue']);
 const CSS_EXTENSIONS = new Set(['.css', '.scss', '.sass', '.less']);
 const BASE64_STRICT = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 // Baked assets are binary-only: MIME must match the extension exactly, and the
@@ -209,9 +209,25 @@ function isBareSpecifier(specifier) {
   return true;
 }
 
+function scanCssImports(content) {
+  const specs = [];
+  const re = /@import\s+(?:url\(\s*)?['"]([^'"]+)['"]/g;
+  let m;
+  while ((m = re.exec(content)) !== null) specs.push(m[1]);
+  return specs;
+}
+
 function scanImports(filePath, content) {
   const ext = path.posix.extname(filePath).toLowerCase();
   const specs = [];
+  let jsContent = content;
+  const vueStyles = [];
+  if (ext === '.vue') {
+    jsContent = content.replace(/<style\b[^>]*>([\s\S]*?)<\/style>/gi, (_match, css) => {
+      vueStyles.push(css);
+      return ' ';
+    });
+  }
   if (JS_EXTENSIONS.has(ext)) {
     const patterns = [
       /\bfrom\s*['"]([^'"]+)['"]/g,
@@ -221,12 +237,14 @@ function scanImports(filePath, content) {
     ];
     for (const re of patterns) {
       let m;
-      while ((m = re.exec(content)) !== null) specs.push(m[1]);
+      while ((m = re.exec(jsContent)) !== null) specs.push(m[1]);
     }
-  } else if (CSS_EXTENSIONS.has(ext)) {
-    const re = /@import\s+(?:url\(\s*)?['"]([^'"]+)['"]/g;
-    let m;
-    while ((m = re.exec(content)) !== null) specs.push(m[1]);
+  }
+  if (CSS_EXTENSIONS.has(ext)) {
+    specs.push(...scanCssImports(content));
+  } else if (ext === '.vue') {
+    // Vue SFC <style> blocks follow CSS @import rules (including url("pkg")).
+    for (const css of vueStyles) specs.push(...scanCssImports(css));
   }
   return specs;
 }

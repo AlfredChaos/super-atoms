@@ -22,7 +22,7 @@
 | [`08-prototype-v03-review.md`](08-prototype-v03-review.md) | 附录 A：原型 v03/v04 对齐复核与缺口关闭 | 原型新增面、Issues、Skills、预览手机框、CodeMirror、对象存储 P1、10 类缺口关闭清单、实现后补充（A.8） | 复核表、Issues ER、Skills 流程、G1–G10 清单 |
 | [`../api/README.md`](../api/README.md) | API 契约（独立文档集） | 认证/bootstrap、项目/Issue、会话/队列/附件、Agent/技能/Provider、版本/预览/发布、画布/资产、定时/连接器/Eval、公开应用/atomsdb、SSE/错误/内部沙箱 | API 索引、端点矩阵、Schema/错误/SSE |
 | [`../engineering/`](../engineering/README.md) | 设计深潜（W9-D #93，与本章交叉引用而非重复） | [上下文与记忆](../engineering/context-and-memory.md)、[生命周期状态机](../engineering/lifecycle-state-machines.md)、[幂等与一致性](../engineering/idempotency.md)、[提示词/Skills/连接器](../engineering/prompting-skills-connectors.md)、[World Canvas 与 AIGC](../engineering/world-canvas-and-aigc.md)、[Super-agent 架构](../engineering/super-agent-architecture.md)、[能力档位与资源生命周期](../engineering/capability-lifecycle.md) | 状态机/对照表/路线表 |
-| [`../adr/0021-capability-profiles.md`](../adr/0021-capability-profiles.md) | 能力档位与 profile 契约 | L0–L4 档位范围、非目标、profile 字段、安全默认与实现状态（当前仅 L1 React 已实现） | 能力矩阵表、React/Vue profile 示例 |
+| [`../adr/0021-capability-profiles.md`](../adr/0021-capability-profiles.md) | 能力档位与 profile 契约 | L0–L4 档位范围、非目标、profile 字段、安全默认与实现状态（当前已实现 L0 纯静态、L1 React 与 L1 Vue 3） | 能力矩阵表、L0 / React / Vue profile 示例 |
 
 ### 1.2 阅读路径
 

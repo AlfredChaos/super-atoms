@@ -3,12 +3,12 @@
 
 Milo calls this deterministic router before a ticket/version is created for a
 request (chat/home and project conversations). Only profiles whose ADR-0021
-``status`` is ``implemented`` can be routed; planned/unopened tiers (L1 Vue,
-L2 PWA, L3/L4 backend) and non-goals (native app packaging) are rejected with
-curated Chinese copy and a concrete alternative. Accepted routes persist on the
-ticket mandate; every route/rejection is stored on the Decision in
-``capability_route`` so Eval (#167) can measure routing accuracy and
-misaccept rate.
+``status`` is ``implemented`` can be routed; planned/unopened tiers (L2 PWA,
+L3/L4 backend, other frontend frameworks) and non-goals (native app packaging)
+are rejected with curated Chinese copy and a concrete alternative. Accepted
+routes persist on the ticket mandate; every route/rejection is stored on the
+Decision in ``capability_route`` so Eval (#167) can measure routing accuracy
+and misaccept rate.
 
 User copy lives in ``docs/engineering/capability-entry-routing.md``. Keep it
 Chinese, free of raw worker error codes and free of duplicated codes in prose
@@ -21,7 +21,11 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from app.domain.profile import PROFILES, profile_for_request_text
+from app.domain.profile import (
+    PROFILES,
+    profile_for_request_text,
+    strip_negated_unsupported,
+)
 
 CapabilityAction = Literal["route", "reject", "clarify"]
 CapabilityCategory = Literal[
@@ -37,20 +41,16 @@ CapabilityCategory = Literal[
 
 PROFILE_L0_STATIC = "l0-static"
 PROFILE_L1_REACT = "l1-react-vite-ts"
+PROFILE_L1_VUE = "l1-vue-vite-ts"
 
 # Failure codes that resending the same request cannot recover from (#154/#156).
 # Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
 # ticket mandate and system_problem card so clients never duplicate this list.
 NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
 
-COPY_VUE_PLANNED = (
-    "目前还不支持用 Vue 3 开发应用（Vue 档位尚未开放）。"
-    "可以改用 React 或纯静态 HTML/CSS/JS 实现同样的页面和交互；"
-    "如果要保留现有 Vue 代码，可以先导出源码自行部署。"
-)
 COPY_OTHER_FRAMEWORK = (
-    "目前只支持 React 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
-    "可以改用 React 或纯静态 HTML/CSS/JS 实现。"
+    "目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
+    "可以改用 React、Vue 3 或纯静态 HTML/CSS/JS 实现。"
 )
 COPY_PWA_PLANNED = (
     "PWA（可安装到手机主屏、离线使用）还在准备中。"
@@ -67,12 +67,15 @@ COPY_BACKEND_PLANNED = (
     "可以先用浏览器本地存储或平台数据能力（atomsdb）保存数据；"
     "需要定时或服务端动作的能力还在准备中，也可以导出源码自行部署后端。"
 )
-COPY_PROFILE_PLANNED = (
-    "这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，可以改用这两类方案实现。"
-)
+_PROFILE_USER_LABELS = {
+    PROFILE_L0_STATIC: "纯静态 HTML/CSS/JS",
+    PROFILE_L1_REACT: "React",
+    PROFILE_L1_VUE: "Vue 3",
+}
+_CN_COUNT_WORDS = {1: "一", 2: "两", 3: "三"}
 COPY_VAGUE_REQUEST = (
     "我还需要确认一下需求：你想做什么页面或功能？"
-    "希望用 React 还是纯静态 HTML/CSS/JS？"
+    "希望用 React、Vue 3 还是纯静态 HTML/CSS/JS？"
     "数据需要保存在哪里（浏览器本地或平台数据）？"
 )
 
@@ -106,6 +109,7 @@ _NATIVE_OS_APP_RE = re.compile(
     r"(?:app(?![a-z])|应用|客户端|软件|程序|开发)"
 )
 _BACKEND_FRAMEWORKS = (
+    "nuxt",
     "fastapi",
     "flask",
     "django",
@@ -140,6 +144,11 @@ _BACKEND_WORDS = (
     "接口服务",
     "服务端接口",
 )
+# "SSR" is a backend signal only as a standalone ASCII word (or attached to
+# "Vue"/"Vue3" in compact text); bare substring matching wrongly rejects
+# ordinary words like "classroom", "pass rate", "class roster" and "crossroad".
+_BACKEND_SSR_RE = re.compile(r"(?<![a-z0-9])ssr(?![a-z0-9])")
+_BACKEND_VUE_SSR_RE = re.compile(r"vue\s*3?[\s-]*ssr")
 _BACKEND_RUNTIMES = ("python", "nodejs", "node.js")
 _BACKEND_CUES = (
     "服务",
@@ -171,7 +180,7 @@ _PWA_TOKENS = (
     "添加到桌面",
     "manifest.json",
 )
-_VUE_TOKENS = ("vue", "nuxt", "element-plus", "elementplus", "vuetify", "pinia")
+_VUE_TOKENS = ("vue", "element-plus", "elementplus", "vuetify", "pinia")
 _OTHER_FRAMEWORK_RE = re.compile(
     r"(?<![a-z0-9])(svelte|sveltekit|angular|solidjs|solid\.js|qwik|ember|astro|backbone|preact)"
     r"(?![a-z0-9])"
@@ -188,17 +197,6 @@ _REACT_TOKENS = (
     "npm",
     "pnpm",
     "yarn",
-)
-# Negated unsupported mentions (e.g. "不需要后端" / "禁止使用后端") must not
-# trip the rejection signals.
-_NEGATED_UNSUPPORTED_RE = re.compile(
-    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
-    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
-    r"不使用|不采用|不是|无|零|no|not|without)"
-    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建)?\s*"
-    r"(?:vue(?:\.?js)?\d*|nuxt|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
-    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
-    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)"
 )
 # Only clearly content-free requests are clarified deterministically; generic
 # but actionable requests (e.g. "做一个页面") keep the default L1 route.
@@ -283,7 +281,7 @@ def _route(
             category,
             "reject_profile_planned",
             "目标能力档位尚未实现，不能接单。",
-            COPY_PROFILE_PLANNED,
+            profile_planned_copy(),
         )
     return CapabilityRoute(
         action="route",
@@ -294,11 +292,38 @@ def _route(
     )
 
 
+def profile_planned_copy() -> str:
+    """Rejection copy for a planned profile, listing only currently implemented ones."""
+    implemented = [
+        pid
+        for pid in (PROFILE_L1_REACT, PROFILE_L1_VUE, PROFILE_L0_STATIC)
+        if _implemented(pid)
+    ]
+    if not implemented:
+        return "这个能力档位尚未开放。目前没有已开放的应用档位，请稍后再试。"
+    names = [
+        _PROFILE_USER_LABELS.get(pid, str(PROFILES[pid]["display_name"]))
+        for pid in implemented
+    ]
+    if len(names) == 1:
+        return f"这个能力档位尚未开放。目前只支持 {names[0]}，可以改用 {names[0]} 实现。"
+    joined = "、".join(names[:-1]) + f" 和{names[-1]}"
+    count = _CN_COUNT_WORDS.get(len(names), str(len(names)))
+    return (
+        f"这个能力档位尚未开放。目前只支持 {joined} {count}类应用，"
+        f"可以改用这{count}类方案实现。"
+    )
+
+
+# Backwards-compatible default for importers; routing computes the live copy.
+COPY_PROFILE_PLANNED = profile_planned_copy()
+
+
 def _normalized(text: Any) -> tuple[str, str]:
     raw = text.strip().lower() if isinstance(text, str) else ""
     if not raw:
         return "", ""
-    cleaned = _NEGATED_UNSUPPORTED_RE.sub(" ", raw)
+    cleaned = strip_negated_unsupported(raw)
     return cleaned, re.sub(r"\s+", "", cleaned)
 
 
@@ -319,6 +344,13 @@ def _is_backend(lower: str, compact: str) -> bool:
     if any(token in lower or token in compact for token in _BACKEND_FRAMEWORKS):
         return True
     if any(token in lower or token in compact for token in _BACKEND_WORDS):
+        return True
+    if (
+        _BACKEND_SSR_RE.search(lower)
+        or _BACKEND_SSR_RE.search(compact)
+        or _BACKEND_VUE_SSR_RE.search(lower)
+        or _BACKEND_VUE_SSR_RE.search(compact)
+    ):
         return True
     for runtime in _BACKEND_RUNTIMES:
         if runtime not in lower and runtime not in compact:
@@ -381,11 +413,11 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             COPY_PWA_PLANNED,
         )
     if _is_vue(lower, compact):
-        return _reject(
+        return _route(
             "vue",
-            "reject_vue_planned",
-            "请求要求使用 Vue，Vue 档位尚未开放（计划中的 L1 profile）。",
-            COPY_VUE_PLANNED,
+            PROFILE_L1_VUE,
+            "route_vue",
+            "请求明确要求使用 Vue 3，路由到 L1 Vue 档位。",
         )
     if _is_other_framework(lower, compact):
         return _reject(
@@ -430,7 +462,7 @@ def explicit_route_profile(route: Any) -> str | None:
     """
     if not isinstance(route, dict) or route.get("action") != "route":
         return None
-    if route.get("category") not in ("static_html", "react"):
+    if route.get("category") not in ("static_html", "react", "vue"):
         return None
     profile_id = route.get("profile_id")
     if isinstance(profile_id, str) and profile_id in PROFILES:
@@ -442,16 +474,16 @@ def capability_prompt_summary() -> str:
     """Capability boundary text shared by Milo's triage and chat prompts."""
     implemented = sorted(
         f"{PROFILES[pid]['tier']} {PROFILES[pid]['display_name']}（{pid}）"
-        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT)
+        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT, PROFILE_L1_VUE)
         if _implemented(pid)
     )
     return (
         "当前可交付的档位只有："
         + "、".join(implemented)
-        + "。尚未开放、不要接单：Vue 3、PWA（可安装/离线壳）、"
-        "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架。"
-        "遇到未开放请求时用中文说明支持范围和最近替代方案"
-        "（如改用 React 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
+        + "。尚未开放、不要接单：PWA（可安装/离线壳）、"
+        "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架"
+        "（如 Svelte/Angular）。遇到未开放请求时用中文说明支持范围和最近替代方案"
+        "（如改用 React、Vue 3 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
     )
 
 

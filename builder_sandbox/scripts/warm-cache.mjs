@@ -2,43 +2,50 @@
 // Online build-time step: populate the offline npm cache with every package on
 // the frozen whitelist (plus transitive deps) so the sandbox can later run
 // `npm install --offline --ignore-scripts` without network access.
-// Two passes are required: a locked install caches the pinned tarballs, and a
-// lockless install caches the registry packuments so requests without a
-// lockfile can resolve caret/tilde ranges offline.
-// Repeatable: re-running refreshes the cache and rewrites fixtures/warm/package-lock.json.
+// Two passes are required per Vite profile: a locked install caches the pinned
+// tarballs, and a lockless install caches the registry packuments so requests
+// without a lockfile can resolve caret/tilde ranges offline.
+// Repeatable: re-running refreshes the cache and rewrites fixtures/warm/<profile-id>/package-lock.json.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { ALLOWED_DEPENDENCIES, PROFILE, resolveConfig, WARM_FIXTURE_DIR } from '../lib/config.js';
+import { PROFILES, expectedWarmManifest, warmFixtureDir, resolveConfig } from '../lib/config.js';
 
 const config = resolveConfig();
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+const VITE_PROFILES = [...PROFILES.values()].filter((profile) => profile.build.kind === 'vite');
 
 // The offline cache can only serve the exact versions warmed here. Loose
 // ranges resolve to newer registry versions whose tarballs are absent
-// (issue #170); every whitelisted package must be an exact pin.
-function validateWarmFixture(pkg) {
+// (issue #170); every whitelisted package must be an exact pin matching the
+// single-source profile offline_cache.
+function validateWarmFixture(profile, pkg) {
+  const label = `fixtures/warm/${profile.id}/package.json`;
   const pinned = {};
   for (const section of ['dependencies', 'devDependencies']) {
     for (const [name, spec] of Object.entries(pkg[section] || {})) {
       if (!EXACT_VERSION.test(spec)) {
-        throw new Error(`fixtures/warm/package.json ${section}.${name} must be an exact version, got "${spec}"`);
+        throw new Error(`${label} ${section}.${name} must be an exact version, got "${spec}"`);
       }
-      if (name in pinned) throw new Error(`fixtures/warm/package.json lists ${name} more than once`);
+      if (name in pinned) throw new Error(`${label} lists ${name} more than once`);
       pinned[name] = spec;
     }
   }
-  const missing = ALLOWED_DEPENDENCIES.filter((name) => !(name in pinned));
-  const extra = Object.keys(pinned).filter((name) => !ALLOWED_DEPENDENCIES.includes(name));
+  const expected = Object.keys(profile.offline_cache).sort();
+  const listed = Object.keys(pinned).sort();
+  const missing = expected.filter((name) => !(name in pinned));
+  const extra = listed.filter((name) => !(name in profile.offline_cache));
   if (missing.length > 0 || extra.length > 0) {
-    throw new Error(`fixtures/warm/package.json must cover ALLOWED_DEPENDENCIES exactly (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`);
+    throw new Error(
+      `${label} must cover ${profile.id} offline_cache exactly (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`,
+    );
   }
-  const drifted = ALLOWED_DEPENDENCIES.filter((name) => pinned[name] !== PROFILE.offline_cache[name]);
+  const drifted = expected.filter((name) => pinned[name] !== profile.offline_cache[name]);
   if (drifted.length > 0) {
     throw new Error(
-      `fixtures/warm/package.json pins must equal profile offline_cache (${drifted
-        .map((name) => `${name}: fixture ${pinned[name]} != profile ${PROFILE.offline_cache[name]}`)
+      `${label} pins must equal ${profile.id} offline_cache (${drifted
+        .map((name) => `${name}: fixture ${pinned[name]} != profile ${profile.offline_cache[name]}`)
         .join('; ')})`,
     );
   }
@@ -99,20 +106,20 @@ function runNpm(args, cwd, env) {
   }
 }
 
-async function main() {
-  validateWarmFixture(JSON.parse(await fsp.readFile(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8')));
-  await fsp.mkdir(cacheDir, { recursive: true });
-  await fsp.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+async function warmProfile(profile) {
+  const fixtureDir = warmFixtureDir(profile.id);
+  const fixturePkgPath = path.join(fixtureDir, 'package.json');
+  validateWarmFixture(profile, JSON.parse(await fsp.readFile(fixturePkgPath, 'utf8')));
+  const profileStarted = Date.now();
   const workDir = await fsp.mkdtemp(path.join(tmpRoot, 'warm-'));
   try {
     await fsp.writeFile(path.join(workDir, '.npmrc-empty'), '', 'utf8');
-    await fsp.copyFile(path.join(WARM_FIXTURE_DIR, 'package.json'), path.join(workDir, 'package.json'));
-    const fixtureLock = path.join(WARM_FIXTURE_DIR, 'package-lock.json');
+    await fsp.copyFile(fixturePkgPath, path.join(workDir, 'package.json'));
+    const fixtureLock = path.join(fixtureDir, 'package-lock.json');
     if (fs.existsSync(fixtureLock)) {
       await fsp.copyFile(fixtureLock, path.join(workDir, 'package-lock.json'));
     }
     const env = npmEnv(workDir);
-    const started = Date.now();
 
     // Pass 1 (locked): cache tarballs for the pinned dependency graph and keep
     // the fixture lockfile in sync with the fixture package.json.
@@ -132,7 +139,7 @@ async function main() {
     // fixture lockfile unaffected.
     const metaDir = path.join(workDir, 'meta');
     await fsp.mkdir(metaDir);
-    await fsp.copyFile(path.join(WARM_FIXTURE_DIR, 'package.json'), path.join(metaDir, 'package.json'));
+    await fsp.copyFile(fixturePkgPath, path.join(metaDir, 'package.json'));
     runNpm(
       [
         'install',
@@ -150,26 +157,48 @@ async function main() {
 
     const lock = JSON.parse(await fsp.readFile(fixtureLock, 'utf8'));
     const top = lock.packages?.[''] || {};
-    const npmVersion = spawnSync(config.npmCommand, ['--version'], { encoding: 'utf8' }).stdout.trim();
-    console.log(
-      JSON.stringify(
-        {
-          ok: true,
-          duration_ms: Date.now() - started,
-          cache_dir: cacheDir,
-          cache_bytes: dirSize(cacheDir),
-          node: process.version,
-          npm: npmVersion,
-          dependencies: top.dependencies || {},
-          devDependencies: top.devDependencies || {},
-        },
-        null,
-        2,
-      ),
-    );
+    return {
+      profile_id: profile.id,
+      duration_ms: Date.now() - profileStarted,
+      dependencies: top.dependencies || {},
+      devDependencies: top.devDependencies || {},
+    };
   } finally {
     await fsp.rm(workDir, { recursive: true, force: true });
   }
+}
+
+async function main() {
+  for (const profile of VITE_PROFILES) {
+    const fixturePkgPath = path.join(warmFixtureDir(profile.id), 'package.json');
+    validateWarmFixture(profile, JSON.parse(await fsp.readFile(fixturePkgPath, 'utf8')));
+  }
+  await fsp.mkdir(cacheDir, { recursive: true });
+  await fsp.mkdir(tmpRoot, { recursive: true, mode: 0o700 });
+  const started = Date.now();
+  const profiles = [];
+  for (const profile of VITE_PROFILES) profiles.push(await warmProfile(profile));
+  await fsp.writeFile(
+    path.join(cacheDir, '.warm-manifest.json'),
+    `${JSON.stringify(expectedWarmManifest(), null, 2)}\n`,
+    'utf8',
+  );
+  const npmVersion = spawnSync(config.npmCommand, ['--version'], { encoding: 'utf8' }).stdout.trim();
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        duration_ms: Date.now() - started,
+        cache_dir: cacheDir,
+        cache_bytes: dirSize(cacheDir),
+        node: process.version,
+        npm: npmVersion,
+        profiles,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 main().catch((err) => {

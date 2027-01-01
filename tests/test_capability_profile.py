@@ -108,9 +108,11 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
     profile_rel = "builder_sandbox/profiles/l1-react-vite-ts.json"
     assert _dockerignore_ignores(profile_rel) is False
     assert _dockerignore_ignores("builder_sandbox/profiles/l0-static.json") is False
+    assert _dockerignore_ignores("builder_sandbox/profiles/l1-vue-vite-ts.json") is False
     assert _dockerignore_ignores("builder_sandbox/package.json") is True
     assert _dockerignore_ignores("builder_sandbox/lib/validate.js") is True
-    assert _dockerignore_ignores("builder_sandbox/fixtures/warm/package.json") is True
+    warm_fixture = "builder_sandbox/fixtures/warm/l1-react-vite-ts/package.json"
+    assert _dockerignore_ignores(warm_fixture) is True
 
     # Simulate the runtime image layout (/app/app/domain/profile.py plus
     # /app/builder_sandbox/profiles/<id>.json) and import from an isolated root.
@@ -127,13 +129,16 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
     shutil.copy2(PROFILE_PATH, profiles_dir / PROFILE_PATH.name)
     l0_profile = ROOT / "builder_sandbox" / "profiles" / "l0-static.json"
     shutil.copy2(l0_profile, profiles_dir / l0_profile.name)
+    vue_profile = ROOT / "builder_sandbox" / "profiles" / "l1-vue-vite-ts.json"
+    shutil.copy2(vue_profile, profiles_dir / vue_profile.name)
     result = subprocess.run(
         [
             sys.executable,
             "-c",
             "from app.domain.profile import ACTIVE_PROFILE, PROFILE_PATH, get_profile; "
             "print(ACTIVE_PROFILE['id']); print(PROFILE_PATH); "
-            "print(get_profile('l0-static')['id'])",
+            "print(get_profile('l0-static')['id']); "
+            "print(get_profile('l1-vue-vite-ts')['id'])",
         ],
         cwd=layout,
         env={**os.environ, "PYTHONPATH": str(layout)},
@@ -146,6 +151,7 @@ def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -
     assert lines[0] == "l1-react-vite-ts"
     assert Path(lines[1]) == (profiles_dir / PROFILE_PATH.name).resolve()
     assert lines[2] == "l0-static"
+    assert lines[3] == "l1-vue-vite-ts"
 
 
 def test_profile_loads_and_drives_all_consumers() -> None:
@@ -186,22 +192,31 @@ def test_profile_loads_and_drives_all_consumers() -> None:
 
 
 def test_profile_matches_warm_and_starter_fixtures() -> None:
+    from app.domain.profile import PROFILES
+
     profile = load_profile()
-    warm_pkg = json.loads((WARM_DIR / "package.json").read_text(encoding="utf-8"))
-    warm_pins: dict[str, str] = {}
-    for section in ("dependencies", "devDependencies"):
-        warm_pins.update(warm_pkg.get(section, {}))
-    assert warm_pins == profile["offline_cache"]
+    warm_locks: dict[str, dict] = {}
+    for candidate in PROFILES.values():
+        if candidate["build"]["kind"] != "vite":
+            continue
+        fixture_dir = WARM_DIR / candidate["id"]
+        warm_pkg = json.loads((fixture_dir / "package.json").read_text(encoding="utf-8"))
+        warm_pins: dict[str, str] = {}
+        for section in ("dependencies", "devDependencies"):
+            warm_pins.update(warm_pkg.get(section, {}))
+        assert warm_pins == candidate["offline_cache"], candidate["id"]
 
-    warm_lock = json.loads((WARM_DIR / "package-lock.json").read_text(encoding="utf-8"))
-    lock_root = warm_lock["packages"][""]
-    assert {
-        **lock_root.get("dependencies", {}),
-        **lock_root.get("devDependencies", {}),
-    } == warm_pins
-    for name, version in warm_pins.items():
-        assert warm_lock["packages"][f"node_modules/{name}"]["version"] == version
+        warm_lock = json.loads((fixture_dir / "package-lock.json").read_text(encoding="utf-8"))
+        warm_locks[candidate["id"]] = warm_lock
+        lock_root = warm_lock["packages"][""]
+        assert {
+            **lock_root.get("dependencies", {}),
+            **lock_root.get("devDependencies", {}),
+        } == warm_pins
+        for name, version in warm_pins.items():
+            assert warm_lock["packages"][f"node_modules/{name}"]["version"] == version
 
+    warm_lock = warm_locks[profile["id"]]
     starter_pkg = json.loads((STARTER_DIR / "package.json").read_text(encoding="utf-8"))
     starter_ranges: dict[str, str] = {}
     for section in ("dependencies", "devDependencies"):

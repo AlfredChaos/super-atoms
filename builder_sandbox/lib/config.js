@@ -1,13 +1,26 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PROFILE, PROFILE_PATH } from './profile.js';
+import { PROFILE, PROFILE_PATH, PROFILES } from './profile.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 export const SERVICE_ROOT = ROOT;
 export const STARTER_FIXTURE_DIR = path.join(ROOT, 'fixtures', 'starter');
 export const WARM_FIXTURE_DIR = path.join(ROOT, 'fixtures', 'warm');
-export { PROFILE, PROFILE_PATH };
+export { PROFILE, PROFILE_PATH, PROFILES };
+
+export function warmFixtureDir(profileId) {
+  return path.join(WARM_FIXTURE_DIR, profileId);
+}
+
+export function expectedWarmManifest() {
+  const manifest = {};
+  for (const profile of PROFILES.values()) {
+    if (profile.build.kind !== 'vite') continue;
+    manifest[profile.id] = { ...profile.offline_cache };
+  }
+  return manifest;
+}
 
 // Profile-driven sandbox contract (ADR-0021). Request limits are clamped with
 // Math.min(request, server defaults); everything below derives from the single

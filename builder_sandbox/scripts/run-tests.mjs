@@ -16,8 +16,8 @@ import {
   SERVICE_ROOT,
   STARTER_FIXTURE_DIR,
   VERIFY_DEFAULTS,
-  WARM_FIXTURE_DIR,
   resolveConfig,
+  warmFixtureDir,
 } from '../lib/config.js';
 import { validateRequest } from '../lib/validate.js';
 import { runBuild } from '../lib/builder.js';
@@ -39,15 +39,33 @@ const EVIDENCE_DIR = path.join(SERVICE_ROOT, '.tmp');
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
 // profile.offline_cache is the single source of truth for offline cache pins;
-// fixtures/warm is the mirror fixture checked for exact consistency with it:
-// every test request without a lockfile pins these exact versions so npm cannot
-// resolve a newer registry version whose tarball is absent from the cache.
-const WARM_FIXTURE_PACKAGE = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8'));
-const WARM_FIXTURE_LOCK = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package-lock.json'), 'utf8'));
-const WARM_PINNED_VERSIONS = Object.freeze({
-  ...(WARM_FIXTURE_PACKAGE.dependencies || {}),
-  ...(WARM_FIXTURE_PACKAGE.devDependencies || {}),
-});
+// fixtures/warm/<profile-id>/ are the mirror fixtures checked for exact
+// consistency with each Vite profile: every test request without a lockfile
+// pins these exact versions so npm cannot resolve a newer registry version
+// whose tarball is absent from the cache.
+const VITE_PROFILES = [...PROFILES.values()].filter((profile) => profile.build.kind === 'vite');
+const WARM_FIXTURES = new Map(
+  VITE_PROFILES.map((profile) => {
+    const dir = warmFixtureDir(profile.id);
+    const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+    const lock = JSON.parse(fs.readFileSync(path.join(dir, 'package-lock.json'), 'utf8'));
+    return [
+      profile.id,
+      {
+        dir,
+        pkg,
+        lock,
+        pinned: Object.freeze({
+          ...(pkg.dependencies || {}),
+          ...(pkg.devDependencies || {}),
+        }),
+      },
+    ];
+  }),
+);
+const WARM_FIXTURE_PACKAGE = WARM_FIXTURES.get(DEFAULT_PROFILE_ID).pkg;
+const WARM_FIXTURE_LOCK = WARM_FIXTURES.get(DEFAULT_PROFILE_ID).lock;
+const WARM_PINNED_VERSIONS = WARM_FIXTURES.get(DEFAULT_PROFILE_ID).pinned;
 const TINY_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -403,6 +421,184 @@ function truncateExample(body) {
   return clone;
 }
 
+function vueTodoFiles() {
+  const profile = getProfile('l1-vue-vite-ts');
+  const scripts = { ...profile.build.scripts };
+  const dependencies = {};
+  const devDependencies = {};
+  for (const dep of profile.deps.allow) {
+    if (!dep.starter) continue;
+    (dep.starter.section === 'dependencies' ? dependencies : devDependencies)[dep.name] = dep.starter.range;
+  }
+  return {
+    'package.json': JSON.stringify(
+      {
+        name: 'vue-todo',
+        private: true,
+        version: '0.0.0',
+        type: 'module',
+        scripts,
+        dependencies,
+        devDependencies,
+      },
+      null,
+      2,
+    ),
+    'index.html': `<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Vue 任务清单</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script src="/sdk.js"></script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+`,
+    'src/main.ts': `import { createApp } from 'vue'
+import App from './App.vue'
+import './styles.css'
+
+createApp(App).mount('#app')
+`,
+    'src/App.vue': `<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+
+type Todo = { id: string; text: string; done: boolean }
+const db = (window as any).atomsdb
+const todos = ref<Todo[]>([])
+const draft = ref('')
+const remaining = computed(() => todos.value.filter((item) => !item.done).length)
+
+async function persist() {
+  if (!db) return
+  await db.set('todos:list', todos.value)
+}
+async function load() {
+  if (!db) return
+  const row = await db.get('todos:list')
+  todos.value = row?.value ?? []
+}
+async function add() {
+  const text = draft.value.trim()
+  if (!text) return
+  todos.value.push({ id: crypto.randomUUID(), text, done: false })
+  draft.value = ''
+  await persist()
+}
+async function toggle(todo: Todo) {
+  todo.done = !todo.done
+  await persist()
+}
+async function remove(id: string) {
+  todos.value = todos.value.filter((item) => item.id !== id)
+  await persist()
+}
+onMounted(() => {
+  load().catch((err) => console.error(err))
+})
+</script>
+
+<template>
+  <main class="app">
+    <h1>Vue 任务清单</h1>
+    <p class="summary">剩余 {{ remaining }} 项</p>
+    <form @submit.prevent="add">
+      <label for="todo-input">新任务</label>
+      <input id="todo-input" v-model="draft" autocomplete="off" placeholder="添加任务" />
+      <button type="submit">添加</button>
+    </form>
+    <ul aria-label="任务列表">
+      <li v-for="todo in todos" :key="todo.id">
+        <input :id="'todo-' + todo.id" type="checkbox" :checked="todo.done" @change="toggle(todo)" />
+        <label :for="'todo-' + todo.id" :class="{ done: todo.done }">{{ todo.text }}</label>
+        <button type="button" @click="remove(todo.id)">删除</button>
+      </li>
+    </ul>
+  </main>
+</template>
+`,
+    'src/styles.css': `:root { font-family: system-ui, sans-serif; color: #2b2620; background: #f7f3ec; }
+body { margin: 0; }
+.app { max-width: 560px; margin: 0 auto; padding: 32px 16px; }
+.done { text-decoration: line-through; color: #8a8178; }
+`,
+    'src/vite-env.d.ts': '/// <reference types="vite/client" />\n',
+    'vite.config.ts': `import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vue()],
+})
+`,
+    'tsconfig.json': `{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.app.json" },
+    { "path": "./tsconfig.node.json" }
+  ]
+}
+`,
+    'tsconfig.app.json': `{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "preserve",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.vue"]
+}
+`,
+    'tsconfig.node.json': `{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023"],
+    "types": ["node"],
+    "skipLibCheck": true,
+    "module": "nodenext",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["vite.config.ts"]
+}
+`,
+  };
+}
+
+function makeVueRequest(overrides = {}) {
+  return {
+    request_id: 'bvr_test_vue_todo',
+    version_id: 'v_test_vue',
+    build_id: 'b_test_vue',
+    profile_id: 'l1-vue-vite-ts',
+    entry_file: 'index.html',
+    files: vueTodoFiles(),
+    limits: {},
+    options: { capture_screenshot: false },
+    ...overrides,
+  };
+}
+
 function makeWhitelistRequest() {
   const req = makeBaseRequest({ request_id: 'bvr_test_all_deps' });
   delete req.files['package-lock.json'];
@@ -532,42 +728,56 @@ async function main() {
 
     await runCase('offline_cache_fixture_pins', async () => {
       // Version-drift regression (issue #170): the offline cache only holds the
-      // exact versions pinned in fixtures/warm. Any loose specifier in the warm
-      // fixture or in lockless test requests can resolve to an uncached tarball.
+      // exact versions pinned in fixtures/warm/<profile-id>. Any loose specifier
+      // in a warm fixture or in lockless test requests can resolve to an
+      // uncached tarball.
       const sections = ['dependencies', 'devDependencies'];
-      const pinned = {};
-      for (const section of sections) {
-        const entries = WARM_FIXTURE_PACKAGE[section];
-        assert(entries && typeof entries === 'object', `warm package.json missing ${section}`);
-        for (const [name, spec] of Object.entries(entries)) {
-          assert(EXACT_SEMVER.test(spec), `warm fixture ${name} must pin an exact version, got "${spec}"`);
-          assert(!(name in pinned), `warm fixture lists ${name} more than once`);
-          pinned[name] = spec;
-        }
-      }
-      const listed = Object.keys(pinned).sort();
-      const expected = [...ALLOWED_DEPENDENCIES].sort();
-      assert(JSON.stringify(listed) === JSON.stringify(expected), 'warm fixture deps must equal ALLOWED_DEPENDENCIES', { listed, expected });
-
       const sortedEntries = (value) => JSON.stringify(Object.entries(value || {}).sort());
-      const lockRoot = WARM_FIXTURE_LOCK.packages?.[''] || {};
-      for (const section of sections) {
-        const pkgSection = WARM_FIXTURE_PACKAGE[section] || {};
-        assert(
-          sortedEntries(lockRoot[section]) === sortedEntries(pkgSection),
-          `fixtures/warm/package-lock.json ${section} out of sync with fixtures/warm/package.json`,
-        );
-        for (const [name, version] of Object.entries(pkgSection)) {
-          const locked = WARM_FIXTURE_LOCK.packages?.[`node_modules/${name}`];
-          assert(locked && locked.version === version, `warm lockfile missing node_modules/${name}@${version}`, locked);
+      let totalPins = 0;
+      for (const profile of VITE_PROFILES) {
+        const fixture = WARM_FIXTURES.get(profile.id);
+        assert(fixture, `missing warm fixture for ${profile.id}`);
+        const pinned = {};
+        for (const section of sections) {
+          const entries = fixture.pkg[section];
+          assert(entries && typeof entries === 'object', `${profile.id} warm package.json missing ${section}`);
+          for (const [name, spec] of Object.entries(entries)) {
+            assert(EXACT_SEMVER.test(spec), `${profile.id} warm fixture ${name} must pin an exact version, got "${spec}"`);
+            assert(!(name in pinned), `${profile.id} warm fixture lists ${name} more than once`);
+            pinned[name] = spec;
+          }
         }
+        const listed = Object.keys(pinned).sort();
+        const expected = Object.keys(profile.offline_cache).sort();
+        assert(JSON.stringify(listed) === JSON.stringify(expected), `warm fixture deps must equal ${profile.id} offline_cache`, { listed, expected });
+        for (const name of expected) {
+          assert(pinned[name] === profile.offline_cache[name], `${profile.id} fixture pin mismatch for ${name}`, { fixture: pinned[name], profile: profile.offline_cache[name] });
+        }
+        const lockRoot = fixture.lock.packages?.[''] || {};
+        for (const section of sections) {
+          const pkgSection = fixture.pkg[section] || {};
+          assert(
+            sortedEntries(lockRoot[section]) === sortedEntries(pkgSection),
+            `${profile.id} package-lock.json ${section} out of sync with package.json`,
+          );
+          for (const [name, version] of Object.entries(pkgSection)) {
+            const locked = fixture.lock.packages?.[`node_modules/${name}`];
+            assert(locked && locked.version === version, `${profile.id} warm lockfile missing node_modules/${name}@${version}`, locked);
+          }
+        }
+        totalPins += listed.length;
       }
+      const reactFixture = WARM_FIXTURES.get(DEFAULT_PROFILE_ID);
+      assert(
+        JSON.stringify(Object.keys(reactFixture.pinned).sort()) === JSON.stringify([...ALLOWED_DEPENDENCIES].sort()),
+        'ALLOWED_DEPENDENCIES must equal the default profile fixture',
+      );
 
       // Starter fixture installs use its lockfile; every resolved version must
-      // already be in the warm lockfile, hence present in the warmed cache.
+      // already be in the default profile warm lockfile (hence cached).
       const starterLock = JSON.parse(fs.readFileSync(path.join(STARTER_FIXTURE_DIR, 'package-lock.json'), 'utf8'));
       const warmVersions = new Map();
-      for (const [key, entry] of Object.entries(WARM_FIXTURE_LOCK.packages || {})) {
+      for (const [key, entry] of Object.entries(reactFixture.lock.packages || {})) {
         if (!key || !entry?.version) continue;
         warmVersions.set(key.replace(/^node_modules\//, ''), entry.version);
       }
@@ -579,22 +789,22 @@ async function main() {
           uncovered.push(`${name}@${entry.version} (warm: ${warmVersions.get(name) ?? 'missing'})`);
         }
       }
-      assert(uncovered.length === 0, 'starter lockfile versions are not covered by fixtures/warm/package-lock.json', uncovered);
+      assert(uncovered.length === 0, 'starter lockfile versions are not covered by fixtures/warm/l1-react-vite-ts/package-lock.json', uncovered);
 
       const whitelistPkg = JSON.parse(makeWhitelistRequest().files['package.json']);
       for (const section of sections) {
         assert(
-          sortedEntries(whitelistPkg[section]) === sortedEntries(WARM_FIXTURE_PACKAGE[section]),
-          `makeWhitelistRequest ${section} must equal the warm fixture pins`,
+          sortedEntries(whitelistPkg[section]) === sortedEntries(reactFixture.pkg[section]),
+          `makeWhitelistRequest ${section} must equal the React warm fixture pins`,
         );
       }
       const noLockPkg = JSON.parse(pinRequestToWarmFixture(makeSuccessRequest()).files['package.json']);
       for (const section of sections) {
         for (const [name, spec] of Object.entries(noLockPkg[section] || {})) {
-          assert(spec === pinned[name], `no-lock starter request ${name} not pinned to warm fixture`, { spec, pinned: pinned[name] });
+          assert(spec === WARM_PINNED_VERSIONS[name], `no-lock starter request ${name} not pinned to warm fixture`, { spec, pinned: WARM_PINNED_VERSIONS[name] });
         }
       }
-      return { summary: `${listed.length} exact warm pins match ALLOWED_DEPENDENCIES + warm/starter lockfiles` };
+      return { summary: `${totalPins} exact warm pins across ${VITE_PROFILES.length} profile fixtures match offline_cache + starter lockfile` };
     });
 
     await runCase('profile_loads_and_rejects_invalid_mutations', async () => {
@@ -655,16 +865,45 @@ async function main() {
       };
     });
 
+    await runCase('profile_vue_loads_and_validates', async () => {
+      const vue = getProfile('l1-vue-vite-ts');
+      assert(vue.id === 'l1-vue-vite-ts' && vue.tier === 'L1' && vue.status === 'implemented', 'unexpected Vue profile metadata', vue);
+      assert(vue.runtime === 'static' && vue.entry === 'index.html', 'unexpected Vue runtime/entry', vue);
+      assert(vue.build.kind === 'vite' && vue.build.command === 'vue-tsc -b && vite build', 'unexpected Vue build command', vue.build);
+      assert(vue.build.scripts.build === vue.build.command, 'Vue scripts.build must equal command');
+      assert(vue.build.command !== PROFILE.build.command, 'Vue and React build commands must differ');
+      const allowed = vue.deps.allow.map((dep) => dep.name).sort();
+      const pins = Object.keys(vue.offline_cache).sort();
+      assert(JSON.stringify(allowed) === JSON.stringify(pins), 'Vue deps.allow and offline_cache must match', { allowed, pins });
+      for (const name of ['vue', '@vitejs/plugin-vue', 'vue-tsc', 'typescript', 'vite', '@types/node']) {
+        assert(allowed.includes(name), `Vue profile missing ${name}`);
+      }
+      for (const name of ['react', 'react-dom', '@vitejs/plugin-react', '@types/react', '@types/react-dom']) {
+        assert(!allowed.includes(name), `Vue profile must not allow ${name}`);
+      }
+      for (const dep of vue.deps.allow) {
+        const pinned = vue.offline_cache[dep.name];
+        assert(specifierCovers(dep.range, pinned), `Vue range ${dep.name} does not cover ${pinned}`);
+        if (dep.starter) {
+          assert(specifierCovers(dep.starter.range, pinned), `Vue starter range ${dep.name} does not cover ${pinned}`);
+        }
+      }
+      validateProfile(vue);
+      return {
+        summary: `${allowed.length} Vue deps locked; build="${vue.build.command}" vs React="${PROFILE.build.command}"`,
+      };
+    });
+
     await runCase('profile_matches_warm_and_starter_fixtures', async () => {
       const sortedEntries = (value) => JSON.stringify(Object.entries(value || {}).sort());
-      const warmPins = {
-        ...(WARM_FIXTURE_PACKAGE.dependencies || {}),
-        ...(WARM_FIXTURE_PACKAGE.devDependencies || {}),
-      };
-      assert(
-        sortedEntries(warmPins) === sortedEntries(PROFILE.offline_cache),
-        'fixtures/warm/package.json pins must equal profile offline_cache',
-      );
+      for (const profile of VITE_PROFILES) {
+        const fixture = WARM_FIXTURES.get(profile.id);
+        const warmPins = { ...(fixture.pkg.dependencies || {}), ...(fixture.pkg.devDependencies || {}) };
+        assert(
+          sortedEntries(warmPins) === sortedEntries(profile.offline_cache),
+          `${profile.id} warm fixture pins must equal profile offline_cache`,
+        );
+      }
       const starterPkg = JSON.parse(fs.readFileSync(path.join(STARTER_FIXTURE_DIR, 'package.json'), 'utf8'));
       assert(
         JSON.stringify(starterPkg.scripts) === JSON.stringify(PROFILE.build.scripts),
@@ -680,13 +919,13 @@ async function main() {
         'fixtures/starter/package.json ranges must equal profile starter ranges',
         { starterRanges, expectedStarter },
       );
-      return { summary: `profile == warm fixture (${Object.keys(warmPins).length} pins) == starter fixture ranges` };
+      return { summary: `${VITE_PROFILES.length} warm fixtures match profile offline_cache; React starter fixture matches ranges/scripts` };
     });
 
     await runCase('profile_l0_static_loads_and_validates', async () => {
       const l0 = getProfile('l0-static');
       const l1 = getProfile(DEFAULT_PROFILE_ID);
-      assert(PROFILES.size >= 2, 'expected at least l0 and l1 profiles loaded', [...PROFILES.keys()]);
+      assert(PROFILES.size >= 3, 'expected l0, l1 React and l1 Vue profiles loaded', [...PROFILES.keys()]);
       assert(DEFAULT_PROFILE_ID === 'l1-react-vite-ts', 'default profile must stay L1', DEFAULT_PROFILE_ID);
       assert(PROFILE.id === l1.id && PROFILE.build.kind === 'vite', 'L1 default profile must stay vite');
       assert(l0.id === 'l0-static' && l0.tier === 'L0' && l0.status === 'implemented', 'unexpected L0 metadata', l0);
@@ -911,8 +1150,15 @@ async function main() {
       unknown.profile_id = 'nope';
       let res = await postJson(baseUrl, { request: unknown });
       assertStructuredError(res, { httpStatus: 400, code: 'bad_request', requestId: unknown.request_id });
-      assert(res.body.error.message.includes('unknown profile_id') && res.body.error.message.includes('l0-static') && res.body.error.message.includes('l1-react-vite-ts'), 'unknown profile message', res.body.error);
-      assert(res.body.error.details?.supported?.includes('l0-static'), 'supported profile list missing', res.body.error);
+      assert(
+        res.body.error.message.includes('unknown profile_id')
+          && res.body.error.message.includes('l0-static')
+          && res.body.error.message.includes('l1-react-vite-ts')
+          && res.body.error.message.includes('l1-vue-vite-ts'),
+        'unknown profile message',
+        res.body.error,
+      );
+      assert(res.body.error.details?.supported?.includes('l0-static') && res.body.error.details?.supported?.includes('l1-vue-vite-ts'), 'supported profile list missing', res.body.error);
 
       const badType = makeL0Request({ request_id: 'bvr_test_bad_profile_type' });
       badType.profile_id = 123;
@@ -1058,6 +1304,114 @@ export default function App() {
       assert(body.verify.dom.text_excerpt.includes('all whitelist deps'), `unexpected excerpt "${body.verify.dom.text_excerpt}"`);
       assertNoPathLeak(body, 'all-whitelist response');
       return { http_status: res.httpStatus, summary: `status=${body.status} all ${ALLOWED_DEPENDENCIES.length} whitelisted deps installed offline; dist=${body.dist.file_count}f` };
+    });
+
+    await runCase('vue_profile_todo_builds_offline_and_verifies', async () => {
+      const request = makeVueRequest();
+      const res = await postJson(baseUrl, { request });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
+      assertEnvelope(body);
+      assert(body.status === 'passed', `Vue todo build failed: ${body.build?.error || body.error}`, body.build?.log?.slice(-1200));
+      assert(body.build.status === 'passed' && body.build.error === null, 'Vue build should pass with no error', body.build);
+      assert(body.build.log.includes('vue-tsc -b && vite build'), 'Vue build log must include canonical Vue build script', body.build.log.slice(-800));
+      assert(body.build.log.includes('vite v'), 'Vue build log must include vite banner');
+      assertDist(body.dist);
+      const indexFile = body.dist.files.find((f) => f.path === 'index.html');
+      assert(indexFile && indexFile.encoding === 'utf8' && indexFile.content.includes('/assets/'), 'Vue dist/index.html missing rewritten assets');
+      assert(body.dist.files.some((f) => f.path.endsWith('.js')), 'Vue dist js bundle missing');
+      assertVerify(body.verify);
+      assert(body.verify.console_errors.length === 0, 'Vue console errors', body.verify.console_errors);
+      assert(body.verify.page_errors.length === 0, 'Vue page errors', body.verify.page_errors);
+      assert(body.verify.failed_requests.length === 0, 'Vue failed requests', body.verify.failed_requests);
+      assert(body.verify.dom.title === 'Vue 任务清单', `unexpected Vue title "${body.verify.dom.title}"`);
+      assert(body.verify.dom.text_excerpt.includes('Vue 任务清单'), `unexpected Vue excerpt "${body.verify.dom.text_excerpt}"`);
+      assert(body.error === null, 'Vue top-level error must be null');
+      assertNoPathLeak(body, 'Vue todo response');
+      return {
+        http_status: res.httpStatus,
+        summary: `status=${body.status} build=${body.build.duration_ms}ms dist=${body.dist.file_count}f/${body.dist.total_bytes}B dom="${body.verify.dom.title}"`,
+      };
+    });
+
+    await runCase('vue_profile_rejects_cross_stack_and_uncached_versions', async () => {
+      const vuePkgRequest = (requestId, mutate) => {
+        const req = makeVueRequest({ request_id: requestId });
+        const pkg = JSON.parse(req.files['package.json']);
+        mutate(pkg, req);
+        req.files['package.json'] = JSON.stringify(pkg, null, 2);
+        return req;
+      };
+
+      let req = vuePkgRequest('bvr_test_vue_uncached', (pkg) => {
+        pkg.dependencies.vue = '^3.6.0';
+      });
+      let res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      let item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'vue');
+      assert(item && item.cached_version === '3.5.49' && item.suggestion === 'vue@3.5.49' && item.accepted_range === '^3.5.49', 'Vue uncached version details missing', res.body.error);
+      assert(!String(res.body.error.message).includes('ENOTCACHED'), 'uncached Vue must reject before npm install');
+      assert(res.body.build === undefined && res.body.status === undefined, 'Vue uncached rejection must not attempt a build');
+
+      req = vuePkgRequest('bvr_test_vue_react_dep', (pkg) => {
+        pkg.dependencies.react = '^19.3.1';
+      });
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'react');
+      assert(item && item.reason === 'not in whitelist', 'Vue profile must reject React dependency', res.body.error);
+
+      req = makeVueRequest({ request_id: 'bvr_test_vue_react_import' });
+      req.files['src/App.vue'] = req.files['src/App.vue'].replace(
+        '<script setup lang="ts">',
+        '<script setup lang="ts">\nimport React from \'react\'',
+      );
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      assert(
+        (res.body.error.details?.disallowed ?? []).some((entry) => entry.file === 'src/App.vue' && entry.package === 'react'),
+        'Vue SFC importing React must be rejected',
+        res.body.error,
+      );
+
+      req = makeVueRequest({ request_id: 'bvr_test_vue_style_import' });
+      req.files['src/App.vue'] += '\n<style scoped>\n@import url("react");\n</style>\n';
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      assert(
+        (res.body.error.details?.disallowed ?? []).some(
+          (entry) => entry.file === 'src/App.vue' && entry.package === 'react' && entry.specifier === 'react',
+        ),
+        'Vue SFC <style> @import url(...) must be scanned like CSS imports',
+        res.body.error,
+      );
+
+      req = makeBaseRequest({ request_id: 'bvr_test_react_vue_dep' });
+      let pkg = JSON.parse(req.files['package.json']);
+      pkg.dependencies.vue = '^3.5.49';
+      req.files['package.json'] = JSON.stringify(pkg, null, 2);
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'vue');
+      assert(item && item.reason === 'not in whitelist', 'React profile must reject Vue dependency', res.body.error);
+
+      req = makeBaseRequest({ request_id: 'bvr_test_react_vue_import' });
+      req.files['src/Extra.vue'] = `<script setup lang="ts">
+import { ref } from 'vue'
+const count = ref(0)
+</script>
+<template><p>{{ count }}</p></template>
+`;
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      assert(
+        (res.body.error.details?.disallowed ?? []).some((entry) => entry.file === 'src/Extra.vue' && entry.package === 'vue'),
+        'React profile .vue importing Vue must be rejected',
+        res.body.error,
+      );
+      return {
+        summary: 'Vue/React cross-stack deps, .vue script/style imports and vue@^3.6.0 rejected 422 with cached 3.5.49 suggestion before npm',
+      };
     });
 
     await runCase('screenshot_over_1mb_returns_null', async () => {
@@ -2059,6 +2413,8 @@ export default defineConfig({ plugins: [react(), slow] })
     starter_files: Object.keys(loadStarterFiles()).length,
     starter_source_bytes: Object.values(loadStarterFiles()).reduce((sum, s) => sum + Buffer.byteLength(s, 'utf8'), 0),
     allowed_dependencies: ALLOWED_DEPENDENCIES,
+    profile_ids: [...PROFILES.keys()],
+    warm_profiles: [...WARM_FIXTURES.keys()],
     server_defaults: SERVER_DEFAULTS,
     verify_defaults: VERIFY_DEFAULTS,
     tmp_root_leftover: leftover,

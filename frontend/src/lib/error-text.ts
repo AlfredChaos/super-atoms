@@ -79,7 +79,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   // raw English worker text as the only explanation.
   build_failed: "构建失败，请检查版本文件后重试。",
   verify_failed: "自检未通过，请查看自检详情或重试。",
-  dependency_not_allowed: "使用了当前档位不支持的依赖或文件，请改用受支持的 React 或纯静态方案后重新发送。",
+  dependency_not_allowed:
+    "使用了当前档位不支持的依赖或文件，请改用受支持的 React、Vue 3 或纯静态方案后重新发送。",
   run_failed: "运行失败，请稍后重试。",
   runtime_failed: "运行失败，请稍后重试。",
   agent_failed: "智能体执行失败，请稍后重试。",

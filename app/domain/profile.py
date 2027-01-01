@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 DEFAULT_PROFILE_ID = "l1-react-vite-ts"
+VUE_PROFILE_ID = "l1-vue-vite-ts"
 PROFILE_ID = DEFAULT_PROFILE_ID
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "builder_sandbox" / "profiles"
 PROFILE_PATH = PROFILES_DIR / f"{PROFILE_ID}.json"
@@ -481,7 +482,28 @@ def get_profile(profile_id: str | None = None) -> dict[str, Any]:
     return profile
 
 
-_L1_MARKER_EXTENSIONS = frozenset({".ts", ".tsx", ".jsx", ".mts", ".cts"})
+_L1_MARKER_EXTENSIONS = frozenset({".ts", ".tsx", ".jsx", ".mts", ".cts", ".vue"})
+_VUE_DEPENDENCY_NAMES = frozenset({"vue", "@vitejs/plugin-vue", "vue-tsc"})
+
+
+def _package_json_mentions_vue(files: Mapping[str, Any]) -> bool:
+    raw = files.get("package.json")
+    if not isinstance(raw, str):
+        return False
+    try:
+        manifest = json.loads(raw)
+    except ValueError:
+        return False
+    if not isinstance(manifest, Mapping):
+        return False
+    for section in ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies"):
+        deps = manifest.get(section)
+        if isinstance(deps, Mapping) and any(name in deps for name in _VUE_DEPENDENCY_NAMES):
+            return True
+    scripts = manifest.get("scripts")
+    return isinstance(scripts, Mapping) and any(
+        isinstance(command, str) and "vue-tsc" in command for command in scripts.values()
+    )
 
 
 def _looks_like_vite_project_path(path: str) -> bool:
@@ -499,9 +521,10 @@ def _looks_like_vite_project_path(path: str) -> bool:
 def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     """Pick the profile for a version from its file tree.
 
-    package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure HTML/CSS/JS
-    (no package.json or build markers) means L0 static. Empty maps keep the L1
-    default so legacy missing-manifest errors stay unchanged.
+    ``.vue`` files or a ``package.json`` naming Vue/Vite-Vue tooling mean L1
+    Vue; other package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure
+    HTML/CSS/JS (no package.json or build markers) means L0 static. Empty maps
+    keep the L1 default so legacy missing-manifest errors stay unchanged.
 
     Only for trees that already passed verification under some profile (a parent
     version) or whose profile is known by construction (starter files). The worker
@@ -512,6 +535,10 @@ def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     paths = [str(key).replace("\\", "/") for key in (files or {}) if isinstance(key, str)]
     if not paths:
         return get_profile(DEFAULT_PROFILE_ID)
+    if any(path.lower().endswith(".vue") for path in paths) or (
+        "package.json" in (files or {}) and _package_json_mentions_vue(files or {})
+    ):
+        return get_profile(VUE_PROFILE_ID)
     if any(_looks_like_vite_project_path(path) for path in paths):
         return get_profile("l1-react-vite-ts")
     return get_profile("l0-static")
@@ -549,16 +576,44 @@ _L1_REQUEST_HINTS = (
 )
 
 
-def profile_for_request_text(text: Any) -> dict[str, Any]:
-    """Smallest coherent L0 vs L1 starter choice before CAP-2 entry routing.
+# Negated unsupported mentions (e.g. "不需要后端" / "不要用 Vue" / "无需 SSR"
+# / "do not use Vue" / "without Vue") must not trip rejection signals or
+# starter selection. Shared with entry capability routing so both consumers
+# agree on quoted/negated wording.
+_NEGATED_UNSUPPORTED_RE = re.compile(
+    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
+    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
+    r"不使用|不采用|不是|无|零|"
+    r"(?<![a-z])(?:do\s+not|does\s+not|don['\u2019]t|doesn['\u2019]t|cannot|"
+    r"can['\u2019]t|won['\u2019]t|never|avoid|not|without|no)(?![a-z])"
+    r")"
+    r"\s*(?:(?:用|使用|带|做|要|加|引入|写|开发|搭建|use|using|include)\s*)?"
+    r"(?:vue(?:\.?js)?\d*|nuxt|ssr|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
+    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
+    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)",
+    re.IGNORECASE,
+)
 
-    Only explicit pure-static / no-framework requests (or a localStorage request
-    with no framework/tooling hint) get the L0 starter; everything else keeps
-    the existing L1 React starter.
+
+def strip_negated_unsupported(text: str) -> str:
+    """Drop negated unsupported-stack mentions before routing/starter checks."""
+    return _NEGATED_UNSUPPORTED_RE.sub(" ", text)
+
+
+def profile_for_request_text(text: Any) -> dict[str, Any]:
+    """Pick the L1 Vue/React starter or L0 static from request text.
+
+    Explicit Vue requests use the Vue 3 starter; explicit pure-static /
+    no-framework requests (or a localStorage request with no framework/tooling
+    hint) use the L0 starter; everything else keeps the L1 React default.
+    Negated mentions (``不要用 Vue``) are stripped before matching so a
+    rejected stack never selects its starter.
     """
     if isinstance(text, str) and text.strip():
-        lowered = text.lower()
+        lowered = strip_negated_unsupported(text.strip().lower())
         compact = re.sub(r"\s+", "", lowered)
+        if "vue" in lowered or "vue" in compact:
+            return get_profile(VUE_PROFILE_ID)
         for signal in _STATIC_REQUEST_SIGNALS:
             if signal in lowered or signal in compact:
                 return get_profile("l0-static")

@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { ALLOWED_DEPENDENCIES, resolveConfig, WARM_FIXTURE_DIR } from '../lib/config.js';
+import { ALLOWED_DEPENDENCIES, PROFILE, resolveConfig, WARM_FIXTURE_DIR } from '../lib/config.js';
 
 const config = resolveConfig();
 const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
@@ -33,6 +33,14 @@ function validateWarmFixture(pkg) {
   const extra = Object.keys(pinned).filter((name) => !ALLOWED_DEPENDENCIES.includes(name));
   if (missing.length > 0 || extra.length > 0) {
     throw new Error(`fixtures/warm/package.json must cover ALLOWED_DEPENDENCIES exactly (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`);
+  }
+  const drifted = ALLOWED_DEPENDENCIES.filter((name) => pinned[name] !== PROFILE.offline_cache[name]);
+  if (drifted.length > 0) {
+    throw new Error(
+      `fixtures/warm/package.json pins must equal profile offline_cache (${drifted
+        .map((name) => `${name}: fixture ${pinned[name]} != profile ${PROFILE.offline_cache[name]}`)
+        .join('; ')})`,
+    );
   }
 }
 const cacheDir = config.npmCacheDir;

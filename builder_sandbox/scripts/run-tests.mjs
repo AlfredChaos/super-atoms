@@ -23,12 +23,20 @@ import { validateRequest } from '../lib/validate.js';
 import { runBuild } from '../lib/builder.js';
 import { verifyDist, warmChromium } from '../lib/verify.js';
 import { chromiumAvailable } from '../lib/chromium.js';
+import {
+  PROFILE,
+  evaluateSpecifier,
+  loadProfile,
+  specifierCovers,
+  validateProfile,
+} from '../lib/profile.js';
 
 const config = resolveConfig();
 const EVIDENCE_DIR = path.join(SERVICE_ROOT, '.tmp');
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-// fixtures/warm is the single source of truth for the offline cache contents:
+// profile.offline_cache is the single source of truth for offline cache pins;
+// fixtures/warm is the mirror fixture checked for exact consistency with it:
 // every test request without a lockfile pins these exact versions so npm cannot
 // resolve a newer registry version whose tarball is absent from the cache.
 const WARM_FIXTURE_PACKAGE = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8'));
@@ -478,6 +486,92 @@ async function main() {
       return { summary: `${listed.length} exact warm pins match ALLOWED_DEPENDENCIES + warm/starter lockfiles` };
     });
 
+    await runCase('profile_loads_and_rejects_invalid_mutations', async () => {
+      const loaded = loadProfile();
+      assert(loaded.id === PROFILE.id, 'profile id mismatch');
+      const allowed = loaded.deps.allow.map((dep) => dep.name).sort();
+      const pins = Object.keys(loaded.offline_cache).sort();
+      assert(JSON.stringify(allowed) === JSON.stringify(pins), 'profile allow and offline_cache must match', { allowed, pins });
+      assert(
+        JSON.stringify(allowed) === JSON.stringify([...ALLOWED_DEPENDENCIES].sort()),
+        'ALLOWED_DEPENDENCIES must derive from profile deps.allow',
+      );
+      for (const dep of loaded.deps.allow) {
+        const pinned = loaded.offline_cache[dep.name];
+        assert(specifierCovers(dep.range, pinned), `profile range ${dep.name} does not cover ${pinned}`);
+        if (dep.starter) {
+          assert(specifierCovers(dep.starter.range, pinned), `starter range ${dep.name} does not cover ${pinned}`);
+        }
+      }
+      const invalidCases = [
+        [(p) => { p.unexpected = true; }, 'unknown field'],
+        [(p) => { delete p.offline_cache.react; }, 'missing pinned version for react'],
+        [(p) => { p.offline_cache['extra-pkg'] = '1.0.0'; }, 'not in deps.allow'],
+        [(p) => { p.deps.allow[0].range = '^18.0.0'; }, 'does not cover cached version'],
+        [(p) => { p.deps.allow[0].starter.range = '^18.0.0'; }, 'does not cover cached version'],
+        [(p) => { p.offline_cache.react = '19.x'; }, 'exact X.Y.Z'],
+        [(p) => { p.deps.allow[0].range = 'npm:react@19.3.1'; }, 'supported semver range'],
+        [(p) => { p.deps.allow[0].range = '^19.3.1-beta.1'; }, 'prerelease_not_supported'],
+        [(p) => { p.tier = 'L9'; }, 'profile.tier'],
+        [(p) => { p.limits.max_files = 0; }, 'positive integer'],
+        [(p) => { p.security.network = 'egress'; }, 'profile.security.network'],
+        [(p) => { p.acceptance.static.path_rules = true; }, 'unknown field'],
+        [(p) => { p.acceptance.playwright.fail_on_console_errors = 'yes'; }, 'must be a boolean'],
+        [(p) => { p.build.scripts.build = 'echo hi'; }, 'scripts.build'],
+      ];
+      for (const [mutate, fragment] of invalidCases) {
+        const candidate = JSON.parse(JSON.stringify(loaded));
+        mutate(candidate);
+        let caught = null;
+        try {
+          validateProfile(candidate);
+        } catch (err) {
+          caught = err;
+        }
+        assert(caught, `profile mutation should be rejected (${fragment})`);
+        assert(String(caught.message).includes(fragment), `profile error missing "${fragment}": ${caught.message}`);
+      }
+      for (const spec of ['19.3.1', '^19.3.1', '^19.0.0', '~19.3.1', '>=19.0.0', '<=19.3.1', '>19.0.0', '<20.0.0', '19.x', '19.3.x', '*']) {
+        assert(specifierCovers(spec, '19.3.1'), `expected ${spec} to cover 19.3.1`);
+      }
+      for (const spec of ['18.2.0', '^18.2.0', '~19.2.0', '>=19.4.0', '>19.3.1', '19.2.x']) {
+        assert(!specifierCovers(spec, '19.3.1'), `expected ${spec} NOT to cover 19.3.1`);
+      }
+      const prerelease = evaluateSpecifier('^19.3.1-beta.1', '19.3.1');
+      assert(!prerelease.ok && prerelease.reason === 'prerelease_not_supported', 'prerelease must be rejected clearly', prerelease);
+      return {
+        summary: `${allowed.length} profile deps valid; ${invalidCases.length} malformed mutations rejected; semver subset checked`,
+      };
+    });
+
+    await runCase('profile_matches_warm_and_starter_fixtures', async () => {
+      const sortedEntries = (value) => JSON.stringify(Object.entries(value || {}).sort());
+      const warmPins = {
+        ...(WARM_FIXTURE_PACKAGE.dependencies || {}),
+        ...(WARM_FIXTURE_PACKAGE.devDependencies || {}),
+      };
+      assert(
+        sortedEntries(warmPins) === sortedEntries(PROFILE.offline_cache),
+        'fixtures/warm/package.json pins must equal profile offline_cache',
+      );
+      const starterPkg = JSON.parse(fs.readFileSync(path.join(STARTER_FIXTURE_DIR, 'package.json'), 'utf8'));
+      assert(
+        JSON.stringify(starterPkg.scripts) === JSON.stringify(PROFILE.build.scripts),
+        'fixtures/starter/package.json scripts must equal profile build.scripts',
+      );
+      const expectedStarter = {};
+      for (const dep of PROFILE.deps.allow) {
+        if (dep.starter) expectedStarter[dep.name] = dep.starter.range;
+      }
+      const starterRanges = { ...(starterPkg.dependencies || {}), ...(starterPkg.devDependencies || {}) };
+      assert(
+        sortedEntries(starterRanges) === sortedEntries(expectedStarter),
+        'fixtures/starter/package.json ranges must equal profile starter ranges',
+        { starterRanges, expectedStarter },
+      );
+      return { summary: `profile == warm fixture (${Object.keys(warmPins).length} pins) == starter fixture ranges` };
+    });
+
     await runCase('success_offline_build_and_verify', async () => {
       const request = makeSuccessRequest();
       const res = await postJson(baseUrl, { request });
@@ -867,6 +961,83 @@ export default function App() {
       assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
       assert(res.body.error.details?.rejected?.[0]?.name === 'lodash', 'rejected dependency details missing', res.body.error);
       return { http_status: res.httpStatus, error: res.body.error, summary: res.body.error.message };
+    });
+
+    await runCase('dependency_not_allowed_uncached_version_react18', async () => {
+      // #155 reproduction: React 18 is whitelisted by name but absent from the
+      // offline cache, so preflight must reject 422 before npm install.
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.dependencies.react = '^18.2.0';
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      const item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'react');
+      assert(item, 'react rejection details missing', res.body.error);
+      assert(item.requested === '^18.2.0', 'requested version missing', item);
+      assert(item.reason === 'version not covered by offline cache', 'unexpected reason', item);
+      assert(item.cached_version === '19.3.1', 'cached_version missing', item);
+      assert(item.accepted_range === '^19.3.1', 'accepted_range missing', item);
+      assert(item.suggestion === 'react@19.3.1', 'suggestion missing', item);
+      assert(
+        res.body.error.message.includes('react') && res.body.error.message.includes('19.3.1'),
+        'error message must name the package and cached version',
+        res.body.error.message,
+      );
+      assert(res.body.build === undefined && res.body.status === undefined, 'rejection must not attempt a build');
+      examples.uncached_version_rejection = res.body;
+      return {
+        http_status: res.httpStatus,
+        error: res.body.error,
+        summary: `422 ${res.body.error.code}: ${res.body.error.message}`,
+      };
+    });
+
+    await runCase('dependency_not_allowed_uncached_exact_version', async () => {
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.dependencies.react = '18.2.0';
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      const item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'react');
+      assert(item && item.cached_version === '19.3.1' && item.suggestion === 'react@19.3.1', 'exact uncached version details', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: `422 ${res.body.error.message}` };
+    });
+
+    await runCase('dependency_not_allowed_prerelease_specifier', async () => {
+      const req = withPackageJsonMutation((pkg) => {
+        pkg.dependencies.react = '^19.3.1-beta.1';
+      });
+      const res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      const item = (res.body.error.details?.rejected ?? []).find((entry) => entry.name === 'react');
+      assert(item && String(item.reason).includes('prerelease'), 'prerelease rejection reason missing', res.body.error);
+      return { http_status: res.httpStatus, error: res.body.error, summary: `422 ${res.body.error.message}` };
+    });
+
+    await runCase('success_range_specifiers_covering_cached_versions_offline', async () => {
+      const req = makeSuccessRequest({ request_id: 'bvr_test_ranges' });
+      delete req.files['package-lock.json'];
+      const pkg = JSON.parse(req.files['package.json']);
+      pkg.dependencies = { react: '^19.0.0', 'react-dom': '>=19.0.0' };
+      pkg.devDependencies = {
+        '@types/node': '>=26.0.0',
+        '@types/react': '19.x',
+        '@types/react-dom': '*',
+        '@vitejs/plugin-react': '^6.0.0',
+        typescript: '~7.1.0',
+        vite: '8.x',
+      };
+      req.files['package.json'] = JSON.stringify(pkg, null, 2);
+      const res = await postJson(baseUrl, { request: req });
+      const body = res.body;
+      assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
+      assert(body.status === 'passed', `range build failed: ${body.build?.error || body.error}`, body.build?.log?.slice(-800));
+      assertDist(body.dist);
+      assertVerify(body.verify);
+      return {
+        http_status: res.httpStatus,
+        summary: `status=${body.status} covering ranges (^ ~ >= x *) resolved to cached pins offline; dist=${body.dist.file_count}f`,
+      };
     });
 
     await runCase('dependency_not_allowed_alias_specifier', async () => {

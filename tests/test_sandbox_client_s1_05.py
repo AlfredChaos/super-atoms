@@ -218,6 +218,42 @@ def test_http_4xx_error_code_mapping_and_no_retry() -> None:
         assert state["calls"] == 1
 
 
+def test_http_422_dependency_not_allowed_preserves_details() -> None:
+    error = {
+        "code": "dependency_not_allowed",
+        "message": (
+            "package.json contains rejected dependencies: "
+            "react@^18.2.0 (cached 19.3.1; use react@19.3.1)"
+        ),
+        "details": {
+            "rejected": [
+                {
+                    "name": "react",
+                    "requested": "^18.2.0",
+                    "reason": "version not covered by offline cache",
+                    "cached_version": "19.3.1",
+                    "accepted_range": "^19.3.1",
+                    "suggestion": "react@19.3.1",
+                }
+            ],
+            "allowed": ["react", "react-dom"],
+        },
+    }
+    client, state = _make_client([(422, {"error": error, "request_id": "bvr_1"})])
+    outcome = client.build_and_verify(_payload())
+    assert state["calls"] == 1
+    assert outcome.status == "failed"
+    assert outcome.build_status == "failed"
+    assert outcome.http_status == 422
+    assert outcome.error is not None
+    assert outcome.error["code"] == "dependency_not_allowed"
+    rejected = outcome.error["details"]["rejected"][0]
+    assert rejected["name"] == "react"
+    assert rejected["cached_version"] == "19.3.1"
+    assert rejected["suggestion"] == "react@19.3.1"
+    assert outcome.dist is None
+
+
 def test_http_500_retries_once_then_fails_internal_error() -> None:
     client, state = _make_client(
         [

@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node lib/server.js",
-    "test": "node scripts/run-tests.mjs",
+    "test": "node scripts/ensure-test-env.mjs && node scripts/run-tests.mjs",
     "warm-cache": "node scripts/warm-cache.mjs"
   },
   "dependencies": {

@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agent_runtime.errors import StructuredOutputError
+from app.domain.profile import ACTIVE_PROFILE, DEPENDENCY_POLICIES
 
 MiloOutcome = Literal["accept", "ignore", "stop", "would_accept", "clarify"]
 PipResult = Literal["pass", "fail", "uncertain"]
@@ -319,6 +320,8 @@ def build_pip_judge_prompt(
         "build, or verification report.",
         f"Checklist:\n{_json_block(checklist)}",
         f"Hard rules (authoritative):\n{_json_block(hard_rule_results)}",
+        "Sandbox profile policy (accepted versions = deps whitelist ∩ offline cache pins):"
+        f"\n{_json_block(_profile_dependency_policy())}",
     ]
     if version_summary:
         sections.append(f"Version summary:\n{version_summary[:4000]}")
@@ -328,6 +331,17 @@ def build_pip_judge_prompt(
             f"{json.dumps(verify_report, ensure_ascii=False, sort_keys=True, default=str)[:6000]}"
         )
     return "\n\n".join(sections)
+
+
+def _profile_dependency_policy() -> dict[str, Any]:
+    return {
+        "profile_id": ACTIVE_PROFILE["id"],
+        "display_name": ACTIVE_PROFILE["display_name"],
+        "allowed_dependencies": {
+            name: {"cached_version": policy["pinned"], "range": policy["range"]}
+            for name, policy in sorted(DEPENDENCY_POLICIES.items())
+        },
+    }
 
 
 def build_nova_instruction_prompt(
@@ -342,7 +356,7 @@ def build_nova_instruction_prompt(
     sections = [
         "You are Nova, the Super Atoms coding and page engineer.",
         "Work only through the provided file tools inside the version draft tree. "
-        "Keep the project a runnable Vite + React + TypeScript app. Do not run shell "
+        f"Keep the project a runnable {ACTIVE_PROFILE['display_name']} app. Do not run shell "
         "commands and do not attempt deployment or final verification.",
         f"Task:\n{task}",
     ]

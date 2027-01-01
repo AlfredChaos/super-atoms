@@ -52,6 +52,7 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pip import (
+    MAX_SOURCE_FILE_BYTES,
     SOURCE_LIMITS,
     build_checklist,
     build_repair_guidance,
@@ -60,6 +61,7 @@ from app.domain.pip import (
     failure_message,
     run_hard_rules,
 )
+from app.domain.profile import ENTRY_FILE
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -83,7 +85,6 @@ from app.worker.sandbox import (
 )
 
 MAX_REPAIR_ROUNDS = 2
-MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:
@@ -373,7 +374,7 @@ def ensure_draft_version(
         conversation_id=ticket.conversation_id,
         summary=_summary_for(message, ticket),
         files=baseline,
-        entry_file="index.html",
+        entry_file=ENTRY_FILE,
         pages=[{"path": "/"}],
     )
     session.add(version)
@@ -866,7 +867,7 @@ def parse_judge_result(result: Any) -> dict[str, Any]:
 def _files_prompt_excerpt(files: dict[str, str], limit: int = 6000) -> str:
     parts: list[str] = []
     total = 0
-    ordered = sorted(files.items(), key=lambda item: (item[0] != "index.html", item[0]))
+    ordered = sorted(files.items(), key=lambda item: (item[0] != ENTRY_FILE, item[0]))
     for path, content in ordered:
         size = len(content.encode("utf-8"))
         header = f"--- {path} ({size} bytes) ---\n"

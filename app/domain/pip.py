@@ -15,36 +15,18 @@ import json
 import re
 from typing import Any
 
-# Mirror of app.agent_runtime.starter.SANDBOX_ALLOWED_DEPENDENCIES (domain may
-# not import agent_runtime; tests assert both sets stay identical).
-ALLOWED_DEPENDENCIES: frozenset[str] = frozenset(
-    {
-        "react",
-        "react-dom",
-        "vite",
-        "@vitejs/plugin-react",
-        "typescript",
-        "@types/react",
-        "@types/react-dom",
-        "@types/node",
-        "tailwindcss",
-        "@tailwindcss/vite",
-        "postcss",
-        "autoprefixer",
-        "lucide-react",
-        "clsx",
-    }
+from app.domain.profile import (
+    ACTIVE_PROFILE,
+    DEPENDENCY_POLICIES,
+    DIST_LIMITS,
+    ENTRY_FILE,
+    MAX_SOURCE_FILE_BYTES,
+    SOURCE_LIMITS,
+    SpecifierError,
+    specifier_covers,
 )
+from app.domain.profile import ALLOWED_DEPENDENCIES as ALLOWED_DEPENDENCIES
 
-SOURCE_LIMITS: dict[str, int] = {
-    "max_files": 200,
-    "max_source_bytes": 2097152,
-}
-DIST_LIMITS: dict[str, int] = {
-    "max_dist_files": 500,
-    "max_dist_bytes": 10485760,
-}
-MAX_SOURCE_FILE_BYTES = 2 * 1024 * 1024
 MAX_PATH_LENGTH = 240
 
 FORBIDDEN_MANIFEST_KEYS = (
@@ -90,7 +72,6 @@ DANGEROUS_SCRIPT_TOKENS = (
     "| sh",
     "| bash",
 )
-_SEMVER_RE = re.compile(r"^[\^~]?\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$")
 _SDK_SCRIPT_RE = re.compile(
     r"<script\b[^>]*\bsrc\s*=\s*[\"'](?:\.?/)?sdk\.js[\"'][^>]*>", re.IGNORECASE
 )
@@ -167,10 +148,27 @@ def parse_manifest(files: dict[str, str]) -> tuple[dict[str, Any] | None, str | 
             errors.append(f"{section} 必须是对象")
             continue
         for name, spec in deps.items():
-            if name not in ALLOWED_DEPENDENCIES:
+            policy = DEPENDENCY_POLICIES.get(name)
+            if policy is None:
                 errors.append(f"依赖不在白名单：{name}")
-            if not isinstance(spec, str) or not _SEMVER_RE.match(spec.strip()):
+                continue
+            if not isinstance(spec, str):
                 errors.append(f"依赖版本不合法：{name}")
+                continue
+            try:
+                covered = specifier_covers(spec, policy["pinned"])
+            except SpecifierError as exc:
+                if exc.reason == "prerelease_not_supported":
+                    errors.append(f"依赖版本不支持预发布：{name}@{spec.strip()}")
+                else:
+                    errors.append(f"依赖版本不合法：{name}")
+                continue
+            if not covered:
+                cached = policy["pinned"]
+                errors.append(
+                    f"依赖版本未被离线缓存覆盖：{name}@{spec.strip()}"
+                    f"（缓存版本 {name}@{cached}，建议 {name}@{cached}）"
+                )
     scripts = manifest.get("scripts")
     if scripts is not None:
         if not isinstance(scripts, dict):
@@ -339,11 +337,13 @@ def run_hard_rules(
     evidence: list[str] = []
 
     # --- manifest --------------------------------------------------
+    static_acceptance = ACTIVE_PROFILE["acceptance"]["static"]
+    build_acceptance = ACTIVE_PROFILE["acceptance"]["build"]
+    playwright_acceptance = ACTIVE_PROFILE["acceptance"]["playwright"]
     manifest_errors: list[str] = []
-    if "package.json" not in file_map:
-        manifest_errors.append("缺少 package.json")
-    if "index.html" not in file_map:
-        manifest_errors.append("缺少 index.html")
+    for required_file in static_acceptance["required_files"]:
+        if required_file not in file_map:
+            manifest_errors.append(f"缺少 {required_file}")
     _manifest, manifest_error = parse_manifest(file_map)
     if manifest_error:
         manifest_errors.append(manifest_error)
@@ -436,29 +436,43 @@ def run_hard_rules(
                     dist_errors.append(f"产物 base64 非法：{path}")
             else:
                 dist_errors.append(f"产物编码非法：{path}")
-        if "index.html" not in dist_paths:
-            dist_errors.append("产物缺少 index.html")
+        output_dir = str(ACTIVE_PROFILE["build"]["output_dir"])
+        required_dist = [
+            item[len(output_dir) + 1 :] if item.startswith(f"{output_dir}/") else item
+            for item in ACTIVE_PROFILE["build"]["required_output"]
+        ]
+        for required_path in required_dist:
+            if required_path not in dist_paths:
+                dist_errors.append(f"产物缺少 {required_path}")
         file_count = len(artifact_files)
-        if file_count > DIST_LIMITS["max_dist_files"]:
-            dist_errors.append(
-                f"产物文件数 {file_count} 超过上限 {DIST_LIMITS['max_dist_files']}"
-            )
-        if dist_bytes > DIST_LIMITS["max_dist_bytes"]:
-            dist_errors.append(
-                f"产物总大小 {dist_bytes} 超过上限 {DIST_LIMITS['max_dist_bytes']}"
-            )
-        recorded_bytes = (artifact or {}).get("total_bytes")
-        recorded_count = (artifact or {}).get("file_count")
-        if isinstance(recorded_bytes, int) and recorded_bytes > DIST_LIMITS["max_dist_bytes"]:
-            dist_errors.append("Artifact.total_bytes 超出限额")
-        if isinstance(recorded_count, int) and recorded_count > DIST_LIMITS["max_dist_files"]:
-            dist_errors.append("Artifact.file_count 超出限额")
+        if build_acceptance["dist_limits"]:
+            if file_count > DIST_LIMITS["max_dist_files"]:
+                dist_errors.append(
+                    f"产物文件数 {file_count} 超过上限 {DIST_LIMITS['max_dist_files']}"
+                )
+            if dist_bytes > DIST_LIMITS["max_dist_bytes"]:
+                dist_errors.append(
+                    f"产物总大小 {dist_bytes} 超过上限 {DIST_LIMITS['max_dist_bytes']}"
+                )
+            recorded_bytes = (artifact or {}).get("total_bytes")
+            recorded_count = (artifact or {}).get("file_count")
+            if (
+                isinstance(recorded_bytes, int)
+                and recorded_bytes > DIST_LIMITS["max_dist_bytes"]
+            ):
+                dist_errors.append("Artifact.total_bytes 超出限额")
+            if (
+                isinstance(recorded_count, int)
+                and recorded_count > DIST_LIMITS["max_dist_files"]
+            ):
+                dist_errors.append("Artifact.file_count 超出限额")
     else:
         dist_errors.append("缺少产物，无法校验 dist")
     dist_ok = not dist_errors
     if dist_ok:
         evidence.append(
-            f"build/dist：构建通过，产物 {len(dist_paths)} 个文件 {dist_bytes} 字节且含 index.html"
+            f"build/dist：构建通过，产物 {len(dist_paths)} 个文件 {dist_bytes} 字节"
+            f"且含 {ENTRY_FILE}"
         )
     else:
         failures.extend(f"dist：{item}" for item in dist_errors[:8])
@@ -469,16 +483,26 @@ def run_hard_rules(
 
     # --- page verify ----------------------------------------------
     console, page_errors, failed_requests, dom = _normalize_verify(verify)
-    console_errors_ok = verify is None or len(console) == 0
-    page_error_list_ok = verify is None or len(page_errors) == 0
-    failed_requests_ok = verify is None or len(failed_requests) == 0
+    console_errors_ok = verify is None or not (
+        playwright_acceptance["fail_on_console_errors"] and console
+    )
+    page_error_list_ok = verify is None or not (
+        playwright_acceptance["fail_on_page_errors"] and page_errors
+    )
+    failed_requests_ok = verify is None or not (
+        playwright_acceptance["fail_on_failed_requests"] and failed_requests
+    )
     if verify is None:
         page_ok = False
         failures.append("page：缺少页面验证报告")
     else:
         dom_title = (dom or {}).get("title", "").strip()
         dom_text = (dom or {}).get("text_excerpt", "").strip()
-        dom_ok = bool(dom_title) and bool(dom_text)
+        dom_ok = (
+            bool(dom_title) and bool(dom_text)
+            if playwright_acceptance["require_dom_content"]
+            else True
+        )
         page_ok = (
             console_errors_ok and page_error_list_ok and failed_requests_ok and dom_ok
         )
@@ -497,20 +521,22 @@ def run_hard_rules(
             )
 
     # --- atomsdb ---------------------------------------------------
-    index_html = file_map.get("index.html", "")
-    sdk_script_ok = bool(_SDK_SCRIPT_RE.search(index_html))
+    index_html = file_map.get(ACTIVE_PROFILE["entry"], "")
+    sdk_script_ok = (not static_acceptance["sdk_script_in_index"]) or bool(
+        _SDK_SCRIPT_RE.search(index_html)
+    )
     atomsdb_calls: dict[str, int] = {}
     for content in file_map.values():
         for method in find_real_atomsdb_calls(content):
             atomsdb_calls[method] = atomsdb_calls.get(method, 0) + 1
-    atomsdb_ok = bool(atomsdb_calls)
+    atomsdb_ok = (not static_acceptance["atomsdb_calls_required"]) or bool(atomsdb_calls)
     if not sdk_script_ok:
-        failures.append("atomsdb：index.html 未引入 /sdk.js")
+        failures.append(f"atomsdb：{ENTRY_FILE} 未引入 /sdk.js")
     if not atomsdb_ok:
         failures.append("atomsdb：源码中未找到真实 window.atomsdb 读写调用")
     if sdk_script_ok and atomsdb_ok:
         evidence.append(
-            "atomsdb：index.html 引入 /sdk.js，调用 "
+            f"atomsdb：{ENTRY_FILE} 引入 /sdk.js，调用 "
             + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
         )
 
@@ -552,7 +578,7 @@ def run_hard_rules(
 
     checks = [
         {
-            "item": "manifest：package.json/index.html 完整、依赖白名单且无危险脚本",
+            "item": f"manifest：package.json/{ENTRY_FILE} 完整、依赖白名单且无危险脚本",
             "result": _result(manifest_ok),
             "evidence": _evidence(manifest_errors, "manifest 校验通过"),
         },
@@ -582,7 +608,7 @@ def run_hard_rules(
             ),
         },
         {
-            "item": "dist：产物含 index.html 且文件数/大小在限额内",
+            "item": f"dist：产物含 {ENTRY_FILE} 且文件数/大小在限额内",
             "result": _result(dist_ok),
             "evidence": _evidence(dist_errors, f"{len(dist_paths)} 个产物文件，{dist_bytes} 字节"),
         },
@@ -602,14 +628,14 @@ def run_hard_rules(
             ),
         },
         {
-            "item": "atomsdb：index.html 引入 /sdk.js 且源码真实调用 window.atomsdb",
+            "item": f"atomsdb：{ENTRY_FILE} 引入 /sdk.js 且源码真实调用 window.atomsdb",
             "result": _result(sdk_script_ok and atomsdb_ok),
             "evidence": (
                 "sdk.js 已引入；调用 "
                 + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
                 if sdk_script_ok and atomsdb_ok
                 else (
-                    ("index.html 缺少 /sdk.js；" if not sdk_script_ok else "")
+                    (f"{ENTRY_FILE} 缺少 /sdk.js；" if not sdk_script_ok else "")
                     + ("源码未发现真实 atomsdb 调用" if not atomsdb_ok else "")
                 )
             ),

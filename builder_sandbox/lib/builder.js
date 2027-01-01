@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { BUILD_OUTPUT_DIR, REQUIRED_OUTPUT } from './config.js';
 
 const LOG_LIMIT = 256 * 1024;
 const BINARY_EXTENSIONS = new Set([
@@ -208,8 +209,13 @@ async function collectDist(distDir, limits) {
     if (err.code === 'ENOENT') throw new DistBuildError('dist directory was not produced');
     throw err;
   }
-  if (!filesOnDisk.some((f) => f.relPath === 'index.html')) {
-    throw new DistBuildError('dist/index.html was not produced');
+  const requiredOutputs = REQUIRED_OUTPUT.map((item) =>
+    item.startsWith(`${BUILD_OUTPUT_DIR}/`) ? item.slice(BUILD_OUTPUT_DIR.length + 1) : item,
+  );
+  for (const requiredPath of requiredOutputs) {
+    if (!filesOnDisk.some((f) => f.relPath === requiredPath)) {
+      throw new DistBuildError(`${BUILD_OUTPUT_DIR}/${requiredPath} was not produced`);
+    }
   }
 
   const files = [];
@@ -369,7 +375,7 @@ export async function runBuild(plan, config, options = {}) {
       });
     }
 
-    const distDir = path.join(workDir, 'dist');
+    const distDir = path.join(workDir, BUILD_OUTPUT_DIR);
     await fs.chmod(distDir, 0o700).catch(() => {});
     let collected;
     try {

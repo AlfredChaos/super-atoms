@@ -83,8 +83,8 @@ cp .env.example .env
 uv sync --frozen
 (cd frontend && pnpm install --frozen-lockfile && pnpm build)
 
-# 构建沙箱：安装 playwright-core，并一次性联网预热离线 npm 缓存（约 52s / 275 MB）
-(cd builder_sandbox && npm ci --ignore-scripts --no-audit --no-fund && npm run warm-cache)
+# 构建沙箱：安装 playwright-core；`npm test` 首次运行会自动预热离线 npm 缓存（约 52s / 275 MB）
+(cd builder_sandbox && npm ci --ignore-scripts --no-audit --no-fund)
 ```
 
 ### 3. 迁移与启动
@@ -153,7 +153,7 @@ uv run pytest -q
 # 前端
 (cd frontend && pnpm typecheck && pnpm test && pnpm build)
 
-# 构建沙箱（离线验收，需要先 warm-cache 并可用 Chromium）
+# 构建沙箱（离线验收，缺缓存时自动预热；需要 Chromium）
 (cd builder_sandbox && npm test)
 
 # 安全回归聚焦套件

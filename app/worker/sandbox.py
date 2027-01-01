@@ -21,19 +21,16 @@ from typing import Any
 import httpx
 
 from app.domain.pip import DIST_LIMITS, is_safe_relative_path
+from app.domain.profile import (
+    ENTRY_FILE,
+    SANDBOX_HTTP_TIMEOUT_SECONDS,
+    SANDBOX_REQUEST_LIMITS,
+)
 
 DEFAULT_BASE_URL = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
-DEFAULT_TIMEOUT_SECONDS = 160.0
+DEFAULT_TIMEOUT_SECONDS = SANDBOX_HTTP_TIMEOUT_SECONDS
 
-DEFAULT_LIMITS: dict[str, int] = {
-    "max_files": 200,
-    "max_source_bytes": 2097152,
-    "max_dist_bytes": 10485760,
-    "max_dist_files": 500,
-    "timeout_ms": 120000,
-    "max_assets_bytes": 20971520,
-    "max_assets": 30,
-}
+DEFAULT_LIMITS: dict[str, int] = dict(SANDBOX_REQUEST_LIMITS)
 
 ALLOWED_ERROR_CODES = frozenset(
     {
@@ -85,7 +82,7 @@ def build_payload(
         "request_id": request_id or f"bvr_{uuid.uuid4().hex[:16]}",
         "version_id": str(getattr(version, "id", version)),
         "build_id": str(build_id),
-        "entry_file": str(getattr(version, "entry_file", None) or "index.html"),
+        "entry_file": str(getattr(version, "entry_file", None) or ENTRY_FILE),
         "files": files,
         "assets": list(assets or []),
         "limits": dict(limits or DEFAULT_LIMITS),
@@ -264,10 +261,10 @@ def validate_dist(
                 "code": "limits_exceeded",
                 "message": f"dist 总大小超过上限 {max_bytes} 字节",
             }
-    if "index.html" not in seen:
+    if ENTRY_FILE not in seen:
         return None, {
             "code": "build_failed",
-            "message": "dist 缺少 index.html",
+            "message": f"dist 缺少 {ENTRY_FILE}",
         }
     return {
         "files": normalized,

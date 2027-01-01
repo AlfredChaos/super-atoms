@@ -37,6 +37,25 @@ const MIME_TYPES = {
 
 const LOCAL_ORIGIN_RE = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+/g;
 
+// Shared by per-request verification and the test-suite cold-start warm-up.
+const CHROMIUM_ARGS = [
+  '--no-sandbox',
+  '--disable-setuid-sandbox',
+  '--disable-dev-shm-usage',
+  '--disable-gpu',
+  '--disable-background-networking',
+  '--disable-component-update',
+  '--disable-default-apps',
+  '--disable-sync',
+  '--metrics-recording-only',
+  '--mute-audio',
+  '--no-first-run',
+  '--safebrowsing-disable-auto-update',
+  // Defense in depth on top of page.route: never resolve external
+  // hosts from DNS (S-03).
+  '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
+];
+
 // Verification stub for the platform-hosted /sdk.js (same key/value contract as
 // app/static/sdk.js). Served only when dist itself has no /sdk.js, never written
 // into dist: preview/publish hosts provide the real SDK.
@@ -348,23 +367,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
           executablePath,
           headless: true,
           timeout: remaining(),
-          args: [
-            '--no-sandbox',
-            '--disable-setuid-sandbox',
-            '--disable-dev-shm-usage',
-            '--disable-gpu',
-            '--disable-background-networking',
-            '--disable-component-update',
-            '--disable-default-apps',
-            '--disable-sync',
-            '--metrics-recording-only',
-            '--mute-audio',
-            '--no-first-run',
-            '--safebrowsing-disable-auto-update',
-            // Defense in depth on top of page.route: never resolve external
-            // hosts from DNS (S-03).
-            '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
-          ],
+          args: CHROMIUM_ARGS,
         }),
         remaining(),
         'Chromium launch',
@@ -538,4 +541,22 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
     }
     await closeServer(server).catch(() => {});
   }
+}
+
+/**
+ * Launch and close Chromium once outside any timed request. Cold-starting the
+ * browser binary on a fresh CI runner can take 15s+ and would otherwise eat the
+ * fixed 30s per-request verification budget of the first test request.
+ */
+export async function warmChromium(config) {
+  const executablePath = findChromiumExecutable(config.chromiumPath);
+  if (!executablePath) return false;
+  const browser = await chromium.launch({
+    executablePath,
+    headless: true,
+    timeout: VERIFY_DEFAULTS.timeout_ms * 2,
+    args: CHROMIUM_ARGS,
+  });
+  await browser.close().catch(() => {});
+  return true;
 }

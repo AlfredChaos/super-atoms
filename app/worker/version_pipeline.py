@@ -254,35 +254,37 @@ def collect_draft_files(root: str | Path, *, profile_id: str) -> dict[str, str]:
     return files
 
 
-def _baseline_for_parent(
-    session: Session,
-    project: Project,
-    parent_id: Any,
-    *,
-    starter_profile_id: str = DEFAULT_PROFILE_ID,
-) -> tuple[dict[str, str], Version | None]:
-    """Return ``(files, parent)``: the parent version's files, else the starter."""
+def _parent_version(session: Session, project: Project, parent_id: Any) -> Version | None:
     parsed = parse_uuid(parent_id)
-    if parsed is not None:
-        parent = session.get(Version, parsed)
-        if (
-            parent is not None
-            and parent.project_id == project.id
-            and isinstance(parent.files, dict)
-            and parent.files
-        ):
-            cleaned: dict[str, str] = {}
-            for raw_path, content in parent.files.items():
-                if not isinstance(content, str):
-                    continue
-                try:
-                    relative = normalize_relative_path(str(raw_path))
-                except Exception:
-                    continue
-                cleaned[relative] = content
-            if cleaned:
-                return cleaned, parent
-    return starter_files(starter_profile_id), None
+    if parsed is None:
+        return None
+    parent = session.get(Version, parsed)
+    if parent is None or parent.project_id != project.id:
+        return None
+    return parent
+
+
+def _baseline_for_parent(parent: Version | None, *, profile_id: str) -> dict[str, str]:
+    """Parent files only when they belong to ``profile_id``; else target starter.
+
+    Carrying another stack's files into a switched-profile draft (React
+    ``package.json``/``.tsx`` into L0, L0 files into L1) would reject the fresh
+    draft under the target profile before Nova can act, so such parents are
+    replaced by the target profile starter.
+    """
+    if parent is not None and isinstance(parent.files, dict) and parent.files:
+        cleaned: dict[str, str] = {}
+        for raw_path, content in parent.files.items():
+            if not isinstance(content, str):
+                continue
+            try:
+                relative = normalize_relative_path(str(raw_path))
+            except Exception:
+                continue
+            cleaned[relative] = content
+        if cleaned and profile_for_files(cleaned)["id"] == profile_id:
+            return cleaned
+    return starter_files(profile_id)
 
 
 def _explicit_profile_id(ticket: Ticket) -> str | None:
@@ -457,9 +459,7 @@ def ensure_draft_version(
         parent_id = conversation.current_version_id
     elif project.head_version_id is not None:
         parent_id = project.head_version_id
-    baseline, parent_version = _baseline_for_parent(
-        session, project, parent_id, starter_profile_id=starter_profile_id
-    )
+    parent_version = _parent_version(session, project, parent_id)
     # Decided once here and persisted: an explicit mandate beats everything, a draft
     # built on an existing version inherits that version's provenance profile, and a
     # fresh project takes the starter picked from the request.
@@ -468,6 +468,7 @@ def ensure_draft_version(
         if parent_version is not None
         else starter_profile_id
     )
+    baseline = _baseline_for_parent(parent_version, profile_id=profile_id)
     profile = get_profile(profile_id)
     version = Version(
         project_id=ticket.project_id,

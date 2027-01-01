@@ -80,7 +80,7 @@ Fast Path（`app/worker/inbox_processor.py`，零 LLM）：
 3. 项目无 owner → ignore；`source ∉ policy.allowed_sources` 或 `policy.paused` → ignore；
 4. 已存在 decision / ticket → 幂等返回（除非 payload `retry_requested` 且 ticket 仍 `queued` 的重试重置）；
 5. **Issue 来源**（`source ∈ {issue, dependency, manual}`）→ `_process_issue_event`：校验 assignee/依赖/活跃 Ticket/策略后**确定性创建或更新 Ticket**（`issue_id` 关联），不调用 Milo；依赖未完成则阻塞；
-6. 显式 chat/home 且同 `thread_key` 有活跃 Ticket → **订阅直通**：记录 `mandate.follow_ups`，不调用 Milo；若 Ticket 已请求取消则 `deferred`；
+6. 显式 chat/home 且同 `thread_key` 有活跃 Ticket → **订阅直通**：能力路由命中拒绝/澄清时不追加；命中受支持的显式新栈时同步更新 `mandate.profile_id` 与 `capability_route`；否则记录 `mandate.follow_ups`，不调用 Milo；若 Ticket 已请求取消则 `deferred`；
 7. 其余进入 Milo triage（LLM，`output_schema=MiloDecision`）。
 
 `decisions.outcome`（`MiloOutcome`）：
@@ -126,7 +126,7 @@ stateDiagram-v2
 | 暂停 / 恢复 | HITL：Agno requirement → `requests(pending)` + `cards` → `POST /api/requests/{id}/respond`（幂等）→ 事务标记 answered → 入队 `resume_requirement` → `continue_run`；跨重启恢复由集成测试覆盖（真实浏览器暂停 run 未验证，见 [`../implementation/gate-final.md`](../implementation/gate-final.md)）；惰性过期分支由 `respond_to_request` 只 `flush`，API 层在 `request_expired` 时提交后再返回 410（W10-FIX-C）。**运行超时计时**：`_fail_timed_out_assignments` 跳过 `awaiting_answer`/`awaiting_review`（等待用户不是卡住；恢复超时由 `_fail_stale_awaiting_answer` 按 claim/answered 时间单独收敛）；`resume_requirement` 认领请求时在 `ticket.mandate.runtime.resumed_at` 记录恢复时间，watchdog 以 `max(assignment.started_at, resumed_at)` 作为运行超时基准；`runtime.active_run` 记录 run claim/租约（见下） |
 | 重试 | 只允许 `failed/blocked` 且 `mandate.error.retryable` 不为 `false`（当前不可恢复码为 `dependency_not_allowed`）的 Ticket 重试（否则 `409 ticket_not_retryable`）；把 stage 置回 `queued`；`cancelled` 的 ticket 不存在于枚举而是 `done+stopped` |
 | 并发 run claim | `_run_ticket_attempt` 在会话/项目锁内重新加载 Ticket 后检查 `mandate.runtime.active_run`（`run_id/assignment_id/started_at/expires_at`，租约默认取 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`）：租约有效时重复投递返回 `already_running`，不启动第二个 Nova run；租约过期（Worker 崩溃）允许回收。暂停/失败/完成/停止/重试都会清除 claim。立即入队的 `run_ticket_attempt` 带 per-ticket `queueing_lock`；`create_requests_from_requirements` 按 `(project_id, run_id, requirement_id, ticket_id)` 幂等去重（重复暂停回调不重复建 request/card） |
-| 追问 | `mandate.follow_ups` 记录同线程追加消息；Ticket 收尾时 `_drain_followups_and_finalize` 处理 |
+| 追问 | `mandate.follow_ups` 记录同线程追加消息；命中受支持的显式新栈时更新 `mandate.profile_id`/`capability_route`，后续草稿按新 profile 生成；Ticket 收尾时 `_drain_followups_and_finalize` 处理 |
 | System problem | 失败/超时/卡住写 `system_problem` 卡（同 ticket 只保留一张 pending，可重试），不把失败伪装成成功 |
 
 ---

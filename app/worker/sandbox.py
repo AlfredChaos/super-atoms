@@ -97,6 +97,16 @@ def build_payload(
     }
 
 
+def _payload_profile_id(payload: dict[str, Any]) -> str | None:
+    raw = payload.get("profile_id")
+    if isinstance(raw, str) and raw:
+        return raw
+    files = payload.get("files")
+    if isinstance(files, dict):
+        return profile_for_files(files)["id"]
+    return None
+
+
 def _env_base_url() -> str:
     try:
         from app.core.config import get_settings
@@ -314,6 +324,7 @@ class SandboxClient:
         self.close()
 
     def build_and_verify(self, payload: dict[str, Any]) -> SandboxOutcome:
+        profile_id = _payload_profile_id(payload)
         url = f"{self.base_url}/internal/build-and-verify"
         attempts_allowed = self.retries + 1
         last_outcome: SandboxOutcome | None = None
@@ -447,7 +458,9 @@ class SandboxClient:
             verify = _normalize_verify(data.get("verify"))
 
             if top_status == "passed":
-                dist, dist_error = validate_dist(data.get("dist"), limits=self.limits)
+                dist, dist_error = validate_dist(
+                    data.get("dist"), limits=self.limits, profile_id=profile_id
+                )
                 if dist_error is not None:
                     return SandboxOutcome(
                         status="failed",
@@ -481,7 +494,9 @@ class SandboxClient:
                 )
                 sandbox_build_status = str(build_obj.get("status") or "")
                 if sandbox_build_status == "passed" and error.get("code") == "verify_failed":
-                    dist, dist_error = validate_dist(data.get("dist"), limits=self.limits)
+                    dist, dist_error = validate_dist(
+                        data.get("dist"), limits=self.limits, profile_id=profile_id
+                    )
                     if dist_error is not None:
                         return SandboxOutcome(
                             status="failed",

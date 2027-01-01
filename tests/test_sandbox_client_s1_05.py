@@ -436,6 +436,76 @@ def test_dist_validation_limits_and_paths() -> None:
     assert error["code"] == "limits_exceeded"
 
 
+def _add_custom_entry_profile(monkeypatch: Any) -> str:
+    import copy
+
+    from app.domain.profile import PROFILES, get_profile
+
+    profile = copy.deepcopy(get_profile("l0-static"))
+    profile["id"] = "l0-custom-entry"
+    profile["entry"] = "app.html"
+    profile["build"]["required_output"] = ["dist/app.html"]
+    profile["acceptance"]["static"]["required_files"] = ["app.html"]
+    monkeypatch.setitem(PROFILES, profile["id"], profile)
+    return str(profile["id"])
+
+
+def test_build_and_verify_validates_dist_with_payload_profile_entry(
+    monkeypatch: Any,
+) -> None:
+    profile_id = _add_custom_entry_profile(monkeypatch)
+    body = _passed_body()
+    body["dist"] = {
+        "files": [
+            {"path": "app.html", "encoding": "utf8", "content": "<!doctype html>"},
+            {"path": "assets/app.js", "encoding": "utf8", "content": "console.log(1)"},
+        ]
+    }
+    payload = {**_payload(), "profile_id": profile_id}
+    client, state = _make_client([(200, body)])
+    outcome = client.build_and_verify(payload)
+    assert outcome.status == "passed"
+    assert outcome.error is None
+    assert outcome.dist is not None and outcome.dist["file_count"] == 2
+    assert state["requests"][0]["profile_id"] == profile_id
+
+    # The same payload/draft must not be validated against the L1 default entry.
+    client_default, _ = _make_client([(200, _passed_body())])
+    rejected = client_default.build_and_verify(payload)
+    assert rejected.status == "failed"
+    assert rejected.error == {"code": "build_failed", "message": "dist 缺少 app.html"}
+
+
+def test_build_and_verify_verify_failed_uses_payload_profile_entry(
+    monkeypatch: Any,
+) -> None:
+    profile_id = _add_custom_entry_profile(monkeypatch)
+    body = {
+        "status": "failed",
+        "build": {"status": "passed", "duration_ms": 12, "log": "ok", "error": None},
+        "dist": {
+            "files": [
+                {"path": "app.html", "encoding": "utf8", "content": "<!doctype html>"}
+            ]
+        },
+        "verify": {
+            "console_errors": [],
+            "page_errors": [],
+            "failed_requests": [],
+            "dom": {"title": "t", "text_excerpt": "x"},
+        },
+        "error": {"code": "verify_failed", "message": "验证失败"},
+    }
+    payload = {**_payload(), "profile_id": profile_id}
+    client, state = _make_client([(200, body)])
+    outcome = client.build_and_verify(payload)
+    assert state["calls"] == 1
+    assert outcome.status == "failed"
+    assert outcome.build_status == "passed"
+    assert outcome.error is not None and outcome.error["code"] == "verify_failed"
+    assert outcome.dist is not None and outcome.dist["file_count"] == 1
+
+
 def test_oversized_dist_response_maps_limits_exceeded() -> None:
     big_files = [{"path": "index.html", "encoding": "utf8", "content": "x" * 10} for _ in range(3)]
     # Duplicate paths are invalid; build a distinct oversized file list instead.

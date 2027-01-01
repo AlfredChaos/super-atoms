@@ -952,6 +952,7 @@ def record_follow_up(
     event: InboxEvent,
     ticket: Ticket,
     message: Message,
+    capability_route: dict[str, Any] | None = None,
 ) -> bool:
     now = datetime.now(UTC)
     ensure_inbox_created_event(session, event)
@@ -982,6 +983,10 @@ def record_follow_up(
             )
         )
     mandate["follow_ups"] = follow_ups
+    route_profile = explicit_route_profile(capability_route)
+    if route_profile is not None:
+        mandate["profile_id"] = route_profile
+        mandate["capability_route"] = dict(capability_route or {})
     ticket.mandate = mandate
     ticket.updated_at = now
     payload = dict(event.payload) if isinstance(event.payload, dict) else {}

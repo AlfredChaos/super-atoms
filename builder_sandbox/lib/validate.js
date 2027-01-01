@@ -1,14 +1,23 @@
 import path from 'node:path';
+import { serverDefaultsForProfile } from './config.js';
 import {
-  ALLOWED_DEPENDENCIES,
-  CANONICAL_SCRIPTS,
-  ENTRY_FILE,
-  REQUIRED_FILES,
-  SERVER_DEFAULTS,
-} from './config.js';
-import { DEPENDENCY_POLICIES, evaluateSpecifier } from './profile.js';
+  DEFAULT_PROFILE_ID,
+  PROFILES,
+  dependencyPolicies,
+  evaluateSpecifier,
+  getProfile,
+} from './profile.js';
 
-const ALLOWED_DEP = new Set(ALLOWED_DEPENDENCIES);
+const L0_FORBIDDEN_EXTENSIONS = new Set([
+  '.py', '.pyw', '.rb', '.php', '.go', '.rs', '.java', '.kt', '.kts', '.cs',
+  '.c', '.cc', '.cpp', '.h', '.hpp', '.sh', '.bash', '.sql',
+  '.ts', '.tsx', '.jsx', '.mts', '.cts', '.vue', '.svelte',
+]);
+const L0_FORBIDDEN_NAMES = new Set([
+  'package.json', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml',
+  'requirements.txt', 'pyproject.toml', 'pipfile', 'pipfile.lock', 'poetry.lock',
+  'dockerfile', 'docker-compose.yml', 'vercel.json', 'netlify.toml',
+]);
 const LIMIT_KEYS = [
   'max_files',
   'max_source_bytes',
@@ -79,6 +88,81 @@ function isPlainObject(value) {
 function validateId(value, field) {
   if (typeof value !== 'string' || value.length === 0 || value.length > 128 || /[\x00-\x1f\x7f]/.test(value)) {
     fail(400, 'bad_request', `${field} must be a non-empty string (<=128 chars)`);
+  }
+}
+
+function l0PathReason(p, reason) {
+  const text = typeof p === 'string' ? p : String(p);
+  const reasons = [];
+  if (text.includes('..') || reason.includes('..')) reasons.push('禁止路径穿越（..）');
+  if (text.startsWith('/') || /^[A-Za-z]:/.test(text) || reason.includes('absolute')) reasons.push('禁止绝对路径');
+  if (text.includes('\\') || reason.includes('backslash')) reasons.push('禁止反斜杠，请使用正斜杠 /');
+  if (text.split('/').some((seg) => seg.startsWith('.')) || reason.includes('hidden')) reasons.push('禁止隐藏或保留路径（以 . 开头）');
+  if (text.startsWith('node_modules/') || reason.includes('node_modules')) reasons.push('禁止使用 node_modules/');
+  if (text.startsWith('dist/') || reason.includes('dist/')) reasons.push('禁止使用 dist/');
+  if (reason.includes('public/assets') || reason.includes('binary assets')) {
+    reasons.push('素材路径必须位于 public/assets/ 下');
+  }
+  if (reason.includes('not normalized') || text.includes('//') || text.split('/').some((seg) => seg === '')) {
+    reasons.push('路径未规范化（不要包含 .、..、空段或连续 /）');
+  }
+  if (text.endsWith('/') || reason.includes('must not end with a slash')) reasons.push('路径不能以 / 结尾');
+  if (reason.includes('too long')) reasons.push('路径过长（单段不超过 255 字符，总长不超过 512 字符）');
+  if (reason.includes('control characters')) reasons.push('禁止控制字符');
+  if (reason.includes('must be a string')) reasons.push('路径必须是字符串');
+  if (reasons.length === 0) reasons.push(reason);
+  return reasons.join('、');
+}
+
+function l0FilePathMessage(p, reason) {
+  return `文件路径不合法 "${p}"：${l0PathReason(p, reason)}。请使用规范化相对路径（如 index.html、styles.css、app.js），不要使用 /、..、隐藏路径、node_modules 或 dist。`;
+}
+
+function l0AssetPathMessage(p, reason) {
+  return `素材路径不合法 "${String(p)}"：${l0PathReason(p, reason)}。素材必须放在 public/assets/ 下并使用规范化相对路径（如 public/assets/logo.png）。`;
+}
+
+function l0LimitMessage(field, actual, limit) {
+  if (field === 'max_files') {
+    return `文件数量超过上限：当前 ${actual} 个，上限 ${limit} 个；请删除不必要文件或合并 CSS/JS 资源。`;
+  }
+  if (field === 'max_source_bytes') {
+    return `源码总大小超过上限：当前 ${actual} 字节，上限 ${limit} 字节；请精简 CSS/JS 或拆分资源。`;
+  }
+  if (field === 'max_assets') {
+    return `素材数量超过上限：当前 ${actual} 个，上限 ${limit} 个；请减少图片/音视频等静态素材。`;
+  }
+  if (field === 'max_assets_bytes') {
+    return `素材总大小超过上限：上限 ${limit} 字节；请压缩或减少静态素材。`;
+  }
+  return `请求超过限制：${field} 当前 ${actual} 超过上限 ${limit}。`;
+}
+
+function l0ForbiddenFileReason(filePath) {
+  const name = path.posix.basename(filePath).toLowerCase();
+  if (L0_FORBIDDEN_NAMES.has(name)) return `不支持的文件 ${name}`;
+  if (name.startsWith('vite.config.') || name.startsWith('tsconfig')) return `不支持的构建配置 ${name}`;
+  const ext = path.posix.extname(filePath).toLowerCase();
+  if (L0_FORBIDDEN_EXTENSIONS.has(ext)) return `不支持的文件类型 ${ext}`;
+  return null;
+}
+
+function resolveProfile(raw) {
+  if (raw === undefined) return getProfile(DEFAULT_PROFILE_ID);
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    fail(400, 'bad_request', 'profile_id must be a non-empty string', {
+      supported: [...PROFILES.keys()],
+    });
+  }
+  try {
+    return getProfile(raw);
+  } catch {
+    fail(
+      400,
+      'bad_request',
+      `unknown profile_id "${raw}"; supported profiles: ${[...PROFILES.keys()].join(', ')}`,
+      { profile_id: raw, supported: [...PROFILES.keys()] },
+    );
   }
 }
 
@@ -155,7 +239,9 @@ function describeRejected(item) {
   return `${item.name} (${item.reason})`;
 }
 
-function validatePackageJson(content) {
+function validatePackageJson(content, profile) {
+  const policies = dependencyPolicies(profile);
+  const allowedDependencies = profile.deps.allow.map((dep) => dep.name);
   let pkg;
   try {
     pkg = JSON.parse(content);
@@ -178,7 +264,7 @@ function validatePackageJson(content) {
     if (value === undefined) continue;
     if (!isPlainObject(value)) fail(400, 'bad_request', `package.json ${section} must be an object`);
     for (const [name, version] of Object.entries(value)) {
-      const policy = DEPENDENCY_POLICIES.get(name);
+      const policy = policies.get(name);
       if (!policy) {
         rejected.push({ name, reason: 'not in whitelist' });
         continue;
@@ -219,7 +305,7 @@ function validatePackageJson(content) {
       `package.json contains rejected dependencies: ${rejected.slice(0, 5).map(describeRejected).join(', ')}`,
       {
         rejected,
-        allowed: ALLOWED_DEPENDENCIES,
+        allowed: allowedDependencies,
       },
     );
   }
@@ -229,7 +315,7 @@ function validatePackageJson(content) {
     private: true,
     version: '0.0.0',
     type: 'module',
-    scripts: { ...CANONICAL_SCRIPTS },
+    scripts: { ...profile.build.scripts },
     dependencies: accepted.dependencies,
     devDependencies: accepted.devDependencies,
   };
@@ -260,17 +346,18 @@ function validateBase64(value, label) {
   return buffer;
 }
 
-function resolveLimits(rawLimits) {
-  if (rawLimits === undefined) return { ...SERVER_DEFAULTS };
+function resolveLimits(rawLimits, profile) {
+  const defaults = serverDefaultsForProfile(profile);
+  if (rawLimits === undefined) return { ...defaults };
   if (!isPlainObject(rawLimits)) fail(400, 'bad_request', 'limits must be an object');
-  const effective = { ...SERVER_DEFAULTS };
+  const effective = { ...defaults };
   for (const key of LIMIT_KEYS) {
     if (rawLimits[key] === undefined) continue;
     const value = rawLimits[key];
     if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
       fail(400, 'bad_request', `limits.${key} must be a positive integer`);
     }
-    effective[key] = Math.min(value, SERVER_DEFAULTS[key]);
+    effective[key] = Math.min(value, defaults[key]);
   }
   return effective;
 }
@@ -295,14 +382,21 @@ export function validateRequest(payload) {
       fail(400, 'bad_request', 'options.capture_screenshot must be a boolean');
     }
 
-    const entryFile = payload.entry_file ?? ENTRY_FILE;
+    const profile = resolveProfile(payload.profile_id);
+    const staticProfile = profile.build.kind === 'static';
+    const allowedDependencies = profile.deps.allow.map((dep) => dep.name);
+    const allowedDep = new Set(allowedDependencies);
+
+    const entryFile = payload.entry_file ?? profile.entry;
     if (typeof entryFile !== 'string') fail(400, 'bad_request', 'entry_file must be a string');
 
-    const limits = resolveLimits(payload.limits);
+    const limits = resolveLimits(payload.limits, profile);
 
     const filePaths = Object.keys(payload.files);
     if (filePaths.length > limits.max_files) {
-      fail(413, 'limits_exceeded', `too many files: ${filePaths.length} > max_files ${limits.max_files}`, {
+      fail(413, 'limits_exceeded', staticProfile
+        ? l0LimitMessage('max_files', filePaths.length, limits.max_files)
+        : `too many files: ${filePaths.length} > max_files ${limits.max_files}`, {
         actual: filePaths.length,
         limit: limits.max_files,
         field: 'max_files',
@@ -318,28 +412,59 @@ export function validateRequest(payload) {
         fail(400, 'bad_request', `files["${filePath}"] must be a utf8 string`);
       }
       const pathError = validateRelativePath(filePath);
-      if (pathError) fail(422, 'path_invalid', `invalid file path "${filePath}": ${pathError}`, { path: filePath, reason: pathError });
+      if (pathError) {
+        fail(422, 'path_invalid',
+          staticProfile
+            ? l0FilePathMessage(filePath, pathError)
+            : `invalid file path "${filePath}": ${pathError}`,
+          { path: filePath, reason: pathError });
+      }
       sourceBytes += Buffer.byteLength(content, 'utf8');
       files[filePath] = content;
     }
     if (sourceBytes > limits.max_source_bytes) {
-      fail(413, 'limits_exceeded', `source bytes exceed limit: ${sourceBytes} > ${limits.max_source_bytes}`, {
+      fail(413, 'limits_exceeded', staticProfile
+        ? l0LimitMessage('max_source_bytes', sourceBytes, limits.max_source_bytes)
+        : `source bytes exceed limit: ${sourceBytes} > ${limits.max_source_bytes}`, {
         actual: sourceBytes,
         limit: limits.max_source_bytes,
         field: 'max_source_bytes',
       });
     }
 
-    const missing = REQUIRED_FILES.filter((required) => !(required in files));
+    const missing = profile.acceptance.static.required_files.filter((required) => !(required in files));
     if (missing.length > 0) {
-      fail(422, 'path_invalid', `missing required file(s): ${missing.join(', ')}`, { missing });
+      let message = `missing required file(s): ${missing.join(', ')}`;
+      if (staticProfile && missing.includes(profile.entry)) {
+        message = `缺少根目录 ${profile.entry}：请在项目根目录添加 ${profile.entry} 作为入口页面，并使用相对路径引用本地 CSS/JS（如 ./styles.css、./app.js）。`;
+      } else if (staticProfile) {
+        message = `缺少必需文件：${missing.join(', ')}；请补齐后重试。`;
+      }
+      fail(422, 'path_invalid', message, { missing });
     }
-    if (entryFile !== ENTRY_FILE) {
-      fail(422, 'path_invalid', `sandbox profile only supports entry_file "${ENTRY_FILE}"`, { entry_file: entryFile, supported: [ENTRY_FILE] });
+    if (entryFile !== profile.entry) {
+      fail(422, 'path_invalid', staticProfile
+        ? `入口文件不合法：L0 纯静态档位只支持 entry_file "${profile.entry}"；请改为 "${profile.entry}"。`
+        : `sandbox profile only supports entry_file "${profile.entry}"`, { entry_file: entryFile, supported: [profile.entry] });
     }
 
-    // package.json whitelist + sanitized rewrite.
-    const sanitizedPackageJson = validatePackageJson(files['package.json']);
+    if (staticProfile) {
+      for (const filePath of Object.keys(files)) {
+        const reason = l0ForbiddenFileReason(filePath);
+        if (!reason) continue;
+        if (['package.json', 'package-lock.json', 'yarn.lock', 'pnpm-lock.yaml'].includes(path.posix.basename(filePath).toLowerCase())) {
+          fail(422, 'dependency_not_allowed',
+            'L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json / package-lock.json，仅保留 index.html、CSS/JS 与静态资源（二进制素材通过 assets 提交）。',
+            { rejected: [{ name: path.posix.basename(filePath), reason: 'static profile has no npm dependencies' }], allowed: [] });
+        }
+        fail(422, 'dependency_not_allowed',
+          `L0 纯静态档位不支持服务端或构建文件 "${filePath}"（${reason}）：L0 只支持静态 HTML/CSS/JS（可配 localStorage 或 /sdk.js），后端/API 或 SSR 需要更高档位；请删除该文件。`,
+          { path: filePath, reason, allowed: [] });
+      }
+    }
+
+    // package.json whitelist + sanitized rewrite (Vite profiles only).
+    const sanitizedPackageJson = staticProfile ? null : validatePackageJson(files['package.json'], profile);
 
     // Bare imports in source files must also be whitelisted.
     const disallowedImports = [];
@@ -351,13 +476,16 @@ export function validateRequest(payload) {
           continue;
         }
         const pkgName = packageNameOf(specifier);
-        if (!ALLOWED_DEP.has(pkgName)) disallowedImports.push({ file: filePath, specifier, package: pkgName });
+        if (!allowedDep.has(pkgName)) disallowedImports.push({ file: filePath, specifier, package: pkgName });
       }
     }
     if (disallowedImports.length > 0) {
-      fail(422, 'dependency_not_allowed', 'source files import modules outside the sandbox whitelist', {
+      const first = disallowedImports[0];
+      fail(422, 'dependency_not_allowed', staticProfile
+        ? `源文件导入不合法：L0 纯静态档位不支持 npm 包或 Node 内置模块 "${first.specifier}"（${first.file}）；请改用原生相对路径脚本（如 ./app.js）并移除外部依赖。`
+        : 'source files import modules outside the sandbox whitelist', {
         disallowed: disallowedImports,
-        allowed: ALLOWED_DEPENDENCIES,
+        allowed: allowedDependencies,
       });
     }
 
@@ -370,7 +498,9 @@ export function validateRequest(payload) {
       }
     }
     if (disallowedApis.length > 0) {
-      fail(422, 'dependency_not_allowed', 'source files use Node APIs that are not allowed in the sandbox', {
+      fail(422, 'dependency_not_allowed', staticProfile
+        ? `源文件使用了 L0 纯静态档位不允许的 Node API（${disallowedApis.map((item) => `${item.file}:${item.api}`).join(', ')}）；请使用纯浏览器 JavaScript，不要调用 Node 运行时 API。`
+        : 'source files use Node APIs that are not allowed in the sandbox', {
         disallowed_apis: disallowedApis,
       });
     }
@@ -381,7 +511,9 @@ export function validateRequest(payload) {
     let assetBytes = 0;
     const rawAssets = payload.assets ?? [];
     if (rawAssets.length > limits.max_assets) {
-      fail(413, 'limits_exceeded', `too many assets: ${rawAssets.length} > max_assets ${limits.max_assets}`, {
+      fail(413, 'limits_exceeded', staticProfile
+        ? l0LimitMessage('max_assets', rawAssets.length, limits.max_assets)
+        : `too many assets: ${rawAssets.length} > max_assets ${limits.max_assets}`, {
         actual: rawAssets.length,
         limit: limits.max_assets,
         field: 'max_assets',
@@ -403,7 +535,11 @@ export function validateRequest(payload) {
       }
       const pathError = validateRelativePath(asset.path, { asset: true });
       if (pathError) {
-        fail(422, 'path_invalid', `invalid asset path "${String(asset.path)}": ${pathError}`, { path: asset.path, reason: pathError });
+        fail(422, 'path_invalid',
+          staticProfile
+            ? l0AssetPathMessage(asset.path, pathError)
+            : `invalid asset path "${String(asset.path)}": ${pathError}`,
+          { path: asset.path, reason: pathError });
       }
       const ext = path.posix.extname(asset.path).toLowerCase();
       const expectedMime = ASSET_MIME_BY_EXT[ext];
@@ -411,7 +547,9 @@ export function validateRequest(payload) {
         fail(
           400,
           'bad_request',
-          `assets[${i}].path has an extension that is not allowed for binary assets: "${ext || '(none)'}"`,
+          staticProfile
+            ? `素材 "${asset.path}" 的扩展名不受支持：仅允许二进制白名单扩展名（${Object.keys(ASSET_MIME_BY_EXT).join(', ')}）；HTML/CSS/JS 请放在 files 中。`
+            : `assets[${i}].path has an extension that is not allowed for binary assets: "${ext || '(none)'}"`,
           { path: asset.path, extension: ext || null, allowed_extensions: Object.keys(ASSET_MIME_BY_EXT) },
         );
       }
@@ -419,24 +557,32 @@ export function validateRequest(payload) {
         fail(
           400,
           'bad_request',
-          `assets[${i}].mime "${asset.mime}" does not match extension "${ext}" (expected "${expectedMime}")`,
+          staticProfile
+            ? `素材 "${asset.path}" 的 MIME "${asset.mime}" 与扩展名 "${ext}" 不匹配（应为 "${expectedMime}"）；请修正 MIME 类型或文件扩展名。`
+            : `assets[${i}].mime "${asset.mime}" does not match extension "${ext}" (expected "${expectedMime}")`,
           { path: asset.path, mime: asset.mime, extension: ext, expected_mime: expectedMime },
         );
       }
       if (seenAssetPaths.has(asset.path)) {
-        fail(422, 'path_invalid', `duplicate path "${asset.path}"`, { path: asset.path });
+        fail(422, 'path_invalid', staticProfile
+          ? `素材路径重复 "${asset.path}"；请为每个素材使用唯一路径。`
+          : `duplicate path "${asset.path}"`, { path: asset.path });
       }
       seenAssetPaths.add(asset.path);
       const buffer = validateBase64(asset.content_base64, `assets[${i}].content_base64`);
       if (looksLikeHtmlOrScript(buffer)) {
-        fail(400, 'bad_request', `assets[${i}] content looks like HTML/SVG/script markup, which is not allowed`, {
+        fail(400, 'bad_request', staticProfile
+          ? `素材 "${asset.path}" 的内容看起来是 HTML/SVG/脚本，不允许作为二进制素材；请将文本源码放在 files 中，仅使用真正的二进制文件。`
+          : `assets[${i}] content looks like HTML/SVG/script markup, which is not allowed`, {
           path: asset.path,
           mime: asset.mime,
         });
       }
       assetBytes += buffer.length;
       if (assetBytes > limits.max_assets_bytes) {
-        fail(413, 'limits_exceeded', `asset bytes exceed limit: > ${limits.max_assets_bytes}`, {
+        fail(413, 'limits_exceeded', staticProfile
+          ? l0LimitMessage('max_assets_bytes', assetBytes, limits.max_assets_bytes)
+          : `asset bytes exceed limit: > ${limits.max_assets_bytes}`, {
           limit: limits.max_assets_bytes,
           field: 'max_assets_bytes',
         });
@@ -450,6 +596,8 @@ export function validateRequest(payload) {
         request_id: payload.request_id,
         version_id: payload.version_id,
         build_id: payload.build_id,
+        profile,
+        profile_id: profile.id,
         entry_file: entryFile,
         files,
         assets,

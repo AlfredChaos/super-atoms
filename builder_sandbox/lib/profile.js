@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const PROFILE_ID = 'l1-react-vite-ts';
+export const DEFAULT_PROFILE_ID = 'l1-react-vite-ts';
+export const PROFILE_ID = DEFAULT_PROFILE_ID;
 export const PROFILES_DIR = path.join(ROOT, 'profiles');
 export const PROFILE_PATH = path.join(PROFILES_DIR, `${PROFILE_ID}.json`);
 
@@ -24,7 +25,9 @@ const TOP_KEYS = [
   'limits',
   'security',
 ];
-const BUILD_KEYS = ['command', 'output_dir', 'required_output', 'scripts'];
+const BUILD_COMMON_KEYS = ['kind', 'output_dir', 'required_output'];
+const BUILD_VITE_KEYS = ['kind', 'command', 'output_dir', 'required_output', 'scripts'];
+const BUILD_STATIC_KEYS = BUILD_COMMON_KEYS;
 const DEPS_KEYS = ['version_policy', 'allow'];
 const DEP_KEYS = ['name', 'range', 'starter'];
 const STARTER_KEYS = ['section', 'range'];
@@ -67,6 +70,7 @@ const SECURITY_KEYS = [
 ];
 
 const TIERS = new Set(['L0', 'L1', 'L2', 'L3', 'L4']);
+const BUILD_KINDS = new Set(['vite', 'static']);
 const STATUSES = new Set(['implemented', 'planned']);
 const RUNTIMES = new Set(['static', 'function', 'container']);
 const APP_SHAPES = new Set(['spa', 'static-site', 'pwa', 'platform-actions', 'managed-backend']);
@@ -251,8 +255,9 @@ function validateProfileObject(profile) {
   }
 
   const build = expectObject(profile.build, 'profile.build');
-  expectExactKeys(build, BUILD_KEYS, 'profile.build');
-  const command = expectString(build.command, 'profile.build.command');
+  if (!BUILD_KINDS.has(build.kind)) fail('profile.build.kind must be vite or static');
+  const staticBuild = build.kind === 'static';
+  expectExactKeys(build, staticBuild ? BUILD_STATIC_KEYS : BUILD_VITE_KEYS, 'profile.build');
   const outputDir = expectString(build.output_dir, 'profile.build.output_dir');
   if (outputDir.includes('/') || outputDir.includes('\\') || outputDir.startsWith('.')) {
     fail('profile.build.output_dir must be a single relative directory name');
@@ -265,19 +270,30 @@ function validateProfileObject(profile) {
       fail(`profile.build.required_output entry must be inside ${outputDir}/: ${item}`);
     }
   }
-  const scripts = expectObject(build.scripts, 'profile.build.scripts');
-  if (Object.keys(scripts).length === 0) fail('profile.build.scripts must not be empty');
-  for (const [name, value] of Object.entries(scripts)) expectString(value, `profile.build.scripts.${name}`);
-  if (scripts.build !== command) fail('profile.build.scripts.build must equal profile.build.command');
+  if (!requiredOutput.includes(`${outputDir}/${entry}`)) {
+    fail(`profile.build.required_output must include ${outputDir}/${entry}`);
+  }
+  if (!staticBuild) {
+    const command = expectString(build.command, 'profile.build.command');
+    const scripts = expectObject(build.scripts, 'profile.build.scripts');
+    if (Object.keys(scripts).length === 0) fail('profile.build.scripts must not be empty');
+    for (const [name, value] of Object.entries(scripts)) expectString(value, `profile.build.scripts.${name}`);
+    if (scripts.build !== command) fail('profile.build.scripts.build must equal profile.build.command');
+  }
 
   const deps = expectObject(profile.deps, 'profile.deps');
   expectExactKeys(deps, DEPS_KEYS, 'profile.deps');
   if (deps.version_policy !== 'semver-only') fail('profile.deps.version_policy must be semver-only');
-  if (!Array.isArray(deps.allow) || deps.allow.length === 0) {
+  if (!Array.isArray(deps.allow)) fail('profile.deps.allow must be an array');
+  if (staticBuild && deps.allow.length > 0) fail('profile.deps.allow must be empty for static profiles');
+  if (!staticBuild && deps.allow.length === 0) {
     fail('profile.deps.allow must be a non-empty array');
   }
 
   const offlineCache = expectObject(profile.offline_cache, 'profile.offline_cache');
+  if (staticBuild && Object.keys(offlineCache).length > 0) {
+    fail('profile.offline_cache must be empty for static profiles');
+  }
   for (const [name, version] of Object.entries(offlineCache)) {
     if (typeof version !== 'string' || !parseExactVersion(version)) {
       fail(`profile.offline_cache.${name} must be an exact X.Y.Z version`);
@@ -324,7 +340,13 @@ function validateProfileObject(profile) {
   const requiredFiles = expectStringList(staticChecks.required_files, 'profile.acceptance.static.required_files', {
     nonEmpty: true,
   });
-  if (!requiredFiles.includes('package.json')) fail('profile.acceptance.static.required_files must include package.json');
+  if (staticBuild) {
+    if (requiredFiles.includes('package.json')) {
+      fail('profile.acceptance.static.required_files must not include package.json for static profiles');
+    }
+  } else if (!requiredFiles.includes('package.json')) {
+    fail('profile.acceptance.static.required_files must include package.json');
+  }
   if (!requiredFiles.includes(entry)) fail(`profile.acceptance.static.required_files must include ${entry}`);
   for (const key of STATIC_ACCEPTANCE_KEYS) {
     if (key !== 'required_files') expectBoolean(staticChecks[key], `profile.acceptance.static.${key}`);
@@ -379,13 +401,52 @@ export function loadProfile(filePath = PROFILE_PATH) {
   return validateProfileObject(data);
 }
 
-export const PROFILE = Object.freeze(loadProfile());
-export const DEPENDENCY_POLICIES = new Map(
-  PROFILE.deps.allow.map((dep) => [
-    dep.name,
-    Object.freeze({ ...dep, pinned: PROFILE.offline_cache[dep.name] }),
-  ]),
-);
+export function listProfileFiles(profilesDir = PROFILES_DIR) {
+  return fs
+    .readdirSync(profilesDir)
+    .filter((name) => name.endsWith('.json'))
+    .sort();
+}
+
+export function loadProfiles(profilesDir = PROFILES_DIR) {
+  const loaded = new Map();
+  for (const file of listProfileFiles(profilesDir)) {
+    const profile = loadProfile(path.join(profilesDir, file));
+    const expectedId = path.basename(file, '.json');
+    if (profile.id !== expectedId) {
+      throw new ProfileValidationError(`profile id ${profile.id} does not match filename ${file}`);
+    }
+    if (loaded.has(profile.id)) throw new ProfileValidationError(`duplicate profile id: ${profile.id}`);
+    loaded.set(profile.id, Object.freeze(profile));
+  }
+  if (loaded.size === 0) throw new ProfileValidationError(`no profiles found in ${profilesDir}`);
+  return loaded;
+}
+
+export const PROFILES = loadProfiles();
+
+export function getProfile(profileId = DEFAULT_PROFILE_ID) {
+  const profile = PROFILES.get(profileId);
+  if (!profile) {
+    throw new ProfileValidationError(
+      `unknown profile id "${profileId}"; available: ${[...PROFILES.keys()].join(', ')}`,
+    );
+  }
+  return profile;
+}
+
+export const PROFILE = getProfile(DEFAULT_PROFILE_ID);
+
+export function dependencyPolicies(profile = PROFILE) {
+  return new Map(
+    profile.deps.allow.map((dep) => [
+      dep.name,
+      Object.freeze({ ...dep, pinned: profile.offline_cache[dep.name] }),
+    ]),
+  );
+}
+
+export const DEPENDENCY_POLICIES = dependencyPolicies(PROFILE);
 
 export function starterDependencies(profile = PROFILE) {
   const dependencies = {};

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
@@ -24,6 +25,77 @@ def _assert_no_cookie_or_cors(response: Any) -> None:
     assert "set-cookie" not in response.headers
     for name in response.headers:
         assert not name.lower().startswith("access-control-")
+
+
+def test_preview_and_publish_host_serve_l0_static_dist(provider_configured: str) -> None:
+    with TestClient(create_app()) as client:
+        project, headers, _cookie = bootstrap_project(client, name="L0 静态待办")
+        project_id = project["id"]
+        static_files = [
+            {
+                "path": "index.html",
+                "encoding": "utf8",
+                "content": (
+                    "<!doctype html><html lang='zh-CN'><head>"
+                    "<meta charset='utf-8'><title>待办清单</title>"
+                    "<link rel='stylesheet' href='./styles.css'></head>"
+                    "<body><main><h1>待办清单</h1><p>纯静态页面</p></main>"
+                    "<script type='module' src='./app.js'></script></body></html>"
+                ),
+            },
+            {
+                "path": "styles.css",
+                "encoding": "utf8",
+                "content": "body { margin: 0; }\n",
+            },
+            {
+                "path": "app.js",
+                "encoding": "utf8",
+                "content": "localStorage.setItem('todos', '[]');\n",
+            },
+            {
+                "path": "assets/logo.png",
+                "encoding": "base64",
+                "content": base64.b64encode(PNG_BYTES).decode("ascii"),
+            },
+        ]
+        version_id = insert_version(provider_configured, project_id, number=1)
+        insert_artifact(
+            provider_configured, project_id, version_id, files=static_files
+        )
+        preview = client.post(
+            f"/api/projects/{project_id}/versions/{version_id}/preview-link",
+            headers=headers,
+            json={"rotate": False},
+        )
+        assert preview.status_code == 200, preview.text
+        preview_host = f"pv-{preview.json()['preview_slug']}.{APP_DOMAIN}"
+        published = client.post(
+            f"/api/projects/{project_id}/publish",
+            headers=headers,
+            json={"version_id": version_id, "slug": "l0-static-todo"},
+        )
+        assert published.status_code == 200, published.text
+        publish_host = f"l0-static-todo.{APP_DOMAIN}"
+
+        for host in (preview_host, publish_host):
+            index = client.get("/", headers={"Host": host})
+            assert index.status_code == 200, index.text
+            assert "待办清单" in index.text
+            assert index.headers["content-type"].startswith("text/html")
+            assert index.headers["cache-control"] == "no-store"
+            css = client.get("/styles.css", headers={"Host": host})
+            assert css.status_code == 200, css.text
+            assert css.text == "body { margin: 0; }\n"
+            assert css.headers["content-type"].startswith("text/css")
+            js = client.get("/app.js", headers={"Host": host})
+            assert js.status_code == 200, js.text
+            assert "localStorage.setItem" in js.text
+            assert js.headers["content-type"].startswith("text/javascript")
+            png = client.get("/assets/logo.png", headers={"Host": host})
+            assert png.status_code == 200
+            assert png.content == PNG_BYTES
+            assert png.headers["content-type"] == "image/png"
 
 
 def test_preview_host_serves_dist_headers_and_caching(

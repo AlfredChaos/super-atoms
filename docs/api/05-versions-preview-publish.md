@@ -137,6 +137,7 @@
 
 - 创建新版本：`status="draft"`、`number=max+1`、`parent_version_id=源版本`、`branch=源版本.branch`、`source_type="manual_edit"`、`source_id=null`、`summary="手动编辑：{path}"`、`conversation_id` 取源版本会话（无则项目最早会话/空）；复制源版本 `files` 并替换 `path` 内容；复制 `entry_file`/`pages`；**不复制 artifacts**、`eval_score`/`eval_detail`/`verified_at` 为空、`preview_slug=null`。`projects.published_version_id` 不变。
 - 同事务写 `version.created` 事件；随后 enqueue worker 任务 `build_version`（manual_edit 模式，无 `build_id`/`ticket_id`）：`build_version` 构建 + 验证 → 硬规则 + Pip judge → 成功 `verified` / 失败 `failed`。
+- 手动编辑版本的档位（profile）**不来自草稿文件**：沿 `parent_version_id` 链取最近的带 `ticket_id` 的版本，用其 ticket 的 profile（显式 `mandate.profile_id` → pipeline 持久化的 `profile_id` → L1 默认）；链上没有任何 ticket 时，只允许对**已验证**（`status="verified"`）版本的文件做嗅探，未验证（`failed`/`draft`）父版本的文件不参与判定。因此编辑一个失败的 L0 版本仍按 `l0-static` 构建并返回中文 `dependency_not_allowed`，不会切到 npm/vite；失败的 L1 版本也不会被降级成 L0。
 - 验收成功：`version.status="verified"`、写 `version.updated`；更新会话 `current_version_id/current_branch`（写 `conversation.updated`）；若 `branch == project.default_branch` 更新 `projects.head_version_id`（写 `project.updated`）；**不改 `published_version_id`**。
 - 验收失败：`version.status="failed"`、写 `version.updated`；`eval_detail.error={code, message}` 与 `eval_detail.failures[]` 记录失败原因，`builds.error` 保留构建/验证错误；会话/项目 head/发布指针不变。
 - 客户端可订阅 SSE：`version.created`（新 draft 摘要）、`build.updated`（pending/running/passed/failed 与 error）、`version.updated`（draft 开始/verified/failed 摘要）；`run.step`/`bot.status` 记录 Pip 构建与验收步骤。收到后重取 `GET /api/versions/{id}` 或版本列表；不要用事件推断指针。

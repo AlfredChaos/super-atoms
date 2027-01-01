@@ -177,6 +177,39 @@ def test_build_payload_defaults_and_limits() -> None:
     assert custom["assets"] == [{"path": "public/assets/a.png"}]
 
 
+def test_build_payload_derives_and_overrides_profile_id() -> None:
+    class FakeVersion:
+        id = uuid.UUID("22222222-2222-2222-2222-222222222222")
+        entry_file = "index.html"
+        files: ClassVar[dict[str, str]] = {
+            "index.html": "<html>",
+            "package.json": "{}",
+        }
+
+    l1_payload = build_payload(version=FakeVersion(), build_id="b_1")
+    assert l1_payload["profile_id"] == "l1-react-vite-ts"
+
+    FakeVersion.files = {
+        "index.html": "<html>",
+        "styles.css": "body{}",
+        "app.js": "localStorage.setItem('k','v')",
+    }
+    l0_payload = build_payload(version=FakeVersion(), build_id="b_1")
+    assert l0_payload["profile_id"] == "l0-static"
+    assert l0_payload["entry_file"] == "index.html"
+
+    explicit = build_payload(
+        version=FakeVersion(), build_id="b_1", profile_id="l1-react-vite-ts"
+    )
+    assert explicit["profile_id"] == "l1-react-vite-ts"
+
+    dist, error = validate_dist(
+        {"files": [{"path": "index.html", "encoding": "utf8", "content": "<html>"}]},
+        profile_id="l0-static",
+    )
+    assert error is None and dist is not None and dist["file_count"] == 1
+
+
 def test_http_4xx_error_code_mapping_and_no_retry() -> None:
     cases = [
         (

@@ -15,7 +15,13 @@ from pathlib import Path
 from typing import Any
 
 from app.agent_runtime.tools import normalize_relative_path
-from app.domain.profile import ACTIVE_PROFILE, ALLOWED_DEPENDENCIES, ENTRY_FILE
+from app.domain.profile import (
+    ACTIVE_PROFILE,
+    ALLOWED_DEPENDENCIES,
+    DEFAULT_PROFILE_ID,
+    ENTRY_FILE,
+    get_profile,
+)
 
 # Sandbox dependency whitelist from the single-source profile (ADR-0021).
 SANDBOX_ALLOWED_DEPENDENCIES: frozenset[str] = ALLOWED_DEPENDENCIES
@@ -194,19 +200,94 @@ STARTER_FILES: dict[str, str] = {
     "tsconfig.node.json": TSCONFIG_NODE_JSON,
 }
 
+# L0 pure-static starter: no package.json, no TypeScript, no build step. All
+# references are local relative paths so dist copying and offline verify work.
+STATIC_INDEX_HTML = """<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Super Atoms App</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main id="app">
+      <h1>Super Atoms App</h1>
+      <p>这是一个纯静态 HTML/CSS/JS 应用；在聊天里描述你要实现的功能，Nova 会补全它。</p>
+    </main>
+    <!-- /sdk.js 由平台宿主提供：不要创建 public/sdk.js 或自己定义 window.atomsdb。
+         可按需使用 localStorage，或通过 /sdk.js 使用 window.atomsdb 键值存储：
+         await window.atomsdb.set("todos:1", row)
+         const rows = await window.atomsdb.list("todos:") -->
+    <script src="/sdk.js"></script>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
+"""
 
-def starter_files() -> dict[str, str]:
-    """Return a fresh copy of the starter file map."""
+STATIC_STYLES_CSS = """:root {
+  color-scheme: light;
+  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  background: #f7f3ec;
+  color: #2b2620;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+}
+
+#app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 48px 24px;
+}
+
+#app h1 {
+  font-size: 32px;
+  line-height: 1.2;
+  margin: 0 0 12px;
+}
+
+#app p {
+  font-size: 16px;
+  line-height: 1.6;
+  margin: 0;
+}
+"""
+
+STATIC_APP_JS = """// 纯静态脚本：可用 localStorage 或 window.atomsdb（/sdk.js）读写数据。
+document.documentElement.dataset.ready = 'true'
+"""
+
+STATIC_STARTER_FILES: dict[str, str] = {
+    ENTRY_FILE: STATIC_INDEX_HTML,
+    "styles.css": STATIC_STYLES_CSS,
+    "app.js": STATIC_APP_JS,
+}
+
+
+def starter_files(profile_id: str = DEFAULT_PROFILE_ID) -> dict[str, str]:
+    """Return a fresh copy of the starter file map for ``profile_id``."""
+    profile = get_profile(profile_id)
+    if profile["build"]["kind"] == "static":
+        return dict(STATIC_STARTER_FILES)
     return dict(STARTER_FILES)
 
 
-def write_starter(root: str | Path, *, overwrite: bool = False) -> list[str]:
+def write_starter(
+    root: str | Path, *, overwrite: bool = False, profile_id: str = DEFAULT_PROFILE_ID
+) -> list[str]:
     """Safely write starter files inside ``root``; returns written relative paths."""
     base = Path(root)
     base.mkdir(parents=True, exist_ok=True)
     base = base.resolve()
     written: list[str] = []
-    for raw_path, content in STARTER_FILES.items():
+    for raw_path, content in starter_files(profile_id).items():
         relative = normalize_relative_path(raw_path)
         target = base.joinpath(*relative.split("/"))
         parent = target.parent

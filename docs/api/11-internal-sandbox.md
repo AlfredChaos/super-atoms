@@ -24,6 +24,7 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
   "request_id": "bvr_...",
   "version_id": "v_...",
   "build_id": "b_...",
+  "profile_id": "l0-static",
   "entry_file": "index.html",
   "files": {
     "index.html": "<!doctype html>...",
@@ -53,13 +54,31 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 
 | 字段 | 说明 |
 |---|---|
-| `files` | 文本源文件 `path → utf8 content`；路径必须相对、规范化（禁止 `..`、绝对路径、空/反斜杠、隐藏保留路径）；≤200 文件、总量 ≤2MB（按 limits 可收紧）；必须含 `package.json`/`index.html`（starter 提供默认，Nova 可修改）；二进制不可放 `files` |
-| `assets` | 已烘焙进构建的二进制资产（Worker 从 AssetStore 读出）；`path` 在 `public/assets/...` 下；base64 编码；总数/总量按 limits；**不信任文件名**，由沙箱重新规范化 |
+| `profile_id` | 可选；`l1-react-vite-ts`（默认，L1 React + Vite，兼容省略该字段的旧请求）或 `l0-static`（L0 纯静态 HTML/CSS/JS，无 npm）；非字符串/未知值返回 400 `bad_request`（`details.supported` 列出可用 profile） |
+| `files` | 文本源文件 `path → utf8 content`；路径必须相对、规范化（禁止 `..`、绝对路径、空/反斜杠、隐藏保留路径）；≤200 文件、总量 ≤2MB（按 limits 可收紧）；L1 必须含 `package.json`/`index.html`，L0 必须含 `index.html`（L0 不含 `package.json`、npm 依赖或后端/构建文件）；二进制不可放 `files` |
+| `assets` | 已烘焙进构建的二进制资产（Worker 从 AssetStore 读出）；`path` 在 `public/assets/...` 下；base64 编码；总数/总量按 limits；**不信任文件名**，由沙箱重新规范化；L0 构建映射到 `dist/assets/...` |
 | `limits` | 可选；不得超过沙箱内置上限（取 `min(request, server_default)`）；`timeout_ms` 最大 120000 |
 | `options.capture_screenshot` | 是否返回首页截图（base64 PNG）；默认 false；worker 可按需开启 |
-| `package.json` | 依赖必须在白名单且版本被离线缓存覆盖；`npm install --offline --ignore-scripts` 只使用预装缓存；禁止 postinstall/任意脚本；禁止未授权依赖；未缓存版本在预检阶段 422 `dependency_not_allowed` |
+| `package.json` | 仅 L1：依赖必须在白名单且版本被离线缓存覆盖；`npm install --offline --ignore-scripts` 只使用预装缓存；禁止 postinstall/任意脚本；禁止未授权依赖；未缓存版本在预检阶段 422 `dependency_not_allowed` |
 
 允许依赖白名单由单一来源 profile `builder_sandbox/profiles/l1-react-vite-ts.json` 定义（ADR-0021 / CAP-3；新增 profile 步骤见 [`../../builder_sandbox/README.md`](../../builder_sandbox/README.md#profile-配置adr-0021cap-3)）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`。沙箱/Worker 拒绝白名单外的 dependencies/import，并拒绝未被离线缓存 pin 覆盖的版本（React 18 等）。
+
+**Profile 选择（ADR-0021 / CAP-3、CAP-4）**
+
+| `profile_id` | 档位/形态 | 必需文件 | 构建行为 |
+|---|---|---|---|
+| `l0-static` | L0 纯静态 HTML/CSS/JS | `index.html` | **不执行 `npm install` / `vite build`**；直接复制静态文件到 `dist`（`public/...` 映射到 `dist/...`，`assets` 的 `public/assets/...` 映射到 `dist/assets/...`）；构建日志无 npm 输出 |
+| `l1-react-vite-ts`（默认） | L1 React + Vite + TS | `package.json`、`index.html` | 离线安装 + `tsc -b && vite build`（原有行为不变） |
+
+L0 纯静态契约与中文可操作错误（错误码与字段结构保持不变）：
+
+- 缺少根目录 `index.html`：422 `path_invalid`，`message` 提示在根目录添加 `index.html` 并用相对路径引用本地 CSS/JS，`details.missing` 列出缺失文件。
+- 非法文件/素材路径（路径穿越、绝对路径、隐藏路径、`node_modules/`、`dist/`、素材不在 `public/assets/` 下）：422 `path_invalid`，中文 `message` 说明原因与修正方式，`details = {path, reason}`。
+- 文件数/源码大小/素材数/素材大小超限（请求预检）：413 `limits_exceeded`，中文 `message` + `details = {actual?, limit, field}`；L0 `dist` 文件数/大小超限：HTTP 200 `status:"failed"`、`build.error.code:"limits_exceeded"`、`details = {field, actual, limit, stage:"dist"}`。
+- 整个 HTTP 请求体超过服务器级 `max_body_bytes`：413 `limits_exceeded`，英文 `message`（`request body exceeds N bytes`），与档位无关。该检查在解析请求体、读取 `profile_id` 之前执行，因此无法按档位给中文文案；当前两档位的 `max_body_bytes` 相同（40 MiB）。
+- L0 请求携带 `package.json`/npm 锁文件、后端/服务端文件（如 `server.py`/`requirements.txt`）、TS/JSX/Vue 文件，或导入非白名单/Node 内置模块：422 `dependency_not_allowed`，中文 `message` 说明 L0 仅支持纯静态 HTML/CSS/JS、后端/API 或 SSR 需要更高档位；`details` 保持 `{rejected, allowed}` 或 `{path, reason, allowed}` / `{disallowed, allowed}`。
+- 页面验证硬错误：HTTP 200 `status:"failed"`、`error.code:"verify_failed"`、`details:{console_errors,page_errors,failed_requests}`（计数不变）；L0 的中文 `message` 会给出 console/page 报错、失败资源请求与空 DOM 的可操作修复提示。L0 的 `acceptance.playwright.require_dom_content=true` 在沙箱阶段生效：DOM 标题或正文为空也计为硬错误（`status:"failed"`）；L1 仍保持原有沙箱契约（空 DOM 由 Pip 硬规则拦截）。
+- L0 不要求 `/sdk.js` 或 `window.atomsdb` 调用（可使用 `localStorage`，也可按需通过平台宿主 `/sdk.js` 使用 atomsdb）；`verify` 的 `/sdk.js` stub 规则对 L0 同样适用。
 
 **成功响应（200；即使构建失败也返回结构化结果）**
 
@@ -141,9 +160,9 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 
 - 请求级预检错误返回 HTTP 4xx，body 为 `{"error":{"code","message","details"?},"request_id": string|null}`：400 `bad_request`（JSON 非法、字段类型错误、`content-type` 非 `application/json`）、413 `limits_exceeded`（请求体/files/assets 超限）、422 `path_invalid` / `dependency_not_allowed`（路径、必填文件、依赖校验）。
 - 构建阶段失败（`build_failed`、`timeout`、构建后 `dist` 超限 `limits_exceeded`）返回 HTTP 200：`status:"failed"`，`build.status:"failed"`，`build.error:{code,message,details}`，`dist:null`，`verify:null`，顶层 `error:null`。
-- 页面验证硬错误（`console_errors`、`page_errors`、`failed_requests` 任一非空）返回 HTTP 200：`status:"failed"`，`build.status:"passed"` 且 `build.error:null`，`verify` 完整返回，顶层 `error:{code:"verify_failed",message,details:{console_errors,page_errors,failed_requests}}`（数字为计数）。
+- 页面验证硬错误（`console_errors`、`page_errors`、`failed_requests` 任一非空；L0 静态 profile 另含 DOM 标题/正文为空）返回 HTTP 200：`status:"failed"`，`build.status:"passed"` 且 `build.error:null`，`verify` 完整返回，顶层 `error:{code:"verify_failed",message,details:{console_errors,page_errors,failed_requests}}`（数字为计数；L0 的 `message` 为中文可操作提示）。
 - 沙箱内部错误返回 HTTP 500：`{"error":{"code":"internal_error","message",...},"request_id"}`。
-- `timeout_ms` 覆盖沙箱内 `npm install --offline --ignore-scripts` + `npm run build`；页面验证有独立的固定 30s 上限，不占用 `timeout_ms`。worker/网关侧的整体超时（`BUILDER_SANDBOX_TIMEOUT_SECONDS`，默认 160s）与 504 仍按前文规则判定。
+- `timeout_ms` 覆盖沙箱内构建阶段（L1 的 `npm install --offline --ignore-scripts` + `npm run build`；L0 的静态文件复制与 dist 收集）；页面验证有独立的固定 30s 上限，不占用 `timeout_ms`。worker/网关侧的整体超时（`BUILDER_SANDBOX_TIMEOUT_SECONDS`，默认 160s）与 504 仍按前文规则判定。
 - `verify` 条目形态：
   - `console_errors[]`：`{type:"error", text, location}`。
   - `page_errors[]`：`{message, stack|null}`（`stack` 去掉本地 `http://127.0.0.1:<port>` 前缀）。
@@ -155,13 +174,14 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 
 ### 4.2 请求校验、白名单与默认值（T0 冻结）
 
-- `entry_file` 取自 profile 的 `entry`（当前 `l1-react-vite-ts` 为 `index.html`）；`files` 必须包含 `package.json` 与 profile `entry`（即 `acceptance.static.required_files`）；构建产物必须包含 `build.required_output`（当前 `dist/index.html`）。
+- `profile_id` 可选，缺省 `l1-react-vite-ts`；沙箱启动时加载并校验 `profiles/*.json` 全部 profile（`build.kind` 为 `vite` 或 `static`，L0 无 `command`/`scripts`/依赖/缓存，L1 保持原有字段与约束）。未知或非字符串 `profile_id` 返回 400 `bad_request` 并在 `details.supported` 列出可用 profile。
+- `entry_file` 取自 profile 的 `entry`（L0/L1 均为 `index.html`）；`files` 必须包含 profile `acceptance.static.required_files`（L1 为 `package.json` + `index.html`，L0 仅 `index.html`）；构建产物必须包含 profile `build.required_output`（当前 `dist/index.html`）。L0 若出现 `package.json`/npm 锁文件、服务端/构建配置文件或 TS/JSX/Vue 文件，在预检阶段返回 422 `dependency_not_allowed`。
 - `files` 路径拒绝绝对路径、`.`、`..`、反斜杠、控制字符、空段、隐藏段（`.` 开头）、`node_modules/`、`dist/`；`public/assets/...` 只能通过 `assets` 数组提交。
 - `assets[].path` 必须位于 `public/assets/...`；base64 严格校验；解码后字节数计入 `max_assets_bytes`；路径穿越、路径冲突或越界返回 422 `path_invalid`。
 - `package.json` 校验（profile 驱动）：dependencies/devDependencies/optionalDependencies/peerDependencies 的包名必须在白名单内；版本 specifier 只接受简单 semver（精确、`^`、`~`、`>=`、`<=`、`>`、`<`、x-range 如 `19.x`/`*`；拒绝 prerelease、`npm:` alias、git/file/http URL、dist-tag、hyphen/复合区间）；**请求区间必须覆盖缓存中的精确 pin**（可接受版本 = 白名单 ∩ `offline_cache`），否则预检阶段返回 HTTP 422 `dependency_not_allowed`，`details = {rejected:[{name, requested, reason, cached_version, accepted_range, suggestion}], allowed:[...]}`（例如 `react@^18.2.0` → `cached_version:"19.3.1"`、`suggestion:"react@19.3.1"`），不进入 `npm install --offline`；通过校验的依赖在清洗后的 `package.json` 中改写为缓存精确 pin，保证无 lockfile 的离线解析确定性。拒绝 `workspaces`、`overrides`、`resolutions`、`bundleDependencies`/`bundledDependencies`；`scripts` 被忽略并重写为 profile 的固定脚本 `{dev:"vite", build:"tsc -b && vite build", preview:"vite preview"}`，不执行请求自带脚本。
-- 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
+- 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单（L0 白名单为空，任何裸 import 都返回 422 `dependency_not_allowed`）。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
 - 源文件（JS/TS，含 `vite.config.ts` 等构建配置）静态危险 API 拦截（W10-FIX-D / S-01）：`process.getBuiltinModule`（`getBuiltin*`/`BuiltinModule`）、`process.binding`/`_linkedBinding`/`dlopen`/`mainModule`、`createRequire`、`child_process`、非字面量动态 `import()`/`require()`、`node:*` 字面量 → HTTP 422 `dependency_not_allowed`，`details.disallowed_apis` 列出 `{file, api}`。这是尽力而为的纵深防御（字符串拼接/混淆仍可能绕过），不能替代进程/uid 隔离。
-- 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`，以及 `offline_cache` 定义的精确缓存版本；全部单一来源定义在 `builder_sandbox/profiles/l1-react-vite-ts.json`（沙箱、Pip、Nova prompt/starter、worker、warm-cache 校验共用；`fixtures/warm/package.json` 与 `package-lock.json` 是预热/测试锁版的镜像 fixture，与 profile 的一致性由测试保证）。离线缓存应包含白名单内全部依赖；**用户请求了缓存未覆盖的版本**在预检阶段 422 `dependency_not_allowed`（`details.rejected[]` 带 `name`/`requested`/`cached_version`/`accepted_range`/`suggestion`），只有缓存/镜像本身缺包或损坏才在 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
+- 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`，以及 `offline_cache` 定义的精确缓存版本；全部单一来源定义在 `builder_sandbox/profiles/l1-react-vite-ts.json`（沙箱、Pip、Nova prompt/starter、worker、warm-cache 校验共用；`fixtures/warm/package.json` 与 `package-lock.json` 是预热/测试锁版的镜像 fixture，与 profile 的一致性由测试保证）。L0 纯静态 profile 为 `builder_sandbox/profiles/l0-static.json`（`deps.allow=[]`、`offline_cache={}`、`build.kind=static`）。离线缓存应包含白名单内全部依赖；**用户请求了缓存未覆盖的版本**在预检阶段 422 `dependency_not_allowed`（`details.rejected[]` 带 `name`/`requested`/`cached_version`/`accepted_range`/`suggestion`），只有缓存/镜像本身缺包或损坏才在 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
 - `limits` 取 `min(request, server_default)`；默认值：`max_files=200`、`max_source_bytes=2097152`、`max_dist_bytes=10485760`、`max_dist_files=500`、`timeout_ms=120000`、`max_assets_bytes=20971520`、`max_assets=30`、请求体上限 `41943040` 字节（40MB）。`dist` 文件数与总大小在构建完成后收集产物时校验。
 - 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。
 

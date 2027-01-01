@@ -234,7 +234,7 @@ def test_sandbox_runtime_image_and_source_have_no_secret_env() -> None:
         "SANDBOX_TMP_ROOT",
     }
 
-    # Worker -> sandbox request payload contains only version files/assets/limits,
+    # Worker -> sandbox request payload contains only version files/assets/limits/profile,
     # never environment secrets or DB credentials.
     version = SimpleNamespace(
         id="00000000-0000-0000-0000-000000000001",
@@ -251,12 +251,14 @@ def test_sandbox_runtime_image_and_source_have_no_secret_env() -> None:
         "request_id",
         "version_id",
         "build_id",
+        "profile_id",
         "entry_file",
         "files",
         "assets",
         "limits",
         "options",
     }
+    assert payload["profile_id"] == "l1-react-vite-ts"
     rendered = repr(payload)
     for forbidden in ("DATABASE_URL", "API_KEY", "SECRET", "SA_OWNER", "sk-"):
         assert forbidden not in rendered

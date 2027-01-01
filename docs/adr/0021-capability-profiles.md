@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile**）。当前已实现的能力只有 **L1 React 静态模板** 一种，单一来源为 `builder_sandbox/profiles/l1-react-vite-ts.json`；沙箱、Pip、Nova/starter、worker limits 与 warm-cache 校验均读取该文件。L0、Vue、L2 PWA、L3 平台动作、L4 托管后端仍为**计划，未实现**；入口能力路由（CAP-2 / #160）也尚未实现。
+Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile，CAP-4 已落地 L0 纯静态 profile**）。当前已实现两种能力：**L0 纯静态 HTML/CSS/JS**（`builder_sandbox/profiles/l0-static.json`，无 npm 构建）与 **L1 React 静态模板**（`builder_sandbox/profiles/l1-react-vite-ts.json`，默认 profile）；沙箱、Pip、Nova/starter、worker limits 与 warm-cache 校验均读取对应 profile 文件。Vue、L2 PWA、L3 平台动作、L4 托管后端仍为**计划，未实现**；入口能力路由（CAP-2 / #160）也尚未实现。
 
 对应 [GitHub #159](https://github.com/AlfredChaos/super-atoms/issues/159)（CAP-1），隶属 [Epic #158](https://github.com/AlfredChaos/super-atoms/issues/158)。资源配额与生命周期见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md)（[GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)）。相关文档：[`../engineering/limits.md`](../engineering/limits.md)、[`../architecture/README.md`](../architecture/README.md)、[ADR 索引](README.md)。
 
@@ -21,7 +21,7 @@ Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile**）
 
 | 档位 | 用户能做什么 | 支持的应用形态 | 运行时类型 | 依赖范围 | 当前状态 |
 |---|---|---|---|---|---|
-| **L0 纯静态** | HTML/CSS/JS 单页、落地页、文档、小游戏 | 静态站点 / 单页 | `static` | 不走 npm；不允许第三方包 | 计划（CAP-4 / #162） |
+| **L0 纯静态** | HTML/CSS/JS 单页、落地页、文档、小游戏 | 静态站点 / 单页 | `static` | 不走 npm；不允许第三方包 | **已实现**（CAP-4 / #162） |
 | **L1 多栈静态 SPA** | React（现可用）、Vue 3；后续按需求增加 Svelte/Preact | SPA / 静态站点 | `static` | profile 白名单包 + 预热离线缓存（版本必须被缓存覆盖） | **React 已实现**；Vue 计划（CAP-5 / #163） |
 | **L2 PWA** | 可安装到手机主屏、离线壳的 Web 应用 | PWA | `static` | 同 L1，另加 manifest / service worker / icons 校验 | 计划（CAP-6 / #164） |
 | **L3 平台服务端能力** | 数据 CRUD、定时、Webhook、连接器/LLM 调用 | 复用 atomsdb / schedules / inbox / Composio 的受控动作 | `function`（请求级执行） | 平台动作白名单；不运行用户任意包 | 计划（CAP-7 / #165） |
@@ -43,9 +43,9 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 | `status` | 生命周期状态：`implemented` 或 `planned` | 入口能力路由（CAP-2，未实现）只放行 `implemented` 的 profile；`planned` 只用于能力矩阵展示与拒绝/替代提示 |
 | `app_shapes` | 支持的应用形态（如 `spa`、`static-site`、`pwa`、`platform-actions`、`managed-backend`） | 入口路由据此判定是否接单 |
 | `runtime` | 运行时类型：`static` / `function` / `container` | 决定托管方式、生命周期与配额（见 `capability-lifecycle.md`） |
-| `entry` | 入口文件（当前 L1 React 为 `index.html`；L3/L4 为入口路由规则，计划） | 必须存在于 `acceptance.static.required_files`；沙箱要求请求 `entry_file` 等于该值 |
-| `build` | 构建契约对象：`command`、`scripts`、`output_dir`、`required_output`（如 `dist/index.html`） | `scripts.build` 必须等于 `command`；`required_output` 必须在 `output_dir` 内；用户 `scripts` 被忽略并重写为 `build.scripts`；产物大小/文件数上限由 `limits` 控制 |
-| `deps` | 依赖白名单与版本约束：`version_policy: "semver-only"`，`allow` 为 `{name, range, starter?: {section, range}}` **对象数组**（不是字符串数组） | package.json 与裸 `import` 都在白名单内；每个 `range`（及可选 `starter.range`）必须覆盖 `offline_cache` 中同名 pin；只接受简单 semver（精确、`^`、`~`、`>=`、`<=`、`>`、`<`、x-range 如 `19.x`/`*`），拒绝 prerelease、`npm:` alias、git/file/URL、dist-tag、workspaces/overrides；**可接受版本 = 白名单 ∩ `offline_cache` pin**，未被缓存覆盖的版本在校验/预检阶段 422 `dependency_not_allowed`，覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin |
+| `entry` | 入口文件（L0/L1 当前均为 `index.html`；L3/L4 为入口路由规则，计划） | 必须存在于 `acceptance.static.required_files`；沙箱要求请求 `entry_file` 等于该值 |
+| `build` | 构建契约对象：`kind`（`vite` 或 `static`）、`output_dir`、`required_output`（如 `dist/index.html`）；`vite` 另有 `command`、`scripts` | `kind` 必填；`required_output` 必须在 `output_dir` 内且包含 `${output_dir}/${entry}`；`vite` 要求 `scripts.build` 等于 `command`，用户 `scripts` 被忽略并重写为 `build.scripts`；`static` 禁止声明 `command`/`scripts`，沙箱不执行 npm install/build，直接把静态文件复制到 `dist`；产物大小/文件数上限由 `limits` 控制 |
+| `deps` | 依赖白名单与版本约束：`version_policy: "semver-only"`，`allow` 为 `{name, range, starter?: {section, range}}` **对象数组**（不是字符串数组）；`static` profile 的 `allow` 与 `offline_cache` 必须为空 | package.json 与裸 `import` 都在白名单内；每个 `range`（及可选 `starter.range`）必须覆盖 `offline_cache` 中同名 pin；只接受简单 semver（精确、`^`、`~`、`>=`、`<=`、`>`、`<`、x-range 如 `19.x`/`*`），拒绝 prerelease、`npm:` alias、git/file/URL、dist-tag、workspaces/overrides；**可接受版本 = 白名单 ∩ `offline_cache` pin**，未被缓存覆盖的版本在校验/预检阶段 422 `dependency_not_allowed`，覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin |
 | `offline_cache` | 预热缓存集合：预装到沙箱的每个包与精确锁定版本（`X.Y.Z`）；**单一来源是 profile 文件的 `offline_cache`**，`builder_sandbox/fixtures/warm/package.json` 与 `package-lock.json` 是镜像/测试 fixture 的镜像校验对象 | 与 `deps.allow` 的包集合必须完全一致且每个 pin 被对应 range 覆盖；一致性与 lockfile 覆盖由 Node/Python 测试校验；缓存缺包/损坏属于镜像或基础设施故障（`build_failed`，install 阶段），不属于用户错误 |
 | `acceptance` | 验收检查契约（**JSON 对象，不是字符串列表**）：`static.required_files`、`static.sdk_script_in_index`、`static.atomsdb_calls_required`、`build.dist_limits`、`playwright.fail_on_console_errors` / `fail_on_page_errors` / `fail_on_failed_requests` / `require_dom_content` | 严格校验键集合与布尔类型；只保留被沙箱/Pip/verify 实际消费的字段；路径规则、白名单、危险 API、离线安装、断网/WebSocket 阻断等基线安全项是固定不变量，不作为 profile 开关；未通过的版本不能成为 `verified` |
 | `limits` | 资源限制：`max_body_bytes`、`max_files`、`max_source_bytes`、`max_source_file_bytes`、`max_dist_bytes`、`max_dist_files`、`timeout_ms`、`verify_timeout_ms`、`sandbox_concurrency`、`max_assets`、`max_assets_bytes` | 取 `min(request, 全局/服务端上限)`；超限结构化拒绝；`max_source_file_bytes <= max_source_bytes` |
@@ -56,9 +56,9 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 | 消费方 | 使用的 profile 字段 | 作用 |
 |---|---|---|
 | 入口能力路由（Milo，CAP-2 / #160，未实现） | `tier`、`display_name`、`app_shapes`、`status` | 接单前把请求路由到 `implemented` 的 profile；不支持时明确拒绝或给替代方案 |
-| Nova / starter | `display_name`、`deps`、`build`、`entry`、`limits` | 提示词与 starter 模板不越出白名单、入口与构建脚本约定；starter 依赖范围取自 `starter.range` |
-| Pip | `deps`、`offline_cache`（经 pin 映射）、`build`、`entry`、`acceptance`、`limits` | 硬规则校验与沙箱一致：依赖白名单/缓存覆盖、入口/必需产物、dist 限额、页面/atomsdb 验收 |
-| builder-sandbox | `deps`、`offline_cache`、`build`、`entry`、`acceptance`、`limits`、`security` | 白名单与缓存覆盖预检、canonical scripts、路径/大小校验、Playwright 验收标志；启动时校验 profile schema/一致性 |
+| Nova / starter | `display_name`、`build.kind`、`deps`、`build`、`entry`、`limits` | 提示词与 starter 模板不越出白名单、入口与构建脚本约定；`l0-static` 使用无 `package.json` 的纯静态 starter 并禁止后端/SSR；L1 starter 依赖范围取自 `starter.range` |
+| Pip | `build.kind`、`deps`、`offline_cache`（经 pin 映射）、`build`、`entry`、`acceptance`、`limits` | 硬规则校验与沙箱一致：L0 要求 `index.html` 与纯静态文件并拒绝 `package.json`/后端代码；L1 校验依赖白名单/缓存覆盖；两者共用入口/必需产物、dist 限额、页面/atomsdb 验收 |
+| builder-sandbox | `profiles/*.json` 全部；请求可选 `profile_id`（默认 L1） | 白名单与缓存覆盖预检、L0 静态复制路径（无 npm）/L1 canonical scripts、路径/大小校验、Playwright 验收标志；启动时校验全部 profile schema/一致性 |
 | 验收（Playwright / PWA / API） | `acceptance` | 当前 Playwright/静态检查已消费；PWA/API 检查为计划项 |
 | 托管与运行宿主 | `runtime`、`limits`、`security` | 静态托管 / 函数 / 容器运行方式与生命周期 |
 
@@ -66,6 +66,7 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 
 - 请求进入 Milo 后，由能力路由（CAP-2，未实现）把技术栈和产品形态映射到 profile 或判定为不支持；**不支持的请求不创建版本、不进入 Nova 构建与修复循环**。
 - 支持的请求按 profile 派发；对计划中但未实现的档位（如当前 Vue、PWA、L3、L4），入口明确说明尚未支持并给出可替代路径（如用 L1 静态实现、导出源码），而不是接单后失败。
+- CAP-4 在 CAP-2 落地前提供最小 profile 传播：沙箱请求可显式带 `profile_id`（`l0-static`/`l1-react-vite-ts`，缺省 L1）；worker 按版本文件推导 profile（`package.json`/TS/Vite 标记 → L1，纯 HTML/CSS/JS → L0），Nova starter 对明确要求纯静态/无框架/localStorage 的任务使用 L0 starter（不带 `package.json`/TS 文件）。
 - 构建与验收都以 profile 为准；**实际可接受版本 = `deps` 白名单 ∩ `offline_cache` 锁定版本**。包名不在白名单、specifier 超出简单 semver 子集、或请求范围未覆盖缓存 pin 的依赖，在校验/预检阶段（构建前）返回 422 `dependency_not_allowed`，`details.rejected[]` 给出 `name`、`requested`、`reason`、`cached_version`、`accepted_range`、`suggestion`（例如 `react@^18.2.0` → `cached_version: "19.3.1"`、`suggestion: "react@19.3.1"`）；不启动构建，不进入修复轮。覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin，保证无 lockfile 的离线安装确定性。`npm install --offline` 失败只用于缓存/镜像损坏等基础设施故障，不再作为版本校验手段。
 
 ### 4. 安全默认（所有档位）
@@ -83,9 +84,49 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 - **不做任意 pip / npm**；依赖必须在 profile 白名单内并进入预热缓存。
 - **不开放出网**；需要第三方能力时通过平台连接器/受控动作。
 
-### 6. 配置示例（当前 L1 React profile 已落地）
+### 6. 配置示例（当前 L0 纯静态与 L1 React profile 已落地）
 
-真实文件是 JSON：`builder_sandbox/profiles/l1-react-vite-ts.json`（加载/校验见 `builder_sandbox/lib/profile.js` 与 `app/domain/profile.py`）。以下为当前完整结构（与真实文件字段一致；真实值以文件为准）：
+真实文件是 JSON：`builder_sandbox/profiles/l0-static.json` 与 `builder_sandbox/profiles/l1-react-vite-ts.json`（加载/校验见 `builder_sandbox/lib/profile.js` 与 `app/domain/profile.py`，两个加载器启动时加载并校验 `profiles/*.json`）。
+
+L0 纯静态 profile 的关键结构（完整文件见 `builder_sandbox/profiles/l0-static.json`）：
+
+```json
+{
+  "schema_version": 1,
+  "id": "l0-static",
+  "display_name": "纯静态 HTML/CSS/JS",
+  "tier": "L0",
+  "status": "implemented",
+  "app_shapes": ["static-site", "spa"],
+  "runtime": "static",
+  "entry": "index.html",
+  "build": {
+    "kind": "static",
+    "output_dir": "dist",
+    "required_output": ["dist/index.html"]
+  },
+  "deps": {"version_policy": "semver-only", "allow": []},
+  "offline_cache": {},
+  "acceptance": {
+    "static": {
+      "required_files": ["index.html"],
+      "sdk_script_in_index": false,
+      "atomsdb_calls_required": false
+    },
+    "build": {"dist_limits": true},
+    "playwright": {
+      "fail_on_console_errors": true,
+      "fail_on_page_errors": true,
+      "fail_on_failed_requests": true,
+      "require_dom_content": true
+    }
+  },
+  "limits": {"同 L1 React 默认值": "..."},
+  "security": {"同 L1 React 安全默认": "..."}
+}
+```
+
+L1 React profile 的完整结构（与真实文件字段一致；真实值以文件为准）：
 
 ```json
 {
@@ -98,6 +139,7 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
   "runtime": "static",
   "entry": "index.html",
   "build": {
+    "kind": "vite",
     "command": "tsc -b && vite build",
     "output_dir": "dist",
     "required_output": ["dist/index.html"],
@@ -223,7 +265,7 @@ limits: 同 L1 React 默认值
 security: 同 L1 React 安全默认
 ```
 
-> **实现状态（CAP-3 / #161）**：当前 `builder_sandbox/profiles/l1-react-vite-ts.json` 已落地并驱动沙箱预检/安装/构建/验证、Pip 硬规则、Nova/starter 与 warm-cache 校验。请求范围未覆盖缓存 pin 时在预检阶段返回 422 `dependency_not_allowed`（`details.rejected[]` 含 `cached_version`/`accepted_range`/`suggestion`），覆盖 pin 的区间改写为精确 pin，不再等到 `npm install --offline` 才以 `build_failed`（`ENOTCACHED`）失败。L0/Vue/PWA/L3/L4 与入口能力路由（CAP-2）仍未实现。
+> **实现状态（CAP-3 / #161 与 CAP-4 / #162）**：`builder_sandbox/profiles/l1-react-vite-ts.json` 继续驱动 L1 沙箱预检/安装/构建/验证、Pip 硬规则、Nova/starter 与 warm-cache 校验；请求范围未覆盖缓存 pin 时在预检阶段返回 422 `dependency_not_allowed`（`details.rejected[]` 含 `cached_version`/`accepted_range`/`suggestion`），覆盖 pin 的区间改写为精确 pin。`builder_sandbox/profiles/l0-static.json` 驱动 L0 纯静态路径：沙箱跳过 `npm install`/`vite build` 直接复制静态文件到 `dist`，Pip/Nova 按 `build.kind=static` 使用纯静态验收/提示词/无 `package.json` starter，并对 `package.json`、npm 依赖与后端/SSR 代码给出中文可操作拒绝。Vue/PWA/L3/L4 与入口能力路由（CAP-2）仍未实现。
 
 ## Consequences
 
@@ -235,7 +277,7 @@ security: 同 L1 React 安全默认
 
 **更难 / 需承担**
 
-- CAP-3 已完成 L1 React 的收敛；新增 profile 或修改 profile 仍须同步准备离线缓存/fixture、更新活动 profile 常量并回归验证，且入口能力路由（CAP-2）尚未实现。
+- CAP-3 已完成 L1 React 的收敛，CAP-4 已按同一契约接入 L0 纯静态（`build.kind=static`）；新增带 npm 依赖的 profile 仍须准备离线缓存/fixture 并回归验证，且入口能力路由（CAP-2）尚未实现。
 - 每个新 profile 都要准备离线缓存并随镜像发布，镜像体积与构建时间上升；缓存版本升级需要回归验收。
 - 能力路由本身可能误判（把支持栈拒掉或把不支持栈放进来），需要 Eval 覆盖与可回退的拒绝文案。
 - profile 与资源配额耦合：L3/L4 的 `function`/`container` 档位必须先有配额、休眠/唤醒与 GC（[#168](https://github.com/AlfredChaos/super-atoms/issues/168)），否则不能开放。
@@ -253,11 +295,11 @@ security: 同 L1 React 安全默认
 
 | 项 | 状态 |
 |---|---|
-| L1 React（当前唯一实现） | 已实现；单一来源 profile `builder_sandbox/profiles/l1-react-vite-ts.json`（web/worker 与 sandbox 镜像均内置该文件） |
+| L1 React（默认 profile） | 已实现；单一来源 profile `builder_sandbox/profiles/l1-react-vite-ts.json`（web/worker 与 sandbox 镜像均内置该文件） |
 | 入口能力路由（CAP-2 / #160） | 未实现 |
 | 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 已实现：预检阶段 422 `dependency_not_allowed`（`cached_version`/`accepted_range`/`suggestion`），覆盖 pin 的区间改写为精确 pin，见 [`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md) §4.2 |
 | 沙箱与验收 profile 化（CAP-3 / #161） | 已实现（沙箱、Pip 硬规则、Nova/Starter、worker limits、warm 缓存与测试均按 profile 加载） |
-| L0 纯静态（CAP-4 / #162） | 未实现 |
+| L0 纯静态（CAP-4 / #162） | 已实现；单一来源 profile `builder_sandbox/profiles/l0-static.json`（无 npm 静态构建/验证、Pip/Nova 规则、中文错误提示与 starter） |
 | L1 Vue 3（CAP-5 / #163） | 未实现 |
 | L2 PWA（CAP-6 / #164） | 未实现 |
 | L3 平台服务端动作（CAP-7 / #165） | 未实现 |

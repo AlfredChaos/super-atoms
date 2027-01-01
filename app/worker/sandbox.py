@@ -20,11 +20,13 @@ from typing import Any
 
 import httpx
 
-from app.domain.pip import DIST_LIMITS, is_safe_relative_path
+from app.domain.pip import is_safe_relative_path
 from app.domain.profile import (
-    ENTRY_FILE,
+    DEFAULT_PROFILE_ID,
     SANDBOX_HTTP_TIMEOUT_SECONDS,
     SANDBOX_REQUEST_LIMITS,
+    get_profile,
+    profile_for_files,
 )
 
 DEFAULT_BASE_URL = "http://builder-sandbox.super-atoms.svc.cluster.local:8080"
@@ -70,6 +72,7 @@ def build_payload(
     request_id: str | None = None,
     assets: list[dict[str, Any]] | None = None,
     capture_screenshot: bool = False,
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
     """Build the docs/api/11 request body for ``POST /internal/build-and-verify``."""
     raw_files = getattr(version, "files", None)
@@ -78,14 +81,18 @@ def build_payload(
         if isinstance(raw_files, dict)
         else {}
     )
+    resolved_profile_id = profile_id or profile_for_files(files)["id"]
+    profile = get_profile(resolved_profile_id)
+    profile_defaults = {key: int(profile["limits"][key]) for key in DEFAULT_LIMITS}
     return {
         "request_id": request_id or f"bvr_{uuid.uuid4().hex[:16]}",
         "version_id": str(getattr(version, "id", version)),
         "build_id": str(build_id),
-        "entry_file": str(getattr(version, "entry_file", None) or ENTRY_FILE),
+        "profile_id": profile["id"],
+        "entry_file": str(getattr(version, "entry_file", None) or profile["entry"]),
         "files": files,
         "assets": list(assets or []),
-        "limits": dict(limits or DEFAULT_LIMITS),
+        "limits": dict(limits or profile_defaults),
         "options": {"capture_screenshot": bool(capture_screenshot)},
     }
 
@@ -191,12 +198,14 @@ def _normalize_verify(raw: Any) -> dict[str, Any] | None:
 
 
 def validate_dist(
-    raw: Any, *, limits: dict[str, int] | None = None
+    raw: Any, *, limits: dict[str, int] | None = None, profile_id: str | None = None
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """Validate/normalize sandbox ``dist``; returns ``(dist, error)``."""
+    profile = get_profile(profile_id or DEFAULT_PROFILE_ID)
     active_limits = limits or DEFAULT_LIMITS
-    max_files = int(active_limits.get("max_dist_files", DIST_LIMITS["max_dist_files"]))
-    max_bytes = int(active_limits.get("max_dist_bytes", DIST_LIMITS["max_dist_bytes"]))
+    profile_limits = profile["limits"]
+    max_files = int(active_limits.get("max_dist_files", profile_limits["max_dist_files"]))
+    max_bytes = int(active_limits.get("max_dist_bytes", profile_limits["max_dist_bytes"]))
     if not isinstance(raw, dict):
         return None, {
             "code": "build_failed",
@@ -261,10 +270,11 @@ def validate_dist(
                 "code": "limits_exceeded",
                 "message": f"dist 总大小超过上限 {max_bytes} 字节",
             }
-    if ENTRY_FILE not in seen:
+    entry_file = str(profile["entry"])
+    if entry_file not in seen:
         return None, {
             "code": "build_failed",
-            "message": f"dist 缺少 {ENTRY_FILE}",
+            "message": f"dist 缺少 {entry_file}",
         }
     return {
         "files": normalized,

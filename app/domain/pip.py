@@ -13,19 +13,22 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import PurePosixPath
 from typing import Any
 
+from app.domain.profile import ACTIVE_PROFILE as ACTIVE_PROFILE
+from app.domain.profile import ALLOWED_DEPENDENCIES as ALLOWED_DEPENDENCIES
 from app.domain.profile import (
-    ACTIVE_PROFILE,
     DEPENDENCY_POLICIES,
-    DIST_LIMITS,
-    ENTRY_FILE,
-    MAX_SOURCE_FILE_BYTES,
-    SOURCE_LIMITS,
     SpecifierError,
+    get_profile,
+    profile_for_files,
     specifier_covers,
 )
-from app.domain.profile import ALLOWED_DEPENDENCIES as ALLOWED_DEPENDENCIES
+from app.domain.profile import DIST_LIMITS as DIST_LIMITS
+from app.domain.profile import ENTRY_FILE as ENTRY_FILE
+from app.domain.profile import MAX_SOURCE_FILE_BYTES as MAX_SOURCE_FILE_BYTES
+from app.domain.profile import SOURCE_LIMITS as SOURCE_LIMITS
 
 MAX_PATH_LENGTH = 240
 
@@ -99,6 +102,67 @@ DEFAULT_LIMITATIONS: list[str] = [
     "LLM 清单 judge 基于版本文件摘要与构建/验证证据判断，未执行真实浏览器交互",
     "assets=[]，P0 生成应用不包含二进制资产烘焙",
 ]
+
+L0_DEFAULT_CHECKLIST: tuple[str, ...] = (
+    "页面实现了用户任务描述的核心功能与内容",
+    "界面完整可用，标题与正文清晰且无运行时报错",
+    "应用为纯静态 HTML/CSS/JS，交互与数据持久化可用（localStorage 或 /sdk.js atomsdb 均可）",
+)
+
+_L0_FORBIDDEN_EXTENSIONS = frozenset(
+    {
+        ".py", ".pyw", ".rb", ".php", ".go", ".rs", ".java", ".kt", ".kts", ".cs",
+        ".c", ".cc", ".cpp", ".h", ".hpp", ".sh", ".bash", ".sql",
+        ".ts", ".tsx", ".jsx", ".mts", ".cts", ".vue", ".svelte",
+    }
+)
+_L0_FORBIDDEN_NAMES = frozenset(
+    {
+        "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "requirements.txt",
+        "pyproject.toml", "pipfile", "pipfile.lock", "poetry.lock", "dockerfile",
+        "docker-compose.yml", "vercel.json", "netlify.toml",
+    }
+)
+_L0_BACKEND_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\b(?:from|import)\s+fastapi\b|\bFastAPI\s*\("), "FastAPI"),
+    (re.compile(r"\b(?:from|import)\s+flask\b|\bFlask\s*\("), "Flask"),
+    (re.compile(r"\b(?:from|import)\s+django\b"), "Django"),
+    (
+        re.compile(
+            r"\brequire\s*\(\s*['\"]express['\"]\s*\)|\bfrom\s+['\"]express['\"]|\bexpress\s*\("
+        ),
+        "Express",
+    ),
+    (re.compile(r"\bcreateServer\s*\("), "Node HTTP 服务"),
+    (
+        re.compile(r"\bgetServerSideProps\b|\bgetStaticProps\b|\bnuxt\b|\bsveltekit\b", re.I),
+        "SSR 框架",
+    ),
+    (
+        re.compile(r"\bfetch\s*\(\s*['\"`]/api/|\baxios\.(?:get|post|put|delete|patch)\s*\("),
+        "后端 API 调用",
+    ),
+    (re.compile(r"\b(?:app|server)\.listen\s*\("), "服务端监听"),
+)
+
+
+def _l0_incompatible_problems(files: dict[str, str]) -> list[str]:
+    problems: list[str] = []
+    for path, content in files.items():
+        pure = PurePosixPath(path)
+        name = pure.name.lower()
+        suffix = pure.suffix.lower()
+        if name in _L0_FORBIDDEN_NAMES:
+            problems.append(f"{path}：L0 纯静态档位不支持 npm 锁文件或服务端/构建配置")
+            continue
+        if suffix in _L0_FORBIDDEN_EXTENSIONS:
+            problems.append(f"{path}：L0 纯静态档位只支持 HTML/CSS/JS，不支持 {suffix} 文件")
+            continue
+        for pattern, label in _L0_BACKEND_PATTERNS:
+            if pattern.search(content):
+                problems.append(f"{path}：检测到 {label} 后端/SSR 代码")
+                break
+    return problems
 
 
 def is_safe_relative_path(path: Any) -> bool:
@@ -328,28 +392,63 @@ def run_hard_rules(
     build: dict[str, Any] | None,
     artifact: dict[str, Any] | None,
     verify: dict[str, Any] | None,
+    profile_id: str | None = None,
 ) -> dict[str, Any]:
     """Run deterministic hard rules over source/build/artifact/verify evidence."""
     file_map: dict[str, str] = {}
     if isinstance(files, dict):
         file_map = {str(k): v for k, v in files.items() if isinstance(v, str)}
+    profile = get_profile(profile_id) if profile_id else profile_for_files(file_map)
+    static_profile = profile["build"]["kind"] == "static"
+    entry = str(profile["entry"])
+    limits = profile["limits"]
+    source_limits = {
+        "max_files": int(limits["max_files"]),
+        "max_source_bytes": int(limits["max_source_bytes"]),
+    }
+    dist_limits = {
+        "max_dist_files": int(limits["max_dist_files"]),
+        "max_dist_bytes": int(limits["max_dist_bytes"]),
+    }
+    max_source_file_bytes = int(limits["max_source_file_bytes"])
     failures: list[str] = []
     evidence: list[str] = []
 
-    # --- manifest --------------------------------------------------
-    static_acceptance = ACTIVE_PROFILE["acceptance"]["static"]
-    build_acceptance = ACTIVE_PROFILE["acceptance"]["build"]
-    playwright_acceptance = ACTIVE_PROFILE["acceptance"]["playwright"]
+    # --- manifest / static acceptance ------------------------------
+    static_acceptance = profile["acceptance"]["static"]
+    build_acceptance = profile["acceptance"]["build"]
+    playwright_acceptance = profile["acceptance"]["playwright"]
     manifest_errors: list[str] = []
     for required_file in static_acceptance["required_files"]:
         if required_file not in file_map:
-            manifest_errors.append(f"缺少 {required_file}")
-    _manifest, manifest_error = parse_manifest(file_map)
-    if manifest_error:
-        manifest_errors.append(manifest_error)
+            if static_profile and required_file == entry:
+                manifest_errors.append(
+                    f"缺少根目录 {required_file}：请在项目根目录创建 {required_file}，"
+                    "并用相对路径引用本地 CSS/JS（如 ./styles.css、./app.js）。"
+                )
+            else:
+                manifest_errors.append(f"缺少 {required_file}")
+    if static_profile:
+        if "package.json" in file_map:
+            manifest_errors.append(
+                "L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json，"
+                "仅保留 index.html、CSS/JS 与静态资源（可配 localStorage 或 /sdk.js）。"
+            )
+        for problem in _l0_incompatible_problems(file_map):
+            manifest_errors.append(
+                f"{problem}；L0 仅支持静态 HTML/CSS/JS，"
+                "后端/API 或 SSR 需要更高档位，请删除服务端代码。"
+            )
+    else:
+        _manifest, manifest_error = parse_manifest(file_map)
+        if manifest_error:
+            manifest_errors.append(manifest_error)
     manifest_ok = not manifest_errors
     if manifest_ok:
-        evidence.append("manifest：package.json 合法、依赖在白名单内且无危险脚本")
+        if static_profile:
+            evidence.append("static：纯静态 HTML/CSS/JS 完整，无 package.json、npm 依赖或后端代码")
+        else:
+            evidence.append("manifest：package.json 合法、依赖在白名单内且无危险脚本")
     else:
         failures.extend(f"manifest：{item}" for item in manifest_errors)
 
@@ -357,7 +456,12 @@ def run_hard_rules(
     path_errors: list[str] = []
     for path in file_map:
         if not is_safe_relative_path(path):
-            path_errors.append(f"非法路径 {path}")
+            path_errors.append(
+                f"非法路径 {path}：请使用规范化相对路径，"
+                "禁止 ..、绝对路径、隐藏路径、node_modules/dist"
+                if static_profile
+                else f"非法路径 {path}"
+            )
     paths_ok = not path_errors
     if path_errors:
         failures.extend(f"files：{item}" for item in path_errors[:8])
@@ -366,19 +470,25 @@ def run_hard_rules(
     for content in file_map.values():
         size = len(content.encode("utf-8"))
         source_bytes += size
-        if size > MAX_SOURCE_FILE_BYTES:
+        if size > max_source_file_bytes:
             too_large = True
     source_limit_errors: list[str] = []
-    if len(file_map) > SOURCE_LIMITS["max_files"]:
+    if len(file_map) > source_limits["max_files"]:
         source_limit_errors.append(
-            f"文件数 {len(file_map)} 超过上限 {SOURCE_LIMITS['max_files']}"
+            f"文件数 {len(file_map)} 超过上限 {source_limits['max_files']}"
+            + ("；请删除不必要文件或合并 CSS/JS 资源" if static_profile else "")
         )
-    if source_bytes > SOURCE_LIMITS["max_source_bytes"]:
+    if source_bytes > source_limits["max_source_bytes"]:
         source_limit_errors.append(
-            f"源码总大小 {source_bytes} 超过上限 {SOURCE_LIMITS['max_source_bytes']}"
+            f"源码总大小 {source_bytes} 超过上限 {source_limits['max_source_bytes']}"
+            + ("；请精简静态资源" if static_profile else "")
         )
     if too_large:
-        source_limit_errors.append("存在超过 2MB 的单个文件")
+        source_limit_errors.append(
+            f"存在超过单个文件上限（{max_source_file_bytes} 字节）的文件；请拆分或压缩该文件"
+            if static_profile
+            else "存在超过 2MB 的单个文件"
+        )
     source_limits_ok = not source_limit_errors
     if source_limits_ok:
         evidence.append(f"files：{len(file_map)} 个文件，源码 {source_bytes} 字节")
@@ -436,34 +546,37 @@ def run_hard_rules(
                     dist_errors.append(f"产物 base64 非法：{path}")
             else:
                 dist_errors.append(f"产物编码非法：{path}")
-        output_dir = str(ACTIVE_PROFILE["build"]["output_dir"])
+        output_dir = str(profile["build"]["output_dir"])
         required_dist = [
             item[len(output_dir) + 1 :] if item.startswith(f"{output_dir}/") else item
-            for item in ACTIVE_PROFILE["build"]["required_output"]
+            for item in profile["build"]["required_output"]
         ]
         for required_path in required_dist:
             if required_path not in dist_paths:
-                dist_errors.append(f"产物缺少 {required_path}")
+                dist_errors.append(
+                    f"产物缺少 {required_path}"
+                    + (f"；请确认根目录存在 {entry}" if static_profile else "")
+                )
         file_count = len(artifact_files)
         if build_acceptance["dist_limits"]:
-            if file_count > DIST_LIMITS["max_dist_files"]:
+            if file_count > dist_limits["max_dist_files"]:
                 dist_errors.append(
-                    f"产物文件数 {file_count} 超过上限 {DIST_LIMITS['max_dist_files']}"
+                    f"产物文件数 {file_count} 超过上限 {dist_limits['max_dist_files']}"
                 )
-            if dist_bytes > DIST_LIMITS["max_dist_bytes"]:
+            if dist_bytes > dist_limits["max_dist_bytes"]:
                 dist_errors.append(
-                    f"产物总大小 {dist_bytes} 超过上限 {DIST_LIMITS['max_dist_bytes']}"
+                    f"产物总大小 {dist_bytes} 超过上限 {dist_limits['max_dist_bytes']}"
                 )
             recorded_bytes = (artifact or {}).get("total_bytes")
             recorded_count = (artifact or {}).get("file_count")
             if (
                 isinstance(recorded_bytes, int)
-                and recorded_bytes > DIST_LIMITS["max_dist_bytes"]
+                and recorded_bytes > dist_limits["max_dist_bytes"]
             ):
                 dist_errors.append("Artifact.total_bytes 超出限额")
             if (
                 isinstance(recorded_count, int)
-                and recorded_count > DIST_LIMITS["max_dist_files"]
+                and recorded_count > dist_limits["max_dist_files"]
             ):
                 dist_errors.append("Artifact.file_count 超出限额")
     else:
@@ -472,7 +585,7 @@ def run_hard_rules(
     if dist_ok:
         evidence.append(
             f"build/dist：构建通过，产物 {len(dist_paths)} 个文件 {dist_bytes} 字节"
-            f"且含 {ENTRY_FILE}"
+            f"且含 {entry}"
         )
     else:
         failures.extend(f"dist：{item}" for item in dist_errors[:8])
@@ -513,7 +626,11 @@ def run_hard_rules(
         if not failed_requests_ok:
             failures.append(f"page：failed_requests={len(failed_requests)}")
         if not dom_ok:
-            failures.append("page：DOM 标题或正文为空")
+            failures.append(
+                "page：DOM 标题或正文为空；请确认 index.html 的 <title> 与页面主体有可见内容"
+                if static_profile
+                else "page：DOM 标题或正文为空"
+            )
         if page_ok:
             evidence.append(
                 f"page：console_errors=0, page_errors=0, failed_requests=0, "
@@ -521,7 +638,7 @@ def run_hard_rules(
             )
 
     # --- atomsdb ---------------------------------------------------
-    index_html = file_map.get(ACTIVE_PROFILE["entry"], "")
+    index_html = file_map.get(entry, "")
     sdk_script_ok = (not static_acceptance["sdk_script_in_index"]) or bool(
         _SDK_SCRIPT_RE.search(index_html)
     )
@@ -531,14 +648,28 @@ def run_hard_rules(
             atomsdb_calls[method] = atomsdb_calls.get(method, 0) + 1
     atomsdb_ok = (not static_acceptance["atomsdb_calls_required"]) or bool(atomsdb_calls)
     if not sdk_script_ok:
-        failures.append(f"atomsdb：{ENTRY_FILE} 未引入 /sdk.js")
+        failures.append(f"atomsdb：{entry} 未引入 /sdk.js")
     if not atomsdb_ok:
         failures.append("atomsdb：源码中未找到真实 window.atomsdb 读写调用")
     if sdk_script_ok and atomsdb_ok:
-        evidence.append(
-            f"atomsdb：{ENTRY_FILE} 引入 /sdk.js，调用 "
-            + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
-        )
+        if static_profile:
+            evidence.append(
+                "atomsdb：L0 未强制要求 /sdk.js；"
+                + (
+                    "调用 "
+                    + ", ".join(
+                        f"{name}×{count}"
+                        for name, count in sorted(atomsdb_calls.items())
+                    )
+                    if atomsdb_calls
+                    else "可使用 localStorage 或 /sdk.js"
+                )
+            )
+        else:
+            evidence.append(
+                f"atomsdb：{entry} 引入 /sdk.js，调用 "
+                + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
+            )
 
     all_passed = bool(
         manifest_ok
@@ -576,11 +707,19 @@ def run_hard_rules(
             return ok_text
         return "；".join(errors)[:500]
 
+    manifest_item = (
+        f"static：{entry} 完整，无 package.json/npm 依赖且无后端/SSR 代码"
+        if static_profile
+        else f"manifest：package.json/{entry} 完整、依赖白名单且无危险脚本"
+    )
+    manifest_ok_text = (
+        "纯静态 HTML/CSS/JS 校验通过" if static_profile else "manifest 校验通过"
+    )
     checks = [
         {
-            "item": f"manifest：package.json/{ENTRY_FILE} 完整、依赖白名单且无危险脚本",
+            "item": manifest_item,
             "result": _result(manifest_ok),
-            "evidence": _evidence(manifest_errors, "manifest 校验通过"),
+            "evidence": _evidence(manifest_errors, manifest_ok_text),
         },
         {
             "item": "files：路径安全、文件数与源码大小在限额内",
@@ -608,7 +747,7 @@ def run_hard_rules(
             ),
         },
         {
-            "item": f"dist：产物含 {ENTRY_FILE} 且文件数/大小在限额内",
+            "item": f"dist：产物含 {entry} 且文件数/大小在限额内",
             "result": _result(dist_ok),
             "evidence": _evidence(dist_errors, f"{len(dist_paths)} 个产物文件，{dist_bytes} 字节"),
         },
@@ -628,14 +767,24 @@ def run_hard_rules(
             ),
         },
         {
-            "item": f"atomsdb：{ENTRY_FILE} 引入 /sdk.js 且源码真实调用 window.atomsdb",
+            "item": (
+                "atomsdb：可选（L0 允许 localStorage 或 /sdk.js）"
+                if static_profile
+                else f"atomsdb：{entry} 引入 /sdk.js 且源码真实调用 window.atomsdb"
+            ),
             "result": _result(sdk_script_ok and atomsdb_ok),
             "evidence": (
-                "sdk.js 已引入；调用 "
-                + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
+                (
+                    "L0 未强制要求 /sdk.js；可使用 localStorage 或 /sdk.js"
+                    if static_profile
+                    else "sdk.js 已引入；调用 "
+                    + ", ".join(
+                        f"{name}×{count}" for name, count in sorted(atomsdb_calls.items())
+                    )
+                )
                 if sdk_script_ok and atomsdb_ok
                 else (
-                    (f"{ENTRY_FILE} 缺少 /sdk.js；" if not sdk_script_ok else "")
+                    (f"{entry} 缺少 /sdk.js；" if not sdk_script_ok else "")
                     + ("源码未发现真实 atomsdb 调用" if not atomsdb_ok else "")
                 )
             ),
@@ -650,7 +799,9 @@ def run_hard_rules(
     }
 
 
-def build_checklist(acceptance: list[Any] | None) -> list[str]:
+def build_checklist(
+    acceptance: list[Any] | None, profile: dict[str, Any] | None = None
+) -> list[str]:
     """Build a deterministic 3-5 item checklist for Pip's LLM judge."""
     items: list[str] = []
     for raw in acceptance or []:
@@ -659,7 +810,12 @@ def build_checklist(acceptance: list[Any] | None) -> list[str]:
             items.append(text[:500])
         if len(items) >= 5:
             break
-    for default in DEFAULT_CHECKLIST:
+    defaults = (
+        L0_DEFAULT_CHECKLIST
+        if profile is not None and profile["build"]["kind"] == "static"
+        else DEFAULT_CHECKLIST
+    )
+    for default in defaults:
         if len(items) >= 3:
             break
         if default not in items:

@@ -8,6 +8,7 @@
   "runtime": "static",
   "entry": "index.html",
   "build": {
+    "kind": "vite",
     "command": "tsc -b && vite build",
     "output_dir": "dist",
     "required_output": ["dist/index.html"],

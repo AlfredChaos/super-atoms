@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -52,8 +53,6 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pip import (
-    MAX_SOURCE_FILE_BYTES,
-    SOURCE_LIMITS,
     build_checklist,
     build_repair_guidance,
     combine_assessment,
@@ -61,7 +60,13 @@ from app.domain.pip import (
     failure_message,
     run_hard_rules,
 )
-from app.domain.profile import ENTRY_FILE
+from app.domain.profile import (
+    DEFAULT_PROFILE_ID,
+    PROFILES,
+    get_profile,
+    profile_for_files,
+    profile_for_request_text,
+)
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -190,8 +195,12 @@ def _write_baseline_files(root: Path, files: dict[str, str]) -> None:
             continue
 
 
-def collect_draft_files(root: str | Path) -> dict[str, str]:
-    """Collect UTF-8 text files under the draft root with safety limits."""
+def collect_draft_files(root: str | Path, *, profile_id: str) -> dict[str, str]:
+    """Collect UTF-8 text files under the draft root within the profile's source limits."""
+    limits = get_profile(profile_id)["limits"]
+    max_file_bytes = int(limits["max_source_file_bytes"])
+    max_files = int(limits["max_files"])
+    max_source_bytes = int(limits["max_source_bytes"])
     base = Path(root)
     if not base.exists() or not base.is_dir():
         raise DraftSyncError("path_invalid", "草稿目录不存在")
@@ -226,26 +235,33 @@ def collect_draft_files(root: str | Path) -> dict[str, str]:
             except UnicodeDecodeError as exc:
                 raise DraftSyncError("binary_file", f"非 UTF-8 文本文件：{relative}") from exc
             size = len(content.encode("utf-8"))
-            if size > MAX_SOURCE_FILE_BYTES:
-                raise DraftSyncError("limits_exceeded", f"文件超过 2MB：{relative}")
+            if size > max_file_bytes:
+                raise DraftSyncError(
+                    "limits_exceeded", f"文件超过 {max_file_bytes} 字节：{relative}"
+                )
             files[relative] = content
             total_bytes += size
-            if len(files) > SOURCE_LIMITS["max_files"]:
+            if len(files) > max_files:
                 raise DraftSyncError(
-                    "limits_exceeded",
-                    f"草稿文件数超过上限 {SOURCE_LIMITS['max_files']}",
+                    "limits_exceeded", f"草稿文件数超过上限 {max_files}"
                 )
-            if total_bytes > SOURCE_LIMITS["max_source_bytes"]:
+            if total_bytes > max_source_bytes:
                 raise DraftSyncError(
-                    "limits_exceeded",
-                    f"草稿总大小超过上限 {SOURCE_LIMITS['max_source_bytes']} 字节",
+                    "limits_exceeded", f"草稿总大小超过上限 {max_source_bytes} 字节"
                 )
     if not files:
         raise DraftSyncError("path_invalid", "草稿目录为空")
     return files
 
 
-def _baseline_for_parent(session: Session, project: Project, parent_id: Any) -> dict[str, str]:
+def _baseline_for_parent(
+    session: Session,
+    project: Project,
+    parent_id: Any,
+    *,
+    starter_profile_id: str = DEFAULT_PROFILE_ID,
+) -> tuple[dict[str, str], Version | None]:
+    """Return ``(files, parent)``: the parent version's files, else the starter."""
     parsed = parse_uuid(parent_id)
     if parsed is not None:
         parent = session.get(Version, parsed)
@@ -265,8 +281,72 @@ def _baseline_for_parent(session: Session, project: Project, parent_id: Any) -> 
                     continue
                 cleaned[relative] = content
             if cleaned:
-                return cleaned
-    return starter_files()
+                return cleaned, parent
+    return starter_files(starter_profile_id), None
+
+
+def _explicit_profile_id(ticket: Ticket) -> str | None:
+    explicit = mandate_of(ticket).get("profile_id")
+    return explicit if isinstance(explicit, str) and explicit in PROFILES else None
+
+
+def _starter_profile_id(ticket: Ticket, message: Message | None) -> str:
+    explicit = _explicit_profile_id(ticket)
+    if explicit is not None:
+        return explicit
+    parts: list[str] = []
+    if message is not None and isinstance(message.content, str) and message.content.strip():
+        parts.append(message.content)
+    goal = mandate_of(ticket).get("goal")
+    if isinstance(goal, str) and goal.strip():
+        parts.append(goal)
+    return profile_for_request_text("\n".join(parts))["id"]
+
+
+def profile_id_for_ticket(ticket: Ticket, pipeline: Mapping[str, Any] | None = None) -> str:
+    """Profile id every consumer of a ticket draft must use (build, Pip, judge, repair).
+
+    Explicit ``mandate.profile_id`` wins, then the profile persisted on the pipeline when
+    the draft was created; a draft with neither predates L0 and keeps the L1 default.
+    Deliberately never re-derived from the draft files: Nova may write ``package.json`` or
+    ``.tsx`` into an L0 draft, and sniffing those would switch the build to npm/vite
+    instead of raising the L0 rejection.
+    """
+    explicit = _explicit_profile_id(ticket)
+    if explicit is not None:
+        return explicit
+    persisted = (pipeline_of(ticket) if pipeline is None else pipeline).get("profile_id")
+    if isinstance(persisted, str) and persisted in PROFILES:
+        return persisted
+    return DEFAULT_PROFILE_ID
+
+
+def profile_id_for_version_tree(session: Session, version: Version | None) -> str:
+    """Profile id for a version outside a ticket pipeline (manual edits, restores).
+
+    Resolved from provenance, never from the draft being built: the nearest node in the
+    parent chain that carries a ticket inherits that ticket's profile
+    (``profile_id_for_ticket``); otherwise the nearest *verified* node's tree is sniffed.
+    An unverified node's files are never sniffed, so a failed L0 draft that Nova filled
+    with ``package.json``/``.tsx`` cannot drag a manual edit onto npm/vite, and a failed
+    L1 draft holding only static files cannot be downgraded to L0.
+    """
+    seen: set[uuid.UUID] = set()
+    node: Version | None = version
+    while node is not None and node.id not in seen:
+        seen.add(node.id)
+        if node.ticket_id is not None:
+            ticket = session.get(Ticket, node.ticket_id)
+            if ticket is not None:
+                return profile_id_for_ticket(ticket)
+        if node.status == "verified" and isinstance(node.files, dict) and node.files:
+            return profile_for_files(node.files)["id"]
+        node = (
+            session.get(Version, node.parent_version_id)
+            if node.parent_version_id is not None
+            else None
+        )
+    return DEFAULT_PROFILE_ID
 
 
 def _version_source_type(ticket: Ticket) -> str:
@@ -302,6 +382,7 @@ def ensure_draft_version(
     Idempotent: same ``pipeline.message_id`` + draft version reuses version/root.
     """
     pipeline = pipeline_of(ticket)
+    starter_profile_id = _starter_profile_id(ticket, message)
     msg_key = (
         str(message.id)
         if message is not None
@@ -326,7 +407,7 @@ def ensure_draft_version(
                 baseline = (
                     dict(existing.files)
                     if isinstance(existing.files, dict) and existing.files
-                    else starter_files()
+                    else starter_files(starter_profile_id)
                 )
                 _write_baseline_files(root_path, {str(k): str(v) for k, v in baseline.items()})
         except OSError:
@@ -335,6 +416,7 @@ def ensure_draft_version(
         pipeline.setdefault("message_id", msg_key)
         pipeline.setdefault("repair_round", 0)
         pipeline.setdefault("phase", "draft")
+        pipeline["profile_id"] = profile_id_for_ticket(ticket, pipeline)
         set_pipeline(ticket, pipeline)
         session.flush()
         return DraftContext(
@@ -361,7 +443,18 @@ def ensure_draft_version(
         parent_id = conversation.current_version_id
     elif project.head_version_id is not None:
         parent_id = project.head_version_id
-    baseline = _baseline_for_parent(session, project, parent_id)
+    baseline, parent_version = _baseline_for_parent(
+        session, project, parent_id, starter_profile_id=starter_profile_id
+    )
+    # Decided once here and persisted: an explicit mandate beats everything, a draft
+    # built on an existing version inherits that version's provenance profile, and a
+    # fresh project takes the starter picked from the request.
+    profile_id = _explicit_profile_id(ticket) or (
+        profile_id_for_version_tree(session, parent_version)
+        if parent_version is not None
+        else starter_profile_id
+    )
+    profile = get_profile(profile_id)
     version = Version(
         project_id=ticket.project_id,
         number=number,
@@ -374,7 +467,7 @@ def ensure_draft_version(
         conversation_id=ticket.conversation_id,
         summary=_summary_for(message, ticket),
         files=baseline,
-        entry_file=ENTRY_FILE,
+        entry_file=str(profile["entry"]),
         pages=[{"path": "/"}],
     )
     session.add(version)
@@ -385,6 +478,7 @@ def ensure_draft_version(
         "version_id": str(version.id),
         "message_id": msg_key,
         "root": str(root_path),
+        "profile_id": profile_id,
         "repair_round": 0,
         "phase": "draft",
         "build_id": None,
@@ -468,8 +562,13 @@ def build_version(
     assignment_id: Any | None = None,
     conversation_id: Any | None = None,
     client: Any | None = None,
+    profile_id: str | None = None,
 ) -> BuildOutcome:
-    """Build + verify one version via builder-sandbox; idempotent per build_id."""
+    """Build + verify one version via builder-sandbox; idempotent per build_id.
+
+    ``profile_id`` is the caller's resolved profile; without one it is resolved here
+    from the ticket pipeline, or from the parent tree for drafts outside a ticket.
+    """
     version_uuid = parse_uuid(version_id)
     if version_uuid is None:
         return BuildOutcome(
@@ -573,11 +672,23 @@ def build_version(
                 session, build, conversation_id=conversation_id, ticket_id=ticket_id
             )
         resolved_build_id = build.id
+        if profile_id is None:
+            ticket_uuid = parse_uuid(ticket_id)
+            ticket = session.get(Ticket, ticket_uuid) if ticket_uuid is not None else None
+            profile_id = (
+                profile_id_for_ticket(ticket)
+                if ticket is not None
+                else profile_id_for_version_tree(session, version)
+            )
+        profile = get_profile(profile_id)
+        request_limits = {
+            key: int(profile["limits"][key]) for key in DEFAULT_LIMITS
+        }
         assets_payload, asset_error = load_version_asset_payloads(
             session,
             version.id,
-            max_assets=int(DEFAULT_LIMITS.get("max_assets", 30)),
-            max_bytes=int(DEFAULT_LIMITS.get("max_assets_bytes", 20 * 1024 * 1024)),
+            max_assets=int(request_limits.get("max_assets", 30)),
+            max_bytes=int(request_limits.get("max_assets_bytes", 20 * 1024 * 1024)),
         )
         if asset_error is not None:
             finish_build(
@@ -599,8 +710,9 @@ def build_version(
         payload = build_payload(
             version=version,
             build_id=build.id,
-            limits=DEFAULT_LIMITS,
+            limits=request_limits,
             assets=assets_payload,
+            profile_id=profile_id,
         )
 
     # Phase 2: HTTP call outside any DB transaction/connection.
@@ -642,7 +754,7 @@ def build_version(
                 outcome.dist.get("files") if isinstance(outcome.dist, dict) else None
             )
             normalized_dist, dist_error = validate_dist(
-                {"files": raw_files}, limits=DEFAULT_LIMITS
+                {"files": raw_files}, limits=request_limits, profile_id=profile_id
             )
             if dist_error is not None:
                 outcome = SandboxOutcome(
@@ -864,10 +976,10 @@ def parse_judge_result(result: Any) -> dict[str, Any]:
     }
 
 
-def _files_prompt_excerpt(files: dict[str, str], limit: int = 6000) -> str:
+def _files_prompt_excerpt(files: dict[str, str], *, entry_file: str, limit: int = 6000) -> str:
     parts: list[str] = []
     total = 0
-    ordered = sorted(files.items(), key=lambda item: (item[0] != ENTRY_FILE, item[0]))
+    ordered = sorted(files.items(), key=lambda item: (item[0] != entry_file, item[0]))
     for path, content in ordered:
         size = len(content.encode("utf-8"))
         header = f"--- {path} ({size} bytes) ---\n"
@@ -890,6 +1002,7 @@ def _build_judge_prompt(
     verify: dict[str, Any] | None,
     files: dict[str, str],
     version: Version,
+    profile: dict[str, Any],
 ) -> str:
     version_summary = (
         f"V{int(version.number)} branch={version.branch} "
@@ -900,8 +1013,9 @@ def _build_judge_prompt(
         hard_rule_results=hard.get("hard_checks", {}),
         verify_report=verify,
         version_summary=version_summary,
+        profile=profile,
     )
-    excerpt = _files_prompt_excerpt(files)
+    excerpt = _files_prompt_excerpt(files, entry_file=str(profile["entry"]))
     if excerpt:
         prompt += "\n\nVersion files (paths/sizes and excerpts):\n" + excerpt
     return prompt
@@ -1117,6 +1231,8 @@ def evaluate_version(
             else []
         )
         pipeline = pipeline_of(ticket)
+        profile_id = profile_id_for_ticket(ticket, pipeline)
+        profile = get_profile(profile_id)
         repair_round = int(pipeline.get("repair_round") or 0)
         version = session.get(Version, version_uuid)
         if version is None:
@@ -1142,7 +1258,7 @@ def evaluate_version(
     sync_error: DraftSyncError | None = None
     files: dict[str, str] = {}
     try:
-        files = collect_draft_files(active_root)
+        files = collect_draft_files(active_root, profile_id=profile_id)
     except DraftSyncError as exc:
         sync_error = exc
 
@@ -1213,6 +1329,7 @@ def evaluate_version(
             ticket_id=ticket_uuid,
             assignment_id=assignment_uuid,
             conversation_id=conversation_id,
+            profile_id=profile_id,
         )
         if build_outcome.cancelled or build_outcome.status == "cancelled":
             persister.emit_step(
@@ -1306,6 +1423,7 @@ def evaluate_version(
             build=build_dict,
             artifact=artifact_dict,
             verify=verify,
+            profile_id=profile_id,
         )
     else:
         hard = _sync_failure_hard(sync_error)
@@ -1322,7 +1440,7 @@ def evaluate_version(
 
     # 4. Pip LLM judge (still called on hard failures so evidence is preserved;
     # hard failures are never overturned).
-    checklist = build_checklist(acceptance)
+    checklist = build_checklist(acceptance, profile=profile)
     if sync_error is None and version_snapshot is not None:
         prompt = _build_judge_prompt(
             checklist=checklist,
@@ -1330,6 +1448,7 @@ def evaluate_version(
             verify=verify,
             files=files_snapshot,
             version=version_snapshot,
+            profile=profile,
         )
         if _check_cancelled(ticket_uuid):
             persister(
@@ -1553,6 +1672,7 @@ def evaluate_manual_edit_version(
         project_id = version.project_id
         conversation_id = version.conversation_id
         active_root = draft_root_for(version.id)
+        profile_id = profile_id_for_version_tree(session, version)
         root_path = Path(active_root)
         root_path.mkdir(parents=True, exist_ok=True)
         snapshot_files = text_files_of_version(version)
@@ -1560,10 +1680,12 @@ def evaluate_manual_edit_version(
             _write_baseline_files(root_path, snapshot_files)
         emit_version_updated(session, version, conversation_id=conversation_id)
 
+    profile = get_profile(profile_id)
     build_outcome = build_version(
         version_id=version_uuid,
         conversation_id=conversation_id,
         client=client,
+        profile_id=profile_id,
     )
 
     with session_scope() as session:
@@ -1614,14 +1736,16 @@ def evaluate_manual_edit_version(
         build=build_dict,
         artifact=artifact_dict,
         verify=verify,
+        profile_id=profile_id,
     )
-    checklist = build_checklist(None)
+    checklist = build_checklist(None, profile=profile)
     prompt = _build_judge_prompt(
         checklist=checklist,
         hard=hard,
         verify=verify,
         files=files_snapshot,
         version=version_info,  # type: ignore[arg-type]
+        profile=profile,
     )
     persister = EventPersister(
         project_id=project_id,
@@ -1865,6 +1989,8 @@ __all__ = [
     "is_manual_edit_draft",
     "parse_judge_result",
     "pipeline_snapshot",
+    "profile_id_for_ticket",
+    "profile_id_for_version_tree",
     "stop_if_cancelled",
 ]
 

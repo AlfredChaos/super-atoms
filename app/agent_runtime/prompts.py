@@ -14,7 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agent_runtime.errors import StructuredOutputError
-from app.domain.profile import ACTIVE_PROFILE, DEPENDENCY_POLICIES
+from app.domain.profile import ACTIVE_PROFILE, get_profile
 
 MiloOutcome = Literal["accept", "ignore", "stop", "would_accept", "clarify"]
 PipResult = Literal["pass", "fail", "uncertain"]
@@ -301,6 +301,7 @@ def build_pip_judge_prompt(
     hard_rule_results: dict[str, Any],
     verify_report: dict[str, Any] | None = None,
     version_summary: str | None = None,
+    profile: dict[str, Any] | None = None,
 ) -> str:
     """Prompt for Pip's independent checklist judge.
 
@@ -321,7 +322,7 @@ def build_pip_judge_prompt(
         f"Checklist:\n{_json_block(checklist)}",
         f"Hard rules (authoritative):\n{_json_block(hard_rule_results)}",
         "Sandbox profile policy (accepted versions = deps whitelist ∩ offline cache pins):"
-        f"\n{_json_block(_profile_dependency_policy())}",
+        f"\n{_json_block(_profile_dependency_policy(profile))}",
     ]
     if version_summary:
         sections.append(f"Version summary:\n{version_summary[:4000]}")
@@ -333,15 +334,27 @@ def build_pip_judge_prompt(
     return "\n\n".join(sections)
 
 
-def _profile_dependency_policy() -> dict[str, Any]:
-    return {
-        "profile_id": ACTIVE_PROFILE["id"],
-        "display_name": ACTIVE_PROFILE["display_name"],
+def _profile_dependency_policy(profile: dict[str, Any] | None = None) -> dict[str, Any]:
+    active = profile or ACTIVE_PROFILE
+    payload: dict[str, Any] = {
+        "profile_id": active["id"],
+        "display_name": active["display_name"],
+        "tier": active["tier"],
+        "build_kind": active["build"].get("kind"),
         "allowed_dependencies": {
-            name: {"cached_version": policy["pinned"], "range": policy["range"]}
-            for name, policy in sorted(DEPENDENCY_POLICIES.items())
+            dep["name"]: {
+                "cached_version": active["offline_cache"][dep["name"]],
+                "range": dep["range"],
+            }
+            for dep in sorted(active["deps"]["allow"], key=lambda item: item["name"])
         },
     }
+    if active["build"].get("kind") == "static":
+        payload["notes"] = (
+            "L0 纯静态档位不支持 npm 依赖、package.json、后端/API 或 SSR；"
+            "页面只使用静态 HTML/CSS/JS，可用 localStorage 或 /sdk.js atomsdb。"
+        )
+    return payload
 
 
 def build_nova_instruction_prompt(
@@ -351,15 +364,26 @@ def build_nova_instruction_prompt(
     starter_files: list[str] | None = None,
     constraints: list[str] | None = None,
     project: dict[str, Any] | None = None,
+    profile_id: str | None = None,
 ) -> str:
     """Prompt for Nova's implementation run."""
+    profile = get_profile(profile_id) if profile_id else ACTIVE_PROFILE
     sections = [
         "You are Nova, the Super Atoms coding and page engineer.",
         "Work only through the provided file tools inside the version draft tree. "
-        f"Keep the project a runnable {ACTIVE_PROFILE['display_name']} app. Do not run shell "
+        f"Keep the project a runnable {profile['display_name']} app. Do not run shell "
         "commands and do not attempt deployment or final verification.",
         f"Task:\n{task}",
     ]
+    if profile["build"].get("kind") == "static":
+        sections.append(
+            "L0 纯静态档位规则：只生成纯 HTML/CSS/JS（index.html + 本地相对路径引用的 CSS/JS 文件，"
+            "例如 ./styles.css、./app.js）。不要创建 package.json、npm 依赖、node_modules、"
+            "TypeScript/JSX/Vue 文件或任何后端/服务端/SSR 代码（如 server.py、requirements.txt、"
+            "Express、FastAPI）。数据可用 localStorage，或按需用 <script src=\"/sdk.js\"></script> "
+            "调用 window.atomsdb（get/set/remove/list/batch）；/sdk.js 由平台宿主提供，"
+            "不要创建 public/sdk.js。后端/API 能力需要更高档位。"
+        )
     if acceptance:
         sections.append(f"Acceptance checklist:\n{_json_block(acceptance)}")
     if starter_files:

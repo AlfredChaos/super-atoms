@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { BUILD_OUTPUT_DIR, REQUIRED_OUTPUT } from './config.js';
 
 const LOG_LIMIT = 256 * 1024;
 const BINARY_EXTENSIONS = new Set([
@@ -173,7 +172,7 @@ class DistBuildError extends Error {
   }
 }
 
-async function collectDist(distDir, limits) {
+async function collectDist(distDir, limits, profile) {
   const filesOnDisk = [];
   let statBytes = 0;
 
@@ -209,12 +208,13 @@ async function collectDist(distDir, limits) {
     if (err.code === 'ENOENT') throw new DistBuildError('dist directory was not produced');
     throw err;
   }
-  const requiredOutputs = REQUIRED_OUTPUT.map((item) =>
-    item.startsWith(`${BUILD_OUTPUT_DIR}/`) ? item.slice(BUILD_OUTPUT_DIR.length + 1) : item,
+  const outputDir = profile.build.output_dir;
+  const requiredOutputs = profile.build.required_output.map((item) =>
+    item.startsWith(`${outputDir}/`) ? item.slice(outputDir.length + 1) : item,
   );
   for (const requiredPath of requiredOutputs) {
     if (!filesOnDisk.some((f) => f.relPath === requiredPath)) {
-      throw new DistBuildError(`${BUILD_OUTPUT_DIR}/${requiredPath} was not produced`);
+      throw new DistBuildError(`${outputDir}/${requiredPath} was not produced`);
     }
   }
 
@@ -231,6 +231,182 @@ async function collectDist(distDir, limits) {
   }
   return {
     dist: { files, file_count: files.length, total_bytes: totalBytes },
+  };
+}
+
+function mapStaticDistPath(sourcePath) {
+  const rel = sourcePath.startsWith('public/') ? sourcePath.slice('public/'.length) : sourcePath;
+  if (
+    !rel ||
+    rel.startsWith('/') ||
+    rel.includes('\\') ||
+    rel.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')
+  ) {
+    throw new DistBuildError(`静态构建失败：源文件路径 "${sourcePath}" 无法映射到安全的 dist 路径；请使用规范化相对路径。`);
+  }
+  return rel;
+}
+
+// L0 pure-static build: copy validated source files + assets into dist as-is.
+// No package.json, no dependency install and no build subprocess are involved.
+async function writeStaticDist(workDir, plan) {
+  const outputDir = plan.profile.build.output_dir;
+  const distRoot = path.resolve(workDir, outputDir);
+  await fs.mkdir(distRoot, { recursive: true, mode: 0o700 });
+  const entries = [];
+  for (const [filePath, content] of Object.entries(plan.files)) {
+    entries.push({ source: filePath, rel: mapStaticDistPath(filePath), buffer: Buffer.from(content, 'utf8') });
+  }
+  for (const asset of plan.assets) {
+    entries.push({ source: asset.path, rel: mapStaticDistPath(asset.path), buffer: asset.buffer });
+  }
+  const seen = new Map();
+  for (const entry of entries) {
+    if (seen.has(entry.rel)) {
+      throw new DistBuildError(
+        `静态构建失败：多个源文件映射到同一产物路径 "${entry.rel}"（${seen.get(entry.rel)} 与 ${entry.source}）；请避免根目录文件与 public/ 下同名文件冲突。`,
+      );
+    }
+    seen.set(entry.rel, entry.source);
+    const abs = path.resolve(distRoot, entry.rel);
+    if (abs !== distRoot && !abs.startsWith(`${distRoot}${path.sep}`)) {
+      throw new DistBuildError(`静态构建失败：产物路径 "${entry.rel}" 越界；请使用规范的相对路径。`);
+    }
+    await fs.mkdir(path.dirname(abs), { recursive: true });
+    await fs.writeFile(abs, entry.buffer);
+  }
+  return { distRoot, fileCount: entries.length };
+}
+
+async function runStaticBuild(plan, { signal, startedAt, workDir, cleanup }) {
+  const { limits, profile } = plan;
+  if (signal?.aborted) {
+    return failure({
+      code: 'cancelled',
+      message: 'build cancelled: client disconnected',
+      details: { stage: 'build' },
+      duration_ms: Date.now() - startedAt,
+      log: '',
+      install_ms: 0,
+      build_ms: 0,
+      cleanup,
+    });
+  }
+  const buildStarted = Date.now();
+  let written;
+  try {
+    written = await writeStaticDist(workDir, plan);
+  } catch (err) {
+    const message = err instanceof DistBuildError
+      ? err.message
+      : '静态构建失败：无法生成 dist 静态文件。';
+    return failure({
+      code: 'build_failed',
+      message,
+      details: { stage: 'dist', profile_id: profile.id },
+      duration_ms: Date.now() - startedAt,
+      log: '',
+      install_ms: 0,
+      build_ms: Date.now() - buildStarted,
+      cleanup,
+    });
+  }
+  const buildMs = Date.now() - buildStarted;
+  const log = `static build: copied ${written.fileCount} files to ${profile.build.output_dir}\n`;
+  if (signal?.aborted) {
+    return failure({
+      code: 'cancelled',
+      message: 'build cancelled: client disconnected',
+      details: { stage: 'build' },
+      duration_ms: Date.now() - startedAt,
+      log,
+      install_ms: 0,
+      build_ms: buildMs,
+      cleanup,
+    });
+  }
+  if (Date.now() - startedAt > limits.timeout_ms) {
+    return failure({
+      code: 'timeout',
+      message: `静态构建超过 timeout_ms=${limits.timeout_ms}`,
+      details: { stage: 'build', timeout_ms: limits.timeout_ms },
+      duration_ms: Date.now() - startedAt,
+      log,
+      install_ms: 0,
+      build_ms: buildMs,
+      cleanup,
+    });
+  }
+  await fs.chmod(written.distRoot, 0o700).catch(() => {});
+  let collected;
+  try {
+    collected = await collectDist(written.distRoot, limits, profile);
+  } catch (err) {
+    if (err instanceof DistLimitError) {
+      const label = err.field === 'max_dist_files' ? '产物文件数' : '产物总大小';
+      return failure({
+        code: 'limits_exceeded',
+        message: `静态构建产物超过限制：${label} ${err.actual} 超过上限 ${err.limit}；请减少文件数量或压缩静态资源后重试。`,
+        details: { field: err.field, actual: err.actual, limit: err.limit, stage: 'dist' },
+        duration_ms: Date.now() - startedAt,
+        log,
+        install_ms: 0,
+        build_ms: buildMs,
+        cleanup,
+      });
+    }
+    if (err instanceof DistBuildError) {
+      const missingOutput = /^(.+) was not produced$/.exec(err.message);
+      const message = missingOutput
+        ? `静态构建失败：产物 ${missingOutput[1]} 未生成；请确认根目录存在 ${profile.entry}。`
+        : err.message;
+      return failure({
+        code: 'build_failed',
+        message,
+        details: { stage: 'dist' },
+        duration_ms: Date.now() - startedAt,
+        log,
+        install_ms: 0,
+        build_ms: buildMs,
+        cleanup,
+      });
+    }
+    if (signal?.aborted) {
+      return failure({
+        code: 'cancelled',
+        message: 'build cancelled: client disconnected',
+        details: { stage: 'dist' },
+        duration_ms: Date.now() - startedAt,
+        log,
+        install_ms: 0,
+        build_ms: buildMs,
+        cleanup,
+      });
+    }
+    return failure({
+      code: 'internal_error',
+      message: 'failed to collect build output',
+      details: { stage: 'dist' },
+      duration_ms: Date.now() - startedAt,
+      log,
+      install_ms: 0,
+      build_ms: buildMs,
+      cleanup,
+    });
+  }
+  return {
+    ok: true,
+    build: {
+      status: 'passed',
+      duration_ms: Date.now() - startedAt,
+      log,
+      error: null,
+    },
+    dist: collected.dist,
+    distDir: written.distRoot,
+    workDir,
+    timings: { install_ms: 0, build_ms: buildMs },
+    cleanup,
   };
 }
 
@@ -255,6 +431,9 @@ export async function runBuild(plan, config, options = {}) {
   const pathTokens = { workDir, npmCacheDir: config.npmCacheDir, tmpRoot };
 
   try {
+    if (plan.profile.build.kind === 'static') {
+      return await runStaticBuild(plan, { signal, startedAt, workDir, cleanup });
+    }
     await writePlanTree(workDir, plan);
 
     const deadline = startedAt + limits.timeout_ms;
@@ -375,11 +554,11 @@ export async function runBuild(plan, config, options = {}) {
       });
     }
 
-    const distDir = path.join(workDir, BUILD_OUTPUT_DIR);
+    const distDir = path.join(workDir, plan.profile.build.output_dir);
     await fs.chmod(distDir, 0o700).catch(() => {});
     let collected;
     try {
-      collected = await collectDist(distDir, limits);
+      collected = await collectDist(distDir, limits, plan.profile);
     } catch (err) {
       if (err instanceof DistLimitError) {
         return {

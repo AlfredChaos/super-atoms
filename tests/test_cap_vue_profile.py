@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,7 @@ from app.domain.profile import (
     profile_for_files,
     profile_for_request_text,
     specifier_covers,
+    strip_negated_unsupported,
     validate_profile,
 )
 from app.worker.attempt import _nova_constraints
@@ -178,10 +180,41 @@ def test_profile_for_files_and_request_text_detects_vue() -> None:
         "build a dashboard, never use Vue",
         "build a dashboard, avoid Vue",
         "build a dashboard, not using Vue",
+        "build a dashboard, cannot use Vue",
+        "build a dashboard, can't use Vue",
+        "build a dashboard, can’t use Vue",
+        "build a dashboard, won't use Vue",
+        "build a dashboard, won’t use Vue",
     ],
 )
 def test_negated_vue_mentions_do_not_select_vue_starter(text: str) -> None:
     assert profile_for_request_text(text)["id"] == DEFAULT_PROFILE_ID
+
+
+_NEGATION_WHITESPACE_PERF_LENGTH = 32000
+# The old adjacent nullable quantifiers took ~45-50s at 32k chars; 2s is
+# generous for slow CI while still catching quadratic backtracking.
+_NEGATION_WHITESPACE_PERF_BOUND_S = 2.0
+
+
+@pytest.mark.parametrize("prefix", ["不要", "not"])
+def test_strip_negated_unsupported_is_linear_on_long_whitespace(prefix: str) -> None:
+    text = prefix + " " * _NEGATION_WHITESPACE_PERF_LENGTH + "x"
+    started = time.perf_counter()
+    result = strip_negated_unsupported(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < _NEGATION_WHITESPACE_PERF_BOUND_S, elapsed
+    assert result == text
+
+
+@pytest.mark.parametrize("prefix", ["不要", "not"])
+def test_profile_for_request_text_is_linear_on_long_whitespace(prefix: str) -> None:
+    text = prefix + " " * _NEGATION_WHITESPACE_PERF_LENGTH + "x"
+    started = time.perf_counter()
+    profile = profile_for_request_text(text)
+    elapsed = time.perf_counter() - started
+    assert elapsed < _NEGATION_WHITESPACE_PERF_BOUND_S, elapsed
+    assert profile["id"] == DEFAULT_PROFILE_ID
 
 
 @pytest.mark.parametrize(

@@ -631,6 +631,9 @@ def test_supported_requests_route_to_implemented_profile(
         "build a dashboard, never use Vue",
         "build a dashboard, avoid Vue",
         "build a dashboard, not using Vue",
+        "build a dashboard, cannot use Vue",
+        "build a dashboard, can't use Vue",
+        "build a dashboard, won't use Vue",
     ],
 )
 def test_negated_vue_request_keeps_react_starter(cap2_env, content: str) -> None:

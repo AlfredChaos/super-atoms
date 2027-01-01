@@ -584,10 +584,10 @@ _NEGATED_UNSUPPORTED_RE = re.compile(
     r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
     r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
     r"不使用|不采用|不是|无|零|"
-    r"(?<![a-z])(?:do\s+not|does\s+not|don['\u2019]t|doesn['\u2019]t|never|avoid|"
-    r"not|without|no)(?![a-z])"
+    r"(?<![a-z])(?:do\s+not|does\s+not|don['\u2019]t|doesn['\u2019]t|cannot|"
+    r"can['\u2019]t|won['\u2019]t|never|avoid|not|without|no)(?![a-z])"
     r")"
-    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建|use|using|include)?\s*"
+    r"\s*(?:(?:用|使用|带|做|要|加|引入|写|开发|搭建|use|using|include)\s*)?"
     r"(?:vue(?:\.?js)?\d*|nuxt|ssr|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
     r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
     r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)",

@@ -450,11 +450,6 @@ def load_profile(path: str | Path | None = None) -> dict[str, Any]:
     return validate_profile(data)
 
 
-def list_profile_ids(profiles_dir: str | Path = PROFILES_DIR) -> list[str]:
-    base = Path(profiles_dir)
-    return sorted(path.stem for path in base.glob("*.json"))
-
-
 def load_profiles(profiles_dir: str | Path = PROFILES_DIR) -> dict[str, dict[str, Any]]:
     base = Path(profiles_dir)
     loaded: dict[str, dict[str, Any]] = {}
@@ -507,6 +502,12 @@ def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure HTML/CSS/JS
     (no package.json or build markers) means L0 static. Empty maps keep the L1
     default so legacy missing-manifest errors stay unchanged.
+
+    Only for trees that already passed verification under some profile (a parent
+    version) or whose profile is known by construction (starter files). The worker
+    never runs it on the current draft: Nova may drop ``package.json``/``.tsx`` into
+    an L0 draft, and sniffing those would silently upgrade the build to npm/vite
+    instead of raising the L0 rejection (``worker.profile_id_for_ticket``).
     """
     paths = [str(key).replace("\\", "/") for key in (files or {}) if isinstance(key, str)]
     if not paths:

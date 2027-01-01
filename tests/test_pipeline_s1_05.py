@@ -1999,3 +1999,111 @@ def test_l0_static_todo_uses_l0_starter_and_profile_end_to_end(env) -> None:
     assert any(
         check["item"].startswith("static：") for check in detail["checks"]
     )
+
+
+def test_l0_nova_writes_package_json_stays_l0_and_fails_chinese(env) -> None:
+    """Nova writes package.json/.tsx into an L0 draft → stays l0-static, Chinese failure."""
+    import json
+
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    sandbox: ScriptedSandbox = env["sandbox"]
+
+    def _write_l0_with_package_json(root: str | None) -> None:
+        if not root:
+            return
+        base = Path(root)
+        (base / "index.html").write_text(
+            '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
+            '<title>待办清单</title><link rel="stylesheet" href="./styles.css"></head>'
+            '<body><main><h1>待办清单</h1><p>localStorage 保存</p></main>'
+            '<script src="./app.js"></script></body></html>',
+            encoding="utf-8",
+        )
+        (base / "styles.css").write_text("body { font-family: sans-serif; }\n", encoding="utf-8")
+        (base / "app.js").write_text("console.log('todo')\n", encoding="utf-8")
+        # Nova violates the L0 contract: npm manifest + TSX source.
+        (base / "package.json").write_text(
+            json.dumps({"name": "todo", "scripts": {"build": "npm run build"}}),
+            encoding="utf-8",
+        )
+        (base / "src").mkdir(exist_ok=True)
+        (base / "src" / "App.tsx").write_text(
+            "export default function App() { return <main>待办</main> }\n",
+            encoding="utf-8",
+        )
+
+    runtime.nova_writer = _write_l0_with_package_json
+
+    # Emulate the real L0 server: static profile + package.json/TSX → 422 rejection
+    # before any build runs, so no npm/vite ever executes.
+    def _l0_server(payload: dict[str, Any]) -> SandboxOutcome:
+        files = payload.get("files") or {}
+        if payload.get("profile_id") == "l0-static" and (
+            "package.json" in files
+            or any(path.endswith((".ts", ".tsx", ".jsx")) for path in files)
+        ):
+            return SandboxOutcome(
+                status="failed",
+                build_status="failed",
+                error={
+                    "code": "dependency_not_allowed",
+                    "message": (
+                        "L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json，"
+                        "仅保留 index.html、CSS/JS 与静态资源。"
+                    ),
+                },
+                log=None,
+            )
+        return passed_outcome(payload)
+
+    sandbox.default = _l0_server
+    ids = _start_ticket(env, "用纯 HTML/CSS/JS 做一个待办清单")
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "failed"
+
+    # Every build request stays l0-static even though Nova wrote package.json/.tsx.
+    assert len(sandbox.requests) == 3  # initial + 2 repair rounds
+    assert all(payload["profile_id"] == "l0-static" for payload in sandbox.requests)
+    assert all("package.json" in payload["files"] for payload in sandbox.requests)
+
+    version = _latest_version(project_id)
+    assert version["status"] == "failed"
+    detail = version["eval_detail"]
+    assert detail["hard_checks"]["manifest_ok"] is False
+    failed_evidence = " ".join(
+        str(item.get("evidence")) for item in detail["checks"] if item["result"] == "fail"
+    )
+    assert "L0 纯静态档位不支持 package.json" in failed_evidence
+    assert ".tsx" in failed_evidence
+
+    # No npm/vite in any build log (rejected pre-build, log is None).
+    builds = _rows(
+        "SELECT status, error->>'code', log FROM builds WHERE version_id = %s "
+        "ORDER BY created_at ASC",
+        (version["id"],),
+    )
+    assert len(builds) == 3
+    for status, code, log in builds:
+        assert status == "failed"
+        assert code == "dependency_not_allowed"
+        assert log is None
+
+    # Profile persisted on the pipeline and carried through repair/judge prompts.
+    pipeline = _scalar(
+        "SELECT mandate->'pipeline' FROM tickets WHERE id = %s", (ids["ticket_id"],)
+    )
+    assert pipeline["profile_id"] == "l0-static"
+    assert len(runtime.pip_calls) == 3
+    assert all("l0-static" in call["prompt"] for call in runtime.pip_calls)
+    assert "L0 纯静态档位规则" in runtime.nova_calls[1]["prompt"]
+
+    # Chinese failure surfaces on the message and the system_problem card.
+    message_row = _rows(
+        "SELECT error->>'code', error->>'message' FROM messages WHERE id = %s",
+        (ids["message_id"],),
+    )
+    assert message_row[0][0] == "dependency_not_allowed"
+    assert "L0 纯静态档位不支持 package.json" in message_row[0][1]

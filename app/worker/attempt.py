@@ -52,7 +52,6 @@ from app.domain.profile import (
     ACTIVE_PROFILE,
     DEPENDENCY_POLICIES,
     get_profile,
-    profile_for_files,
 )
 from app.domain.serialize import message_dict
 from app.domain.tickets import (
@@ -90,6 +89,7 @@ from app.worker.version_pipeline import (
     evaluate_version,
     finalize_failed,
     finalize_verified,
+    profile_id_for_ticket,
     stop_if_cancelled,
 )
 
@@ -789,11 +789,7 @@ def _run_generation_pipeline(
                     if version_row is not None and isinstance(version_row.files, dict)
                     else None
                 )
-                repair_profile_id = profile_for_files(
-                    version_row.files
-                    if version_row is not None and isinstance(version_row.files, dict)
-                    else {}
-                )["id"]
+                repair_profile_id = profile_id_for_ticket(ticket, pipeline)
                 save_run_refs(
                     session,
                     ticket=ticket,
@@ -993,7 +989,7 @@ def _drain_followups_and_finalize(
                 project_snapshot = project
                 version_id = str(draft.version.id)
                 baseline_files = sorted(draft.files.keys())
-                profile_id = profile_for_files(draft.files)["id"]
+                profile_id = profile_id_for_ticket(ticket, draft.pipeline)
                 draft_created = draft.created
                 draft_number = int(draft.version.number)
                 session.flush()
@@ -1318,7 +1314,7 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
                     "project_id": ticket.project_id,
                     "version_id": str(draft.version.id),
                     "baseline_files": sorted(draft.files.keys()),
-                    "profile_id": profile_for_files(draft.files)["id"],
+                    "profile_id": profile_id_for_ticket(ticket, draft.pipeline),
                     "draft_created": draft.created,
                     "draft_number": int(draft.version.number),
                 }

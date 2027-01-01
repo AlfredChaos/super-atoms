@@ -74,7 +74,8 @@ L0 纯静态契约与中文可操作错误（错误码与字段结构保持不�
 
 - 缺少根目录 `index.html`：422 `path_invalid`，`message` 提示在根目录添加 `index.html` 并用相对路径引用本地 CSS/JS，`details.missing` 列出缺失文件。
 - 非法文件/素材路径（路径穿越、绝对路径、隐藏路径、`node_modules/`、`dist/`、素材不在 `public/assets/` 下）：422 `path_invalid`，中文 `message` 说明原因与修正方式，`details = {path, reason}`。
-- 文件数/源码大小/素材数/素材大小/请求体超限：413 `limits_exceeded`，中文 `message` + `details = {actual?, limit, field}`；L0 `dist` 文件数/大小超限：HTTP 200 `status:"failed"`、`build.error.code:"limits_exceeded"`、`details = {field, actual, limit, stage:"dist"}`。
+- 文件数/源码大小/素材数/素材大小超限（请求预检）：413 `limits_exceeded`，中文 `message` + `details = {actual?, limit, field}`；L0 `dist` 文件数/大小超限：HTTP 200 `status:"failed"`、`build.error.code:"limits_exceeded"`、`details = {field, actual, limit, stage:"dist"}`。
+- 整个 HTTP 请求体超过服务器级 `max_body_bytes`：413 `limits_exceeded`，英文 `message`（`request body exceeds N bytes`），与档位无关。该检查在解析请求体、读取 `profile_id` 之前执行，因此无法按档位给中文文案；当前两档位的 `max_body_bytes` 相同（40 MiB）。
 - L0 请求携带 `package.json`/npm 锁文件、后端/服务端文件（如 `server.py`/`requirements.txt`）、TS/JSX/Vue 文件，或导入非白名单/Node 内置模块：422 `dependency_not_allowed`，中文 `message` 说明 L0 仅支持纯静态 HTML/CSS/JS、后端/API 或 SSR 需要更高档位；`details` 保持 `{rejected, allowed}` 或 `{path, reason, allowed}` / `{disallowed, allowed}`。
 - 页面验证硬错误：HTTP 200 `status:"failed"`、`error.code:"verify_failed"`、`details:{console_errors,page_errors,failed_requests}`（计数不变）；L0 的中文 `message` 会给出 console/page 报错、失败资源请求与空 DOM 的可操作修复提示。L0 的 `acceptance.playwright.require_dom_content=true` 在沙箱阶段生效：DOM 标题或正文为空也计为硬错误（`status:"failed"`）；L1 仍保持原有沙箱契约（空 DOM 由 Pip 硬规则拦截）。
 - L0 不要求 `/sdk.js` 或 `window.atomsdb` 调用（可使用 `localStorage`，也可按需通过平台宿主 `/sdk.js` 使用 atomsdb）；`verify` 的 `/sdk.js` stub 规则对 L0 同样适用。

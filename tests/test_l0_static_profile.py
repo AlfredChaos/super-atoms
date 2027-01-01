@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -148,6 +149,22 @@ def test_profile_for_files_and_request_text() -> None:
     )
     assert profile_for_request_text("做一个待办清单网页")["id"] == "l1-react-vite-ts"
     assert profile_for_request_text(None)["id"] == "l1-react-vite-ts"
+
+
+def test_profile_id_for_ticket_never_sniffs_draft_files() -> None:
+    """Explicit mandate wins, then persisted pipeline profile; never draft files."""
+    from app.worker.version_pipeline import profile_id_for_ticket
+
+    explicit = SimpleNamespace(mandate={"profile_id": "l0-static"})
+    assert profile_id_for_ticket(explicit, {"profile_id": "l1-react-vite-ts"}) == "l0-static"
+
+    ticket = SimpleNamespace(mandate={})
+    assert profile_id_for_ticket(ticket, {"profile_id": "l0-static"}) == "l0-static"
+    assert profile_id_for_ticket(ticket, {"profile_id": "l1-react-vite-ts"}) == "l1-react-vite-ts"
+
+    # Invalid persisted ids fall back to the L1 default; files are never consulted.
+    assert profile_id_for_ticket(ticket, {"profile_id": "nope"}) == "l1-react-vite-ts"
+    assert profile_id_for_ticket(ticket, {}) == "l1-react-vite-ts"
 
 
 def test_l0_starter_files_have_no_npm_or_react(tmp_path: Path) -> None:

@@ -50,7 +50,7 @@ from app.domain.models import (
 )
 from app.domain.profile import (
     ACTIVE_PROFILE,
-    DEPENDENCY_POLICIES,
+    dependency_policies,
     get_profile,
 )
 from app.domain.serialize import message_dict
@@ -313,22 +313,25 @@ def _nova_constraints(
                 "Previous attempt failed verification. Fix these problems:\n" + feedback
             )
         return constraints
+    policies = dependency_policies(profile)
     allowed = ", ".join(
         f"{name}@{policy['pinned']}"
-        for name, policy in sorted(DEPENDENCY_POLICIES.items())
+        for name, policy in sorted(policies.items())
     )
     allowed_ranges = ", ".join(
         f"{name} {policy['range']}"
-        for name, policy in sorted(DEPENDENCY_POLICIES.items())
+        for name, policy in sorted(policies.items())
     )
+    limits = profile["limits"]
+    max_mb = max(1, int(limits["max_source_bytes"]) // (1024 * 1024))
     constraints = [
         "Work only through file tools in the draft tree.",
         "Do not run shell commands or deploy.",
-        f"Build a static {ACTIVE_PROFILE['display_name']} app; allowed dependencies only "
+        f"Build a static {profile['display_name']} app; allowed dependencies only "
         f"(cached pinned versions): {allowed}. Allowed semver ranges: {allowed_ranges}. "
         "Versions outside the cached pins are rejected before build.",
         "No backend, no external network requests, no extra npm packages.",
-        f"{ACTIVE_PROFILE['entry']} must include "
+        f"{profile['entry']} must include "
         '<script src="/sdk.js"></script>; /sdk.js is provided by the '
         "platform host: do not create public/sdk.js and do not implement window.atomsdb "
         "yourself. window.atomsdb is a key/value store with async methods get(key), "
@@ -336,8 +339,8 @@ def _nova_constraints(
         'signatures. Example: await window.atomsdb.set("bookings:" + id, row); '
         'const rows = await window.atomsdb.list("bookings:"). Do not fake persistence '
         "with in-memory state or static HTML.",
-        "All files are UTF-8 text at relative paths (<=200 files, <=2MB total); entry file "
-        f"is {ACTIVE_PROFILE['entry']}; do not add node_modules/dist.",
+        f"All files are UTF-8 text at relative paths (<={limits['max_files']} files, "
+        f"<={max_mb}MB total); entry file is {profile['entry']}; do not add node_modules/dist.",
         "Keep the app compact: build the minimum reasonable file set; do not create "
         "unnecessary modules, hooks, libraries, or abstractions.",
         "Do not re-read files you just wrote or already read in this run; read only files "
@@ -347,6 +350,14 @@ def _nova_constraints(
         "Budget total tool calls to <=30; prefer finishing the implementation over "
         "exhaustive reading or extra polish.",
     ]
+    if profile["id"] == "l1-vue-vite-ts":
+        constraints[4:4] = [
+            "Use Vue 3 single-file components (src/App.vue with <script setup lang=\"ts\">), "
+            "src/main.ts mounting createApp(App) on #app, and @vitejs/plugin-vue in "
+            "vite.config.ts; build script is vue-tsc -b && vite build.",
+            "Do not import React/ReactDOM/@vitejs/plugin-react or create .tsx/.jsx/React "
+            "components; mixing React and Vue is rejected.",
+        ]
     if feedback:
         constraints.append(
             "Previous attempt failed verification. Fix these problems:\n" + feedback

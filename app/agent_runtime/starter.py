@@ -1,5 +1,5 @@
 # ruff: noqa: RUF001 - Chinese starter copy keeps its native punctuation.
-"""Nova Vite + React + TypeScript starter baseline.
+"""Nova Vite + React/Vue + TypeScript starter baseline.
 
 Files match the builder-sandbox frozen constraints (docs/api/11 §4.2):
 dependencies are inside the sandbox whitelist, there are no scripts or
@@ -20,6 +20,7 @@ from app.domain.profile import (
     ALLOWED_DEPENDENCIES,
     DEFAULT_PROFILE_ID,
     ENTRY_FILE,
+    VUE_PROFILE_ID,
     get_profile,
 )
 
@@ -27,17 +28,18 @@ from app.domain.profile import (
 SANDBOX_ALLOWED_DEPENDENCIES: frozenset[str] = ALLOWED_DEPENDENCIES
 
 
-def _starter_package_json() -> dict[str, Any]:
+def _starter_package_json(profile: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    active = profile or ACTIVE_PROFILE
     manifest: dict[str, Any] = {
         "name": "super-atoms-starter",
         "private": True,
         "version": "0.0.0",
         "type": "module",
-        "scripts": dict(ACTIVE_PROFILE["build"]["scripts"]),
+        "scripts": dict(active["build"]["scripts"]),
         "dependencies": {},
         "devDependencies": {},
     }
-    for dep in ACTIVE_PROFILE["deps"]["allow"]:
+    for dep in active["deps"]["allow"]:
         starter = dep.get("starter")
         if not starter:
             continue
@@ -200,6 +202,94 @@ STARTER_FILES: dict[str, str] = {
     "tsconfig.node.json": TSCONFIG_NODE_JSON,
 }
 
+# L1 Vue 3 starter: SFC + @vitejs/plugin-vue + vue-tsc; same sandbox contract
+# (whitelist deps, /sdk.js in index.html, no React imports).
+VUE_PACKAGE_JSON: dict[str, Any] = _starter_package_json(get_profile(VUE_PROFILE_ID))
+
+VUE_INDEX_HTML = """<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Super Atoms App</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- /sdk.js is served by the platform host: do not create public/sdk.js or
+         define window.atomsdb yourself. API (key/value):
+         await window.atomsdb.set("todos:" + id, row)
+         const rows = await window.atomsdb.list("todos:") -->
+    <script src="/sdk.js"></script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
+"""
+
+VUE_MAIN_TS = """import { createApp } from 'vue'
+import App from './App.vue'
+import './styles.css'
+
+createApp(App).mount('#app')
+"""
+
+VUE_APP_VUE = """<script setup lang="ts">
+import { ref } from 'vue'
+
+const count = ref(0)
+</script>
+
+<template>
+  <main class="app">
+    <h1>Super Atoms App</h1>
+    <p>在聊天里描述你想要的页面，Nova 会在草稿版本中实现它。</p>
+    <button type="button" @click="count += 1">点击次数：{{ count }}</button>
+  </main>
+</template>
+"""
+
+VUE_VITE_CONFIG_TS = """import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vite'
+
+export default defineConfig({
+  plugins: [vue()],
+})
+"""
+
+VUE_TSCONFIG_APP_JSON = """{
+  "compilerOptions": {
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+    "target": "es2023",
+    "lib": ["ES2023", "DOM"],
+    "module": "esnext",
+    "types": ["vite/client"],
+    "skipLibCheck": true,
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "moduleDetection": "force",
+    "noEmit": true,
+    "jsx": "preserve",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true
+  },
+  "include": ["src/**/*.ts", "src/**/*.vue"]
+}
+"""
+
+VUE_STARTER_FILES: dict[str, str] = {
+    "package.json": json.dumps(VUE_PACKAGE_JSON, ensure_ascii=False, indent=2) + "\n",
+    ENTRY_FILE: VUE_INDEX_HTML,
+    "src/main.ts": VUE_MAIN_TS,
+    "src/App.vue": VUE_APP_VUE,
+    "src/styles.css": STYLES_CSS,
+    "src/vite-env.d.ts": VITE_ENV_D_TS,
+    "vite.config.ts": VUE_VITE_CONFIG_TS,
+    "tsconfig.json": TSCONFIG_JSON,
+    "tsconfig.app.json": VUE_TSCONFIG_APP_JSON,
+    "tsconfig.node.json": TSCONFIG_NODE_JSON,
+}
+
 # L0 pure-static starter: no package.json, no TypeScript, no build step. All
 # references are local relative paths so dist copying and offline verify work.
 STATIC_INDEX_HTML = """<!doctype html>
@@ -276,6 +366,8 @@ def starter_files(profile_id: str = DEFAULT_PROFILE_ID) -> dict[str, str]:
     profile = get_profile(profile_id)
     if profile["build"]["kind"] == "static":
         return dict(STATIC_STARTER_FILES)
+    if profile["id"] == VUE_PROFILE_ID:
+        return dict(VUE_STARTER_FILES)
     return dict(STARTER_FILES)
 
 
@@ -303,8 +395,12 @@ def write_starter(
     return written
 
 
-def validate_starter_dependencies(manifest: Mapping[str, Any]) -> list[str]:
-    """Return dependency names that fall outside the sandbox whitelist."""
+def validate_starter_dependencies(
+    manifest: Mapping[str, Any], *, profile_id: str = DEFAULT_PROFILE_ID
+) -> list[str]:
+    """Return dependency names that fall outside the profile's sandbox whitelist."""
+    profile = get_profile(profile_id)
+    allowed = {dep["name"] for dep in profile["deps"]["allow"]}
     declared: set[str] = set()
     for key in (
         "dependencies",
@@ -315,4 +411,4 @@ def validate_starter_dependencies(manifest: Mapping[str, Any]) -> list[str]:
         section = manifest.get(key) or {}
         if isinstance(section, Mapping):
             declared.update(str(name) for name in section)
-    return sorted(name for name in declared if name not in SANDBOX_ALLOWED_DEPENDENCIES)
+    return sorted(name for name in declared if name not in allowed)

@@ -719,7 +719,9 @@ describe("ChatPane message editing, cancellation and retry", () => {
     });
     renderChat();
     const failed = await screen.findByTestId("message-m_capability");
-    expect(failed).toHaveTextContent("使用了当前档位不支持的依赖或文件，请改用受支持的 React 或纯静态方案后重新发送。");
+    expect(failed).toHaveTextContent(
+      "使用了当前档位不支持的依赖或文件，请改用受支持的 React、Vue 3 或纯静态方案后重新发送。",
+    );
     expect(failed).toHaveTextContent("请修改需求或更换技术栈后重新发送。");
     expect(within(failed).getAllByText("dependency_not_allowed")).toHaveLength(1);
     expect(failed).not.toHaveTextContent("source files import modules outside the sandbox whitelist");

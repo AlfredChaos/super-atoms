@@ -1,6 +1,6 @@
 # 入口能力路由与拒绝/替代文案（CAP-2 / #160）
 
-> 状态：2027-01-01 已实现。对应 [ADR-0021](../adr/0021-capability-profiles.md) 的档位矩阵与 [#160](https://github.com/AlfredChaos/super-atoms/issues/160)；能力路由 Eval 由 CAP-9（#167）消费本文定义的可观测字段。文案规范遵循 #156：中文、错误码只在独立字段出现且不复述到正文、不堆叠开发者英文。
+> 状态：2027-01-01 已实现（CAP-5 / #163 起 Vue 3 请求路由到 `l1-vue-vite-ts`）。对应 [ADR-0021](../adr/0021-capability-profiles.md) 的档位矩阵与 [#160](https://github.com/AlfredChaos/super-atoms/issues/160)；能力路由 Eval 由 CAP-9（#167）消费本文定义的可观测字段。文案规范遵循 #156：中文、错误码只在独立字段出现且不复述到正文、不堆叠开发者英文。
 
 ## 1. 路由入口与判定顺序
 
@@ -11,9 +11,9 @@
 | 顺序 | 类别 `category` | 识别信号（实际 token / 正则，忽略空白后匹配） | 结果 | `reason_code` |
 |---|---|---|---|---|
 | 1 | `native_app` | `原生App/原生应用/原生开发/原生客户端`、`手机App/手机应用/手机客户端`、`移动App`、`应用商店`、`上架`、`打包App/打包成App/打包为App`；`Flutter/Kotlin/SwiftUI/React Native/APK/IPA`；以及 `iOS/Android/安卓` 后接 `App/应用/客户端/软件/程序/开发`（可带 `手机/版本/版/的/做` 等连接词，如 `iOS App`、`Android 应用`、`安卓客户端`、`iOS 版本的 App`）。**排除** `iOS 风格/样式/风`、`适配 iOS 和安卓手机的响应式页面`、`安卓手机上正常显示` | 拒绝（明确非目标） | `reject_native_app` |
-| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口`。**不含 Nuxt**（命中下方 `vue`） | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
+| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、**`Nuxt`（Vue SSR 非目标，按服务端框架拒绝）**、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口` | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
 | 3 | `pwa` | `PWA`、`渐进式 Web/应用`、`Service Worker`、`离线壳`、`可安装到主屏/安装到主屏/添加到主屏/添加到主屏幕/添加到桌面`、`manifest.json` | 拒绝（L2 计划中） | `reject_pwa_planned` |
-| 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`、**`Nuxt`** | 拒绝（L1 Vue 计划中） | `reject_vue_planned` |
+| 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`（不含 `Nuxt`，见 `backend`） | 路由到 `l1-vue-vite-ts` | `route_vue` |
 | 5 | `other_framework` | `Svelte/SvelteKit/Angular/Solid/Solid.js/Qwik/Ember/Astro/Backbone/Preact` | 拒绝 | `reject_other_framework` |
 | 6 | `unknown` + 模糊 | 仅「做个东西」「随便做点什么」「做个网站/页面/应用吧」等无具体目标的模板句 | 澄清（不接单） | `clarify_vague_request` |
 | 7 | `static_html` | `纯静态/纯 HTML/HTML/CSS/JS/HTML+CSS+JS/HTMLCSSJS/Vanilla HTML/Vanilla JS/Static HTML/无框架/不用框架/不使用框架/不用任何框架/不用 npm/无需 npm/不需要 npm/零依赖`；或 `localStorage` 且无 React/Vue/Vite/TypeScript/TSX/Svelte/Nuxt/Next.js/Tailwind/npm 提示 | 路由到 `l0-static` | `route_static_html` |
@@ -24,13 +24,7 @@
 
 ## 2. 拒绝 / 替代文案清单（用户可见）
 
-以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。
-
-### `reject_vue_planned`（Vue 3 及 Vue 生态）
-
-> 目前还不支持用 Vue 3 开发应用（Vue 档位尚未开放）。可以改用 React 或纯静态 HTML/CSS/JS 实现同样的页面和交互；如果要保留现有 Vue 代码，可以先导出源码自行部署。
-
-替代：改用 React（当前 L1）或纯静态 HTML/CSS/JS（L0）；导出源码自行部署。
+以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。Vue 3 请求不再拒绝，而是路由到 `l1-vue-vite-ts`（Vite 静态前端）；Nuxt/SSR 属于明确非目标，命中 `backend` 拒绝。
 
 ### `reject_backend_planned`（Python / FastAPI / 服务端）
 
@@ -52,19 +46,19 @@
 
 ### `reject_other_framework`（其他前端框架）
 
-> 目前只支持 React 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。可以改用 React 或纯静态 HTML/CSS/JS 实现。
+> 目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。可以改用 React、Vue 3 或纯静态 HTML/CSS/JS 实现。
 
-替代：React（L1）或纯静态 HTML/CSS/JS（L0）。
+替代：React（L1）、Vue 3（L1）或纯静态 HTML/CSS/JS（L0）。
 
 ### `reject_profile_planned`（目标档位未实现）
 
-> 这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，可以改用这两类方案实现。
+> 这个能力档位尚未开放。目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS 三类应用，可以改用这三类方案实现。
 
-替代：当前已实现的 `l0-static` / `l1-react-vite-ts`。
+替代：当前已实现的 `l0-static` / `l1-react-vite-ts` / `l1-vue-vite-ts`。
 
 ### `clarify_vague_request`（模糊 / 空请求）
 
-> 我还需要确认一下需求：你想做什么页面或功能？希望用 React 还是纯静态 HTML/CSS/JS？数据需要保存在哪里（浏览器本地或平台数据）？
+> 我还需要确认一下需求：你想做什么页面或功能？希望用 React、Vue 3 还是纯静态 HTML/CSS/JS？数据需要保存在哪里（浏览器本地或平台数据）？
 
 行为：不创建 Issue/Ticket/Assignment/Version，不进入 Nova/Pip 修复循环；Milo 用这条中文问题向用户澄清。
 
@@ -76,13 +70,13 @@
 {
   "action": "route | reject | clarify",
   "category": "static_html | react | vue | pwa | native_app | backend | other_framework | unknown",
-  "profile_id": "l0-static | l1-react-vite-ts | null",
-  "reason_code": "route_static_html | route_react | route_unknown_default | reject_backend_planned | reject_vue_planned | reject_pwa_planned | reject_native_app | reject_other_framework | reject_profile_planned | clarify_vague_request",
+  "profile_id": "l0-static | l1-react-vite-ts | l1-vue-vite-ts | null",
+  "reason_code": "route_static_html | route_react | route_vue | route_unknown_default | reject_backend_planned | reject_pwa_planned | reject_native_app | reject_other_framework | reject_profile_planned | clarify_vague_request",
   "reason": "中文短说明（用于控制台/评测可读性）"
 }
 ```
 
-- **Ticket.mandate.capability_route**：被接受的请求在 `Ticket.mandate` 保存同一结构；显式技术栈同时写入 `Ticket.mandate.profile_id`（`l0-static` 或 `l1-react-vite-ts`），驱动 draft 版本的 profile（`pipeline.profile_id`）。入口阶段 `unknown` 路由默认记 `l1-react-vite-ts`，实际 draft 落地时若沿用已有 L0 父版本，`Ticket.mandate.capability_route.profile_id` 会回写为实际 `l0-static`（`Decision` 保留入口判定结果）。`GET /api/tickets/{ticket_id}` 可直接读取。
+- **Ticket.mandate.capability_route**：被接受的请求在 `Ticket.mandate` 保存同一结构；显式技术栈同时写入 `Ticket.mandate.profile_id`（`l0-static`、`l1-react-vite-ts` 或 `l1-vue-vite-ts`），驱动 draft 版本的 profile（`pipeline.profile_id`）。入口阶段 `unknown` 路由默认记 `l1-react-vite-ts`，实际 draft 落地时若沿用已有 L0 父版本，`Ticket.mandate.capability_route.profile_id` 会回写为实际 `l0-static`（`Decision` 保留入口判定结果）。`GET /api/tickets/{ticket_id}` 可直接读取。
 - **拒绝的 Decision.outcome**：保持现有枚举不变；能力拒绝记录为 `outcome="ignore"`、`matched_rule` 等于 `reason_code`、`reason` 为中文边界说明，`capability_route.action="reject"` 区分「能力不匹配」与普通闲聊忽略。Eval 统计误接受率时：`capability_route.action="route"` 且最终创建了 Ticket/Version 视为接受；`action="reject"`/`"clarify"` 不产生 Ticket/Version。
 - **模糊/未知请求**：路由命中模糊模板时 `capability_route.action="clarify"`、`outcome="clarify"`；Milo 自己判定 `clarify` 的请求同样记录 `capability_route`（不改变既有行为）。
 - **重试策略（单一来源）**：`fail_attempt` 用 `app/domain/capability.py::failure_is_retryable` 一次计算 `retryable`，同时写入 `Message.error.retryable`、`Ticket.mandate.error.retryable` 与 `system_problem.payload.retryable`。当前不可恢复码只有 `dependency_not_allowed`（由沙箱/版本流水线真实产出，表示使用了档位不支持的依赖或文件）；`capability_not_supported` 没有产出方，已从错误码清单/文案/测试中移除（入口能力不匹配不会进入失败态，而是正常拒绝回复；未来若新增能力类失败，需同时提供产出方并加入 `NON_RETRYABLE_FAILURE_CODES`）。
@@ -92,11 +86,12 @@
 
 | 样本 | `category` | 结果 | 版本 |
 |---|---|---|---|
-| Vue 3 可交互任务清单 | `vue` | 拒绝 + 替代文案 | 不创建 |
+| Vue 3 可交互任务清单 | `vue` | 路由 `l1-vue-vite-ts` | 创建 L1 Vue draft（`src/App.vue`） |
 | 纯 HTML 计数器 | `static_html` | 路由 `l0-static` | 创建 L0 draft |
 | Python FastAPI 记账服务 | `backend` | 拒绝 + 替代文案 | 不创建 |
+| Nuxt 3 官网（Vue SSR） | `backend` | 拒绝 + 替代文案 | 不创建 |
 | 手机 App 请求 | `native_app` | 拒绝 + 替代文案 | 不创建 |
 | React 应用 | `react` | 路由 `l1-react-vite-ts` | 创建 L1 draft |
 | 模糊请求 | `unknown` | `clarify` + 澄清问题 | 不创建 |
 
-对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写）与 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。
+对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、Vue 路由成功、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写）与 `tests/test_cap_vue_profile.py`（Vue profile/starter/Pip/提示词）以及 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。

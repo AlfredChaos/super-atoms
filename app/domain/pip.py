@@ -13,22 +13,23 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 from typing import Any
 
 from app.domain.profile import ACTIVE_PROFILE as ACTIVE_PROFILE
 from app.domain.profile import ALLOWED_DEPENDENCIES as ALLOWED_DEPENDENCIES
-from app.domain.profile import (
-    DEPENDENCY_POLICIES,
-    SpecifierError,
-    get_profile,
-    profile_for_files,
-    specifier_covers,
-)
 from app.domain.profile import DIST_LIMITS as DIST_LIMITS
 from app.domain.profile import ENTRY_FILE as ENTRY_FILE
 from app.domain.profile import MAX_SOURCE_FILE_BYTES as MAX_SOURCE_FILE_BYTES
 from app.domain.profile import SOURCE_LIMITS as SOURCE_LIMITS
+from app.domain.profile import (
+    SpecifierError,
+    dependency_policies,
+    get_profile,
+    profile_for_files,
+    specifier_covers,
+)
 
 MAX_PATH_LENGTH = 240
 
@@ -189,8 +190,10 @@ def _truncate(value: Any, limit: int = 500) -> str:
     return str(value or "")[:limit]
 
 
-def parse_manifest(files: dict[str, str]) -> tuple[dict[str, Any] | None, str | None]:
-    """Validate ``package.json``; returns ``(manifest, error_message)``."""
+def parse_manifest(
+    files: dict[str, str], *, profile: Mapping[str, Any] | None = None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate ``package.json`` against the active profile; returns ``(manifest, error)``."""
     raw = files.get("package.json")
     if not isinstance(raw, str):
         return None, "缺少 package.json"
@@ -200,6 +203,8 @@ def parse_manifest(files: dict[str, str]) -> tuple[dict[str, Any] | None, str | 
         return None, f"package.json 不是合法 JSON：{exc}"
     if not isinstance(manifest, dict):
         return None, "package.json 顶层必须是对象"
+    active_profile = profile if profile is not None else profile_for_files(files)
+    policies = dependency_policies(active_profile)
     errors: list[str] = []
     for key in FORBIDDEN_MANIFEST_KEYS:
         if key in manifest:
@@ -212,7 +217,7 @@ def parse_manifest(files: dict[str, str]) -> tuple[dict[str, Any] | None, str | 
             errors.append(f"{section} 必须是对象")
             continue
         for name, spec in deps.items():
-            policy = DEPENDENCY_POLICIES.get(name)
+            policy = policies.get(name)
             if policy is None:
                 errors.append(f"依赖不在白名单：{name}")
                 continue
@@ -440,7 +445,7 @@ def run_hard_rules(
                 "后端/API 或 SSR 需要更高档位，请删除服务端代码。"
             )
     else:
-        _manifest, manifest_error = parse_manifest(file_map)
+        _manifest, manifest_error = parse_manifest(file_map, profile=profile)
         if manifest_error:
             manifest_errors.append(manifest_error)
     manifest_ok = not manifest_errors

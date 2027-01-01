@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // Make `npm test` the single command in a clean worktree (issue #124): install
 // the one runtime dependency and prepare the offline npm cache only when they
-// are absent. The test run itself stays offline; an existing cache is reused
-// untouched and SANDBOX_NPM_CACHE_SEED can seed it from a local cache offline.
+// are absent or stale. The test run itself stays offline; an existing cache is
+// reused untouched and SANDBOX_NPM_CACHE_SEED can seed it from a local cache offline.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { SERVICE_ROOT, resolveConfig } from '../lib/config.js';
+import { SERVICE_ROOT, expectedWarmManifest, resolveConfig } from '../lib/config.js';
 
 const config = resolveConfig();
 
@@ -36,25 +36,39 @@ function ensureDependencies() {
   }
 }
 
-function ensureOfflineCache() {
-  const cacheDir = config.npmCacheDir;
-  if (fs.existsSync(path.join(cacheDir, '_cacache'))) return;
-  const seed = process.env.SANDBOX_NPM_CACHE_SEED;
-  if (seed && fs.existsSync(path.join(seed, '_cacache'))) {
-    console.log(`builder_sandbox: seeding offline npm cache from ${seed}`);
-    fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
-    fs.cpSync(seed, cacheDir, { recursive: true });
-    return;
+function cacheIsComplete(cacheDir) {
+  if (!fs.existsSync(path.join(cacheDir, '_cacache'))) return false;
+  try {
+    const actual = JSON.parse(fs.readFileSync(path.join(cacheDir, '.warm-manifest.json'), 'utf8'));
+    return JSON.stringify(actual) === JSON.stringify(expectedWarmManifest());
+  } catch {
+    return false;
   }
-  console.log(`builder_sandbox: offline npm cache missing at ${cacheDir}, running warm-cache`);
+}
+
+function runWarmCache() {
   const result = spawnSync(process.execPath, [path.join(SERVICE_ROOT, 'scripts', 'warm-cache.mjs')], {
     cwd: SERVICE_ROOT,
     env: cleanEnv(),
     stdio: 'inherit',
   });
-  if (result.status !== 0 || !fs.existsSync(path.join(cacheDir, '_cacache'))) {
-    throw new Error(`failed to prepare offline npm cache at ${cacheDir}`);
+  if (result.status !== 0 || !cacheIsComplete(config.npmCacheDir)) {
+    throw new Error(`failed to prepare offline npm cache at ${config.npmCacheDir}`);
   }
+}
+
+function ensureOfflineCache() {
+  const cacheDir = config.npmCacheDir;
+  if (cacheIsComplete(cacheDir)) return;
+  const seed = process.env.SANDBOX_NPM_CACHE_SEED;
+  if (seed && fs.existsSync(path.join(seed, '_cacache'))) {
+    console.log(`builder_sandbox: seeding offline npm cache from ${seed}`);
+    fs.mkdirSync(path.dirname(cacheDir), { recursive: true });
+    fs.cpSync(seed, cacheDir, { recursive: true });
+    if (cacheIsComplete(cacheDir)) return;
+  }
+  console.log(`builder_sandbox: offline npm cache missing or stale at ${cacheDir}, running warm-cache`);
+  runWarmCache();
 }
 
 try {

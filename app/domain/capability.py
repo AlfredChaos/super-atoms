@@ -3,12 +3,12 @@
 
 Milo calls this deterministic router before a ticket/version is created for a
 request (chat/home and project conversations). Only profiles whose ADR-0021
-``status`` is ``implemented`` can be routed; planned/unopened tiers (L1 Vue,
-L2 PWA, L3/L4 backend) and non-goals (native app packaging) are rejected with
-curated Chinese copy and a concrete alternative. Accepted routes persist on the
-ticket mandate; every route/rejection is stored on the Decision in
-``capability_route`` so Eval (#167) can measure routing accuracy and
-misaccept rate.
+``status`` is ``implemented`` can be routed; planned/unopened tiers (L2 PWA,
+L3/L4 backend, other frontend frameworks) and non-goals (native app packaging)
+are rejected with curated Chinese copy and a concrete alternative. Accepted
+routes persist on the ticket mandate; every route/rejection is stored on the
+Decision in ``capability_route`` so Eval (#167) can measure routing accuracy
+and misaccept rate.
 
 User copy lives in ``docs/engineering/capability-entry-routing.md``. Keep it
 Chinese, free of raw worker error codes and free of duplicated codes in prose
@@ -37,20 +37,16 @@ CapabilityCategory = Literal[
 
 PROFILE_L0_STATIC = "l0-static"
 PROFILE_L1_REACT = "l1-react-vite-ts"
+PROFILE_L1_VUE = "l1-vue-vite-ts"
 
 # Failure codes that resending the same request cannot recover from (#154/#156).
 # Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
 # ticket mandate and system_problem card so clients never duplicate this list.
 NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
 
-COPY_VUE_PLANNED = (
-    "目前还不支持用 Vue 3 开发应用（Vue 档位尚未开放）。"
-    "可以改用 React 或纯静态 HTML/CSS/JS 实现同样的页面和交互；"
-    "如果要保留现有 Vue 代码，可以先导出源码自行部署。"
-)
 COPY_OTHER_FRAMEWORK = (
-    "目前只支持 React 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
-    "可以改用 React 或纯静态 HTML/CSS/JS 实现。"
+    "目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
+    "可以改用 React、Vue 3 或纯静态 HTML/CSS/JS 实现。"
 )
 COPY_PWA_PLANNED = (
     "PWA（可安装到手机主屏、离线使用）还在准备中。"
@@ -68,11 +64,12 @@ COPY_BACKEND_PLANNED = (
     "需要定时或服务端动作的能力还在准备中，也可以导出源码自行部署后端。"
 )
 COPY_PROFILE_PLANNED = (
-    "这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，可以改用这两类方案实现。"
+    "这个能力档位尚未开放。目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS 三类应用，"
+    "可以改用这三类方案实现。"
 )
 COPY_VAGUE_REQUEST = (
     "我还需要确认一下需求：你想做什么页面或功能？"
-    "希望用 React 还是纯静态 HTML/CSS/JS？"
+    "希望用 React、Vue 3 还是纯静态 HTML/CSS/JS？"
     "数据需要保存在哪里（浏览器本地或平台数据）？"
 )
 
@@ -106,6 +103,7 @@ _NATIVE_OS_APP_RE = re.compile(
     r"(?:app(?![a-z])|应用|客户端|软件|程序|开发)"
 )
 _BACKEND_FRAMEWORKS = (
+    "nuxt",
     "fastapi",
     "flask",
     "django",
@@ -171,7 +169,7 @@ _PWA_TOKENS = (
     "添加到桌面",
     "manifest.json",
 )
-_VUE_TOKENS = ("vue", "nuxt", "element-plus", "elementplus", "vuetify", "pinia")
+_VUE_TOKENS = ("vue", "element-plus", "elementplus", "vuetify", "pinia")
 _OTHER_FRAMEWORK_RE = re.compile(
     r"(?<![a-z0-9])(svelte|sveltekit|angular|solidjs|solid\.js|qwik|ember|astro|backbone|preact)"
     r"(?![a-z0-9])"
@@ -381,11 +379,11 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             COPY_PWA_PLANNED,
         )
     if _is_vue(lower, compact):
-        return _reject(
+        return _route(
             "vue",
-            "reject_vue_planned",
-            "请求要求使用 Vue，Vue 档位尚未开放（计划中的 L1 profile）。",
-            COPY_VUE_PLANNED,
+            PROFILE_L1_VUE,
+            "route_vue",
+            "请求明确要求使用 Vue 3，路由到 L1 Vue 档位。",
         )
     if _is_other_framework(lower, compact):
         return _reject(
@@ -430,7 +428,7 @@ def explicit_route_profile(route: Any) -> str | None:
     """
     if not isinstance(route, dict) or route.get("action") != "route":
         return None
-    if route.get("category") not in ("static_html", "react"):
+    if route.get("category") not in ("static_html", "react", "vue"):
         return None
     profile_id = route.get("profile_id")
     if isinstance(profile_id, str) and profile_id in PROFILES:
@@ -442,16 +440,16 @@ def capability_prompt_summary() -> str:
     """Capability boundary text shared by Milo's triage and chat prompts."""
     implemented = sorted(
         f"{PROFILES[pid]['tier']} {PROFILES[pid]['display_name']}（{pid}）"
-        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT)
+        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT, PROFILE_L1_VUE)
         if _implemented(pid)
     )
     return (
         "当前可交付的档位只有："
         + "、".join(implemented)
-        + "。尚未开放、不要接单：Vue 3、PWA（可安装/离线壳）、"
-        "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架。"
-        "遇到未开放请求时用中文说明支持范围和最近替代方案"
-        "（如改用 React 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
+        + "。尚未开放、不要接单：PWA（可安装/离线壳）、"
+        "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架"
+        "（如 Svelte/Angular）。遇到未开放请求时用中文说明支持范围和最近替代方案"
+        "（如改用 React、Vue 3 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
     )
 
 

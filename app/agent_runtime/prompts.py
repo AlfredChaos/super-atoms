@@ -343,7 +343,9 @@ def _profile_dependency_policy(profile: dict[str, Any] | None = None) -> dict[st
         "profile_id": active["id"],
         "display_name": active["display_name"],
         "tier": active["tier"],
+        "entry": active["entry"],
         "build_kind": active["build"].get("kind"),
+        "build_command": active["build"].get("command"),
         "allowed_dependencies": {
             dep["name"]: {
                 "cached_version": active["offline_cache"][dep["name"]],
@@ -356,6 +358,11 @@ def _profile_dependency_policy(profile: dict[str, Any] | None = None) -> dict[st
         payload["notes"] = (
             "L0 纯静态档位不支持 npm 依赖、package.json、后端/API 或 SSR；"
             "页面只使用静态 HTML/CSS/JS，可用 localStorage 或 /sdk.js atomsdb。"
+        )
+    elif active["id"] == "l1-vue-vite-ts":
+        payload["notes"] = (
+            "L1 Vue 3 档位只允许 vue 3 + @vitejs/plugin-vue + Vite + TypeScript 白名单依赖；"
+            "不要引入 React/ReactDOM 或混用 React 组件/JSX。"
         )
     return payload
 
@@ -386,6 +393,16 @@ def build_nova_instruction_prompt(
             "Express、FastAPI）。数据可用 localStorage，或按需用 <script src=\"/sdk.js\"></script> "
             "调用 window.atomsdb（get/set/remove/list/batch）；/sdk.js 由平台宿主提供，"
             "不要创建 public/sdk.js。后端/API 能力需要更高档位。"
+        )
+    elif profile["id"] == "l1-vue-vite-ts":
+        sections.append(
+            "L1 Vue 3 档位规则：使用 Vue 3 单文件组件（src/App.vue，"
+            "<script setup lang=\"ts\">）与 src/main.ts（createApp(App).mount('#app')）；"
+            "index.html 使用 <div id=\"app\"></div> 并引入 /sdk.js；"
+            "vite.config.ts 只使用 @vitejs/plugin-vue；构建脚本为 vue-tsc -b && vite build。"
+            "不要引入 React/ReactDOM/@vitejs/plugin-react，不要写 .tsx/.jsx 或 React 组件。"
+            "数据持久化走 window.atomsdb（get/set/remove/list/batch）；"
+            "/sdk.js 由平台宿主提供，不要创建 public/sdk.js。"
         )
     if acceptance:
         sections.append(f"Acceptance checklist:\n{_json_block(acceptance)}")

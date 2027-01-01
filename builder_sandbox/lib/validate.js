@@ -27,7 +27,7 @@ const LIMIT_KEYS = [
   'max_assets_bytes',
   'max_assets',
 ];
-const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts']);
+const JS_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.mts', '.cts', '.vue']);
 const CSS_EXTENSIONS = new Set(['.css', '.scss', '.sass', '.less']);
 const BASE64_STRICT = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 // Baked assets are binary-only: MIME must match the extension exactly, and the

@@ -469,7 +469,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
         profile.build.kind === 'static'
           ? () => Boolean((document.body?.innerText || '').trim().length > 0)
           : () => {
-              const root = document.querySelector('#root');
+              const root = document.querySelector('#root, #app');
               return Boolean(root && root.childElementCount > 0);
             };
       const waitBudget =

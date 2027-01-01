@@ -1,6 +1,6 @@
 # 能力档位与资源生命周期（配额、清理与 GC）
 
-> **状态**：2027-01-01 起为**设计稿（未实现）**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。文中“建议初始值”均为**推荐配置，不是已实现行为**；已实现的现有保护单独标注。
+> **状态**：2027-01-01 起为**设计稿（未实现）**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。文中“建议初始值”均为**推荐配置，不是已实现行为**；已实现的现有保护单独标注。任务写入与沙箱执行类档位 L0（CAP-4 / #162）与 L1 Vue 3（CAP-5 / #163）已完成 profile 接入，本文配额/GC 仍未实现。
 > **相关**：[`limits.md`](limits.md)（已实现的 HTTP/队列/并发/token 限流）、[`lifecycle-state-machines.md`](lifecycle-state-machines.md)（业务状态机）、[`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)（沙箱现状）。
 
 ## 1. 范围与现状
@@ -13,7 +13,7 @@
 - 上传单文件 25MB 上限、上传 MIME 白名单、图片去 EXIF（[`../api/06-canvas-assets.md`](../api/06-canvas-assets.md)）。
 - `app_state` 每 client 256 key、单 value ≤64KB。
 - 项目事件 SSE 保留 1000 条 / 7 天；HITL 请求 24h 过期（watchdog）。
-- builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi；请求级文件数（≤200）、源码总大小（≤2 MiB）、资产数与大小（≤30 / ≤20 MiB）与依赖白名单校验在构建前执行；构建日志截断到 256KB。
+- builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi；请求级文件数（≤200）、源码总大小（≤2 MiB）、资产数与大小（≤30 / ≤20 MiB）与 profile 驱动的依赖白名单/离线缓存覆盖校验在构建前执行（L0 纯静态、L1 React、L1 Vue 3 共用同一校验框架，分别读取 `builder_sandbox/profiles/*.json`）；构建日志截断到 256KB。
 - 版本 `files`/`artifacts` 不可变；已发布版本引用自有 dist；资产被版本/发布引用时不能删除、只能归档（`DELETE /api/projects/{pid}/assets/{aid}` 已实现“被引用归档 / 无引用物理删除”）；预览链接支持生成/轮换/关闭，已发布应用支持 unpublish；版本删除与项目删除未实现；无引用资产的自动 GC 未实现。
 
 **尚未实现**：统一的 owner/项目/应用存储配额、数量配额、构建次数/并发配额、入口级配额预检与队列等待超时、预览链接 TTL、版本保留与回收站（含版本删除）、无引用资产自动 GC、L4 休眠/唤醒、按 owner 的用量记录与配额错误码、watchdog 对运行实例/过期资源的周期收敛、构建日志保留期限与计入配额。
@@ -153,7 +153,7 @@ stateDiagram-v2
 |---|---|---|---|
 | 1 | profile 契约（单一来源）+ 沙箱/Pip/Nova/验收按 profile 运行 | 无（ADR-0021） | #159、#161 |
 | 2 | 入口能力路由：接单前识别/拒绝/替代方案 | profile 契约 | #160 |
-| 3 | L0 纯静态与 L1 Vue 3 profile | 1、2 | #162、#163 |
+| 3 | L0 纯静态与 L1 Vue 3 profile（已实现，CAP-4 / CAP-5） | 1、2 | #162、#163 |
 | 4 | 配额（存储/数量/构建/运行时）+ 构建前预检 + 临时资源清理 + 稳定错误码 | profile 契约与档位 | #168（本文） |
 | 5 | 版本保留/回收站、资产 GC、预览 TTL、项目级级联清理 | 4 | #168（本文） |
 | 6 | L2 PWA | 3 | #164 |

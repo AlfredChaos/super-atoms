@@ -123,6 +123,67 @@ describe("PreviewTab device frame + page selection", () => {
     );
   });
 
+  it("shows LIVE only after the iframe loads and surfaces load failures with retry", async () => {
+    renderPreview();
+    const iframe = await screen.findByTestId("preview-iframe");
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载中");
+    expect(screen.getByTestId("preview-loading")).toBeInTheDocument();
+
+    fireEvent.load(iframe);
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("LIVE");
+    expect(screen.queryByTestId("preview-loading")).not.toBeInTheDocument();
+
+    fireEvent.error(iframe);
+    expect(await screen.findByTestId("preview-frame-error")).toBeInTheDocument();
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载失败");
+    expect(screen.getByTestId("open-preview-new-tab")).toHaveAttribute("href", VERSION.preview_url);
+
+    fireEvent.click(screen.getByRole("button", { name: "重试加载" }));
+    const retried = await screen.findByTestId("preview-iframe");
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载中");
+
+    fireEvent.load(retried);
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("LIVE");
+
+    // Switching page is a fresh document: LIVE drops until the new iframe loads.
+    fireEvent.click(screen.getByTestId("preview-page-select"));
+    fireEvent.click(screen.getAllByRole("option")[1]!);
+    await waitFor(() =>
+      expect(screen.getByTestId("preview-iframe")).toHaveAttribute(
+        "src",
+        `${VERSION.preview_url}/menu`,
+      ),
+    );
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载中");
+    expect(screen.queryByTestId("preview-loading")).toBeInTheDocument();
+  });
+
+  it("surfaces a CSP frame-src block instead of showing LIVE", async () => {
+    renderPreview();
+    const iframe = await screen.findByTestId("preview-iframe");
+    fireEvent.load(iframe);
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("LIVE");
+
+    const violation = new Event("securitypolicyviolation");
+    Object.assign(violation, {
+      effectiveDirective: "frame-src",
+      violatedDirective: "frame-src",
+      blockedURI: new URL(iframe.getAttribute("src")!).origin,
+    });
+    document.dispatchEvent(violation);
+
+    expect(await screen.findByTestId("preview-frame-error")).toHaveTextContent(
+      "浏览器安全策略（CSP）拦截",
+    );
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载失败");
+    expect(screen.getByTestId("open-preview-new-tab")).toHaveAttribute("href", VERSION.preview_url);
+
+    // A late load event after a recorded block must not flip back to LIVE.
+    const lateLoad = new Event("load");
+    iframe.dispatchEvent(lateLoad);
+    expect(screen.getByTestId("preview-frame-status")).toHaveTextContent("加载失败");
+  });
+
   it("selects a discovered page route for the iframe/new-tab while sharing the base preview_url", async () => {
     renderPreview();
     await screen.findByTestId("preview-tab");

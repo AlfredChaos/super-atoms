@@ -35,6 +35,7 @@ from app.core.db import session_scope
 from app.core.errors import error_envelope
 from app.domain.host import (
     HostRoute,
+    app_domain,
     classify_host,
     dashboard_origin,
     resolve_app_version,
@@ -66,31 +67,44 @@ def clear_app_asset_cache() -> None:
         _DIST_GZIP_CACHE.clear()
 
 
-DASHBOARD_CSP = (
-    "default-src 'self'; "
-    "script-src 'self' https://static.cloudflareinsights.com; "
-    "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data: blob:; "
-    "media-src 'self' blob:; "
-    "font-src 'self' data:; "
-    "connect-src 'self' https://cloudflareinsights.com https://*.cloudflareinsights.com; "
-    "object-src 'none'; "
-    "base-uri 'self'; "
-    "frame-ancestors 'none'"
-)
+def dashboard_frame_src(settings: Settings | None) -> str:
+    """``frame-src`` limited to preview/publish subdomains of PUBLIC_APP_DOMAIN.
+
+    App URLs are always ``https://<label>.<domain>`` (see ``app_url``), so only
+    single-subdomain host sources under the configured domain are allowed.
+    Fails closed when no domain is configured.
+    """
+    domain = app_domain(settings)
+    return f"https://*.{domain}" if domain else "'none'"
 
 
-def dashboard_security_headers() -> dict[str, str]:
+def dashboard_csp(settings: Settings | None = None) -> str:
+    return (
+        "default-src 'self'; "
+        "script-src 'self' https://static.cloudflareinsights.com; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "media-src 'self' blob:; "
+        "font-src 'self' data:; "
+        "connect-src 'self' https://cloudflareinsights.com https://*.cloudflareinsights.com; "
+        f"frame-src {dashboard_frame_src(settings)}; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "frame-ancestors 'none'"
+    )
+
+
+def dashboard_security_headers(settings: Settings | None = None) -> dict[str, str]:
     """Dashboard CSP + baseline hardening headers (Cloudflare Insights allowed)."""
     return {
-        "content-security-policy": DASHBOARD_CSP,
+        "content-security-policy": dashboard_csp(settings),
         "x-content-type-options": "nosniff",
         "referrer-policy": "no-referrer",
     }
 
 
 def app_security_headers(settings: Settings) -> dict[str, str]:
-    domain = (settings.public_app_domain or "").strip().lower().rstrip(".")
+    domain = app_domain(settings)
     ancestors = ["'self'"]
     candidates = [dashboard_origin(settings)]
     if domain:
@@ -414,7 +428,7 @@ class HostRoutingMiddleware:
         if route.kind == "dashboard":
             wrapped = _wrapped_send(
                 send,
-                security_headers=dashboard_security_headers(),
+                security_headers=dashboard_security_headers(settings),
                 no_store=False,
                 strip_cookies=False,
             )

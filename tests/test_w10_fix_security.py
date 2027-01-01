@@ -287,12 +287,33 @@ def test_webhook_oversized_numeric_timestamp_returns_401(
             assert response.json()["error"]["code"] == "webhook_timestamp_invalid"
 
 
-def test_dashboard_security_headers_cover_baseline_directives() -> None:
-    from app.api.app_host import DASHBOARD_CSP, dashboard_security_headers
+def _csp_directives(csp: str) -> dict[str, list[str]]:
+    directives: dict[str, list[str]] = {}
+    for chunk in csp.split(";"):
+        parts = chunk.strip().split()
+        if not parts:
+            continue
+        directives[parts[0]] = parts[1:]
+    return directives
 
-    headers = dashboard_security_headers()
+
+def _test_settings(**overrides: object):
+    from app.core.config import Settings
+
+    values: dict[str, object] = {
+        "database_url": "postgresql://postgres@127.0.0.1:1/unused",
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+def test_dashboard_security_headers_cover_baseline_directives() -> None:
+    from app.api.app_host import dashboard_csp, dashboard_security_headers
+
+    settings = _test_settings(public_app_domain="Apps.Example.Test.")
+    headers = dashboard_security_headers(settings)
     csp = headers["content-security-policy"]
-    assert csp == DASHBOARD_CSP
+    assert csp == dashboard_csp(settings)
     for directive in (
         "default-src 'self'",
         "script-src 'self' https://static.cloudflareinsights.com",
@@ -301,7 +322,68 @@ def test_dashboard_security_headers_cover_baseline_directives() -> None:
         "object-src 'none'",
         "base-uri 'self'",
         "frame-ancestors 'none'",
+        "frame-src https://*.apps.example.test",
     ):
         assert directive in csp
     assert headers["x-content-type-options"] == "nosniff"
     assert headers["referrer-policy"] == "no-referrer"
+
+
+def test_dashboard_frame_src_only_allows_configured_app_subdomains() -> None:
+    from app.api.app_host import dashboard_security_headers
+
+    settings = _test_settings(
+        public_app_domain="Apps.Example.Test.",
+        public_base_url="https://super-atoms.apps.example.test",
+    )
+    csp = dashboard_security_headers(settings)["content-security-policy"]
+    assert _csp_directives(csp)["frame-src"] == ["https://*.apps.example.test"]
+
+    # Derived from configuration, not a fixed production domain.
+    other = _test_settings(public_app_domain="preview.example.org")
+    other_csp = dashboard_security_headers(other)["content-security-policy"]
+    other_frame_src = _csp_directives(other_csp)["frame-src"]
+    assert other_frame_src == ["https://*.preview.example.org"]
+    assert "apps.example.test" not in other_csp
+
+    # No arbitrary origins: only an https single-wildcard subdomain source.
+    for token in other_frame_src:
+        assert token.startswith("https://*.")
+        assert token.count("://") == 1
+        assert token not in {"*", "https:", "http:", "data:", "blob:"}
+
+
+def test_dashboard_frame_src_fails_closed_without_configured_domain() -> None:
+    from app.api.app_host import dashboard_csp, dashboard_security_headers
+
+    assert _csp_directives(dashboard_csp(None))["frame-src"] == ["'none'"]
+    headers = dashboard_security_headers(None)
+    assert _csp_directives(headers["content-security-policy"])["frame-src"] == ["'none'"]
+
+
+def test_app_subdomain_csp_is_not_loosened_by_dashboard_frame_src() -> None:
+    from app.api.app_host import app_security_headers, dashboard_csp
+
+    settings = _test_settings(
+        public_base_url="https://super-atoms.example.test",
+        public_app_domain="apps.example.test",
+    )
+    app_csp = app_security_headers(settings)["content-security-policy"]
+    assert app_csp == (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        "img-src 'self' data: blob:; "
+        "media-src 'self' blob:; "
+        "connect-src 'self'; "
+        "font-src 'self' data:; "
+        "object-src 'none'; "
+        "base-uri 'none'; "
+        "frame-ancestors 'self' https://super-atoms.example.test "
+        "https://super-atoms.apps.example.test"
+    )
+    directives = _csp_directives(app_csp)
+    assert "frame-src" not in directives
+    assert "cloudflareinsights" not in app_csp
+    assert "https://*.apps.example.test" not in app_csp
+    assert dashboard_csp(settings).endswith("frame-ancestors 'none'")

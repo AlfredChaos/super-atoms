@@ -48,7 +48,8 @@ def normalize_host(raw: str | None) -> str:
     return host.rstrip(".")
 
 
-def _app_domain(settings: Settings | None) -> str:
+def app_domain(settings: Settings | None) -> str:
+    """Normalized ``PUBLIC_APP_DOMAIN`` (bare host suffix, no dots/scheme)."""
     if settings is None:
         return ""
     return (settings.public_app_domain or "").strip().lower().rstrip(".")
@@ -62,7 +63,7 @@ def _dashboard_hostnames(settings: Settings) -> set[str]:
             hosts.add(parsed.hostname.lower().rstrip("."))
     except ValueError:
         pass
-    domain = _app_domain(settings)
+    domain = app_domain(settings)
     if domain:
         hosts.add(f"super-atoms.{domain}")
     return hosts
@@ -75,7 +76,7 @@ def classify_host(host_header: str | None, settings: Settings | None) -> HostRou
         return HostRoute(kind="dashboard")
     if not host or host in _dashboard_hostnames(settings):
         return HostRoute(kind="dashboard")
-    domain = _app_domain(settings)
+    domain = app_domain(settings)
     suffix = f".{domain}" if domain else ""
     if suffix and host.endswith(suffix) and len(host) > len(suffix):
         label = host[: -len(suffix)]
@@ -105,7 +106,7 @@ def dashboard_origin(settings: Settings) -> str | None:
 
 def app_url(settings: Settings, subdomain: str) -> str:
     """Return the public HTTPS URL for an app subdomain label."""
-    domain = _app_domain(settings)
+    domain = app_domain(settings)
     return f"https://{subdomain}.{domain}"
 
 

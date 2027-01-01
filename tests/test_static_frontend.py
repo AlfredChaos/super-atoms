@@ -21,6 +21,7 @@ from app.main import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 SPA_SENTINEL = "SUPER_ATOMS_SPA_SENTINEL"
+TEST_APP_DOMAIN = "apps.example.test"
 
 
 @pytest.fixture
@@ -48,6 +49,7 @@ def _make_app(
 ) -> FastAPI:
     monkeypatch.setenv("DATABASE_URL", "postgresql://postgres@127.0.0.1:1/unused")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("PUBLIC_APP_DOMAIN", TEST_APP_DOMAIN)
     if frontend_dist_dir is None:
         monkeypatch.delenv("FRONTEND_DIST_DIR", raising=False)
     else:
@@ -220,6 +222,7 @@ def test_root_and_static_assets_have_correct_content_and_mime(
         assert "object-src 'none'" in csp
         assert "base-uri 'self'" in csp
         assert "frame-ancestors 'none'" in csp
+        assert f"frame-src https://*.{TEST_APP_DOMAIN}" in csp
         assert index.headers["x-content-type-options"] == "nosniff"
         assert index.headers["referrer-policy"] == "no-referrer"
         assert SPA_SENTINEL in index.text

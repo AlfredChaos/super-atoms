@@ -260,8 +260,8 @@ def _baseline_for_parent(
     parent_id: Any,
     *,
     starter_profile_id: str = DEFAULT_PROFILE_ID,
-) -> tuple[dict[str, str], bool]:
-    """Return ``(files, inherited)``: the parent version's files, else the starter."""
+) -> tuple[dict[str, str], Version | None]:
+    """Return ``(files, parent)``: the parent version's files, else the starter."""
     parsed = parse_uuid(parent_id)
     if parsed is not None:
         parent = session.get(Version, parsed)
@@ -281,8 +281,8 @@ def _baseline_for_parent(
                     continue
                 cleaned[relative] = content
             if cleaned:
-                return cleaned, True
-    return starter_files(starter_profile_id), False
+                return cleaned, parent
+    return starter_files(starter_profile_id), None
 
 
 def _explicit_profile_id(ticket: Ticket) -> str | None:
@@ -321,19 +321,31 @@ def profile_id_for_ticket(ticket: Ticket, pipeline: Mapping[str, Any] | None = N
     return DEFAULT_PROFILE_ID
 
 
-def profile_id_for_version_tree(session: Session, version: Version) -> str:
-    """Profile id for a draft outside any ticket pipeline (manual edits).
+def profile_id_for_version_tree(session: Session, version: Version | None) -> str:
+    """Profile id for a version outside a ticket pipeline (manual edits, restores).
 
-    Read once from the parent version's tree, which already passed verification under
-    that profile; the edited draft's own files are never consulted.
+    Resolved from provenance, never from the draft being built: the nearest node in the
+    parent chain that carries a ticket inherits that ticket's profile
+    (``profile_id_for_ticket``); otherwise the nearest *verified* node's tree is sniffed.
+    An unverified node's files are never sniffed, so a failed L0 draft that Nova filled
+    with ``package.json``/``.tsx`` cannot drag a manual edit onto npm/vite, and a failed
+    L1 draft holding only static files cannot be downgraded to L0.
     """
-    parent = (
-        session.get(Version, version.parent_version_id)
-        if version.parent_version_id is not None
-        else None
-    )
-    if parent is not None and isinstance(parent.files, dict) and parent.files:
-        return profile_for_files(parent.files)["id"]
+    seen: set[uuid.UUID] = set()
+    node: Version | None = version
+    while node is not None and node.id not in seen:
+        seen.add(node.id)
+        if node.ticket_id is not None:
+            ticket = session.get(Ticket, node.ticket_id)
+            if ticket is not None:
+                return profile_id_for_ticket(ticket)
+        if node.status == "verified" and isinstance(node.files, dict) and node.files:
+            return profile_for_files(node.files)["id"]
+        node = (
+            session.get(Version, node.parent_version_id)
+            if node.parent_version_id is not None
+            else None
+        )
     return DEFAULT_PROFILE_ID
 
 
@@ -431,14 +443,16 @@ def ensure_draft_version(
         parent_id = conversation.current_version_id
     elif project.head_version_id is not None:
         parent_id = project.head_version_id
-    baseline, inherited = _baseline_for_parent(
+    baseline, parent_version = _baseline_for_parent(
         session, project, parent_id, starter_profile_id=starter_profile_id
     )
     # Decided once here and persisted: an explicit mandate beats everything, a draft
-    # built on an existing version keeps that project's profile (its verified tree),
-    # and a fresh project takes the starter picked from the request.
+    # built on an existing version inherits that version's provenance profile, and a
+    # fresh project takes the starter picked from the request.
     profile_id = _explicit_profile_id(ticket) or (
-        profile_for_files(baseline)["id"] if inherited else starter_profile_id
+        profile_id_for_version_tree(session, parent_version)
+        if parent_version is not None
+        else starter_profile_id
     )
     profile = get_profile(profile_id)
     version = Version(

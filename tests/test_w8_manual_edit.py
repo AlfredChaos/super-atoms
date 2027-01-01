@@ -14,7 +14,12 @@ from api_helpers import bootstrap_cookie, owner_headers
 from fastapi.testclient import TestClient
 from s1_02_helpers import create_conversation
 from support import execute, query
-from test_pipeline_s1_05 import ScriptedRuntime, ScriptedSandbox, failed_build_outcome
+from test_pipeline_s1_05 import (
+    ScriptedRuntime,
+    ScriptedSandbox,
+    failed_build_outcome,
+    passed_outcome,
+)
 
 from app.agent_runtime.prompts import PipCheck, PipVerdict
 from app.agent_runtime.starter import starter_files
@@ -494,26 +499,37 @@ def pipeline_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
     }
 
 
-def _create_edit(pipeline_env: dict[str, Any], content: str = EDITED_APP_TSX) -> str:
+def _create_edit_version(
+    project_id: str, source_id: str, path: str, content: str
+) -> str:
     from app.core.db import get_session_factory
     from app.domain.models import Project, Version
     from app.domain.versions import create_manual_edit_version
 
     session = get_session_factory()()
     try:
-        project = session.get(Project, uuid.UUID(pipeline_env["project_id"]))
-        source = session.get(Version, uuid.UUID(pipeline_env["source_id"]))
+        project = session.get(Project, uuid.UUID(project_id))
+        source = session.get(Version, uuid.UUID(source_id))
         edited = create_manual_edit_version(
             session,
             project=project,
             source_version=source,
-            path="src/App.tsx",
+            path=path,
             content=content,
         )
         session.commit()
         return str(edited.id)
     finally:
         session.close()
+
+
+def _create_edit(pipeline_env: dict[str, Any], content: str = EDITED_APP_TSX) -> str:
+    return _create_edit_version(
+        pipeline_env["project_id"],
+        pipeline_env["source_id"],
+        "src/App.tsx",
+        content,
+    )
 
 
 def _version_row(db_url: str, version_id: str) -> dict[str, Any]:
@@ -725,6 +741,221 @@ def test_manual_edit_pipeline_judge_failure_marks_failed(pipeline_env) -> None:
     conversation, project = _pointer_state(pipeline_env)
     assert conversation == (pipeline_env["source_id"], "main")
     assert project == (pipeline_env["source_id"], pipeline_env["source_id"])
+
+
+def _failed_l0_files() -> dict[str, str]:
+    """L0 starter plus the npm manifest / TSX source Nova wrote into the failed draft."""
+    files = starter_files("l0-static")
+    files["package.json"] = json.dumps(
+        {"name": "todo", "scripts": {"build": "npm run build"}}, ensure_ascii=False
+    )
+    files["src/App.tsx"] = "export default function App() { return <main>待办</main> }\n"
+    return files
+
+
+def _static_only_files() -> dict[str, str]:
+    return dict(starter_files("l0-static"))
+
+
+def _l0_static_rejection(payload: dict[str, Any]) -> Any:
+    """Emulate the real L0 sandbox: reject package.json/TSX before any build runs."""
+    from app.worker.sandbox import SandboxOutcome
+
+    files = payload.get("files") or {}
+    if payload.get("profile_id") == "l0-static" and (
+        "package.json" in files
+        or any(str(path).endswith((".ts", ".tsx", ".jsx")) for path in files)
+    ):
+        return SandboxOutcome(
+            status="failed",
+            build_status="failed",
+            error={
+                "code": "dependency_not_allowed",
+                "message": (
+                    "L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json，"
+                    "仅保留 index.html、CSS/JS 与静态资源。"
+                ),
+            },
+            log=None,
+        )
+    return passed_outcome(payload)
+
+
+@pytest.fixture
+def failed_parent_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch):
+    """Projects whose head version is unverified, optionally owned by a ticket."""
+    from app.agent_runtime import dispatch
+    from app.core.db import get_session_factory
+    from app.domain.conversations import create_conversation as create_conversation_row
+    from app.domain.models import Ticket, Version
+    from app.domain.workspace import create_project, ensure_owner
+    from app.worker import sandbox as sandbox_module
+
+    runtime = ScriptedRuntime()
+    sandbox = ScriptedSandbox()
+    monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+    monkeypatch.setattr(sandbox_module, "get_sandbox_client", lambda: sandbox)
+
+    def _make_source(
+        *,
+        pipeline_profile_id: str | None,
+        files: dict[str, str],
+        status: str = "failed",
+    ) -> dict[str, str]:
+        session = get_session_factory()()
+        try:
+            ensure_owner(session, "owner_hash_w8_failed")
+            project = create_project(
+                session,
+                "owner_hash_w8_failed",
+                name=f"W8 failed parent {uuid.uuid4().hex[:6]}",
+                description="",
+                priority="P1",
+                tags=[],
+            )
+            conversation = create_conversation_row(session, project, title="主聊天")
+            ticket_id = None
+            if pipeline_profile_id is not None:
+                ticket = Ticket(
+                    project_id=project.id,
+                    source_type="chat",
+                    conversation_id=conversation.id,
+                    title="纯静态待办",
+                    mandate={"pipeline": {"profile_id": pipeline_profile_id}},
+                    stage="failed",
+                    outcome="failed",
+                )
+                session.add(ticket)
+                session.flush()
+                ticket_id = ticket.id
+            now = datetime.now(UTC)
+            source = Version(
+                project_id=project.id,
+                number=1,
+                status=status,
+                branch="main",
+                source_type="chat",
+                source_id="seed",
+                ticket_id=ticket_id,
+                conversation_id=conversation.id,
+                summary="未验证的草稿",
+                files=files,
+                entry_file="index.html",
+                pages=[{"path": "/"}],
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(source)
+            session.flush()
+            project.head_version_id = source.id
+            conversation.current_version_id = source.id
+            conversation.current_branch = "main"
+            session.commit()
+            return {
+                "project_id": str(project.id),
+                "conversation_id": str(conversation.id),
+                "source_id": str(source.id),
+            }
+        finally:
+            session.close()
+
+    return {
+        "db_url": migrated_db,
+        "runtime": runtime,
+        "sandbox": sandbox,
+        "make_source": _make_source,
+    }
+
+
+def _profile_for_version_tree(version_id: str) -> str:
+    from app.core.db import get_session_factory
+    from app.domain.models import Version
+    from app.worker.version_pipeline import profile_id_for_version_tree
+
+    session = get_session_factory()()
+    try:
+        version = session.get(Version, uuid.UUID(version_id))
+        return profile_id_for_version_tree(session, version)
+    finally:
+        session.close()
+
+
+def test_manual_edit_of_failed_l0_parent_stays_l0_and_rejects_chinese(
+    failed_parent_env,
+) -> None:
+    """A failed L0 draft full of package.json/.tsx must not drag a manual edit to L1."""
+    from app.worker import tasks
+
+    source = failed_parent_env["make_source"](
+        pipeline_profile_id="l0-static", files=_failed_l0_files()
+    )
+    assert _profile_for_version_tree(source["source_id"]) == "l0-static"
+
+    failed_parent_env["sandbox"].default = _l0_static_rejection
+    new_id = _create_edit_version(
+        source["project_id"], source["source_id"], "src/App.tsx", EDITED_APP_TSX
+    )
+    out = tasks.build_version(None, new_id)
+    assert out == f"build_version:{new_id}:manual_edit:failed"
+
+    requests = failed_parent_env["sandbox"].requests
+    assert len(requests) == 1
+    assert requests[0]["profile_id"] == "l0-static"
+    assert "package.json" in requests[0]["files"]
+
+    version = _version_row(failed_parent_env["db_url"], new_id)
+    assert version["status"] == "failed"
+    detail = version["eval_detail"]
+    assert detail["hard_checks"]["manifest_ok"] is False
+    failed_evidence = " ".join(
+        str(item.get("evidence")) for item in detail["checks"] if item["result"] == "fail"
+    )
+    assert "L0 纯静态档位不支持 package.json" in failed_evidence
+    assert ".tsx" in failed_evidence
+
+    builds = query(
+        failed_parent_env["db_url"],
+        "SELECT status, error->>'code', log FROM builds WHERE version_id = %s",
+        (new_id,),
+    )
+    assert builds == [("failed", "dependency_not_allowed", None)]
+
+
+def test_manual_edit_of_failed_l1_parent_is_not_downgraded_to_l0(
+    failed_parent_env,
+) -> None:
+    """A failed L1 draft holding only static files keeps L1; nothing sniffs it to L0."""
+    from app.worker import tasks
+
+    source = failed_parent_env["make_source"](
+        pipeline_profile_id="l1-react-vite-ts", files=_static_only_files()
+    )
+    assert _profile_for_version_tree(source["source_id"]) == "l1-react-vite-ts"
+
+    new_id = _create_edit_version(
+        source["project_id"],
+        source["source_id"],
+        "index.html",
+        "<!doctype html><html><body>手动编辑</body></html>",
+    )
+    tasks.build_version(None, new_id)
+
+    requests = failed_parent_env["sandbox"].requests
+    assert len(requests) == 1
+    assert requests[0]["profile_id"] == "l1-react-vite-ts"
+
+
+def test_unverified_parent_without_ticket_keeps_l1_default(failed_parent_env) -> None:
+    """No ticket in the chain and no verified node: unverified files are never sniffed."""
+    failed_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=_static_only_files()
+    )
+    assert _profile_for_version_tree(failed_source["source_id"]) == "l1-react-vite-ts"
+
+    verified_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=_static_only_files(), status="verified"
+    )
+    assert _profile_for_version_tree(verified_source["source_id"]) == "l0-static"
 
 
 def test_manual_edit_pipeline_hard_rule_failure_overrides_judge_pass(

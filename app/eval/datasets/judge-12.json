@@ -5,7 +5,7 @@
   "label_counts": {"pass": 4, "fail": 4, "uncertain": 4},
   "snapshot_base": {
     "files": {
-      "package.json": "{\"name\":\"snapshot-app\",\"private\":true,\"type\":\"module\",\"scripts\":{\"build\":\"vite build\"},\"dependencies\":{\"react\":\"^19.0.0\",\"react-dom\":\"^19.0.0\"},\"devDependencies\":{\"vite\":\"^6.0.0\"}}",
+      "package.json": "{\"name\":\"snapshot-app\",\"private\":true,\"type\":\"module\",\"scripts\":{\"build\":\"vite build\"},\"dependencies\":{\"react\":\"^19.3.1\",\"react-dom\":\"^19.3.1\"},\"devDependencies\":{\"vite\":\"^8.4.6\"}}",
       "index.html": "<!doctype html><html><head><title>待办清单</title></head><body><div id=\"root\"></div><script src=\"/sdk.js\"></script></body></html>",
       "src/App.tsx": "export default function App() { window.atomsdb.set('todo:1', { text: '买咖啡豆' }); return <main><h1>待办清单</h1><button>添加任务</button></main>; }"
     },

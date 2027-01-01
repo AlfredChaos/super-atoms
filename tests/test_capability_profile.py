@@ -298,6 +298,26 @@ def test_pip_rejects_uncached_react_18_with_actionable_error() -> None:
     assert any("react" in item and "19.3.1" in item for item in hard["failures"])
 
 
+def test_eval_dataset_snapshot_manifests_respect_profile_cache() -> None:
+    from app.eval.suites import dataset_cases, list_public_suites
+
+    checked = 0
+    for suite in list_public_suites():
+        if suite.get("status") != "ready":
+            continue
+        for case in dataset_cases(str(suite["id"])):
+            snapshot = case.get("snapshot")
+            files = snapshot.get("files") if isinstance(snapshot, dict) else None
+            manifest = files.get("package.json") if isinstance(files, dict) else None
+            if manifest is None:
+                continue
+            parsed, error = parse_manifest({"package.json": str(manifest)})
+            assert error is None, (suite["id"], case.get("id"), error)
+            assert parsed is not None
+            checked += 1
+    assert checked >= 1
+
+
 def test_nova_constraints_and_pip_prompt_include_profile_policy() -> None:
     from app.agent_runtime.prompts import build_pip_judge_prompt
     from app.worker.attempt import _nova_constraints

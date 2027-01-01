@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from app.agent_runtime.tools import normalize_relative_path
-from app.domain.profile import ACTIVE_PROFILE, ALLOWED_DEPENDENCIES
+from app.domain.profile import ACTIVE_PROFILE, ALLOWED_DEPENDENCIES, ENTRY_FILE
 
 # Sandbox dependency whitelist from the single-source profile (ADR-0021).
 SANDBOX_ALLOWED_DEPENDENCIES: frozenset[str] = ALLOWED_DEPENDENCIES
@@ -183,7 +183,7 @@ VITE_ENV_D_TS = """/// <reference types="vite/client" />
 
 STARTER_FILES: dict[str, str] = {
     "package.json": json.dumps(PACKAGE_JSON, ensure_ascii=False, indent=2) + "\n",
-    "index.html": INDEX_HTML,
+    ENTRY_FILE: INDEX_HTML,
     "src/main.tsx": MAIN_TSX,
     "src/App.tsx": APP_TSX,
     "src/styles.css": STYLES_CSS,

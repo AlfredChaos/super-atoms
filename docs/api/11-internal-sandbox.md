@@ -155,15 +155,15 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 
 ### 4.2 请求校验、白名单与默认值（T0 冻结）
 
-- `entry_file` 在 P0 固定为 `index.html`；`files` 必须包含 `package.json` 与 `index.html`；构建产物必须包含 `dist/index.html`。
+- `entry_file` 取自 profile 的 `entry`（当前 `l1-react-vite-ts` 为 `index.html`）；`files` 必须包含 `package.json` 与 profile `entry`（即 `acceptance.static.required_files`）；构建产物必须包含 `build.required_output`（当前 `dist/index.html`）。
 - `files` 路径拒绝绝对路径、`.`、`..`、反斜杠、控制字符、空段、隐藏段（`.` 开头）、`node_modules/`、`dist/`；`public/assets/...` 只能通过 `assets` 数组提交。
 - `assets[].path` 必须位于 `public/assets/...`；base64 严格校验；解码后字节数计入 `max_assets_bytes`；路径穿越、路径冲突或越界返回 422 `path_invalid`。
 - `package.json` 校验（profile 驱动）：dependencies/devDependencies/optionalDependencies/peerDependencies 的包名必须在白名单内；版本 specifier 只接受简单 semver（精确、`^`、`~`、`>=`、`<=`、`>`、`<`、x-range 如 `19.x`/`*`；拒绝 prerelease、`npm:` alias、git/file/http URL、dist-tag、hyphen/复合区间）；**请求区间必须覆盖缓存中的精确 pin**（可接受版本 = 白名单 ∩ `offline_cache`），否则预检阶段返回 HTTP 422 `dependency_not_allowed`，`details = {rejected:[{name, requested, reason, cached_version, accepted_range, suggestion}], allowed:[...]}`（例如 `react@^18.2.0` → `cached_version:"19.3.1"`、`suggestion:"react@19.3.1"`），不进入 `npm install --offline`；通过校验的依赖在清洗后的 `package.json` 中改写为缓存精确 pin，保证无 lockfile 的离线解析确定性。拒绝 `workspaces`、`overrides`、`resolutions`、`bundleDependencies`/`bundledDependencies`；`scripts` 被忽略并重写为 profile 的固定脚本 `{dev:"vite", build:"tsc -b && vite build", preview:"vite preview"}`，不执行请求自带脚本。
- - 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
+- 源文件裸 import 扫描：非相对/非绝对 specifier（含 `node:*`）的包名必须在白名单。该扫描是尽力而为，离线安装与 Vite 构建是第二道防线。
 - 源文件（JS/TS，含 `vite.config.ts` 等构建配置）静态危险 API 拦截（W10-FIX-D / S-01）：`process.getBuiltinModule`（`getBuiltin*`/`BuiltinModule`）、`process.binding`/`_linkedBinding`/`dlopen`/`mainModule`、`createRequire`、`child_process`、非字面量动态 `import()`/`require()`、`node:*` 字面量 → HTTP 422 `dependency_not_allowed`，`details.disallowed_apis` 列出 `{file, api}`。这是尽力而为的纵深防御（字符串拼接/混淆仍可能绕过），不能替代进程/uid 隔离。
-- 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`，以及与 `fixtures/warm/package.json` 同步的精确缓存版本，全部定义在 `builder_sandbox/profiles/l1-react-vite-ts.json`（沙箱、Pip、Nova proto/starter 共用）。离线缓存应包含白名单内全部依赖；**用户请求了缓存未覆盖的版本**在预检阶段 422 `dependency_not_allowed`（带缺失包名/建议版本），只有缓存/镜像本身缺包或损坏才在 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
+- 冻结白名单（在 ADR-0003/0005 基础上补齐官方 react-ts 模板与 Tailwind CSS 4 所需）：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`，以及 `offline_cache` 定义的精确缓存版本；全部单一来源定义在 `builder_sandbox/profiles/l1-react-vite-ts.json`（沙箱、Pip、Nova prompt/starter、worker、warm-cache 校验共用；`fixtures/warm/package.json` 与 `package-lock.json` 是预热/测试锁版的镜像 fixture，与 profile 的一致性由测试保证）。离线缓存应包含白名单内全部依赖；**用户请求了缓存未覆盖的版本**在预检阶段 422 `dependency_not_allowed`（`details.rejected[]` 带 `name`/`requested`/`cached_version`/`accepted_range`/`suggestion`），只有缓存/镜像本身缺包或损坏才在 `npm install --offline` 失败并返回 `build_failed`（`details.stage:"install"`）。
 - `limits` 取 `min(request, server_default)`；默认值：`max_files=200`、`max_source_bytes=2097152`、`max_dist_bytes=10485760`、`max_dist_files=500`、`timeout_ms=120000`、`max_assets_bytes=20971520`、`max_assets=30`、请求体上限 `41943040` 字节（40MB）。`dist` 文件数与总大小在构建完成后收集产物时校验。
- - 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。
+- 截图仅在 `options.capture_screenshot:true` 且 `status:"passed"` 时返回 `screenshot_png_base64`；PNG 超过 1MB 时置 `null`，不判失败。
 
 ### 4.3 已知残余风险（W10-FIX-D）
 

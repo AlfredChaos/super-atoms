@@ -27,12 +27,15 @@ node_modules
 frontend/dist
 frontend/node_modules
 
-# Not needed inside the web/worker image
+# Not needed inside the web/worker image (profiles/ is required at runtime by
+# app/domain/profile.py; keep the rest of builder_sandbox out of the context)
 spikes
 docs
 prototype
 deploy
-builder_sandbox
+builder_sandbox/*
+!builder_sandbox/profiles
+!builder_sandbox/profiles/**
 tests
 scripts
 

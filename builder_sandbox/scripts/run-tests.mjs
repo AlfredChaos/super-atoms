@@ -35,7 +35,8 @@ const config = resolveConfig();
 const EVIDENCE_DIR = path.join(SERVICE_ROOT, '.tmp');
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
-// fixtures/warm is the single source of truth for the offline cache contents:
+// profile.offline_cache is the single source of truth for offline cache pins;
+// fixtures/warm is the mirror fixture checked for exact consistency with it:
 // every test request without a lockfile pins these exact versions so npm cannot
 // resolve a newer registry version whose tarball is absent from the cache.
 const WARM_FIXTURE_PACKAGE = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8'));
@@ -514,6 +515,8 @@ async function main() {
         [(p) => { p.tier = 'L9'; }, 'profile.tier'],
         [(p) => { p.limits.max_files = 0; }, 'positive integer'],
         [(p) => { p.security.network = 'egress'; }, 'profile.security.network'],
+        [(p) => { p.acceptance.static.path_rules = true; }, 'unknown field'],
+        [(p) => { p.acceptance.playwright.fail_on_console_errors = 'yes'; }, 'must be a boolean'],
         [(p) => { p.build.scripts.build = 'echo hi'; }, 'scripts.build'],
       ];
       for (const [mutate, fragment] of invalidCases) {

@@ -19,6 +19,7 @@ from app.domain.profile import (
     ACTIVE_PROFILE,
     DEPENDENCY_POLICIES,
     DIST_LIMITS,
+    ENTRY_FILE,
     MAX_SOURCE_FILE_BYTES,
     SOURCE_LIMITS,
     SpecifierError,
@@ -470,7 +471,8 @@ def run_hard_rules(
     dist_ok = not dist_errors
     if dist_ok:
         evidence.append(
-            f"build/dist：构建通过，产物 {len(dist_paths)} 个文件 {dist_bytes} 字节且含 index.html"
+            f"build/dist：构建通过，产物 {len(dist_paths)} 个文件 {dist_bytes} 字节"
+            f"且含 {ENTRY_FILE}"
         )
     else:
         failures.extend(f"dist：{item}" for item in dist_errors[:8])
@@ -529,12 +531,12 @@ def run_hard_rules(
             atomsdb_calls[method] = atomsdb_calls.get(method, 0) + 1
     atomsdb_ok = (not static_acceptance["atomsdb_calls_required"]) or bool(atomsdb_calls)
     if not sdk_script_ok:
-        failures.append("atomsdb：index.html 未引入 /sdk.js")
+        failures.append(f"atomsdb：{ENTRY_FILE} 未引入 /sdk.js")
     if not atomsdb_ok:
         failures.append("atomsdb：源码中未找到真实 window.atomsdb 读写调用")
     if sdk_script_ok and atomsdb_ok:
         evidence.append(
-            "atomsdb：index.html 引入 /sdk.js，调用 "
+            f"atomsdb：{ENTRY_FILE} 引入 /sdk.js，调用 "
             + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
         )
 
@@ -576,7 +578,7 @@ def run_hard_rules(
 
     checks = [
         {
-            "item": "manifest：package.json/index.html 完整、依赖白名单且无危险脚本",
+            "item": f"manifest：package.json/{ENTRY_FILE} 完整、依赖白名单且无危险脚本",
             "result": _result(manifest_ok),
             "evidence": _evidence(manifest_errors, "manifest 校验通过"),
         },
@@ -606,7 +608,7 @@ def run_hard_rules(
             ),
         },
         {
-            "item": "dist：产物含 index.html 且文件数/大小在限额内",
+            "item": f"dist：产物含 {ENTRY_FILE} 且文件数/大小在限额内",
             "result": _result(dist_ok),
             "evidence": _evidence(dist_errors, f"{len(dist_paths)} 个产物文件，{dist_bytes} 字节"),
         },
@@ -626,14 +628,14 @@ def run_hard_rules(
             ),
         },
         {
-            "item": "atomsdb：index.html 引入 /sdk.js 且源码真实调用 window.atomsdb",
+            "item": f"atomsdb：{ENTRY_FILE} 引入 /sdk.js 且源码真实调用 window.atomsdb",
             "result": _result(sdk_script_ok and atomsdb_ok),
             "evidence": (
                 "sdk.js 已引入；调用 "
                 + ", ".join(f"{name}×{count}" for name, count in sorted(atomsdb_calls.items()))
                 if sdk_script_ok and atomsdb_ok
                 else (
-                    ("index.html 缺少 /sdk.js；" if not sdk_script_ok else "")
+                    (f"{ENTRY_FILE} 缺少 /sdk.js；" if not sdk_script_ok else "")
                     + ("源码未发现真实 atomsdb 调用" if not atomsdb_ok else "")
                 )
             ),

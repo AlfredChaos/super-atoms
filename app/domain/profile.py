@@ -39,24 +39,19 @@ _DEPS_KEYS = ("version_policy", "allow")
 _DEP_KEYS = ("name", "range")
 _STARTER_KEYS = ("section", "range")
 _ACCEPTANCE_KEYS = ("static", "build", "playwright")
+# Only fields actually consumed by sandbox/Pip/verify live here. Baseline
+# security checks (path rules, whitelist, dangerous APIs, offline install,
+# external-network/WS blocking) are fixed invariants, not profile toggles.
 _STATIC_ACCEPTANCE_KEYS = (
     "required_files",
-    "path_rules",
-    "dependency_whitelist",
-    "offline_cache_coverage",
-    "bare_import_whitelist",
-    "forbidden_node_apis",
     "sdk_script_in_index",
     "atomsdb_calls_required",
 )
-_BUILD_ACCEPTANCE_KEYS = ("install_offline", "ignore_scripts", "required_output", "dist_limits")
+_BUILD_ACCEPTANCE_KEYS = ("dist_limits",)
 _PLAYWRIGHT_ACCEPTANCE_KEYS = (
-    "entry",
     "fail_on_console_errors",
     "fail_on_page_errors",
     "fail_on_failed_requests",
-    "block_external_network",
-    "block_web_sockets",
     "require_dom_content",
 )
 _LIMIT_KEYS = (
@@ -386,22 +381,11 @@ def validate_profile(profile: Any) -> dict[str, Any]:
             _expect_bool(static_checks[key], f"profile.acceptance.static.{key}")
     build_acceptance = _expect_object(acceptance["build"], "profile.acceptance.build")
     _expect_exact_keys(build_acceptance, _BUILD_ACCEPTANCE_KEYS, "profile.acceptance.build")
-    for key in ("install_offline", "ignore_scripts", "dist_limits"):
-        _expect_bool(build_acceptance[key], f"profile.acceptance.build.{key}")
-    acceptance_output = _expect_string_list(
-        build_acceptance["required_output"],
-        "profile.acceptance.build.required_output",
-        non_empty=True,
-    )
-    if acceptance_output != required_output:
-        _fail("profile.acceptance.build.required_output must equal profile.build.required_output")
+    _expect_bool(build_acceptance["dist_limits"], "profile.acceptance.build.dist_limits")
     playwright = _expect_object(acceptance["playwright"], "profile.acceptance.playwright")
     _expect_exact_keys(playwright, _PLAYWRIGHT_ACCEPTANCE_KEYS, "profile.acceptance.playwright")
-    if _expect_string(playwright["entry"], "profile.acceptance.playwright.entry") != entry:
-        _fail("profile.acceptance.playwright.entry must equal profile.entry")
     for key in _PLAYWRIGHT_ACCEPTANCE_KEYS:
-        if key != "entry":
-            _expect_bool(playwright[key], f"profile.acceptance.playwright.{key}")
+        _expect_bool(playwright[key], f"profile.acceptance.playwright.{key}")
 
     limits = _expect_object(data["limits"], "profile.limits")
     _expect_exact_keys(limits, _LIMIT_KEYS, "profile.limits")

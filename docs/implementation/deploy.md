@@ -141,10 +141,10 @@ kubectl -n super-atoms create secret generic composio-credentials \
 
 根 `Dockerfile` 三阶段：
 1. `frontend-builder`（`node:22-bookworm-slim` + pnpm 10.11.0）：`pnpm install --frozen-lockfile` + `pnpm build`；
-2. `python-builder`（`python:3.13-slim-bookworm` + `ghcr.io/astral-sh/uv:latest`）：`uv sync --frozen --no-dev --no-install-project`，再复制 `app/`、`alembic/`、`skills/` 并 `uv sync --frozen --no-dev`。S0-01 的 `pyproject.toml` 设 `[tool.uv] package = false`（无项目构建步骤，运行时代码由 `PYTHONPATH=/app` 导入），Alembic 配置在 `pyproject.toml [tool.alembic]`，**没有 `alembic.ini`**；`app/core/db.py` 以 `ROOT=/app` 读取 `/app/pyproject.toml` 与 `/app/alembic/`；
+2. `python-builder`（`python:3.13-slim-bookworm` + `ghcr.io/astral-sh/uv:latest`）：`uv sync --frozen --no-dev --no-install-project`，再复制 `app/`、`alembic/`、`skills/`、`builder_sandbox/profiles/` 并 `uv sync --frozen --no-dev`。S0-01 的 `pyproject.toml` 设 `[tool.uv] package = false`（无项目构建步骤，运行时代码由 `PYTHONPATH=/app` 导入；`app/domain/profile.py` 运行时读取 `/app/builder_sandbox/profiles/l1-react-vite-ts.json`），Alembic 配置在 `pyproject.toml [tool.alembic]`，**没有 `alembic.ini`**；`app/core/db.py` 以 `ROOT=/app` 读取 `/app/pyproject.toml` 与 `/app/alembic/`；
 3. `runtime`：复制 `/opt/venv`、`/app` 与前端 `dist` 到 `/app/frontend-dist`；创建 uid/gid `10001` 的 `app` 用户，`USER app`；`EXPOSE 8000`；`ENTRYPOINT ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]`；不写任何密钥。
 
-`.dockerignore` 排除 `.git`、`.github`、`.env*`、`node_modules`、`spikes/`、`docs/`、`prototype/`、`deploy/`、`builder_sandbox/`、缓存与本地构建输出。
+`.dockerignore` 排除 `.git`、`.github`、`.env*`、`node_modules`、`spikes/`、`docs/`、`prototype/`、`deploy/`、`tests/`、`scripts/`、缓存与本地构建输出；`builder_sandbox/*` 被忽略但通过 `!builder_sandbox/profiles` / `!builder_sandbox/profiles/**` 保留共享 profile（`app/domain/profile.py` 导入时必需）。
 
 > **前端内置（已实现）**：根 `Dockerfile` 的 `frontend-builder` 阶段构建 `frontend/dist`，web 镜像内置到 `/app/frontend-dist`，`web.yaml` 设置 `FRONTEND_DIST_DIR=/app/frontend-dist`；FastAPI 按该变量托管 SPA（工作台 Host）。
 

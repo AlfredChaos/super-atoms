@@ -286,7 +286,8 @@ def _nova_constraints(feedback: str | None = None) -> list[str]:
         f"(cached pinned versions): {allowed}. Allowed semver ranges: {allowed_ranges}. "
         "Versions outside the cached pins are rejected before build.",
         "No backend, no external network requests, no extra npm packages.",
-        'index.html must include <script src="/sdk.js"></script>; /sdk.js is provided by the '
+        f"{ACTIVE_PROFILE['entry']} must include "
+        '<script src="/sdk.js"></script>; /sdk.js is provided by the '
         "platform host: do not create public/sdk.js and do not implement window.atomsdb "
         "yourself. window.atomsdb is a key/value store with async methods get(key), "
         "set(key, value), remove(key), list(prefix), batch(ops) — never collection/id "
@@ -294,7 +295,7 @@ def _nova_constraints(feedback: str | None = None) -> list[str]:
         'const rows = await window.atomsdb.list("bookings:"). Do not fake persistence '
         "with in-memory state or static HTML.",
         "All files are UTF-8 text at relative paths (<=200 files, <=2MB total); entry file "
-        "is index.html; do not add node_modules/dist.",
+        f"is {ACTIVE_PROFILE['entry']}; do not add node_modules/dist.",
         "Keep the app compact: build the minimum reasonable file set; do not create "
         "unnecessary modules, hooks, libraries, or abstractions.",
         "Do not re-read files you just wrote or already read in this run; read only files "

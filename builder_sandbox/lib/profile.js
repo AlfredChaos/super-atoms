@@ -29,24 +29,19 @@ const DEPS_KEYS = ['version_policy', 'allow'];
 const DEP_KEYS = ['name', 'range', 'starter'];
 const STARTER_KEYS = ['section', 'range'];
 const ACCEPTANCE_KEYS = ['static', 'build', 'playwright'];
+// Only fields actually consumed by sandbox/Pip/verify live here. Baseline
+// security checks (path rules, whitelist, dangerous APIs, offline install,
+// external-network/WS blocking) are fixed invariants, not profile toggles.
 const STATIC_ACCEPTANCE_KEYS = [
   'required_files',
-  'path_rules',
-  'dependency_whitelist',
-  'offline_cache_coverage',
-  'bare_import_whitelist',
-  'forbidden_node_apis',
   'sdk_script_in_index',
   'atomsdb_calls_required',
 ];
-const BUILD_ACCEPTANCE_KEYS = ['install_offline', 'ignore_scripts', 'required_output', 'dist_limits'];
+const BUILD_ACCEPTANCE_KEYS = ['dist_limits'];
 const PLAYWRIGHT_ACCEPTANCE_KEYS = [
-  'entry',
   'fail_on_console_errors',
   'fail_on_page_errors',
   'fail_on_failed_requests',
-  'block_external_network',
-  'block_web_sockets',
   'require_dom_content',
 ];
 const LIMIT_KEYS = [
@@ -336,24 +331,11 @@ function validateProfileObject(profile) {
   }
   const buildAcceptance = expectObject(acceptance.build, 'profile.acceptance.build');
   expectExactKeys(buildAcceptance, BUILD_ACCEPTANCE_KEYS, 'profile.acceptance.build');
-  expectBoolean(buildAcceptance.install_offline, 'profile.acceptance.build.install_offline');
-  expectBoolean(buildAcceptance.ignore_scripts, 'profile.acceptance.build.ignore_scripts');
   expectBoolean(buildAcceptance.dist_limits, 'profile.acceptance.build.dist_limits');
-  const acceptanceOutput = expectStringList(
-    buildAcceptance.required_output,
-    'profile.acceptance.build.required_output',
-    { nonEmpty: true },
-  );
-  if (JSON.stringify(acceptanceOutput) !== JSON.stringify(requiredOutput)) {
-    fail('profile.acceptance.build.required_output must equal profile.build.required_output');
-  }
   const playwright = expectObject(acceptance.playwright, 'profile.acceptance.playwright');
   expectExactKeys(playwright, PLAYWRIGHT_ACCEPTANCE_KEYS, 'profile.acceptance.playwright');
-  if (expectString(playwright.entry, 'profile.acceptance.playwright.entry') !== entry) {
-    fail('profile.acceptance.playwright.entry must equal profile.entry');
-  }
   for (const key of PLAYWRIGHT_ACCEPTANCE_KEYS) {
-    if (key !== 'entry') expectBoolean(playwright[key], `profile.acceptance.playwright.${key}`);
+    expectBoolean(playwright[key], `profile.acceptance.playwright.${key}`);
   }
 
   const limits = expectObject(profile.limits, 'profile.limits');

@@ -184,6 +184,7 @@ jobs:
           [ -f frontend/package.json ] || missing="$missing frontend/package.json"
           [ -f frontend/pnpm-lock.yaml ] || missing="$missing frontend/pnpm-lock.yaml"
           [ -f builder_sandbox/Dockerfile ] || missing="$missing builder_sandbox/Dockerfile"
+          [ -f builder_sandbox/profiles/l1-react-vite-ts.json ] || missing="$missing builder_sandbox/profiles/l1-react-vite-ts.json"
           if [ -n "$missing" ]; then
             echo "::error::Image build inputs missing:$missing. Merge S0-01/S0-02/S0-03 before images can build."
             exit 1

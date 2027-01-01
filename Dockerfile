@@ -34,6 +34,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY app/ ./app/
 COPY alembic/ ./alembic/
 COPY skills/ ./skills/
+# app/domain/profile.py loads the shared capability profile at import time, so
+# the web/worker image must carry it alongside the Python package.
+COPY builder_sandbox/profiles/ ./builder_sandbox/profiles/
 # Re-run after copying code so runtime deps match the final tree; app code is
 # imported from PYTHONPATH=/app (package = false, nothing to install).
 RUN --mount=type=cache,target=/root/.cache/uv \

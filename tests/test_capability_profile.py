@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import re
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -23,6 +28,7 @@ from app.domain.pip import (
 from app.domain.profile import (
     ACTIVE_PROFILE,
     DEPENDENCY_POLICIES,
+    ENTRY_FILE,
     PROFILE_PATH,
     ProfileValidationError,
     SpecifierError,
@@ -45,11 +51,104 @@ def _manifest() -> dict:
     return json.loads(starter_files()["package.json"])
 
 
+def _dockerignore_regex(pattern: str) -> re.Pattern[str]:
+    out: list[str] = []
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "*":
+            if index + 1 < len(pattern) and pattern[index + 1] == "*":
+                index += 2
+                if index < len(pattern) and pattern[index] == "/":
+                    out.append("(?:.*/)?")
+                    index += 1
+                else:
+                    out.append(".*")
+                continue
+            out.append("[^/]*")
+        elif char == "?":
+            out.append("[^/]")
+        elif char == "[":
+            end = pattern.find("]", index + 1)
+            if end == -1:
+                out.append(re.escape(char))
+            else:
+                cls = pattern[index + 1 : end]
+                if cls.startswith("!"):
+                    cls = "^" + cls[1:]
+                out.append(f"[{cls}]")
+                index = end
+        else:
+            out.append(re.escape(char))
+        index += 1
+    return re.compile(rf"^(?:{''.join(out)})(?:/.*)?$")
+
+
+def _dockerignore_ignores(rel_path: str) -> bool:
+    ignored = False
+    for raw in (ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        negated = line.startswith("!")
+        pattern = line[1:] if negated else line
+        if _dockerignore_regex(pattern.strip("/")).match(rel_path):
+            ignored = not negated
+    return ignored
+
+
+def test_web_image_layout_copies_profile_and_context_allows_it(tmp_path: Path) -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
+    copy_lines = [
+        line.strip() for line in dockerfile.splitlines() if line.strip().startswith("COPY ")
+    ]
+    assert "COPY builder_sandbox/profiles/ ./builder_sandbox/profiles/" in copy_lines
+    assert "COPY --from=python-builder /app /app" in copy_lines
+
+    profile_rel = "builder_sandbox/profiles/l1-react-vite-ts.json"
+    assert _dockerignore_ignores(profile_rel) is False
+    assert _dockerignore_ignores("builder_sandbox/package.json") is True
+    assert _dockerignore_ignores("builder_sandbox/lib/validate.js") is True
+    assert _dockerignore_ignores("builder_sandbox/fixtures/warm/package.json") is True
+
+    # Simulate the runtime image layout (/app/app/domain/profile.py plus
+    # /app/builder_sandbox/profiles/<id>.json) and import from an isolated root.
+    layout = tmp_path / "app-root"
+    (layout / "app" / "domain").mkdir(parents=True)
+    (layout / "app" / "__init__.py").write_text("", encoding="utf-8")
+    (layout / "app" / "domain" / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy2(
+        ROOT / "app" / "domain" / "profile.py",
+        layout / "app" / "domain" / "profile.py",
+    )
+    profiles_dir = layout / "builder_sandbox" / "profiles"
+    profiles_dir.mkdir(parents=True)
+    shutil.copy2(PROFILE_PATH, profiles_dir / PROFILE_PATH.name)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from app.domain.profile import ACTIVE_PROFILE, PROFILE_PATH; "
+            "print(ACTIVE_PROFILE['id']); print(PROFILE_PATH)",
+        ],
+        cwd=layout,
+        env={**os.environ, "PYTHONPATH": str(layout)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.strip().splitlines()
+    assert lines[0] == "l1-react-vite-ts"
+    assert Path(lines[1]) == (profiles_dir / PROFILE_PATH.name).resolve()
+
+
 def test_profile_loads_and_drives_all_consumers() -> None:
     profile = load_profile()
     assert PROFILE_PATH.exists()
     assert profile == ACTIVE_PROFILE
     assert profile["id"] == "l1-react-vite-ts"
+    assert ENTRY_FILE == profile["entry"] == "index.html"
     profile_deps = {dep["name"] for dep in profile["deps"]["allow"]}
     assert profile_deps == set(profile["offline_cache"])
     assert profile_deps == set(ALLOWED_DEPENDENCIES) == set(SANDBOX_ALLOWED_DEPENDENCIES)
@@ -169,8 +268,14 @@ def test_profile_validation_rejects_malformed_and_inconsistent_configs() -> None
     def relaxed_security(p: dict) -> None:
         p["security"]["network"] = "egress"
 
-    def mismatched_acceptance_entry(p: dict) -> None:
-        p["acceptance"]["playwright"]["entry"] = "other.html"
+    def missing_required_entry(p: dict) -> None:
+        p["acceptance"]["static"]["required_files"] = ["package.json"]
+
+    def unknown_acceptance_field(p: dict) -> None:
+        p["acceptance"]["static"]["path_rules"] = True
+
+    def bad_acceptance_bool(p: dict) -> None:
+        p["acceptance"]["playwright"]["fail_on_console_errors"] = "yes"
 
     def mismatched_build_command(p: dict) -> None:
         p["build"]["scripts"]["build"] = "echo hi"
@@ -193,7 +298,9 @@ def test_profile_validation_rejects_malformed_and_inconsistent_configs() -> None
         (bad_limit, "positive integer"),
         (bool_limit, "positive integer"),
         (relaxed_security, "profile.security.network"),
-        (mismatched_acceptance_entry, "playwright.entry"),
+        (missing_required_entry, "must include index.html"),
+        (unknown_acceptance_field, "unknown field"),
+        (bad_acceptance_bool, "must be a boolean"),
         (mismatched_build_command, "scripts.build"),
     ]
     for mutate, fragment in cases:

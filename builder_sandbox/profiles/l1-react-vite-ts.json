@@ -83,27 +83,16 @@
   "acceptance": {
     "static": {
       "required_files": ["package.json", "index.html"],
-      "path_rules": true,
-      "dependency_whitelist": true,
-      "offline_cache_coverage": true,
-      "bare_import_whitelist": true,
-      "forbidden_node_apis": true,
       "sdk_script_in_index": true,
       "atomsdb_calls_required": true
     },
     "build": {
-      "install_offline": true,
-      "ignore_scripts": true,
-      "required_output": ["dist/index.html"],
       "dist_limits": true
     },
     "playwright": {
-      "entry": "index.html",
       "fail_on_console_errors": true,
       "fail_on_page_errors": true,
       "fail_on_failed_requests": true,
-      "block_external_network": true,
-      "block_web_sockets": true,
       "require_dom_content": true
     }
   },

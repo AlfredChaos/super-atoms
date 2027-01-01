@@ -24,7 +24,7 @@
 | `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json`；启动时校验 `fixtures/warm/package.json` 全部为精确版本且恰好等于 profile `offline_cache` |
 | `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理/profile 校验/缓存覆盖拒绝） |
 | `fixtures/starter/` | 测试用官方 Vite `react-ts` 模板源文件（15 文件含 lockfile） |
-| `fixtures/warm/` | 预热缓存的完整白名单 `package.json`（全部精确版本，离线缓存版本唯一来源）+ 锁定版本 `package-lock.json` |
+| `fixtures/warm/` | 预热缓存的镜像 fixture：`package.json`（全部精确版本）+ `package-lock.json`；单一来源是 profile（`profiles/l1-react-vite-ts.json`）的 `offline_cache`，测试校验两者一致 |
 | `Dockerfile` | 多阶段镜像：离线缓存全白名单 + Chromium headless shell + 非 root |
 
 ## 本地运行与验收
@@ -106,7 +106,7 @@ docker exec <container> node scripts/run-tests.mjs
 
 ### 本机 Docker 状态
 
-**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）；W10-FIX-D 前基线为 70 项验收（`npm test`：70 passed / 0 failed），W10-FIX-D 增加 6 项安全/并发/取消回归后为 76 项，issue #170 增加 1 项离线缓存锁版回归后为 77 项（本机 `npm test`：77 passed / 0 failed，约 86s）。
+**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）；W10-FIX-D 前基线为 70 项验收（`npm test`：70 passed / 0 failed），W10-FIX-D 增加 6 项安全/并发/取消回归后为 76 项，issue #170 增加 1 项离线缓存锁版回归后为 77 项，CAP-3/#161 增加 6 项 profile 校验/缓存覆盖拒绝/区间构建回归后为 83 项（本机 `npm test`：83 passed / 0 failed，约 62–80s；干净 worktree/cache 首次运行会自动准备依赖与缓存）。
 
 ## 资源限制与 NetworkPolicy 假设（S0-04 部署输入）
 
@@ -133,6 +133,6 @@ docker exec <container> node scripts/run-tests.mjs
 - **截图压缩**：> 1 MB 直接置 `null`；复杂页面缩略图压缩/裁剪留待后续。
 - **裸 import / 危险 API 扫描**：正则尽力而为（可被混淆绕过）；离线安装、只读根文件系统、无网络/密钥与 Vite 构建为后续防线，不能替代进程/uid 隔离。
 - **日志长度**：`build.log` 截断到 256 KiB（与 T0 校准一致）。
-- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 不在缓存覆盖范围（如 `react@^18.2.0`）现在于预检阶段返回 HTTP 422 `dependency_not_allowed`（`details.rejected[]` 带 `cached_version`/`accepted_range`/`suggestion`），不再进入 install 阶段触发 `ENOTCACHED`；覆盖 pin 的区间会按缓存精确 pin 安装。缓存本身缺包/损坏仍属基础设施故障（`build_failed`，`details.stage:"install"`）。profile/warm/starter fixture 与 lockfile 的一致性由 `profile_matches_warm_and_starter_fixtures`、`offline_cache_fixture_pins` 与 Python `test_capability_profile.py` 覆盖。
+- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 不在缓存覆盖范围（如 `react@^18.2.0`）现在于预检阶段返回 HTTP 422 `dependency_not_allowed`（`details.rejected[]` 带 `cached_version`/`accepted_range`/`suggestion`），不再进入 install 阶段触发 `ENOTCACHED`；覆盖 pin 的区间会按缓存精确 pin 安装。缓存本身缺包/损坏仍属基础设施故障（`build_failed`，`details.stage:"install"`）。profile 是单一来源（`offline_cache`），`fixtures/warm` 与 starter fixture/lockfile 是一致性校验对象；四者一致性由 `profile_matches_warm_and_starter_fixtures`、`offline_cache_fixture_pins` 与 Python `test_capability_profile.py` 覆盖。
 - **资产类型**：白名单仅覆盖上述二进制扩展名与对应 MIME；注入脚本/HTML/SVG 或 MIME 与扩展名不匹配的请求在预检阶段返回 400 `bad_request`，不进入构建。
 - **白名单范围**：冻结 14 个包（来自 `profiles/l1-react-vite-ts.json`），不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后更新 profile 的 `deps.allow`/`offline_cache` 并同步 warm fixture 与 lockfile。

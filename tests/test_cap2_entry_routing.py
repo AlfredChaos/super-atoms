@@ -224,9 +224,7 @@ class _RoutingRuntime:
     """Deterministic Milo double: structured triage + empty streaming chat reply."""
 
     def __init__(self) -> None:
-        self.decision = MiloDecision(
-            outcome="accept", reason="owner request", confidence=0.95
-        )
+        self.decision = MiloDecision(outcome="accept", reason="owner request", confidence=0.95)
         self.milo_calls: list[dict[str, Any]] = []
         self.chat_calls: list[dict[str, Any]] = []
 
@@ -320,9 +318,7 @@ def cap2_env(migrated_db: str, monkeypatch: pytest.MonkeyPatch):
     ) -> tuple[str, str]:
         msg_session = get_session_factory()()
         try:
-            conv = msg_session.get(
-                Conversation, uuid.UUID(conversation or conversation_id)
-            )
+            conv = msg_session.get(Conversation, uuid.UUID(conversation or conversation_id))
             outcome = enqueue_message(
                 msg_session,
                 conv,
@@ -427,9 +423,9 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
 
         # Capability rejection is a normal Milo answer: completed message, no error
         # (so ChatPane shows no failure bar / 重试 button).
-        assert query(
-            db_url, "SELECT status, error FROM messages WHERE id = %s", (message_id,)
-        ) == [("completed", None)]
+        assert query(db_url, "SELECT status, error FROM messages WHERE id = %s", (message_id,)) == [
+            ("completed", None)
+        ]
         assert cap2_env["runtime"].chat_calls == []
         bots = query(
             db_url,
@@ -445,12 +441,12 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
     # create a version/ticket or enter the 2-round repair loop.
     retry_event, _ = cap2_env["send"]("用 Vue 3 做一个可交互的任务清单", source="chat")
     assert str(tasks.process_inbox(None, retry_event)).endswith("processed:ignore")
-    assert query(
-        db_url, "SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)
-    ) == [(0,)]
-    assert query(
-        db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)
-    ) == [(0,)]
+    assert query(db_url, "SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == [
+        (0,)
+    ]
+    assert query(db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)) == [
+        (0,)
+    ]
     assert cap2_env["attempts"] == []
 
 
@@ -568,16 +564,16 @@ def test_vague_request_clarifies_even_when_milo_accepts(cap2_env) -> None:
     assert route["profile_id"] is None
     assert route["reason_code"] == "clarify_vague_request"
 
-    assert query(
-        db_url, "SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)
-    ) == [(0,)]
-    assert query(
-        db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)
-    ) == [(0,)]
+    assert query(db_url, "SELECT count(*) FROM tickets WHERE project_id = %s", (project_id,)) == [
+        (0,)
+    ]
+    assert query(db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)) == [
+        (0,)
+    ]
     assert cap2_env["runtime"].chat_calls == []
-    assert query(
-        db_url, "SELECT status, error FROM messages WHERE id = %s", (message_id,)
-    ) == [("completed", None)]
+    assert query(db_url, "SELECT status, error FROM messages WHERE id = %s", (message_id,)) == [
+        ("completed", None)
+    ]
     bots = query(
         db_url,
         "SELECT content, status FROM messages WHERE conversation_id = %s "
@@ -599,13 +595,11 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     db_url = cap2_env["db_url"]
     project_id = cap2_env["project_id"]
     conversation_id = cap2_env["conversation_id"]
-    first_event, _ = cap2_env["send"](
-        "用 React 做一个任务清单应用", conversation=conversation_id
-    )
+    first_event, _ = cap2_env["send"]("用 React 做一个任务清单应用", conversation=conversation_id)
     assert str(tasks.process_inbox(None, first_event)).endswith("processed:accept")
-    ticket_id = query(
-        db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,)
-    )[0][0]
+    ticket_id = query(db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))[
+        0
+    ][0]
     execute(
         db_url,
         "UPDATE tickets SET stage = 'working' WHERE id = %s",
@@ -628,13 +622,11 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     out = tasks.process_inbox(None, follow_event)
     assert str(out).endswith("processed:ignore")
 
-    mandate = query(
-        db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,)
-    )[0][0]
+    mandate = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,))[0][0]
     assert mandate.get("follow_ups") == []
-    assert query(
-        db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)
-    ) == [(0,)]
+    assert query(db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)) == [
+        (0,)
+    ]
     decision_rows = query(
         db_url,
         "SELECT outcome, capability_route FROM decisions WHERE event_id = %s",
@@ -642,9 +634,9 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     )
     assert decision_rows[0][0] == "ignore"
     assert decision_rows[0][1]["reason_code"] == "reject_vue_planned"
-    assert query(
-        db_url, "SELECT status, error FROM messages WHERE id = %s", (follow_message,)
-    ) == [("completed", None)]
+    assert query(db_url, "SELECT status, error FROM messages WHERE id = %s", (follow_message,)) == [
+        ("completed", None)
+    ]
     bots = query(
         db_url,
         "SELECT content, status FROM messages WHERE conversation_id = %s "
@@ -652,11 +644,199 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
         (conversation_id, follow_message),
     )
     assert bots == [(COPY_VUE_PLANNED, "completed")]
-    assert query(
+    assert (
+        query(
+            db_url,
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )[0][0]
+        == before_bot_count + 1
+    )
+
+
+@pytest.mark.parametrize(
+    "follow_up_text",
+    [
+        "做一个 iOS 风格的天气页面",
+        "适配 iOS 和安卓手机的响应式页面",
+        "让页面在安卓手机上正常显示",
+    ],
+)
+def test_active_ticket_followup_accepts_ios_style_responsive_request(
+    cap2_env, follow_up_text: str
+) -> None:
+    from app.worker import tasks
+
+    db_url = cap2_env["db_url"]
+    project_id = cap2_env["project_id"]
+    conversation_id = cap2_env["conversation_id"]
+    first_event, _ = cap2_env["send"]("用 React 做一个任务清单应用", conversation=conversation_id)
+    assert str(tasks.process_inbox(None, first_event)).endswith("processed:accept")
+    ticket_id = query(db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))[
+        0
+    ][0]
+    execute(db_url, "UPDATE tickets SET stage = 'working' WHERE id = %s", (ticket_id,))
+    execute(
+        db_url,
+        "UPDATE assignments SET status = 'running', started_at = now() WHERE ticket_id = %s",
+        (ticket_id,),
+    )
+    before_bot_count = query(
         db_url,
         "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
         (conversation_id,),
-    )[0][0] == before_bot_count + 1
+    )[0][0]
+
+    follow_event, follow_message = cap2_env["send"](follow_up_text, conversation=conversation_id)
+    out = tasks.process_inbox(None, follow_event)
+    assert str(out).endswith(":follow_up")
+    mandate = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,))[0][0]
+    follow_ups = mandate.get("follow_ups") or []
+    assert [entry["message_id"] for entry in follow_ups] == [follow_message]
+    assert follow_ups[0]["content"] == follow_up_text
+    assert (
+        query(
+            db_url,
+            "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
+            (conversation_id,),
+        )[0][0]
+        == before_bot_count
+    )
+    assert query(db_url, "SELECT status FROM messages WHERE id = %s", (follow_message,)) == [
+        ("queued",)
+    ]
+    assert query(
+        db_url,
+        "SELECT count(*) FROM decisions WHERE event_id = %s",
+        (follow_event,),
+    ) == [(0,)]
+
+
+def test_unknown_route_inherits_existing_l0_profile_and_syncs_ticket_route(cap2_env) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.locks import lock_conversation
+    from app.domain.models import Conversation, Message, Project, Ticket
+    from app.worker import tasks
+    from app.worker.version_pipeline import ensure_draft_version
+
+    db_url = cap2_env["db_url"]
+    project_id = cap2_env["project_id"]
+    conv1 = cap2_env["new_conversation"]()
+    event1, message1 = cap2_env["send"]("用纯 HTML/CSS/JS 做一个计数器", conversation=conv1)
+    assert str(tasks.process_inbox(None, event1)).endswith("processed:accept")
+    ticket1_id = query(db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,))[
+        0
+    ][0]
+
+    session = get_session_factory()()
+    try:
+        ticket1 = session.get(Ticket, uuid.UUID(ticket1_id))
+        project = session.get(Project, uuid.UUID(project_id))
+        conv1_row = session.get(Conversation, uuid.UUID(conv1))
+        lock_conversation(session, conv1_row.id)
+        draft1 = ensure_draft_version(
+            session,
+            ticket=ticket1,
+            project=project,
+            conversation=conv1_row,
+            message=session.get(Message, uuid.UUID(message1)),
+        )
+        assert draft1.pipeline["profile_id"] == "l0-static"
+        conv1_row.current_version_id = draft1.version.id
+        project.head_version_id = draft1.version.id
+        session.commit()
+        version1_id = draft1.version.id
+    finally:
+        session.close()
+
+    conv2 = cap2_env["new_conversation"]()
+    event2, message2 = cap2_env["send"]("做一个客户预约表单", conversation=conv2)
+    assert str(tasks.process_inbox(None, event2)).endswith("processed:accept")
+    ticket2_id = query(
+        db_url,
+        "SELECT id::text FROM tickets WHERE project_id = %s AND id <> %s",
+        (project_id, ticket1_id),
+    )[0][0]
+    mandate_before = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket2_id,))[0][0]
+    assert mandate_before["capability_route"]["action"] == "route"
+    assert mandate_before["capability_route"]["category"] == "unknown"
+    assert mandate_before["capability_route"]["profile_id"] == "l1-react-vite-ts"
+    assert "profile_id" not in mandate_before
+
+    sync_session = get_session_factory()()
+    try:
+        ticket2 = sync_session.get(Ticket, uuid.UUID(ticket2_id))
+        project = sync_session.get(Project, uuid.UUID(project_id))
+        conv2_row = sync_session.get(Conversation, uuid.UUID(conv2))
+        lock_conversation(sync_session, conv2_row.id)
+        draft2 = ensure_draft_version(
+            sync_session,
+            ticket=ticket2,
+            project=project,
+            conversation=conv2_row,
+            message=sync_session.get(Message, uuid.UUID(message2)),
+        )
+        assert draft2.version.parent_version_id == version1_id
+        assert draft2.pipeline["profile_id"] == "l0-static"
+        assert "package.json" not in draft2.version.files
+        synced = ticket2.mandate["capability_route"]
+        assert synced["action"] == "route"
+        assert synced["category"] == "unknown"
+        assert synced["profile_id"] == "l0-static"
+        assert "profile_id" not in ticket2.mandate
+        sync_session.commit()
+    finally:
+        sync_session.close()
+    assert query(
+        db_url,
+        "SELECT mandate->'capability_route'->>'profile_id' FROM tickets WHERE id = %s",
+        (ticket2_id,),
+    ) == [("l0-static",)]
+
+
+def test_ticket_retry_api_rejects_non_retryable_failure(provider_configured: str) -> None:
+    import json
+
+    from fastapi.testclient import TestClient
+    from s1_02_helpers import bootstrap_owner, create_project, insert_ticket
+
+    from app.main import create_app
+
+    db_url = provider_configured
+    with TestClient(create_app()) as client:
+        headers = bootstrap_owner(client)
+        project, _agents = create_project(client, headers, db_url, name="CAP-2 重试 API 测试")
+        ticket_id = insert_ticket(db_url, project["id"], stage="failed")
+        execute(
+            db_url,
+            "UPDATE tickets SET outcome = 'failed', mandate = %s::jsonb WHERE id = %s",
+            (
+                json.dumps(
+                    {
+                        "error": {
+                            "code": "dependency_not_allowed",
+                            "message": "依赖不在白名单内",
+                            "retryable": False,
+                        }
+                    },
+                    ensure_ascii=False,
+                ),
+                ticket_id,
+            ),
+        )
+        response = client.post(f"/api/tickets/{ticket_id}/retry", headers=headers)
+        assert response.status_code == 409, response.text
+        error = response.json()["error"]
+        assert error["code"] == "ticket_not_retryable"
+        assert error["details"]["reason"] == "error_not_retryable"
+        assert query(db_url, "SELECT stage, outcome FROM tickets WHERE id = %s", (ticket_id,)) == [
+            ("failed", "failed")
+        ]
+        assert query(
+            db_url,
+            "SELECT count(*) FROM assignments WHERE ticket_id = %s",
+            (ticket_id,),
+        ) == [(0,)]
 
 
 def test_fail_attempt_marks_capability_mismatch_not_retryable(cap2_env) -> None:
@@ -670,9 +850,7 @@ def test_fail_attempt_marks_capability_mismatch_not_retryable(cap2_env) -> None:
     session = get_session_factory()()
     try:
         created = []
-        for index, error_code in enumerate(
-            ("dependency_not_allowed", "verify_failed"), start=1
-        ):
+        for index, error_code in enumerate(("dependency_not_allowed", "verify_failed"), start=1):
             message = Message(
                 project_id=project_id,
                 conversation_id=conversation_id,
@@ -716,9 +894,7 @@ def test_fail_attempt_marks_capability_mismatch_not_retryable(cap2_env) -> None:
     finally:
         session.close()
 
-    for (message_id, ticket_id), expected in zip(
-        created, ("false", "true"), strict=True
-    ):
+    for (message_id, ticket_id), expected in zip(created, ("false", "true"), strict=True):
         assert query(
             db_url,
             "SELECT error->>'retryable' FROM messages WHERE id = %s",
@@ -746,3 +922,30 @@ def test_fail_attempt_marks_capability_mismatch_not_retryable(cap2_env) -> None:
         retry_session.close()
     assert resets[0] is None
     assert resets[1] is not None
+
+    from app.worker import tasks
+
+    project_id_str = str(project_id)
+    before_attempts = len(cap2_env["attempts"])
+    blocked = tasks.retry_card_action(
+        None,
+        str(uuid.uuid4()),
+        f"ticket:{created[0][1]}",
+        project_id_str,
+    )
+    assert str(blocked).endswith(":not_retryable")
+    assert len(cap2_env["attempts"]) == before_attempts
+    assert query(db_url, "SELECT stage FROM tickets WHERE id = %s", (created[0][1],)) == [
+        ("failed",)
+    ]
+    retried = tasks.retry_card_action(
+        None,
+        str(uuid.uuid4()),
+        f"ticket:{created[1][1]}",
+        project_id_str,
+    )
+    assert str(retried).endswith(":requeued")
+    assert len(cap2_env["attempts"]) == before_attempts + 1
+    assert query(db_url, "SELECT stage FROM tickets WHERE id = %s", (created[1][1],)) == [
+        ("queued",)
+    ]

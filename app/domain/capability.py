@@ -68,8 +68,7 @@ COPY_BACKEND_PLANNED = (
     "需要定时或服务端动作的能力还在准备中，也可以导出源码自行部署后端。"
 )
 COPY_PROFILE_PLANNED = (
-    "这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，"
-    "可以改用这两类方案实现。"
+    "这个能力档位尚未开放。目前只支持 React 和纯静态 HTML/CSS/JS 两类应用，可以改用这两类方案实现。"
 )
 COPY_VAGUE_REQUEST = (
     "我还需要确认一下需求：你想做什么页面或功能？"
@@ -304,7 +303,9 @@ def _normalized(text: Any) -> tuple[str, str]:
 
 
 def _is_native_app(lower: str, compact: str) -> bool:
-    if any(token in compact for token in _NATIVE_TOKENS):
+    stripped_lower = _NATIVE_STYLE_RE.sub(" ", lower)
+    stripped_compact = re.sub(r"\s+", "", _NATIVE_STYLE_RE.sub(" ", compact))
+    if any(token in stripped_compact for token in _NATIVE_TOKENS):
         return True
     return bool(
         _NATIVE_STACK_WORD_RE.search(stripped_lower)

@@ -437,6 +437,7 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
                         event=event,
                         ticket=active_ticket,
                         message=message,
+                        capability_route=route.observable(),
                     )
                     assignment = session.scalar(
                         select(Assignment)

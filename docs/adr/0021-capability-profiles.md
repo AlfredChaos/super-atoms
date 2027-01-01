@@ -66,8 +66,8 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 
 - 请求进入 Milo 后，由能力路由（CAP-2）把技术栈和产品形态映射到 profile 或判定为不支持；**不支持的请求不创建版本、不进入 Nova 构建与修复循环**。
 - 支持的请求按 profile 派发（当前 `l0-static`、`l1-react-vite-ts`、`l1-vue-vite-ts`）；对计划中但未实现的档位（如 PWA、L3、L4）和明确非目标（原生 App、Nuxt/SSR），入口明确说明尚未支持并给出可替代路径，而不是接单后失败。
-- worker 按版本文件推导 profile（`.vue` 或 `package.json` 提及 Vue/Vite-Vue 工具链 → L1 Vue；其他 `package.json`/TS/Vite 标记 → L1 React；纯 HTML/CSS/JS → L0）；Nova starter 对明确要求 Vue 的任务使用 Vue starter（`src/App.vue` + `@vitejs/plugin-vue`），对明确要求纯静态/无框架/localStorage 的任务使用 L0 starter。
-- 构建与验收都以 profile 为准；**实际可接受版本 = `deps` 白名单 ∩ `offline_cache` 锁定版本**。包名不在白名单、specifier 超出简单 semver 子集、或请求范围未覆盖缓存 pin 的依赖，在校验/预检阶段（构建前）返回 422 `dependency_not_allowed`，`details.rejected[]` 给出 `name`、`requested`、`reason`、`cached_version`、`accepted_range`、`suggestion`（例如 `react@^18.2.0` → `cached_version: "19.3.1"`、`suggestion: "react@19.3.1"`）；不启动构建，不进入修复轮。覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin，保证无 lockfile 的离线安装确定性。`npm install --offline` 失败只用于缓存/镜像损坏等基础设施故障，不再作为版本校验手段。
+- worker 按版本文件推导 profile（`.vue` 或 `package.json` 提及 Vue/Vite-Vue 工具链 → L1 Vue；其他 `package.json`/TS/Vite 标记 → L1 React；纯 HTML/CSS/JS → L0）；Nova starter 对明确要求 Vue 的任务使用 Vue starter（`src/App.vue` + `@vitejs/plugin-vue`），对明确要求纯静态/无框架/localStorage 的任务使用 L0 starter。活跃工单同线程追问命中受支持的显式新栈（`static_html`/`react`/`vue`）时更新 `Ticket.mandate.profile_id` 与 `capability_route`，后续 `ensure_draft_version` 按新 profile 生成草稿；父版本文件不属目标 profile 时 baseline 直接改用目标 profile starter（不把旧栈 `package.json`/`src/*.tsx`/`.vue` 带进新草稿）；不支持的栈仍只回中文拒绝、不改工单。
+- 构建与验收都以 profile 为准（worker 侧 `SandboxClient.build_and_verify` 用请求 `profile_id` 校验返回 dist 的入口与限额，不回落 L1 默认）；**实际可接受版本 = `deps` 白名单 ∩ `offline_cache` 锁定版本**。包名不在白名单、specifier 超出简单 semver 子集、或请求范围未覆盖缓存 pin 的依赖，在校验/预检阶段（构建前）返回 422 `dependency_not_allowed`，`details.rejected[]` 给出 `name`、`requested`、`reason`、`cached_version`、`accepted_range`、`suggestion`（例如 `react@^18.2.0` → `cached_version: "19.3.1"`、`suggestion: "react@19.3.1"`）；不启动构建，不进入修复轮。覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin，保证无 lockfile 的离线安装确定性。`npm install --offline` 失败只用于缓存/镜像损坏等基础设施故障，不再作为版本校验手段。
 
 ### 4. 安全默认（所有档位）
 
@@ -288,7 +288,7 @@ L1 React profile 的完整结构（与真实文件字段一致；真实值以文
 |---|---|
 | L1 React（默认 profile） | 已实现；单一来源 profile `builder_sandbox/profiles/l1-react-vite-ts.json`（web/worker 与 sandbox 镜像均内置该文件） |
 | L1 Vue 3（CAP-5 / #163） | 已实现；单一来源 profile `builder_sandbox/profiles/l1-vue-vite-ts.json`（Vue 3 + `@vitejs/plugin-vue` + Vite + TS 6，`vue-tsc -b && vite build`，独立 warm fixture，入口路由 `route_vue`） |
-| 入口能力路由（CAP-2 / #160） | 已实现：Milo 接单前确定性路由（chat/home + 项目会话）；未开放档位不建 Ticket/Version；`Decision.capability_route` / `Ticket.mandate.capability_route` 可观测；文案见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md) |
+| 入口能力路由（CAP-2 / #160） | 已实现：Milo 接单前确定性路由（chat/home + 项目会话）；未开放档位不建 Ticket/Version；`Decision.capability_route` / `Ticket.mandate.capability_route` 可观测；活跃工单追问的受支持显式切栈更新 mandate 并在下一 draft 生效，跨 profile baseline 使用目标 starter（#178）；文案见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md) |
 | 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 已实现：预检阶段 422 `dependency_not_allowed`（`cached_version`/`accepted_range`/`suggestion`），覆盖 pin 的区间改写为精确 pin，见 [`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md) §4.2 |
 | 沙箱与验收 profile 化（CAP-3 / #161） | 已实现（沙箱、Pip 硬规则、Nova/Starter、worker limits、warm 缓存与测试均按 profile 加载） |
 | L0 纯静态（CAP-4 / #162） | 已实现；单一来源 profile `builder_sandbox/profiles/l0-static.json`（无 npm 静态构建/验证、Pip/Nova 规则、中文错误提示与 starter） |

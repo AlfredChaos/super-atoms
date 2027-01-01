@@ -22,6 +22,122 @@ from app.domain.capability import (
 )
 
 
+def _starter_hard_rules(files: dict[str, str], profile_id: str) -> dict[str, Any]:
+    """Run Pip hard rules over a profile starter (+ minimal atomsdb call for L1)."""
+    from app.domain.pip import run_hard_rules
+    from app.domain.profile import get_profile
+
+    check_files = dict(files)
+    if get_profile(profile_id)["build"]["kind"] != "static":
+        check_files["src/atomsdb-probe.ts"] = (
+            "export async function probe() {\n"
+            "  await window.atomsdb.set('probe', { ok: true })\n"
+            "}\n"
+        )
+    artifact_files = [
+        {
+            "path": "index.html",
+            "encoding": "utf8",
+            "content": check_files["index.html"],
+        }
+    ]
+    artifact = {
+        "files": artifact_files,
+        "file_count": 1,
+        "total_bytes": len(check_files["index.html"].encode("utf-8")),
+    }
+    return run_hard_rules(
+        files=check_files,
+        build={"status": "passed", "error": None, "duration_ms": 1},
+        artifact=artifact,
+        verify={
+            "console_errors": [],
+            "page_errors": [],
+            "failed_requests": [],
+            "dom": {"title": "Super Atoms App", "text_excerpt": "Super Atoms App"},
+        },
+        profile_id=profile_id,
+    )
+
+
+def _verify_parent_version(
+    cap2_env,
+    *,
+    conversation_id: str,
+    message_id: str,
+    ticket_id: str,
+    profile: str,
+) -> tuple[uuid.UUID, dict[str, str]]:
+    from app.core.db import get_session_factory
+    from app.domain.locks import lock_conversation
+    from app.domain.models import Conversation, Message, Project, Ticket
+    from app.worker.version_pipeline import ensure_draft_version
+
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, uuid.UUID(cap2_env["project_id"]))
+        conversation = session.get(Conversation, uuid.UUID(conversation_id))
+        lock_conversation(session, conversation.id)
+        draft = ensure_draft_version(
+            session,
+            ticket=session.get(Ticket, uuid.UUID(ticket_id)),
+            project=project,
+            conversation=conversation,
+            message=session.get(Message, uuid.UUID(message_id)),
+        )
+        assert draft.pipeline["profile_id"] == profile
+        version_id = draft.version.id
+        files = dict(draft.version.files)
+        draft.version.status = "verified"
+        conversation.current_version_id = version_id
+        project.head_version_id = version_id
+        session.commit()
+        return version_id, files
+    finally:
+        session.close()
+
+
+def _ensure_draft_snapshot(
+    cap2_env,
+    *,
+    ticket_id: str,
+    conversation_id: str,
+    message_id: str,
+) -> dict[str, Any]:
+    from app.core.db import get_session_factory
+    from app.domain.locks import lock_conversation
+    from app.domain.models import Conversation, Message, Project, Ticket
+    from app.worker.version_pipeline import ensure_draft_version
+
+    session = get_session_factory()()
+    try:
+        ticket = session.get(Ticket, uuid.UUID(ticket_id))
+        project = session.get(Project, uuid.UUID(cap2_env["project_id"]))
+        conversation = session.get(Conversation, uuid.UUID(conversation_id))
+        lock_conversation(session, conversation.id)
+        draft = ensure_draft_version(
+            session,
+            ticket=ticket,
+            project=project,
+            conversation=conversation,
+            message=session.get(Message, uuid.UUID(message_id)),
+        )
+        snapshot = {
+            "parent_id": draft.version.parent_version_id,
+            "entry_file": draft.version.entry_file,
+            "files": dict(draft.version.files),
+            "pipeline_profile": draft.pipeline["profile_id"],
+            "root": draft.root,
+            "ticket_pipeline_profile": (ticket.mandate.get("pipeline") or {}).get(
+                "profile_id"
+            ),
+        }
+        session.commit()
+        return snapshot
+    finally:
+        session.close()
+
+
 @pytest.mark.parametrize(
     ("text", "action", "category", "profile_id", "reason_code"),
     [
@@ -760,6 +876,9 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
         "SELECT count(*) FROM messages WHERE conversation_id = %s AND role = 'bot'",
         (conversation_id,),
     )[0][0]
+    before = query(
+        db_url, "SELECT mandate, stage FROM tickets WHERE id = %s", (ticket_id,)
+    )[0]
 
     follow_event, follow_message = cap2_env["send"](
         "改用 Svelte 重做这个页面", conversation=conversation_id
@@ -767,7 +886,12 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     out = tasks.process_inbox(None, follow_event)
     assert str(out).endswith("processed:ignore")
 
-    mandate = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,))[0][0]
+    mandate, stage = query(
+        db_url, "SELECT mandate, stage FROM tickets WHERE id = %s", (ticket_id,)
+    )[0]
+    assert (mandate, stage) == before
+    assert mandate["profile_id"] == "l1-react-vite-ts"
+    assert mandate["capability_route"]["profile_id"] == "l1-react-vite-ts"
     assert mandate.get("follow_ups") == []
     assert query(db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)) == [
         (0,)
@@ -799,9 +923,9 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     )
 
 
-# Known limitation (out of #163 scope): follow-ups on an active ticket are
-# accepted as :follow_up but keep the ticket's existing mandate.profile_id
-# (e.g. React), so switching stacks mid-ticket is not applied here.
+# Follow-ups on an active ticket are accepted as :follow_up; unknown-stack
+# follow-ups keep the existing profile (explicit stack switches are covered
+# by test_active_ticket_followup_switches_profile_and_draft below).
 @pytest.mark.parametrize(
     "follow_up_text",
     [
@@ -859,6 +983,232 @@ def test_active_ticket_followup_accepts_supported_requests(
         "SELECT count(*) FROM decisions WHERE event_id = %s",
         (follow_event,),
     ) == [(0,)]
+
+
+@pytest.mark.parametrize(
+    (
+        "initial_text",
+        "initial_mandate_profile",
+        "initial_pipeline_profile",
+        "follow_up_text",
+        "expected_profile",
+        "category",
+        "reason_code",
+    ),
+    [
+        (
+            "用纯 HTML/CSS/JS 做一个计数器",
+            "l0-static",
+            "l0-static",
+            "改用 React 重做这个页面",
+            "l1-react-vite-ts",
+            "react",
+            "route_react",
+        ),
+        (
+            "用 React 做一个任务清单应用",
+            "l1-react-vite-ts",
+            "l1-react-vite-ts",
+            "改用 Vue 3 重做这个页面",
+            "l1-vue-vite-ts",
+            "vue",
+            "route_vue",
+        ),
+        (
+            "用 React 做一个任务清单应用",
+            "l1-react-vite-ts",
+            "l1-react-vite-ts",
+            "改用纯静态 HTML/CSS/JS 重做",
+            "l0-static",
+            "static_html",
+            "route_static_html",
+        ),
+        (
+            "做一个任务清单应用",
+            None,
+            "l1-react-vite-ts",
+            "改用 Vue 3 重做这个页面",
+            "l1-vue-vite-ts",
+            "vue",
+            "route_vue",
+        ),
+    ],
+)
+def test_active_ticket_followup_switches_profile_and_draft(
+    cap2_env,
+    initial_text: str,
+    initial_mandate_profile: str | None,
+    initial_pipeline_profile: str,
+    follow_up_text: str,
+    expected_profile: str,
+    category: str,
+    reason_code: str,
+) -> None:
+    from app.agent_runtime.starter import starter_files
+    from app.worker import tasks
+
+    db_url = cap2_env["db_url"]
+    project_id = cap2_env["project_id"]
+    conversation_id = cap2_env["conversation_id"]
+    first_event, first_message = cap2_env["send"](initial_text, conversation=conversation_id)
+    assert str(tasks.process_inbox(None, first_event)).endswith("processed:accept")
+    ticket_id = query(
+        db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,)
+    )[0][0]
+    mandate = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,))[0][0]
+    assert mandate.get("profile_id") == initial_mandate_profile
+
+    parent_id, _ = _verify_parent_version(
+        cap2_env,
+        conversation_id=conversation_id,
+        message_id=first_message,
+        ticket_id=ticket_id,
+        profile=initial_pipeline_profile,
+    )
+
+    execute(db_url, "UPDATE tickets SET stage = 'working' WHERE id = %s", (ticket_id,))
+    execute(
+        db_url,
+        "UPDATE assignments SET status = 'running', started_at = now() WHERE ticket_id = %s",
+        (ticket_id,),
+    )
+    follow_event, follow_message = cap2_env["send"](
+        follow_up_text, conversation=conversation_id
+    )
+    assert str(tasks.process_inbox(None, follow_event)).endswith(":follow_up")
+
+    mandate = query(db_url, "SELECT mandate FROM tickets WHERE id = %s", (ticket_id,))[0][0]
+    assert mandate["profile_id"] == expected_profile
+    route = mandate["capability_route"]
+    assert route["action"] == "route"
+    assert route["category"] == category
+    assert route["profile_id"] == expected_profile
+    assert route["reason_code"] == reason_code
+    assert [entry["message_id"] for entry in mandate["follow_ups"]] == [follow_message]
+    assert query(
+        db_url, "SELECT count(*) FROM assignments WHERE ticket_id = %s", (ticket_id,)
+    ) == [(1,)]
+    assert query(
+        db_url, "SELECT count(*) FROM versions WHERE project_id = %s", (project_id,)
+    ) == [(1,)]
+
+    draft = _ensure_draft_snapshot(
+        cap2_env,
+        ticket_id=ticket_id,
+        conversation_id=conversation_id,
+        message_id=follow_message,
+    )
+    assert draft["parent_id"] == parent_id
+    assert draft["pipeline_profile"] == expected_profile
+    assert draft["entry_file"] == "index.html"
+    files = draft["files"]
+    assert set(files) == set(starter_files(expected_profile))
+    if expected_profile == "l0-static":
+        assert "package.json" not in files
+        assert not any(path.startswith("src/") for path in files)
+    assert draft["ticket_pipeline_profile"] == expected_profile
+
+    hard = _starter_hard_rules(files, expected_profile)
+    assert hard["passed"] is True, hard["failures"]
+
+
+@pytest.mark.parametrize(
+    ("parent_text", "parent_profile", "child_text", "child_profile", "category", "reason_code"),
+    [
+        (
+            "用 React + Vite 做一个任务清单应用",
+            "l1-react-vite-ts",
+            "用纯 HTML/CSS/JS 做一个计数器",
+            "l0-static",
+            "static_html",
+            "route_static_html",
+        ),
+        (
+            "用纯 HTML/CSS/JS 做一个计数器",
+            "l0-static",
+            "用 React + Vite 做一个任务清单应用",
+            "l1-react-vite-ts",
+            "react",
+            "route_react",
+        ),
+    ],
+)
+def test_new_ticket_explicit_profile_switch_replaces_parent_baseline(
+    cap2_env,
+    parent_text: str,
+    parent_profile: str,
+    child_text: str,
+    child_profile: str,
+    category: str,
+    reason_code: str,
+) -> None:
+    from pathlib import Path
+
+    from app.agent_runtime.starter import starter_files
+    from app.domain.profile import profile_for_files
+    from app.worker import tasks
+
+    db_url = cap2_env["db_url"]
+    project_id = cap2_env["project_id"]
+    conv1 = cap2_env["new_conversation"]()
+    event1, message1 = cap2_env["send"](parent_text, conversation=conv1)
+    assert str(tasks.process_inbox(None, event1)).endswith("processed:accept")
+    ticket1_id = query(
+        db_url, "SELECT id::text FROM tickets WHERE project_id = %s", (project_id,)
+    )[0][0]
+
+    parent_id, parent_files = _verify_parent_version(
+        cap2_env,
+        conversation_id=conv1,
+        message_id=message1,
+        ticket_id=ticket1_id,
+        profile=parent_profile,
+    )
+    assert set(parent_files) == set(starter_files(parent_profile))
+
+    conv2 = cap2_env["new_conversation"]()
+    event2, message2 = cap2_env["send"](child_text, conversation=conv2)
+    assert str(tasks.process_inbox(None, event2)).endswith("processed:accept")
+    child_ticket_id = query(
+        db_url,
+        "SELECT id::text FROM tickets WHERE project_id = %s AND id <> %s",
+        (project_id, ticket1_id),
+    )[0][0]
+    mandate = query(
+        db_url, "SELECT mandate FROM tickets WHERE id = %s", (child_ticket_id,)
+    )[0][0]
+    assert mandate["profile_id"] == child_profile
+    assert mandate["capability_route"]["category"] == category
+    assert mandate["capability_route"]["profile_id"] == child_profile
+    assert mandate["capability_route"]["reason_code"] == reason_code
+
+    draft = _ensure_draft_snapshot(
+        cap2_env,
+        ticket_id=child_ticket_id,
+        conversation_id=conv2,
+        message_id=message2,
+    )
+    assert draft["parent_id"] == parent_id
+    assert draft["pipeline_profile"] == child_profile
+    files = draft["files"]
+    assert set(files) == set(starter_files(child_profile))
+    assert profile_for_files(files)["id"] == child_profile
+    written = {
+        path.relative_to(draft["root"]).as_posix()
+        for path in Path(draft["root"]).rglob("*")
+        if path.is_file()
+    }
+    assert written == set(starter_files(child_profile))
+    if child_profile == "l0-static":
+        assert "package.json" not in files
+        assert "src/App.tsx" not in files
+    else:
+        assert "package.json" in files
+        assert "src/App.tsx" in files
+        assert "app.js" not in files
+
+    hard = _starter_hard_rules(files, child_profile)
+    assert hard["passed"] is True, hard["failures"]
 
 
 def test_unknown_route_inherits_existing_l0_profile_and_syncs_ticket_route(cap2_env) -> None:

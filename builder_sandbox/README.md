@@ -18,10 +18,10 @@
 | `lib/server.js` | 零依赖 `node:http`：`GET /healthz`、`POST /internal/build-and-verify`、请求体上限、并发信号量、客户端断开取消、SIGTERM 优雅退出 |
 | `lib/chromium.js` | 解析 `SANDBOX_CHROMIUM_PATH` / Playwright 缓存（`chromium-*`、`chromium_headless_shell-*`）/ 系统 Chromium |
 | `lib/config.js` | 冻结默认值、白名单、canonical scripts、verify 常量、环境变量解析 |
-| `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json` |
+| `scripts/warm-cache.mjs` | 联网预热离线 npm 缓存（白名单全部 14 个包 + 传递依赖）：锁定安装缓存 tarball，无锁安装缓存 registry packument 元数据；回写 `fixtures/warm/package-lock.json`；启动时校验 `fixtures/warm/package.json` 全部为精确版本且恰好覆盖白名单 |
 | `scripts/run-tests.mjs` | 契约验收套件（真实 HTTP，覆盖成功/错误/限制/超时/页面验证/清理） |
 | `fixtures/starter/` | 测试用官方 Vite `react-ts` 模板源文件（15 文件含 lockfile） |
-| `fixtures/warm/` | 预热缓存的完整白名单 `package.json` + 锁定版本 `package-lock.json` |
+| `fixtures/warm/` | 预热缓存的完整白名单 `package.json`（全部精确版本，离线缓存版本唯一来源）+ 锁定版本 `package-lock.json` |
 | `Dockerfile` | 多阶段镜像：离线缓存全白名单 + Chromium headless shell + 非 root |
 
 ## 本地运行与验收
@@ -34,7 +34,7 @@ npm ci --ignore-scripts --no-audit --no-fund   # 安装 playwright-core@1.63.0
 npm run warm-cache                             # 一次性联网：预热 .cache/npm-cache（实测约 52s / 275 MB；148 packument + 55 tarball）
 npm run start                                  # 启动服务，默认 0.0.0.0:8080
 curl -s http://127.0.0.1:8080/healthz
-npm test                                       # 离线验收（约 70–130s，76 项用例，含并发/取消/WebSocket/危险 API 回归）
+npm test                                       # 离线验收（约 70–130s，77 项用例，含并发/取消/WebSocket/危险 API/缓存锁版回归）
 ```
 
 `npm test` 把原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。
@@ -92,7 +92,7 @@ docker exec <container> node scripts/run-tests.mjs
 
 ### 本机 Docker 状态
 
-**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）；W10-FIX-D 前基线为 70 项验收（`npm test`：70 passed / 0 failed），W10-FIX-D 增加 6 项安全/并发/取消回归后为 76 项（本机 `npm test`：76 passed / 0 failed，约 72s）。
+**`[未验证]`**：本机 Docker daemon 未运行（`Cannot connect to the Docker daemon at unix:///Users/alfredchaos/.docker/run/docker.sock`），因此未执行 `docker build` / 容器内验收。交付 S0-04/CI 在 Linux 上执行上述命令并记录镜像体积、`docker run --network=none` 下 `/healthz` 与示例构建结果、`id` 非 root 校验。本机验证覆盖了同一 JS 代码、同一 npm 离线缓存流程（macOS arm64，Chrome for Testing 159）；W10-FIX-D 前基线为 70 项验收（`npm test`：70 passed / 0 failed），W10-FIX-D 增加 6 项安全/并发/取消回归后为 76 项，issue #170 增加 1 项离线缓存锁版回归后为 77 项（本机 `npm test`：77 passed / 0 failed，约 86s）。
 
 ## 资源限制与 NetworkPolicy 假设（S0-04 部署输入）
 
@@ -115,10 +115,10 @@ docker exec <container> node scripts/run-tests.mjs
 - **并发/慢构建**：已验证构建阶段（`vite` 插件忙等）超时与 install 阶段超时、并发上限 503、客户端断开取消（杀掉 install 子进程并清理目录）；未做 2–4 并发 cgroup OOM/CPU 限额演练。
 - **S-01 残余风险（未完全隔离）**：同一 Pod 内所有请求仍在同一 Node 进程、同一 uid（10001）下运行 `npm install` / `vite build`（执行用户 `vite.config.ts`）与 Chromium；`0700` 临时目录对同 uid 进程不构成隔离，并发请求理论上仍可互读/互写。当前缓解：静态拦截危险 API（`process.getBuiltinModule`/`binding`/`child_process`/动态非字面量 import 等）、只读根文件系统、每次 Pod 启动的可写缓存副本、无 Secret/无 SA token/NetworkPolicy、并发上限 2。静态扫描可被字符串拼接/混淆绕过；`run-tests.mjs` 回归用例覆盖 `vite.config.ts` 中 `process.getBuiltinModule` 与 `process.binding` 被 422 拒绝。
 - **Node `--permission` 未启用**：实测/分析见 `docs/api/11` §4.3（npm 11 离线仍写缓存索引、`npm run build` 需派生 shell/子进程与多路径读写，无法在不破坏构建的前提下用静态 allowlist 稳定包裹）；真正的每请求隔离需独立 uid/Pod 或 gVisor/nsjail，属后续项。
-- **验证 30s 上限**：实现以剩余预算约束 launch/goto/wait/evaluate/screenshot；未用挂死页面实测到 30s。
+- **验证 30s 上限**：实现以剩余预算约束 launch/goto/wait/evaluate/screenshot；未用挂死页面实测到 30s。CI 冷启动首次 Chromium launch 实测可达 ~15s，因此 `run-tests.mjs` 在计时用例前先预热一次浏览器，避免冷启动挤占首个请求的 30s 验证预算（生产首个请求仍直接受 30s 预算约束，见 issue #170）。
 - **截图压缩**：> 1 MB 直接置 `null`；复杂页面缩略图压缩/裁剪留待后续。
 - **裸 import / 危险 API 扫描**：正则尽力而为（可被混淆绕过）；离线安装、只读根文件系统、无网络/密钥与 Vite 构建为后续防线，不能替代进程/uid 隔离。
 - **日志长度**：`build.log` 截断到 256 KiB（与 T0 校准一致）。
-- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 若要求缓存中不存在的版本，`npm install --offline` 失败并返回 200 `build_failed`（`details.stage:"install"`）。
+- **缓存版本漂移**：离线缓存是 `warm-cache` 时刻的 registry 快照；请求 specifier 若要求缓存中不存在的版本，`npm install --offline` 失败并返回 200 `build_failed`（`details.stage:"install"`）。测试侧的无 lockfile 请求一律使用 `fixtures/warm/package.json` 的精确版本，`offline_cache_fixture_pins` 回归用例校验 warm 精确锁版、warm/starter lockfile 版本覆盖与测试请求引脚一致；`fixtures/warm/package.json` 出现范围符或与白名单/lockfile 漂移会直接失败（issue #170）。
 - **资产类型**：白名单仅覆盖上述二进制扩展名与对应 MIME；注入脚本/HTML/SVG 或 MIME 与扩展名不匹配的请求在预检阶段返回 400 `bad_request`，不进入构建。
 - **白名单范围**：冻结 14 个包，不含 Radix/shadcn 复制组件等后续依赖；扩展需评审后同步 `ALLOWED_DEPENDENCIES` 与 warm fixture。

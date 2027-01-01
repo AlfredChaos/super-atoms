@@ -16,15 +16,27 @@ import {
   SERVICE_ROOT,
   STARTER_FIXTURE_DIR,
   VERIFY_DEFAULTS,
+  WARM_FIXTURE_DIR,
   resolveConfig,
 } from '../lib/config.js';
 import { validateRequest } from '../lib/validate.js';
 import { runBuild } from '../lib/builder.js';
-import { verifyDist } from '../lib/verify.js';
+import { verifyDist, warmChromium } from '../lib/verify.js';
 import { chromiumAvailable } from '../lib/chromium.js';
 
 const config = resolveConfig();
 const EVIDENCE_DIR = path.join(SERVICE_ROOT, '.tmp');
+const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+// fixtures/warm is the single source of truth for the offline cache contents:
+// every test request without a lockfile pins these exact versions so npm cannot
+// resolve a newer registry version whose tarball is absent from the cache.
+const WARM_FIXTURE_PACKAGE = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package.json'), 'utf8'));
+const WARM_FIXTURE_LOCK = JSON.parse(fs.readFileSync(path.join(WARM_FIXTURE_DIR, 'package-lock.json'), 'utf8'));
+const WARM_PINNED_VERSIONS = Object.freeze({
+  ...(WARM_FIXTURE_PACKAGE.dependencies || {}),
+  ...(WARM_FIXTURE_PACKAGE.devDependencies || {}),
+});
 const TINY_PNG_B64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
@@ -282,24 +294,8 @@ function makeWhitelistRequest() {
       version: '0.0.0',
       type: 'module',
       scripts: { dev: 'vite', build: 'tsc -b && vite build', preview: 'vite preview' },
-      dependencies: {
-        react: '^19.3.1',
-        'react-dom': '^19.3.1',
-        'lucide-react': '^1.96.0',
-        clsx: '^2.1.1',
-      },
-      devDependencies: {
-        '@tailwindcss/vite': '^4.3.5',
-        '@types/node': '^26.6.12',
-        '@types/react': '^19.3.4',
-        '@types/react-dom': '^19.3.0',
-        '@vitejs/plugin-react': '^6.3.1',
-        autoprefixer: '^10.7.1',
-        postcss: '^8.5.35',
-        tailwindcss: '^4.3.5',
-        typescript: '~7.1.2',
-        vite: '^8.4.5',
-      },
+      dependencies: { ...(WARM_FIXTURE_PACKAGE.dependencies || {}) },
+      devDependencies: { ...(WARM_FIXTURE_PACKAGE.devDependencies || {}) },
     },
     null,
     2,
@@ -323,6 +319,21 @@ export default function App() {
   )
 }
 `;
+  return req;
+}
+
+// Without a lockfile npm resolves ranges from the cached registry packuments.
+// Pin every starter dependency to the exact version the warm cache contains.
+function pinRequestToWarmFixture(req) {
+  const pkg = JSON.parse(req.files['package.json']);
+  for (const section of ['dependencies', 'devDependencies']) {
+    for (const name of Object.keys(pkg[section] || {})) {
+      const pinned = WARM_PINNED_VERSIONS[name];
+      assert(pinned, `warm fixture has no pinned version for ${name}`);
+      pkg[section][name] = pinned;
+    }
+  }
+  req.files['package.json'] = JSON.stringify(pkg, null, 2);
   return req;
 }
 
@@ -364,6 +375,9 @@ async function main() {
     server.listen(0, '127.0.0.1', resolve);
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  // Warm the browser binary once outside the timed cases so CI cold-start disk
+  // I/O does not consume the fixed 30s verification budget of the first request.
+  await warmChromium(config);
 
   const results = [];
   const examples = {};
@@ -395,6 +409,73 @@ async function main() {
       assertKeys(body, ['chromium', 'runtime', 'status'], 'healthz');
       assertNoPathLeak(body, 'healthz');
       return { http_status: res.status, body, summary: JSON.stringify(body) };
+    });
+
+    await runCase('offline_cache_fixture_pins', async () => {
+      // Version-drift regression (issue #170): the offline cache only holds the
+      // exact versions pinned in fixtures/warm. Any loose specifier in the warm
+      // fixture or in lockless test requests can resolve to an uncached tarball.
+      const sections = ['dependencies', 'devDependencies'];
+      const pinned = {};
+      for (const section of sections) {
+        const entries = WARM_FIXTURE_PACKAGE[section];
+        assert(entries && typeof entries === 'object', `warm package.json missing ${section}`);
+        for (const [name, spec] of Object.entries(entries)) {
+          assert(EXACT_SEMVER.test(spec), `warm fixture ${name} must pin an exact version, got "${spec}"`);
+          assert(!(name in pinned), `warm fixture lists ${name} more than once`);
+          pinned[name] = spec;
+        }
+      }
+      const listed = Object.keys(pinned).sort();
+      const expected = [...ALLOWED_DEPENDENCIES].sort();
+      assert(JSON.stringify(listed) === JSON.stringify(expected), 'warm fixture deps must equal ALLOWED_DEPENDENCIES', { listed, expected });
+
+      const sortedEntries = (value) => JSON.stringify(Object.entries(value || {}).sort());
+      const lockRoot = WARM_FIXTURE_LOCK.packages?.[''] || {};
+      for (const section of sections) {
+        const pkgSection = WARM_FIXTURE_PACKAGE[section] || {};
+        assert(
+          sortedEntries(lockRoot[section]) === sortedEntries(pkgSection),
+          `fixtures/warm/package-lock.json ${section} out of sync with fixtures/warm/package.json`,
+        );
+        for (const [name, version] of Object.entries(pkgSection)) {
+          const locked = WARM_FIXTURE_LOCK.packages?.[`node_modules/${name}`];
+          assert(locked && locked.version === version, `warm lockfile missing node_modules/${name}@${version}`, locked);
+        }
+      }
+
+      // Starter fixture installs use its lockfile; every resolved version must
+      // already be in the warm lockfile, hence present in the warmed cache.
+      const starterLock = JSON.parse(fs.readFileSync(path.join(STARTER_FIXTURE_DIR, 'package-lock.json'), 'utf8'));
+      const warmVersions = new Map();
+      for (const [key, entry] of Object.entries(WARM_FIXTURE_LOCK.packages || {})) {
+        if (!key || !entry?.version) continue;
+        warmVersions.set(key.replace(/^node_modules\//, ''), entry.version);
+      }
+      const uncovered = [];
+      for (const [key, entry] of Object.entries(starterLock.packages || {})) {
+        if (!key || !entry?.version) continue;
+        const name = key.replace(/^node_modules\//, '');
+        if (warmVersions.get(name) !== entry.version) {
+          uncovered.push(`${name}@${entry.version} (warm: ${warmVersions.get(name) ?? 'missing'})`);
+        }
+      }
+      assert(uncovered.length === 0, 'starter lockfile versions are not covered by fixtures/warm/package-lock.json', uncovered);
+
+      const whitelistPkg = JSON.parse(makeWhitelistRequest().files['package.json']);
+      for (const section of sections) {
+        assert(
+          sortedEntries(whitelistPkg[section]) === sortedEntries(WARM_FIXTURE_PACKAGE[section]),
+          `makeWhitelistRequest ${section} must equal the warm fixture pins`,
+        );
+      }
+      const noLockPkg = JSON.parse(pinRequestToWarmFixture(makeSuccessRequest()).files['package.json']);
+      for (const section of sections) {
+        for (const [name, spec] of Object.entries(noLockPkg[section] || {})) {
+          assert(spec === pinned[name], `no-lock starter request ${name} not pinned to warm fixture`, { spec, pinned: pinned[name] });
+        }
+      }
+      return { summary: `${listed.length} exact warm pins match ALLOWED_DEPENDENCIES + warm/starter lockfiles` };
     });
 
     await runCase('success_offline_build_and_verify', async () => {
@@ -506,7 +587,7 @@ export default function App() {
     });
 
     await runCase('success_without_lockfile_and_no_screenshot', async () => {
-      const req = makeSuccessRequest({ request_id: 'bvr_test_no_lock' });
+      const req = pinRequestToWarmFixture(makeSuccessRequest({ request_id: 'bvr_test_no_lock' }));
       delete req.files['package-lock.json'];
       req.options = { capture_screenshot: false };
       const res = await postJson(baseUrl, { request: req });

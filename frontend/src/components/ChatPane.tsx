@@ -45,7 +45,7 @@ import {
   uploadAsset,
   waitForAssetReady,
 } from "@/lib/contract";
-import { describeError, describeMessageError } from "@/lib/error-text";
+import { describeError, describeMessageError, isMessageRetryable } from "@/lib/error-text";
 import { formatTime, MESSAGE_STATUS_LABELS } from "@/lib/format";
 import { qk } from "@/lib/query-keys";
 import {
@@ -1088,6 +1088,7 @@ export function ChatPane({
 
   function renderMessage(message: Message) {
     const failure = describeMessageError(message.error);
+    const retryableFailure = isMessageRetryable(message.error);
     const isUser = message.role === "user";
     const isSystem = message.role === "system";
     const statusLabel = MESSAGE_STATUS_LABELS[message.status] ?? message.status;
@@ -1124,7 +1125,12 @@ export function ChatPane({
             <p className="whitespace-pre-wrap break-words">{message.content}</p>
             {message.error && (
               <p className="mt-1.5 text-[11px] text-destructive">
-                {message.error.message}（{message.error.code}）
+                <span>{failure.text}</span>
+                {failure.code && (
+                  <span className="ml-1.5 rounded bg-destructive/10 px-1.5 py-px font-mono text-[10px]">
+                    {failure.code}
+                  </span>
+                )}
               </p>
             )}
           </div>
@@ -1246,19 +1252,29 @@ export function ChatPane({
             </div>
             {message.status === "failed" && (
               <div className="flex max-w-full flex-wrap items-center justify-end gap-2 rounded-lg bg-destructive/8 px-2.5 py-1.5 text-[11px] text-destructive">
-                <span className="break-words">
-                  {message.error?.message ?? "消息处理失败"}
-                  {message.error?.code ? `（${message.error.code}）` : ""}
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="break-words">{failure.text}</span>
+                  {failure.code && (
+                    <span className="rounded bg-destructive/10 px-1.5 py-px font-mono text-[10px]">
+                      {failure.code}
+                    </span>
+                  )}
                 </span>
-                <button
-                  type="button"
-                  disabled={sending}
-                  onClick={() => void retryMessage(message)}
-                  className="inline-flex items-center gap-1 rounded-full border border-destructive/30 px-2 py-0.5 font-medium hover:bg-destructive/10 disabled:opacity-50"
-                >
-                  <RefreshCwIcon className="size-3" aria-hidden="true" />
-                  重试
-                </button>
+                {retryableFailure ? (
+                  <button
+                    type="button"
+                    disabled={sending}
+                    onClick={() => void retryMessage(message)}
+                    className="inline-flex items-center gap-1 rounded-full border border-destructive/30 px-2 py-0.5 font-medium hover:bg-destructive/10 disabled:opacity-50"
+                  >
+                    <RefreshCwIcon className="size-3" aria-hidden="true" />
+                    重试
+                  </button>
+                ) : (
+                  <span className="text-[10.5px] text-destructive/80">
+                    请修改需求或更换技术栈后重新发送。
+                  </span>
+                )}
               </div>
             )}
             {rowError && <p role="alert" className="text-[11px] text-destructive">{rowError}</p>}

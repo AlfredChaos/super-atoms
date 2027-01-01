@@ -66,7 +66,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   issue_not_in_project: "依赖项必须属于同一项目。",
   dependency_not_found: "依赖关系不存在。",
   ticket_not_found: "工单不存在或已被移除。",
-  ticket_not_retryable: "只有 failed / blocked 状态的工单可以重试。",
+  ticket_not_retryable: "该工单当前不能重试：只有可恢复的失败支持重试。",
   request_not_found: "请求不存在或已被移除。",
   suite_not_ready: "该评测套件尚未就绪（planned），暂时不能运行。",
   provider_not_configured: "未配置可用的模型 Provider，无法运行评测。",
@@ -79,6 +79,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   // raw English worker text as the only explanation.
   build_failed: "构建失败，请检查版本文件后重试。",
   verify_failed: "自检未通过，请查看自检详情或重试。",
+  dependency_not_allowed: "使用了当前档位不支持的依赖或文件，请改用受支持的 React 或纯静态方案后重新发送。",
+  capability_not_supported: "当前能力暂不支持这类请求，请调整技术栈或方案后重新发送。",
   run_failed: "运行失败，请稍后重试。",
   runtime_failed: "运行失败，请稍后重试。",
   agent_failed: "智能体执行失败，请稍后重试。",
@@ -110,6 +112,20 @@ export interface MessageFailure {
   code: string | null;
   /** Original worker text when it differs from `text`, folded under 技术详情. */
   raw: string | null;
+}
+
+const NON_RETRYABLE_MESSAGE_CODES: Record<string, true> = {
+  dependency_not_allowed: true,
+  capability_not_supported: true,
+};
+
+/** Capability mismatches cannot recover by resending the same message (#154). */
+export function isMessageRetryable(
+  error: { code?: string | null; message?: string | null; retryable?: boolean } | null | undefined,
+): boolean {
+  if (!error) return true;
+  if (error.retryable === false) return false;
+  return !(error.code && NON_RETRYABLE_MESSAGE_CODES[error.code]);
 }
 
 /** Map a chat message error to one Chinese sentence plus a separate code chip. */

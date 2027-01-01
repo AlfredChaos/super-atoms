@@ -696,6 +696,35 @@ describe("ChatPane message editing, cancellation and retry", () => {
     });
     expect(within(screen.getByTestId("message-m_q_att")).getByText("b.txt")).toBeInTheDocument();
   });
+
+  it("hides retry for capability mismatches and shows the Chinese message with the code once", async () => {
+    installChatApi({
+      conversations: [CONVERSATION],
+      messages: {
+        [CONVERSATION_ID]: [
+          makeMessage({
+            id: "m_capability",
+            content: "用 Vue 3 做一个任务清单",
+            status: "failed",
+            error: {
+              code: "dependency_not_allowed",
+              message: "dependency_not_allowed: source files import modules outside the sandbox whitelist",
+              retryable: false,
+            },
+            queue_order: 1,
+          }),
+        ],
+      },
+      cards: [],
+    });
+    renderChat();
+    const failed = await screen.findByTestId("message-m_capability");
+    expect(failed).toHaveTextContent("使用了当前档位不支持的依赖或文件，请改用受支持的 React 或纯静态方案后重新发送。");
+    expect(failed).toHaveTextContent("请修改需求或更换技术栈后重新发送。");
+    expect(within(failed).getAllByText("dependency_not_allowed")).toHaveLength(1);
+    expect(failed).not.toHaveTextContent("source files import modules outside the sandbox whitelist");
+    expect(within(failed).queryByRole("button", { name: /重试/ })).not.toBeInTheDocument();
+  });
 });
 
 describe("ChatPane attachments", () => {

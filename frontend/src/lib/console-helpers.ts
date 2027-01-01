@@ -60,6 +60,18 @@ export function labelFor(options: LabeledOption[], value: string | null | undefi
 
 const TERMINAL_TICKET_STAGES: Record<string, true> = { done: true, failed: true };
 
+const NON_RETRYABLE_TICKET_ERRORS: Record<string, true> = {
+  dependency_not_allowed: true,
+  capability_not_supported: true,
+};
+
+function ticketErrorCode(ticket: { mandate?: Record<string, unknown> }): string | null {
+  const error = ticket.mandate?.error;
+  if (!error || typeof error !== "object") return null;
+  if ("code" in error && typeof error.code === "string") return error.code;
+  return null;
+}
+
 export function isTicketTerminal(stage: string | null | undefined): boolean {
   return Boolean(stage && TERMINAL_TICKET_STAGES[stage]);
 }
@@ -74,13 +86,20 @@ export interface TicketActions {
 }
 
 export function ticketActions(
-  ticket: Pick<Ticket, "stage" | "outcome" | "cancel_requested_at"> | null | undefined,
+  ticket:
+    | (Pick<Ticket, "stage" | "outcome" | "cancel_requested_at"> & {
+        mandate?: Record<string, unknown>;
+      })
+    | null
+    | undefined,
 ): TicketActions {
   if (!ticket) return { canStop: false, canRetry: false, waitingStop: false };
   const waitingStop = Boolean(ticket.cancel_requested_at);
+  const errorCode = ticketErrorCode(ticket);
+  const retryable = !(errorCode && NON_RETRYABLE_TICKET_ERRORS[errorCode]);
   return {
     canStop: !isTicketTerminal(ticket.stage) && !waitingStop,
-    canRetry: ticket.stage === "failed" || ticket.stage === "blocked",
+    canRetry: (ticket.stage === "failed" || ticket.stage === "blocked") && retryable,
     waitingStop,
   };
 }

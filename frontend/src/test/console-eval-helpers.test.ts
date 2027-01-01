@@ -64,6 +64,14 @@ describe("console helpers: ticket action mapping", () => {
       waitingStop: true,
     });
     expect(ticketActions(null)).toEqual({ canStop: false, canRetry: false, waitingStop: false });
+    expect(
+      ticketActions({
+        stage: "failed",
+        outcome: "failed",
+        cancel_requested_at: null,
+        mandate: { error: { code: "dependency_not_allowed" } },
+      }).canRetry,
+    ).toBe(false);
     expect(isTicketTerminal("done")).toBe(true);
     expect(isTicketTerminal("failed")).toBe(true);
     expect(isTicketTerminal("blocked")).toBe(false);

@@ -239,6 +239,7 @@ class DecisionOut(BaseModel):
     matched_rule: str | None = None
     confidence: float | None = None
     needs_approval: bool = False
+    capability_route: dict[str, Any] | None = None
     latency_ms: int | None = None
     tokens: dict[str, Any]
     created_at: str | None = None

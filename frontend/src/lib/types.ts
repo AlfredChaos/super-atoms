@@ -270,6 +270,8 @@ export interface MessageAttachment {
 export interface MessageError {
   code: string;
   message: string;
+  /** False for capability/dependency mismatches that resending cannot recover. */
+  retryable?: boolean;
 }
 
 export interface Message {
@@ -1135,6 +1137,7 @@ export interface Decision {
   matched_rule?: string | null;
   confidence?: number | null;
   needs_approval?: boolean;
+  capability_route?: Record<string, unknown> | null;
   latency_ms?: number | null;
   tokens?: Record<string, unknown>;
   created_at?: string | null;

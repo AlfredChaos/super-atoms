@@ -526,6 +526,7 @@ class Decision(Base):
     needs_approval: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=sa_text("false")
     )
+    capability_route: Mapped[Any | None] = mapped_column(JSONB, nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     tokens: Mapped[Any] = mapped_column(
         JSONB,

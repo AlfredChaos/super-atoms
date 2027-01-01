@@ -166,7 +166,7 @@ Milo 在显式 `chat` / `home` 消息的对话轮中可调用 24 个系统工具
 | `schedule.updated` | `schedule`（enabled/next_run_at 等） | PATCH schedule（含 run-now 不改变计划） |
 | `schedule.deleted` | `schedule_id` | DELETE schedule |
 | `inbox.created` | `inbox_event`（id/source/status） | 事件进入 Inbox（控制台/调试） |
-| `decision.created` | `decision`（id/outcome/mode/reason/confidence） | Milo 决策写入 |
+| `decision.created` | `decision`（id/outcome/mode/reason/confidence/capability_route） | Milo 决策写入（含 CAP-2 入口能力路由结果） |
 | `eval.updated` | `eval_run`（id/suite/status/metrics 摘要） | 项目关联的 eval run 创建/状态变化 |
 | `feedback.created` | `feedback`（id/target_type/target_id/verdict） | 项目反馈创建 |
 | `system.notice` | `level`, `message`, `target?` | 系统级提示（例如系统 Provider 缺失；可降级为卡片 `system_problem`） |

@@ -421,7 +421,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 ### `POST /api/tickets/{ticket_id}/retry`
 
-仅 `stage ∈ {failed, blocked}` 可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。
+仅 `stage ∈ {failed, blocked}` 且最后失败码可恢复（`mandate.error.code` 非 `dependency_not_allowed` / `capability_not_supported`）的工单可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。能力不匹配导致的失败不提供原样重试（#154/#156）。
 
 ### `GET /api/projects/{project_id}/decisions`
 
@@ -438,6 +438,13 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
   "matched_rule": "inferred_event_observe",
   "confidence": 0.82,
   "needs_approval": false,
+  "capability_route": {
+    "action": "route",
+    "category": "react",
+    "profile_id": "l1-react-vite-ts",
+    "reason_code": "route_react",
+    "reason": "请求明确要求 React，路由到 L1 React 档位。"
+  },
   "latency_ms": 420,
   "tokens": {"in": 900, "out": 120},
   "created_at": "2026-12-28T00:30:02Z"
@@ -445,6 +452,8 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 ```
 
 `outcome ∈ {accept, ignore, stop, would_accept, clarify}`；`mode ∈ {observe, auto}`。`clarify` 表示请求太含糊，不接单、不建 Issue/Ticket，在回复中提出 1–3 个澄清问题。Decision 可通过 08 的反馈接口人工纠偏（`target_type:"decision"`，`correction.outcome` 同枚举）。
+
+`capability_route`（CAP-2 / #160，可空）：入口能力路由结果 `{action, category, profile_id, reason_code, reason}`（`action ∈ {route, reject, clarify}`；`category ∈ {static_html, react, vue, pwa, native_app, backend, other_framework, unknown}`）；仅 `implemented` profile 可被路由。能力拒绝记录为 `outcome="ignore"` + `matched_rule=<reason_code>` + `capability_route.action="reject"`，不创建 Issue/Ticket/Version；被接受的请求在 `Ticket.mandate.capability_route` 保存同一结构，显式技术栈同时写入 `Ticket.mandate.profile_id`。详细文案与评测口径见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md)。
 
 ## 6. 相关限制与未在本版
 - 真实 Composio 连接器（OAuth 连接、Session MCP、verify/delete）已于 W9-C 实现，见 §9；真实 AIGC provider 按负责人决定验收阶段补。开发期 mock，所有 mock 账号/结果必须标 `is_mock=true`，不得写成真实接通。

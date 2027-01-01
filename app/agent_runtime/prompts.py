@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agent_runtime.errors import StructuredOutputError
+from app.domain.capability import capability_prompt_summary
 from app.domain.profile import ACTIVE_PROFILE, get_profile
 
 MiloOutcome = Literal["accept", "ignore", "stop", "would_accept", "clarify"]
@@ -134,6 +135,7 @@ def build_milo_decision_prompt(
         "For explicit chat/home events a separate natural-language turn with tools will "
         "answer the user; `reply` is optional (short acknowledgement only). Never mention "
         "internal policy rules, triage or JSON in user-facing text.",
+        f"能力边界（入口能力路由 CAP-2）：{capability_prompt_summary()}",
         f"Policy: {_json_block(policy or {})}",
     ]
     mode = str((policy or {}).get("accept_mode") or "").strip().lower()
@@ -186,6 +188,7 @@ def build_milo_chat_instructions(
         "每次一条、保持简短，绝不记录密钥、令牌或敏感凭据。\n"
         "6. 对于需要写代码/做页面的交付请求，已由团队接手；你负责自然确认并说明接下来"
         "会发生什么。",
+        f"7. 能力边界：{capability_prompt_summary()}",
         "工具使用规则：用户明确要求创建项目、拆 Issue、加依赖或查看信息时，先调用工具"
         "再回答；只根据工具返回的真实结果总结，绝不编造 ID、key 或创建成功。工具返回 "
         "error 时如实说明失败原因并给出建议。创建完成后在回复里总结创建了什么（项目"

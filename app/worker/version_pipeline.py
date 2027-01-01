@@ -290,6 +290,19 @@ def _explicit_profile_id(ticket: Ticket) -> str | None:
     return explicit if isinstance(explicit, str) and explicit in PROFILES else None
 
 
+def _record_route_profile(ticket: Ticket, profile_id: str) -> None:
+    """Keep the observable CAP-2 route in sync with the resolved profile."""
+    mandate = mandate_of(ticket)
+    route = mandate.get("capability_route")
+    if (
+        isinstance(route, dict)
+        and route.get("action") == "route"
+        and route.get("profile_id") != profile_id
+    ):
+        mandate["capability_route"] = {**route, "profile_id": profile_id}
+        ticket.mandate = mandate
+
+
 def _starter_profile_id(ticket: Ticket, message: Message | None) -> str:
     explicit = _explicit_profile_id(ticket)
     if explicit is not None:
@@ -418,6 +431,7 @@ def ensure_draft_version(
         pipeline.setdefault("phase", "draft")
         pipeline["profile_id"] = profile_id_for_ticket(ticket, pipeline)
         set_pipeline(ticket, pipeline)
+        _record_route_profile(ticket, str(pipeline["profile_id"]))
         session.flush()
         return DraftContext(
             version=existing,
@@ -486,6 +500,7 @@ def ensure_draft_version(
         "assessment": None,
     }
     set_pipeline(ticket, pipeline)
+    _record_route_profile(ticket, profile_id)
     session.flush()
     emit_version_created(
         session, version, conversation_id=ticket.conversation_id, ticket_id=ticket.id

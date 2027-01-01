@@ -29,6 +29,7 @@ from app.agent_runtime.prompts import (
     build_milo_decision_prompt,
 )
 from app.core.db import session_scope
+from app.domain.capability import route_request_capability
 from app.domain.events import append_event
 from app.domain.ids import parse_uuid
 from app.domain.inbox import (
@@ -278,6 +279,7 @@ def _process_single_event(event_id: str) -> str:
 
 def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
     post_follow_up: tuple[str, str | None, str] | None = None
+    follow_up_route_outcome: str | None = None
     snapshot: dict[str, Any] | None = None
 
     with session_scope() as session:
@@ -407,26 +409,49 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
             if active_ticket is not None:
                 if active_ticket.cancel_requested_at is not None:
                     return "deferred"
-                record_follow_up(
-                    session,
-                    event=event,
-                    ticket=active_ticket,
-                    message=message,
-                )
-                assignment = session.scalar(
-                    select(Assignment)
-                    .where(
-                        Assignment.ticket_id == active_ticket.id,
-                        Assignment.status == "queued",
+                route = route_request_capability(text)
+                if route.action in ("reject", "clarify"):
+                    follow_up_route_outcome = (
+                        "ignore" if route.action == "reject" else "clarify"
                     )
-                    .order_by(Assignment.attempt.asc())
-                    .limit(1)
-                )
-                post_follow_up = (
-                    str(active_ticket.id),
-                    str(assignment.id) if assignment is not None else None,
-                    active_ticket.stage,
-                )
+                    finalize_decision(
+                        session,
+                        event=event,
+                        message=message,
+                        conversation=conversation,
+                        mode=policy.accept_mode,
+                        outcome=follow_up_route_outcome,
+                        reason=route.reason,
+                        matched_rule=route.reason_code,
+                        confidence=1.0,
+                        needs_approval=False,
+                        model=None,
+                        latency_ms=None,
+                        tokens=None,
+                        reply=route.reply,
+                        capability_route=route.observable(),
+                    )
+                else:
+                    record_follow_up(
+                        session,
+                        event=event,
+                        ticket=active_ticket,
+                        message=message,
+                    )
+                    assignment = session.scalar(
+                        select(Assignment)
+                        .where(
+                            Assignment.ticket_id == active_ticket.id,
+                            Assignment.status == "queued",
+                        )
+                        .order_by(Assignment.attempt.asc())
+                        .limit(1)
+                    )
+                    post_follow_up = (
+                        str(active_ticket.id),
+                        str(assignment.id) if assignment is not None else None,
+                        active_ticket.stage,
+                    )
             else:
                 snapshot = _build_milo_snapshot(
                     session=session,
@@ -454,6 +479,8 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
             )
             event.status = "processing"
 
+    if follow_up_route_outcome is not None:
+        return f"processed:{follow_up_route_outcome}"
     if post_follow_up is not None:
         ticket_id, assignment_id, stage = post_follow_up
         if stage == "queued" and assignment_id is not None:
@@ -474,7 +501,34 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
     mode = snapshot["mode"]
     explicit = snapshot["explicit"]
     outcome = _effective_outcome(decision.outcome, mode=mode, explicit=explicit)
-    if snapshot.get("stream_reply"):
+    capability_route: dict[str, Any] | None = None
+    skip_reply_stream = False
+    if outcome != "stop":
+        route = route_request_capability(snapshot["event_doc"].get("text"))
+        capability_route = route.observable()
+        if route.action == "reject" and outcome in ("accept", "would_accept", "clarify"):
+            outcome = "ignore"
+            decision = decision.model_copy(
+                update={
+                    "reason": route.reason,
+                    "matched_rule": route.reason_code,
+                    "reply": route.reply,
+                    "confidence": 1.0,
+                }
+            )
+            skip_reply_stream = True
+        elif route.action == "clarify" and outcome == "accept":
+            outcome = "clarify"
+            decision = decision.model_copy(
+                update={
+                    "reason": route.reason,
+                    "matched_rule": route.reason_code,
+                    "reply": route.reply,
+                    "confidence": 1.0,
+                }
+            )
+            skip_reply_stream = True
+    if snapshot.get("stream_reply") and not skip_reply_stream:
         stream_ok, stream_failure = _stream_milo_reply(
             snapshot, decision=decision, outcome=outcome
         )
@@ -519,6 +573,7 @@ def _process_single_event_locked(event_uuid: uuid.UUID) -> str:
             latency_ms=snapshot.get("latency_ms"),
             tokens=snapshot.get("tokens"),
             reply=decision.reply,
+            capability_route=capability_route,
         )
         if finalized.ticket is not None:
             ticket_id = str(finalized.ticket.id)

@@ -17,6 +17,7 @@ from typing import Any
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
+from app.domain.capability import explicit_route_profile
 from app.domain.events import append_event
 from app.domain.locks import lock_conversation
 from app.domain.models import (
@@ -92,6 +93,11 @@ def decision_dict(decision: Decision) -> dict[str, Any]:
         "matched_rule": decision.matched_rule,
         "confidence": decision.confidence,
         "needs_approval": bool(decision.needs_approval),
+        "capability_route": (
+            decision.capability_route
+            if isinstance(decision.capability_route, dict)
+            else None
+        ),
         "latency_ms": decision.latency_ms,
         "tokens": decision.tokens if isinstance(decision.tokens, dict) else {},
         "created_at": iso(decision.created_at),
@@ -598,6 +604,7 @@ def _new_decision(
     model: str | None,
     latency_ms: int | None,
     tokens: dict[str, Any] | None,
+    capability_route: dict[str, Any] | None = None,
 ) -> Decision:
     now = datetime.now(UTC)
     decision = Decision(
@@ -610,6 +617,7 @@ def _new_decision(
         matched_rule=matched_rule[:200] if matched_rule else None,
         confidence=confidence,
         needs_approval=bool(needs_approval),
+        capability_route=capability_route,
         latency_ms=latency_ms,
         tokens=tokens or {"in": 0, "out": 0},
         created_at=now,
@@ -642,6 +650,7 @@ def finalize_decision(
     latency_ms: int | None,
     tokens: dict[str, Any] | None,
     reply: str | None = None,
+    capability_route: dict[str, Any] | None = None,
 ) -> DecisionOutcome:
     """Persist one Milo decision and its domain effects (caller holds lock)."""
     existing_decision = existing_decision_for_event(session, event)
@@ -701,6 +710,7 @@ def finalize_decision(
         model=model,
         latency_ms=latency_ms,
         tokens=tokens,
+        capability_route=capability_route,
     )
 
     if outcome == "accept":
@@ -714,6 +724,11 @@ def finalize_decision(
             ticket.cancel_requested_at = None
             ticket.updated_at = now
             mandate_existing = mandate_of(ticket)
+            if capability_route is not None:
+                mandate_existing["capability_route"] = capability_route
+                route_profile = explicit_route_profile(capability_route)
+                if route_profile and not mandate_existing.get("profile_id"):
+                    mandate_existing["profile_id"] = route_profile
             mandate_existing["decision"] = {
                 "id": str(decision.id),
                 "outcome": outcome,
@@ -767,6 +782,11 @@ def finalize_decision(
                 "follow_ups": [],
                 "runtime": {},
             }
+            if capability_route is not None:
+                mandate["capability_route"] = capability_route
+                route_profile = explicit_route_profile(capability_route)
+                if route_profile:
+                    mandate["profile_id"] = route_profile
             ticket = Ticket(
                 project_id=event.project_id,
                 source_type=event.source,

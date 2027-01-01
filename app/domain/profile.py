@@ -576,15 +576,36 @@ _L1_REQUEST_HINTS = (
 )
 
 
+# Negated unsupported mentions (e.g. "不需要后端" / "不要用 Vue" / "无需 SSR")
+# must not trip rejection signals or starter selection. Shared with entry
+# capability routing so both consumers agree on quoted/negated wording.
+_NEGATED_UNSUPPORTED_RE = re.compile(
+    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
+    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
+    r"不使用|不采用|不是|无|零|no|not|without)"
+    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建)?\s*"
+    r"(?:vue(?:\.?js)?\d*|nuxt|ssr|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
+    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
+    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)"
+)
+
+
+def strip_negated_unsupported(text: str) -> str:
+    """Drop negated unsupported-stack mentions before routing/starter checks."""
+    return _NEGATED_UNSUPPORTED_RE.sub(" ", text)
+
+
 def profile_for_request_text(text: Any) -> dict[str, Any]:
     """Pick the L1 Vue/React starter or L0 static from request text.
 
     Explicit Vue requests use the Vue 3 starter; explicit pure-static /
     no-framework requests (or a localStorage request with no framework/tooling
     hint) use the L0 starter; everything else keeps the L1 React default.
+    Negated mentions (``不要用 Vue``) are stripped before matching so a
+    rejected stack never selects its starter.
     """
     if isinstance(text, str) and text.strip():
-        lowered = text.lower()
+        lowered = strip_negated_unsupported(text.strip().lower())
         compact = re.sub(r"\s+", "", lowered)
         if "vue" in lowered or "vue" in compact:
             return get_profile(VUE_PROFILE_ID)

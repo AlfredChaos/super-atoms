@@ -1374,6 +1374,18 @@ export default function App() {
         res.body.error,
       );
 
+      req = makeVueRequest({ request_id: 'bvr_test_vue_style_import' });
+      req.files['src/App.vue'] += '\n<style scoped>\n@import url("react");\n</style>\n';
+      res = await postJson(baseUrl, { request: req });
+      assertStructuredError(res, { httpStatus: 422, code: 'dependency_not_allowed', requestId: req.request_id });
+      assert(
+        (res.body.error.details?.disallowed ?? []).some(
+          (entry) => entry.file === 'src/App.vue' && entry.package === 'react' && entry.specifier === 'react',
+        ),
+        'Vue SFC <style> @import url(...) must be scanned like CSS imports',
+        res.body.error,
+      );
+
       req = makeBaseRequest({ request_id: 'bvr_test_react_vue_dep' });
       let pkg = JSON.parse(req.files['package.json']);
       pkg.dependencies.vue = '^3.5.49';
@@ -1398,7 +1410,7 @@ const count = ref(0)
         res.body.error,
       );
       return {
-        summary: 'Vue/React cross-stack deps + .vue imports rejected 422; vue@^3.6.0 rejected with cached 3.5.49 suggestion before npm',
+        summary: 'Vue/React cross-stack deps, .vue script/style imports and vue@^3.6.0 rejected 422 with cached 3.5.49 suggestion before npm',
       };
     });
 

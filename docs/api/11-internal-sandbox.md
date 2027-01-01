@@ -65,7 +65,7 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 - `l1-react-vite-ts`：`react`、`react-dom`、`vite`、`@vitejs/plugin-react`、`typescript`、`@types/react`、`@types/react-dom`、`@types/node`、`tailwindcss`、`@tailwindcss/vite`、`postcss`、`autoprefixer`、`lucide-react`、`clsx`。
 - `l1-vue-vite-ts`：`vue`、`@vitejs/plugin-vue`、`vite`、`typescript`、`vue-tsc`、`@types/node`（Vue 3 + Vite + TypeScript；`typescript` 固定在 6.0.3 以兼容 `vue-tsc`）。
 
-沙箱/Worker 按请求 `profile_id` 拒绝白名单外的 dependencies/import（例如 Vue profile 里的 React 或 React profile 里的 Vue），并拒绝未被该 profile `offline_cache` pin 覆盖的版本（React 18、`vue@^3.6.0` 等）；`.vue` 源文件同样参与裸 import 与危险 API 静态扫描。
+沙箱/Worker 按请求 `profile_id` 拒绝白名单外的 dependencies/import（例如 Vue profile 里的 React 或 React profile 里的 Vue），并拒绝未被该 profile `offline_cache` pin 覆盖的版本（React 18、`vue@^3.6.0` 等）；`.vue` 源文件同样参与裸 import、危险 API 静态扫描以及 `<style>` 块中的 CSS `@import`（含 `@import url("pkg")`）扫描。
 
 **Profile 选择（ADR-0021 / CAP-3、CAP-4、CAP-5）**
 

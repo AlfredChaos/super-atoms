@@ -11,7 +11,7 @@
 
 | 路径 | 作用 |
 |---|---|
-| `lib/validate.js` | 请求校验：`profile_id` 选择（缺省 L1 React；支持 L0/L1 React/L1 Vue）、字段/limits 夹紧、路径规则、必填文件、L0 `package.json`/后端文件拒绝与中文错误、L1 `package.json` 白名单与 specifier、裸 import 扫描、危险 Node API 静态拦截（`getBuiltinModule`/`process.binding`/`child_process`/动态非字面量 import 等）、assets base64/路径/字节/MIME+扩展名白名单 |
+| `lib/validate.js` | 请求校验：`profile_id` 选择（缺省 L1 React；支持 L0/L1 React/L1 Vue）、字段/limits 夹紧、路径规则、必填文件、L0 `package.json`/后端文件拒绝与中文错误、L1 `package.json` 白名单与 specifier、裸 import 与 `.vue` `<style>` CSS `@import` 扫描、危险 Node API 静态拦截（`getBuiltinModule`/`process.binding`/`child_process`/动态非字面量 import 等）、assets base64/路径/字节/MIME+扩展名白名单 |
 | `lib/builder.js` | 每请求临时目录（0700）；L1：`npm install --offline --ignore-scripts` → `npm run build`；L0（`build.kind=static`）：不运行 npm/build 子进程，直接复制静态文件与 `public/assets/` 到 `dist` → dist 收集（拒绝 symlink、文件数/字节上限）；超时/请求取消杀进程组；日志路径脱敏 |
 | `lib/verify.js` | 本地静态服务 + Playwright headless Chromium：console/pageerror/失败请求/DOM 摘要/可选截图；阻止外网 HTTP（仅放行 dist 端口）、关闭全部 WebSocket、`--host-resolver-rules` 禁外部 DNS；固定 30s 验证预算；L0 额外把空 DOM 计入硬错误；支持请求取消 |
 | `lib/profile.js` | 加载并校验 `profiles/*.json` 全部 profile（L0 `l0-static`、L1 `l1-react-vite-ts`（默认）、L1 `l1-vue-vite-ts`）；semver 区间解析与缓存覆盖匹配 |

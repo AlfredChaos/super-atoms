@@ -5,10 +5,11 @@
 #
 # Stages:
 #   deps    - install the only runtime dependency (playwright-core, pinned)
-#   warm    - online step: populate the offline npm cache with every package on
-#             the frozen whitelist (react, react-dom, vite, @vitejs/plugin-react,
+#   warm    - online step: populate the offline npm cache for every Vite profile
+#             under profiles/ (React: react, react-dom, vite, @vitejs/plugin-react,
 #             typescript, @types/*, tailwindcss, @tailwindcss/vite, postcss,
-#             autoprefixer, lucide-react, clsx) plus transitive deps
+#             autoprefixer, lucide-react, clsx; Vue: vue, @vitejs/plugin-vue, vite,
+#             typescript, vue-tsc, @types/node) plus transitive deps
 #   runtime - non-root service image with Chromium headless shell + warm cache
 #
 # Runtime has no database, no secrets, no business env, and needs no egress

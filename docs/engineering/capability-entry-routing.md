@@ -11,20 +11,20 @@
 | 顺序 | 类别 `category` | 识别信号（实际 token / 正则，忽略空白后匹配） | 结果 | `reason_code` |
 |---|---|---|---|---|
 | 1 | `native_app` | `原生App/原生应用/原生开发/原生客户端`、`手机App/手机应用/手机客户端`、`移动App`、`应用商店`、`上架`、`打包App/打包成App/打包为App`；`Flutter/Kotlin/SwiftUI/React Native/APK/IPA`；以及 `iOS/Android/安卓` 后接 `App/应用/客户端/软件/程序/开发`（可带 `手机/版本/版/的/做` 等连接词，如 `iOS App`、`Android 应用`、`安卓客户端`、`iOS 版本的 App`）。**排除** `iOS 风格/样式/风`、`适配 iOS 和安卓手机的响应式页面`、`安卓手机上正常显示` | 拒绝（明确非目标） | `reject_native_app` |
-| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、**`Nuxt`（Vue SSR 非目标，按服务端框架拒绝）**、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口` | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
+| 2 | `backend` | `Python/Node.js/NodeJS`（教程/学习/课程/文档/介绍/科普/面试题等教学语境除外）、`FastAPI/Flask/Django/Tornado/NestJS/Spring Boot/Ruby on Rails/Laravel/Fastify/Express/Koa/Next.js`、**`Nuxt` / `SSR` / `服务端渲染`（Vue SSR 属明确非目标，按服务端框架拒绝）**、`后端/服务端/服务器端/server-side/backend/全栈/fullstack/数据库服务/数据库后端/API 服务/REST API/接口服务/服务端接口` | 拒绝（L3/L4 计划中） | `reject_backend_planned` |
 | 3 | `pwa` | `PWA`、`渐进式 Web/应用`、`Service Worker`、`离线壳`、`可安装到主屏/安装到主屏/添加到主屏/添加到主屏幕/添加到桌面`、`manifest.json` | 拒绝（L2 计划中） | `reject_pwa_planned` |
-| 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`（不含 `Nuxt`，见 `backend`） | 路由到 `l1-vue-vite-ts` | `route_vue` |
+| 4 | `vue` | `Vue/Vue 3/Pinia/Vuetify/Element Plus`（不含 `Nuxt` / `SSR`，见 `backend`） | 路由到 `l1-vue-vite-ts` | `route_vue` |
 | 5 | `other_framework` | `Svelte/SvelteKit/Angular/Solid/Solid.js/Qwik/Ember/Astro/Backbone/Preact` | 拒绝 | `reject_other_framework` |
 | 6 | `unknown` + 模糊 | 仅「做个东西」「随便做点什么」「做个网站/页面/应用吧」等无具体目标的模板句 | 澄清（不接单） | `clarify_vague_request` |
 | 7 | `static_html` | `纯静态/纯 HTML/HTML/CSS/JS/HTML+CSS+JS/HTMLCSSJS/Vanilla HTML/Vanilla JS/Static HTML/无框架/不用框架/不使用框架/不用任何框架/不用 npm/无需 npm/不需要 npm/零依赖`；或 `localStorage` 且无 React/Vue/Vite/TypeScript/TSX/Svelte/Nuxt/Next.js/Tailwind/npm 提示 | 路由到 `l0-static` | `route_static_html` |
 | 8 | `react` | `React/ReactJS/Vite/TypeScript/TSX/JSX/Tailwind/Lucide/npm/pnpm/yarn` | 路由到 `l1-react-vite-ts` | `route_react` |
 | 9 | `unknown`（可执行请求） | 未提具体技术栈（如「做一个客户预约表单」「适配 iOS 和安卓手机的响应式页面」；裸「帮我做个 App」也走此档，不判 `native_app`） | 沿用项目现有档位；新项目默认 `l1-react-vite-ts` | `route_unknown_default` |
 
-约束：只放行 `builder_sandbox/profiles/*.json` 中 `status="implemented"` 的 profile；若目标 profile 变成 `planned`，返回拒绝 `reject_profile_planned`（`COPY_PROFILE_PLANNED`），不会误接受未来档位。支持时显式技术栈写入 `Ticket.mandate.profile_id`；`unknown` 默认不写，避免把 L0 项目的普通改动升级成 L1。`Decision.capability_route.profile_id` 记录入口判定时的目标档位；实际生成 draft 时若项目已有 L0 版本（`unknown` 沿用项目档位），`ensure_draft_version` 会把真实 profile 回写到 `Ticket.mandate.capability_route.profile_id`（例如 `l0-static`），便于 Eval 与实际产物对齐。
+约束：只放行 `builder_sandbox/profiles/*.json` 中 `status="implemented"` 的 profile；若目标 profile 变成 `planned`，返回拒绝 `reject_profile_planned`，文案由 `profile_planned_copy()` 按当前仍为 `implemented` 的档位动态生成，不会一边拒绝某档位一边宣称支持它，也不会误接受未来档位。紧急关停某档位需把对应 profile 的 `status` 改为 `planned` 并重启：入口立即拒绝该档位，但仓库内显式断言该 profile `status="implemented"` / 路由成功的测试会按预期变红，须在热修分支同步更新断言后再走 CI。支持时显式技术栈写入 `Ticket.mandate.profile_id`；`unknown` 默认不写，避免把 L0 项目的普通改动升级成 L1。`Decision.capability_route.profile_id` 记录入口判定时的目标档位；实际生成 draft 时若项目已有 L0 版本（`unknown` 沿用项目档位），`ensure_draft_version` 会把真实 profile 回写到 `Ticket.mandate.capability_route.profile_id`（例如 `l0-static`），便于 Eval 与实际产物对齐。路由与 starter 选择共用 `strip_negated_unsupported()` 否定剥离：`不要用 Vue` / `别用 vue` / `无需 Vue` 不会触发拒绝，也不会选中 Vue starter；`unknown` 路由下的 draft 保持默认 React（或沿用既有父版本档位）。
 
 ## 2. 拒绝 / 替代文案清单（用户可见）
 
-以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。Vue 3 请求不再拒绝，而是路由到 `l1-vue-vite-ts`（Vite 静态前端）；Nuxt/SSR 属于明确非目标，命中 `backend` 拒绝。
+以下文案由 `app/domain/capability.py` 单一提供，中文、无原始错误码、无重复错误码；每条都说明支持边界与最近替代方案。Vue 3 请求不再拒绝，而是路由到 `l1-vue-vite-ts`（Vite 静态前端）；Nuxt/SSR（含裸 `SSR`、`服务端渲染` 及 `不要 SSR` 等否定用法）属于明确非目标：肯定请求命中 `backend` 拒绝，否定请求不误拒。
 
 ### `reject_backend_planned`（Python / FastAPI / 服务端）
 
@@ -54,7 +54,7 @@
 
 > 这个能力档位尚未开放。目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS 三类应用，可以改用这三类方案实现。
 
-替代：当前已实现的 `l0-static` / `l1-react-vite-ts` / `l1-vue-vite-ts`。
+行为：由 `profile_planned_copy()` 按当前 `implemented` 档位动态生成；全部三档可用时即上方文案，某档位置为 `planned` 时只列出其余可用档位。替代：当前已实现的 `l0-static` / `l1-react-vite-ts` / `l1-vue-vite-ts`。
 
 ### `clarify_vague_request`（模糊 / 空请求）
 
@@ -90,8 +90,11 @@
 | 纯 HTML 计数器 | `static_html` | 路由 `l0-static` | 创建 L0 draft |
 | Python FastAPI 记账服务 | `backend` | 拒绝 + 替代文案 | 不创建 |
 | Nuxt 3 官网（Vue SSR） | `backend` | 拒绝 + 替代文案 | 不创建 |
+| 用 Vue 3 做 SSR 网站 / Vue SSR 应用 | `backend` | 拒绝 + 替代文案 | 不创建 |
+| 用 Vue 3 做一个任务清单，不要 SSR | `vue` | 路由 `l1-vue-vite-ts`（否定词剥离，不误拒） | 创建 L1 Vue draft |
+| 做一个项目管理看板，不要用 Vue | `unknown` | 默认 React，不选 Vue starter | 创建 L1 React draft |
 | 手机 App 请求 | `native_app` | 拒绝 + 替代文案 | 不创建 |
 | React 应用 | `react` | 路由 `l1-react-vite-ts` | 创建 L1 draft |
 | 模糊请求 | `unknown` | `clarify` + 澄清问题 | 不创建 |
 
-对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、Vue 路由成功、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写）与 `tests/test_cap_vue_profile.py`（Vue profile/starter/Pip/提示词）以及 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。
+对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、Vue 路由成功、SSR 拒绝与否定不误拒、否定 Vue 不选 Vue starter 且 `ensure_draft_version` 的 `pipeline.profile_id` 保持 React、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写）与 `tests/test_cap_vue_profile.py`（Vue profile/starter/Pip/提示词、否定 Vue 不选 Vue starter）以及 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。

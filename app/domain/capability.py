@@ -21,7 +21,11 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from app.domain.profile import PROFILES, profile_for_request_text
+from app.domain.profile import (
+    PROFILES,
+    profile_for_request_text,
+    strip_negated_unsupported,
+)
 
 CapabilityAction = Literal["route", "reject", "clarify"]
 CapabilityCategory = Literal[
@@ -63,10 +67,12 @@ COPY_BACKEND_PLANNED = (
     "可以先用浏览器本地存储或平台数据能力（atomsdb）保存数据；"
     "需要定时或服务端动作的能力还在准备中，也可以导出源码自行部署后端。"
 )
-COPY_PROFILE_PLANNED = (
-    "这个能力档位尚未开放。目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS 三类应用，"
-    "可以改用这三类方案实现。"
-)
+_PROFILE_USER_LABELS = {
+    PROFILE_L0_STATIC: "纯静态 HTML/CSS/JS",
+    PROFILE_L1_REACT: "React",
+    PROFILE_L1_VUE: "Vue 3",
+}
+_CN_COUNT_WORDS = {1: "一", 2: "两", 3: "三"}
 COPY_VAGUE_REQUEST = (
     "我还需要确认一下需求：你想做什么页面或功能？"
     "希望用 React、Vue 3 还是纯静态 HTML/CSS/JS？"
@@ -137,6 +143,7 @@ _BACKEND_WORDS = (
     "rest api",
     "接口服务",
     "服务端接口",
+    "ssr",
 )
 _BACKEND_RUNTIMES = ("python", "nodejs", "node.js")
 _BACKEND_CUES = (
@@ -186,17 +193,6 @@ _REACT_TOKENS = (
     "npm",
     "pnpm",
     "yarn",
-)
-# Negated unsupported mentions (e.g. "不需要后端" / "禁止使用后端") must not
-# trip the rejection signals.
-_NEGATED_UNSUPPORTED_RE = re.compile(
-    r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
-    r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
-    r"不使用|不采用|不是|无|零|no|not|without)"
-    r"\s*(?:用|使用|带|做|要|加|引入|写|开发|搭建)?\s*"
-    r"(?:vue(?:\.?js)?\d*|nuxt|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
-    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
-    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)"
 )
 # Only clearly content-free requests are clarified deterministically; generic
 # but actionable requests (e.g. "做一个页面") keep the default L1 route.
@@ -281,7 +277,7 @@ def _route(
             category,
             "reject_profile_planned",
             "目标能力档位尚未实现，不能接单。",
-            COPY_PROFILE_PLANNED,
+            profile_planned_copy(),
         )
     return CapabilityRoute(
         action="route",
@@ -292,11 +288,38 @@ def _route(
     )
 
 
+def profile_planned_copy() -> str:
+    """Rejection copy for a planned profile, listing only currently implemented ones."""
+    implemented = [
+        pid
+        for pid in (PROFILE_L1_REACT, PROFILE_L1_VUE, PROFILE_L0_STATIC)
+        if _implemented(pid)
+    ]
+    if not implemented:
+        return "这个能力档位尚未开放。目前没有已开放的应用档位，请稍后再试。"
+    names = [
+        _PROFILE_USER_LABELS.get(pid, str(PROFILES[pid]["display_name"]))
+        for pid in implemented
+    ]
+    if len(names) == 1:
+        return f"这个能力档位尚未开放。目前只支持 {names[0]}，可以改用 {names[0]} 实现。"
+    joined = "、".join(names[:-1]) + f" 和{names[-1]}"
+    count = _CN_COUNT_WORDS.get(len(names), str(len(names)))
+    return (
+        f"这个能力档位尚未开放。目前只支持 {joined} {count}类应用，"
+        f"可以改用这{count}类方案实现。"
+    )
+
+
+# Backwards-compatible default for importers; routing computes the live copy.
+COPY_PROFILE_PLANNED = profile_planned_copy()
+
+
 def _normalized(text: Any) -> tuple[str, str]:
     raw = text.strip().lower() if isinstance(text, str) else ""
     if not raw:
         return "", ""
-    cleaned = _NEGATED_UNSUPPORTED_RE.sub(" ", raw)
+    cleaned = strip_negated_unsupported(raw)
     return cleaned, re.sub(r"\s+", "", cleaned)
 
 

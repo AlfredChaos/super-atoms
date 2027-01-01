@@ -112,6 +112,9 @@ from app.domain.capability import (
         ),
         ("用 Svelte 做一个页面", "reject", "other_framework", None, "reject_other_framework"),
         ("用 Nuxt 3 做一个官网", "reject", "backend", None, "reject_backend_planned"),
+        ("用 Vue 3 做 SSR 网站", "reject", "backend", None, "reject_backend_planned"),
+        ("用 Vue 3 做 Vue SSR 应用", "reject", "backend", None, "reject_backend_planned"),
+        ("用 Vue 3 做服务端渲染网站", "reject", "backend", None, "reject_backend_planned"),
     ],
 )
 def test_router_classifies_acceptance_samples(
@@ -173,6 +176,22 @@ def test_negated_backend_mentions_do_not_reject(
     assert route.reason_code == reason_code
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "用 Vue 3 做一个任务清单，不要 SSR",
+        "用 Vue 3 做一个任务清单，无需 SSR",
+        "用 Vue 3 做一个任务清单，不要服务端渲染",
+    ],
+)
+def test_negated_ssr_mentions_do_not_reject_vue(text: str) -> None:
+    route = route_request_capability(text)
+    assert route.action == "route"
+    assert route.category == "vue"
+    assert route.profile_id == "l1-vue-vite-ts"
+    assert route.reason_code == "route_vue"
+
+
 def test_vue_request_routes_without_rejection_copy() -> None:
     route = route_request_capability("用 Vue 3 做一个可交互的任务清单")
     assert route.action == "route"
@@ -219,19 +238,24 @@ def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
 def test_router_never_accepts_a_planned_profile(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.domain.profile import PROFILES
 
-    monkeypatch.setitem(PROFILES["l1-react-vite-ts"], "status", "planned")
-    route = route_request_capability("用 React 做一个任务清单")
-    assert route.action == "reject"
-    assert route.reason_code == "reject_profile_planned"
-    assert route.profile_id is None
-    assert route.reply
-
     monkeypatch.setitem(PROFILES["l1-vue-vite-ts"], "status", "planned")
     route = route_request_capability("用 Vue 3 做一个任务清单")
     assert route.action == "reject"
     assert route.reason_code == "reject_profile_planned"
     assert route.profile_id is None
     assert route.reply
+    assert "Vue" not in route.reply
+    assert "React" in route.reply and "纯静态" in route.reply
+
+    monkeypatch.setitem(PROFILES["l1-vue-vite-ts"], "status", "implemented")
+    monkeypatch.setitem(PROFILES["l1-react-vite-ts"], "status", "planned")
+    route = route_request_capability("用 React 做一个任务清单")
+    assert route.action == "reject"
+    assert route.reason_code == "reject_profile_planned"
+    assert route.profile_id is None
+    assert route.reply
+    assert "React" not in route.reply
+    assert "Vue 3" in route.reply and "纯静态" in route.reply
 
 
 def test_failure_retryability_distinguishes_non_recoverable_codes() -> None:
@@ -573,6 +597,64 @@ def test_supported_requests_route_to_implemented_profile(
         session.close()
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "做一个项目管理看板，不要用 Vue",
+        "做一个项目管理看板，别用 vue",
+        "做一个项目管理看板，无需 Vue",
+    ],
+)
+def test_negated_vue_request_keeps_react_starter(cap2_env, content: str) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.locks import lock_conversation
+    from app.domain.models import Conversation, Message, Project, Ticket
+    from app.worker import tasks
+    from app.worker.version_pipeline import ensure_draft_version
+
+    db_url = cap2_env["db_url"]
+    project_id = cap2_env["project_id"]
+    conversation_id = cap2_env["new_conversation"]()
+    event_id, message_id = cap2_env["send"](content, conversation=conversation_id)
+    assert str(tasks.process_inbox(None, event_id)).endswith("processed:accept")
+
+    ticket_rows = query(
+        db_url,
+        "SELECT id::text, mandate FROM tickets WHERE project_id = %s",
+        (project_id,),
+    )
+    assert len(ticket_rows) == 1
+    ticket_id, mandate = ticket_rows[0]
+    assert "profile_id" not in mandate
+    route = mandate["capability_route"]
+    assert route["action"] == "route"
+    assert route["category"] == "unknown"
+    assert route["profile_id"] == "l1-react-vite-ts"
+    assert route["reason_code"] == "route_unknown_default"
+
+    session = get_session_factory()()
+    try:
+        ticket = session.get(Ticket, uuid.UUID(ticket_id))
+        project = session.get(Project, uuid.UUID(project_id))
+        conversation = session.get(Conversation, uuid.UUID(conversation_id))
+        lock_conversation(session, conversation.id)
+        draft = ensure_draft_version(
+            session,
+            ticket=ticket,
+            project=project,
+            conversation=conversation,
+            message=session.get(Message, uuid.UUID(message_id)),
+        )
+        assert draft.pipeline["profile_id"] == "l1-react-vite-ts"
+        assert "src/App.tsx" in draft.version.files
+        assert "src/App.vue" not in draft.version.files
+        assert "react" in draft.version.files["package.json"]
+        assert "vue" not in draft.version.files["package.json"].lower()
+        session.commit()
+    finally:
+        session.close()
+
+
 def test_vague_request_clarifies_even_when_milo_accepts(cap2_env) -> None:
     from app.worker import tasks
 
@@ -686,6 +768,9 @@ def test_active_ticket_followup_rejects_unsupported_stack(cap2_env) -> None:
     )
 
 
+# Known limitation (out of #163 scope): follow-ups on an active ticket are
+# accepted as :follow_up but keep the ticket's existing mandate.profile_id
+# (e.g. React), so switching stacks mid-ticket is not applied here.
 @pytest.mark.parametrize(
     "follow_up_text",
     [

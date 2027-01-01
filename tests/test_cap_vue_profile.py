@@ -164,6 +164,19 @@ def test_profile_for_files_and_request_text_detects_vue() -> None:
     assert profile_for_request_text("做一个待办清单网页")["id"] == DEFAULT_PROFILE_ID
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "做一个项目管理看板，不要用 Vue",
+        "做一个项目管理看板，别用 vue",
+        "做一个项目管理看板，无需 Vue",
+        "build a dashboard without vue",
+    ],
+)
+def test_negated_vue_mentions_do_not_select_vue_starter(text: str) -> None:
+    assert profile_for_request_text(text)["id"] == DEFAULT_PROFILE_ID
+
+
 def test_vue_starter_files_are_vue_only(tmp_path: Path) -> None:
     files = starter_files(VUE_PROFILE_ID)
     assert files == VUE_STARTER_FILES

@@ -421,10 +421,14 @@ describe("ProjectIssuesPage", () => {
       });
       expect(call).toBeTruthy();
     });
-    expect(await screen.findByText("提交成功提示")).toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.getByLabelText("删除验收项 3")).toBeEnabled(),
-    );
+    // The new item renders optimistically without an id and is re-keyed when the
+    // PATCH response assigns one. Assert inside waitFor so the query and matcher
+    // share one synchronous DOM snapshot instead of retaining a node across the
+    // Testing Library drain (which can run the remount and detach that node).
+    await waitFor(() => {
+      expect(screen.getByText("提交成功提示")).toBeInTheDocument();
+      expect(screen.getByLabelText("删除验收项 3")).toBeEnabled();
+    });
     fireEvent.click(screen.getByLabelText("删除验收项 3"));
     await waitFor(() => {
       const call = fetchCalls(fetchMock).find(([url, init]) => {

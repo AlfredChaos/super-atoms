@@ -68,16 +68,18 @@ def _reject(
 
 
 def lock_owner_quota(session: Session, owner_token_hash: str) -> None:
-    """Serialize owner quota checks across projects (leaf advisory lock).
+    """Serialize owner quota writes across projects (advisory, never ``owners`` row).
 
-    Never takes the ``owners`` row lock: quota paths must not conflict with
-    existing owner-row writers (bootstrap/set_default) or FK key-share checks.
+    Lock order: after the project advisory lock (when used) and before any
+    ``projects`` row lock or project-child write/FK check. Write paths that
+    will call ``check_storage_quota``/``ensure_*_quota`` must take this lock
+    before row locks so no transaction holds a row while waiting for it.
     """
     lock_quota_owner(session, owner_token_hash)
 
 
 def lock_project_quota(session: Session, project_id: Any) -> None:
-    """Serialize project quota checks with the shared project advisory lock.
+    """Serialize project quota writes with the shared project advisory lock.
 
     ``projects`` is an FK parent for almost every project child; a row-level
     ``FOR UPDATE`` here deadlocks with child-first writers (events, assets,
@@ -144,8 +146,8 @@ def check_storage_quota(
     if owner_limit <= 0 and app_limit <= 0:
         return
     extra = max(0, int(additional_bytes))
-    # Advisory-only quota serialization: project lock before owner lock; no
-    # parent-row FOR UPDATE so FK key-share and child-row writers cannot deadlock.
+    # Global order: project advisory -> owner advisory, before any row locks.
+    # Callers that already lock rows must acquire lock_owner_quota before them.
     lock_project_quota(session, project.id)
     if owner_limit > 0:
         lock_owner_quota(session, project.owner_token_hash)
@@ -197,12 +199,15 @@ def ensure_project_quota(session: Session, owner_token_hash: str) -> None:
     )
 
 
-def ensure_published_app_quota(session: Session, project: Project) -> None:
+def ensure_published_app_quota(
+    session: Session, project: Project, *, locks_acquired: bool = False
+) -> None:
     limit = max(0, int(get_settings().quota_max_published_apps_per_owner))
     if limit <= 0 or project.published_version_id is not None:
         return
-    lock_project_quota(session, project.id)
-    lock_owner_quota(session, project.owner_token_hash)
+    if not locks_acquired:
+        lock_project_quota(session, project.id)
+        lock_owner_quota(session, project.owner_token_hash)
     used = _count(
         session,
         select(func.count()).select_from(Project).where(

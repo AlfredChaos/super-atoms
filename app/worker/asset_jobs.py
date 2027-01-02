@@ -32,7 +32,11 @@ from app.domain.assets import (
 )
 from app.domain.ids import parse_uuid
 from app.domain.models import Asset, AssetJob, Project, ProviderConfig
-from app.domain.quotas import check_storage_quota, lock_project_quota
+from app.domain.quotas import (
+    check_storage_quota,
+    lock_owner_quota,
+    lock_project_quota,
+)
 from app.worker.common import redact_text
 
 logger = logging.getLogger("super_atoms.worker.asset_jobs")
@@ -274,7 +278,9 @@ def process_asset_job(job_id: str) -> str:
             else None
         )
         if project is not None:
+            # Global order: project advisory -> owner advisory -> row locks.
             lock_project_quota(session, project.id)
+            lock_owner_quota(session, project.owner_token_hash)
         job = session.scalar(
             select(AssetJob)
             .where(AssetJob.id == job_uuid)

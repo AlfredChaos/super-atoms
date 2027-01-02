@@ -39,7 +39,11 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pagination import decode_cursor, encode_cursor
-from app.domain.quotas import check_storage_quota, ensure_version_quota
+from app.domain.quotas import (
+    check_storage_quota,
+    ensure_version_quota,
+    lock_owner_quota,
+)
 from app.domain.serialize import (
     card_dict,
     conversation_dict,
@@ -1022,6 +1026,9 @@ def restore_version(
     """
     lock_conversation(session, conversation.id)
     lock_project(session, project.id)
+    # Owner advisory before row locks: restore writes project children/head and
+    # check_storage_quota below re-acquires these transaction-scoped locks.
+    lock_owner_quota(session, project.owner_token_hash)
     conversation = _lock_conversation_row(session, conversation.id)
     version = _lock_version_row(session, version.id)
 
@@ -1272,6 +1279,8 @@ def create_manual_edit_version(
     # Project advisory lock serializes with finalize/restore/quota paths without
     # taking the parent ``projects`` row FOR UPDATE (FK key-share safe).
     lock_project(session, project.id)
+    # Owner advisory before locking the source version row / writing a child row.
+    lock_owner_quota(session, project.owner_token_hash)
     source = session.scalar(
         select(Version)
         .where(Version.id == source_version.id)
@@ -1373,7 +1382,12 @@ def finalize_manual_edit_verified_in_session(
         return "verified"
     if version.status != "draft":
         return "idempotent"
+    if conversation is not None and conversation.project_id == project.id:
+        lock_conversation(session, conversation.id)
     lock_project(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
+    if conversation is not None and conversation.project_id == project.id:
+        conversation = _lock_conversation_row(session, conversation.id)
     now = datetime.now(UTC)
     detail = assessment.get("eval_detail")
     version.status = "verified"
@@ -1453,6 +1467,7 @@ def finalize_manual_edit_failed_in_session(
     if version.status != "draft":
         return "idempotent"
     lock_project(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
     now = datetime.now(UTC)
     raw_detail = assessment.get("eval_detail")
     detail = dict(raw_detail) if isinstance(raw_detail, dict) else {}

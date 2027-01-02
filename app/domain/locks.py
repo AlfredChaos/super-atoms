@@ -4,11 +4,13 @@ Lock keys are namespaced 61-bit values:
 - conversation loop (S1-02 message enqueue/edit/cancel/stop; S1-04 worker): namespace ``1``
 - idempotency key (same owner + route + Idempotency-Key): namespace ``2``
 - project serialization (agent healing, canvas/version creation, quota writes): namespace ``3``
-- quota owner serialization (CAP-10a): namespace ``0`` (unused; namespace ``4`` stays reserved)
+- quota owner serialization (CAP-10a): namespace ``0`` (namespace ``4`` stays reserved)
 
-Callers must always take the idempotency lock (when used) before the
-conversation lock, and project locks before owner-quota locks, to keep a
-single global order and avoid deadlocks.
+Global advisory order (never invert): idempotency -> conversation -> project ->
+quota owner. On quota write paths the owner advisory lock must be acquired
+before any ``projects`` row lock or project-child write/FK check; row locks
+(conversation -> version -> project) happen only after the needed advisory
+locks are held. See docs/engineering/limits.md §9.
 """
 
 from __future__ import annotations
@@ -69,5 +71,10 @@ def lock_project(session: Session, project_id: uuid.UUID | str) -> None:
 
 
 def lock_quota_owner(session: Session, owner_token_hash: str) -> None:
-    """Serialize owner-scoped quota checks across projects (leaf advisory lock)."""
+    """Serialize owner-scoped quota writes across projects.
+
+    Must be acquired after the project advisory lock (when used) and before
+    any ``projects`` row lock or project-child write/FK check; never take it
+    after locking rows.
+    """
     _acquire(session, quota_owner_lock_key(owner_token_hash))

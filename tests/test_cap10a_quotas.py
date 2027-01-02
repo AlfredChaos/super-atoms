@@ -853,3 +853,340 @@ def test_zero_storage_quota_serializes_asset_count(
         "SELECT count(*) FROM assets WHERE project_id = %s",
         (pid,),
     )[0][0] == 1
+
+
+@pytest.mark.parametrize("fail_build", [False, True], ids=["verified", "failed"])
+def test_evaluate_manual_edit_vs_auto_name_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, fail_build: bool
+) -> None:
+    from sqlalchemy.orm import Session
+    from test_pipeline_s1_05 import (
+        ScriptedRuntime,
+        ScriptedSandbox,
+        failed_build_outcome,
+    )
+    from test_w5_auto_naming import NamingFakeRuntime
+
+    from app.agent_runtime import dispatch
+    from app.core.db import get_session_factory
+    from app.domain import versions as versions_domain
+    from app.domain.models import Project, Version
+    from app.worker import naming as naming_module
+    from app.worker import sandbox as sandbox_module
+    from app.worker.version_pipeline import evaluate_manual_edit_version
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        pid, cid, source_id = (
+            setup["project_id"],
+            setup["conversation_id"],
+            setup["source_id"],
+        )
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, uuid.UUID(pid))
+        source = session.get(Version, uuid.UUID(source_id))
+        edited = versions_domain.create_manual_edit_version(
+            session,
+            project=project,
+            source_version=source,
+            path="src/App.tsx",
+            content=EDITED_APP_TSX,
+        )
+        session.commit()
+        edit_id = str(edited.id)
+    finally:
+        session.close()
+
+    runtime = ScriptedRuntime()
+    sandbox = ScriptedSandbox()
+    if fail_build:
+        sandbox.script = [failed_build_outcome()]
+    naming_runtime = NamingFakeRuntime()
+    monkeypatch.setattr(dispatch, "get_default_runtime", lambda **_: runtime)
+    monkeypatch.setattr(sandbox_module, "get_sandbox_client", lambda: sandbox)
+    monkeypatch.setattr(naming_module, "get_runtime", lambda: naming_runtime)
+
+    evaluate_holding_conversation = threading.Event()
+    naming_attempting_conversation = threading.Event()
+    naming_result: list[str] = []
+    evaluate_result: list[dict[str, object]] = []
+    errors: list[Exception] = []
+    refs: dict[str, threading.Thread | None] = {"naming": None, "eval": None}
+
+    real_scalar = Session.scalar
+
+    def wrapped_scalar(self, statement, *args, **kwargs):
+        text = str(statement).lower()
+        if (
+            threading.current_thread() is refs["naming"]
+            and "from conversations" in text
+            and "for update" in text
+        ):
+            # Signal right before the query that may block on the conversation
+            # row held by evaluate's finalize transaction.
+            naming_attempting_conversation.set()
+        return real_scalar(self, statement, *args, **kwargs)
+
+    real_emit = versions_domain.emit_version_updated
+
+    def wrapped_emit(session, version, **kwargs):
+        if (
+            threading.current_thread() is refs["eval"]
+            and getattr(version, "status", None) in ("verified", "failed")
+        ):
+            evaluate_holding_conversation.set()
+            # Old head: naming starts after evaluate holds the conversation row,
+            # locks the project row and blocks on the conversation row; then
+            # evaluate's event/project-row write deadlocks. New head: naming is
+            # blocked on the conversation advisory lock so this times out and
+            # evaluate commits first.
+            naming_attempting_conversation.wait(1.0)
+        return real_emit(session, version, **kwargs)
+
+    def naming_worker() -> None:
+        try:
+            naming_result.append(naming_module.auto_name_project(pid, cid))
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            errors.append(exc)
+
+    def evaluate_worker() -> None:
+        try:
+            evaluate_result.append(evaluate_manual_edit_version(edit_id))
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            errors.append(exc)
+
+    monkeypatch.setattr(Session, "scalar", wrapped_scalar)
+    monkeypatch.setattr(versions_domain, "emit_version_updated", wrapped_emit)
+    naming_thread = threading.Thread(target=naming_worker)
+    evaluate_thread = threading.Thread(target=evaluate_worker)
+    refs["naming"], refs["eval"] = naming_thread, evaluate_thread
+    evaluate_thread.start()
+    assert evaluate_holding_conversation.wait(10)
+    naming_thread.start()
+    naming_thread.join(20)
+    evaluate_thread.join(20)
+    assert not naming_thread.is_alive() and not evaluate_thread.is_alive()
+    assert errors == []
+    assert naming_result == ["renamed"]
+    expected = "failed" if fail_build else "verified"
+    assert len(evaluate_result) == 1
+    assert evaluate_result[0]["status"] == expected
+    assert query(
+        provider_configured,
+        "SELECT status FROM versions WHERE id = %s",
+        (edit_id,),
+    )[0][0] == expected
+
+
+def test_set_default_publish_restore_three_way_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, no_enqueue: None
+) -> None:
+    from s1_02_helpers import insert_version
+    from sqlalchemy.orm import Session
+
+    from app.core.config import get_settings
+    from app.core.db import get_session_factory
+    from app.domain import publishing as publishing_domain
+    from app.domain import quotas, workspace
+    from app.domain import versions as versions_domain
+    from app.domain.models import Conversation, Project, Version
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        headers = setup["headers"]
+        p1 = setup["project_id"]
+        conversation_id = setup["conversation_id"]
+        source_id = setup["source_id"]
+        p3_response = client.post(
+            "/api/projects", headers=headers, json={"name": "三路并发 P3"}
+        )
+        assert p3_response.status_code == 201, p3_response.text
+        p3 = p3_response.json()["id"]
+    owner_hash = str(
+        query(
+            provider_configured,
+            "SELECT owner_token_hash FROM projects WHERE id = %s",
+            (p1,),
+        )[0][0]
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET is_default = (id = %s) WHERE owner_token_hash = %s",
+        (p1, owner_hash),
+    )
+    v3 = insert_version(provider_configured, p3, number=1, status="verified")
+    execute(
+        provider_configured,
+        "UPDATE versions SET pages = '[{\"path\": \"/\"}]'::jsonb WHERE id = %s",
+        (v3,),
+    )
+
+    restore_owner_ready = threading.Event()
+    restore_go = threading.Event()
+    publish_waiting_owner = threading.Event()
+    setdefault_old_locked = threading.Event()
+    setdefault_flushing = threading.Event()
+    errors: list[Exception] = []
+    completed: dict[str, object] = {}
+    refs: dict[str, threading.Thread | None] = {
+        "restore": None,
+        "publish": None,
+        "setdefault": None,
+    }
+    state = {"old_locked": False, "flushing": False}
+
+    real_check_storage = versions_domain.check_storage_quota
+
+    def wrapped_check_storage(session, **kwargs):
+        real_check_storage(session, **kwargs)
+        if threading.current_thread() is refs["restore"]:
+            restore_owner_ready.set()
+            restore_go.wait(10)
+            return
+        return None
+
+    real_quota_lock_owner = quotas.lock_owner_quota
+
+    def wrapped_quota_lock_owner(session, owner_token_hash):
+        if threading.current_thread() is refs["publish"]:
+            publish_waiting_owner.set()
+        real_quota_lock_owner(session, owner_token_hash)
+
+    real_execute = Session.execute
+
+    def wrapped_execute(self, statement, *args, **kwargs):
+        result = real_execute(self, statement, *args, **kwargs)
+        if threading.current_thread() is refs["setdefault"] and not state["old_locked"]:
+            text = str(statement).lower()
+            if "update projects" in text and "is_default" in text:
+                state["old_locked"] = True
+                setdefault_old_locked.set()
+        return result
+
+    real_flush = Session.flush
+
+    def wrapped_flush(self, *args, **kwargs):
+        if (
+            threading.current_thread() is refs["setdefault"]
+            and state["old_locked"]
+            and not state["flushing"]
+        ):
+            state["flushing"] = True
+            setdefault_flushing.set()
+        return real_flush(self, *args, **kwargs)
+
+    def restore_worker() -> None:
+        session = get_session_factory()()
+        try:
+            project = session.get(Project, uuid.UUID(p1))
+            version = session.get(Version, uuid.UUID(source_id))
+            conversation = session.get(Conversation, uuid.UUID(conversation_id))
+            restored = versions_domain.restore_version(
+                session,
+                project=project,
+                version=version,
+                conversation=conversation,
+            )
+            session.commit()
+            completed["restore"] = str(restored.id)
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def publish_worker() -> None:
+        session = get_session_factory()()
+        try:
+            project = session.get(Project, uuid.UUID(p3))
+            completed["publish"] = publishing_domain.publish_project(
+                session,
+                project,
+                version_id=None,
+                entry_route=None,
+                slug=None,
+                settings=get_settings(),
+            )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def setdefault_worker() -> None:
+        session = get_session_factory()()
+        try:
+            project = session.get(Project, uuid.UUID(p3))
+            workspace.set_default_project(session, owner_hash, project)
+            session.commit()
+            completed["setdefault"] = str(project.id)
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    monkeypatch.setattr(versions_domain, "check_storage_quota", wrapped_check_storage)
+    monkeypatch.setattr(quotas, "lock_owner_quota", wrapped_quota_lock_owner)
+    monkeypatch.setattr(
+        publishing_domain,
+        "lock_owner_quota",
+        wrapped_quota_lock_owner,
+        raising=False,
+    )
+    monkeypatch.setattr(Session, "execute", wrapped_execute)
+    monkeypatch.setattr(Session, "flush", wrapped_flush)
+
+    restore_thread = threading.Thread(target=restore_worker)
+    publish_thread = threading.Thread(target=publish_worker)
+    setdefault_thread = threading.Thread(target=setdefault_worker)
+    refs["restore"], refs["publish"], refs["setdefault"] = (
+        restore_thread,
+        publish_thread,
+        setdefault_thread,
+    )
+    try:
+        restore_thread.start()
+        assert restore_owner_ready.wait(5)
+        publish_thread.start()
+        # Old head: publish holds P3 row then waits owner advisory. New head:
+        # publish waits owner advisory before taking any projects row lock.
+        assert publish_waiting_owner.wait(5)
+        setdefault_thread.start()
+        # Old head: setdefault locks P1 row then waits P3 row (publish). New
+        # head: setdefault waits owner advisory before touching project rows.
+        setdefault_old_locked.wait(0.8)
+        if setdefault_old_locked.is_set():
+            setdefault_flushing.wait(0.8)
+        restore_go.set()
+        restore_thread.join(20)
+        publish_thread.join(20)
+        setdefault_thread.join(20)
+    finally:
+        restore_go.set()
+        for thread in (restore_thread, publish_thread, setdefault_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not any(
+        thread.is_alive()
+        for thread in (restore_thread, publish_thread, setdefault_thread)
+    )
+    assert errors == []
+    assert set(completed) == {"restore", "publish", "setdefault"}
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM versions WHERE project_id = %s",
+        (p1,),
+    )[0][0] == 2
+    assert query(
+        provider_configured,
+        "SELECT id::text FROM projects WHERE id = %s AND is_default",
+        (p3,),
+    )[0][0] == p3
+    assert query(
+        provider_configured,
+        "SELECT published_version_id::text FROM projects WHERE id = %s",
+        (p3,),
+    )[0][0] == v3

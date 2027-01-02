@@ -115,7 +115,7 @@ flowchart LR
 | 层 | 机制 | 代码位置 | 保护对象 |
 |---|---|---|---|
 | 数据库行锁 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | `inbox.py`、`tickets.py`、`issues.py`、`webhooks.py`、`watchdog.py` | Ticket/Issue/Request/Inbox/卡片状态迁移 |
-| 事务级 advisory lock（namespace 0） | `lock_quota_owner` | `locks.py` | CAP-10a owner 级配额计数串行（叶子锁，不锁 `owners` 行） |
+| 事务级 advisory lock（namespace 0） | `lock_quota_owner` | `locks.py` | CAP-10a owner 级配额写串行；在项目 advisory 之后、任何 `projects` 行锁/项目子表 FK 写入之前获取（不锁 `owners` 行） |
 | 事务级 advisory lock（namespace 1） | `pg_advisory_xact_lock(conversation_hash)` | `app/domain/locks.py:lock_conversation` | 会话消息入队/编辑/取消/STOP 与 Worker 处理串行 |
 | 事务级 advisory lock（namespace 2） | `lock_idempotency` | `locks.py` | 同 owner+route+key 的并发重放 |
 | 事务级 advisory lock（namespace 3） | `lock_project` | `locks.py` | 项目级一次性初始化/agent 修复、Issue 派发、webhook 去重、画布/版本创建、CAP-10a 项目配额/资产完成串行 |
@@ -125,7 +125,7 @@ flowchart LR
 | 应用层互斥（进程内） | `_EVENT_LOCKS` 按事件/会话 ID 的线程锁；`_WORKER_RUN_LIMITER` 信号量 | `inbox_processor.py`、`attempt.py` | 同进程重复任务/并发 run 准入；**单 worker 进程假设**（当前部署 1 副本 + 并发 2） |
 | 状态前置条件 | 只允许 `queued` 消息编辑/取消；只允许 `failed/blocked` Ticket 重试；只允许 `verified` 发布/恢复；请求一次性回答；工单终态不可写 | 各 domain 模块 | 防止迟到重放覆盖结果 |
 
-> **owner 级 advisory lock 仅用于 CAP-10a 配额计数**：`locks.py` 的 namespace 为 0（quota owner）/ 1（conversation）/ 2（idempotency）/ 3（project）/ 4（run_admission 预留）。namespace 0 只串行 owner 级配额（项目数/已发布应用/owner 存储）；owner 级 run 并发限制仍是 `Ratelimit`/token 预算与进程内信号量（见 [limits.md](limits.md) §7）。
+> **owner 级 advisory lock 仅用于 CAP-10a 配额写**：`locks.py` 的 namespace 为 0（quota owner）/ 1（conversation）/ 2（idempotency）/ 3（project）/ 4（run_admission 预留）。全局顺序为幂等 → 会话 → 项目 → owner；owner advisory 只在 `projects` 行锁/项目子表 FK 写入之前获取（详见 [limits.md](limits.md) §9）。owner 级 run 并发限制仍是 `Ratelimit`/token 预算与进程内信号量（见 [limits.md](limits.md) §7）。
 
 ---
 

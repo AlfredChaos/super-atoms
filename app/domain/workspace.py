@@ -22,7 +22,7 @@ from app.domain.models import (
     Policy,
     Project,
 )
-from app.domain.quotas import ensure_project_quota
+from app.domain.quotas import ensure_project_quota, lock_owner_quota
 from app.domain.skills import install_builtin_skills
 from app.domain.templates import (
     AGENT_TEMPLATES,
@@ -300,6 +300,9 @@ def set_default_project(session: Session, owner_token_hash: str, project: Projec
     lock_owner(session, owner_token_hash)
     if project.is_default:
         return project
+    # Global quota lock order: owner advisory before multi-row project updates;
+    # prevents cycles with publish/restore/manual-edit which hold it before rows.
+    lock_owner_quota(session, owner_token_hash)
     session.execute(
         update(Project)
         .where(

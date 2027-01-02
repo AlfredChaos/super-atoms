@@ -107,6 +107,7 @@
 | 429 | `global_token_budget_exceeded` | 全站当日（UTC）token 上限耗尽（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`details.scope=global_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
 | 429 | `count_quota_exceeded` | 数量配额超限（CAP-10a）；`details` 含 `scope`（`projects`/`apps`/`versions`/`assets`）、`limit`、`used`、`retry_hint`；中文可操作提示 |
 | 429 | `build_quota_exceeded` | 每日构建次数/并发构建/排队草稿超限（CAP-10a）；`details` 含 `scope`（`daily_builds`/`active_builds`/`queue_full`）、`limit`、`used`、`retryable=true`、`retry_after_seconds`（`daily_builds` 另有 `reset_at`）；API 预检响应头 `Retry-After`（手动编辑按将新增一个草稿 `used+1` 判 queue_full）；worker 侧写入 `builds.error` / `tickets.mandate.error` |
+| 429 | `runtime_quota_exceeded` | 运行时 owner 每日 UTC CPU-秒配额耗尽（CAP-10c）；`details` 含 `scope=owner_daily_cpu_seconds`、`limit`、`used`、`reset_at`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`（当前由服务层抛出，HTTP 路由待 #166 接入） |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
 | 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺 `COMPOSIO_API_KEY` 或 Composio REST 网络/非 2xx 失败，W9-C）、依赖不可用（含 `/health/ready` 503） |
@@ -154,6 +155,7 @@
 | `Version.source_type` | `chat` / `issue` / `restore` / `system` / `manual_edit` |
 | `Version.branch` 正则 | `^[a-z0-9][a-z0-9._/-]{0,63}$` |
 | `Build.status` | `pending` / `running` / `passed` / `failed` |
+| `RuntimeInstance.state`（CAP-10c） | `sleeping` / `waking` / `running` / `stopping` / `failed` / `wake_failed`；`tier` ∈ `L3` / `L4` |
 
 ### 画布、资产与 Provider
 

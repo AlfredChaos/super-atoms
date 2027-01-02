@@ -349,6 +349,24 @@ def test_negated_backend_mentions_do_not_reject(
             "route_vue",
         ),
         (
+            "不用 React，Vue 3 就行",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "不要用 React，Vue 3 做一个页面",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "no React, Vue is fine",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
             "做一个 PWA，不要用 React",
             "pwa",
             "l2-pwa",
@@ -424,6 +442,23 @@ def test_negated_framework_mentions_keep_supported_route(
     assert route.profile_id == profile_id, text
     assert route.reason_code == reason_code, text
     assert profile_for_request_text(text)["id"] == profile_id, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "不要用 Vue，Svelte 就行",
+        "不要用 React，Svelte 做一个页面",
+        "do not use React, Svelte works",
+    ],
+)
+def test_comma_after_negation_does_not_swallow_following_framework(text: str) -> None:
+    route = route_request_capability(text)
+    assert route.action == "reject", text
+    assert route.category == "other_framework", text
+    assert route.profile_id is None, text
+    assert route.reason_code == "reject_other_framework", text
+    assert route.reply == COPY_OTHER_FRAMEWORK, text
 
 
 @pytest.mark.parametrize(

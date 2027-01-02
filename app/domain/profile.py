@@ -723,7 +723,8 @@ _L1_REQUEST_HINTS = (
 # 和 Angular") must not trip rejection signals or starter selection. Shared
 # with entry capability routing so both consumers agree on quoted/negated
 # wording. A single negation can govern a coordinated list of stacks (separated
-# by Chinese/English conjunctions or punctuation).
+# by Chinese/English conjunctions or list punctuation such as 、), but commas
+# separate clauses (e.g. a comma after the negated stack) and must not be consumed.
 _NEGATED_STACK_TOKEN = (
     r"(?<![a-z])(?:"
     r"vue(?:\.?js)?\d*|nuxt\d*|ssr|pwa|"
@@ -736,7 +737,7 @@ _NEGATED_STACK_TOKEN = (
     r")(?![a-z])"
 )
 _NEGATED_STACK_REPEAT = (
-    r"(?:\s*(?:以及|或者|和|与|及|或|、|,|\uFF0C|/|&|\+|"
+    r"(?:\s*(?:以及|或者|和|与|及|或|、|/|&|\+|"
     r"(?<![a-z])(?:and|or)(?![a-z]))\s*"
     + _NEGATED_STACK_TOKEN
     + r")*"

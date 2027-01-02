@@ -216,6 +216,15 @@ class Settings(BaseSettings):
     retention_temp_ttl_days: int = Field(default=1, ge=0)
     retention_batch_limit: int = Field(default=500, ge=1)
 
+    # Runtime lifecycle (CAP-10c; docs/engineering/limits.md §11). Timeouts are
+    # seconds; QUOTA_RUNTIME_CPU_SECONDS_PER_OWNER=0 disables the CPU quota.
+    runtime_idle_timeout_seconds: int = Field(default=900, ge=1)
+    runtime_wake_timeout_seconds: int = Field(default=30, ge=1)
+    runtime_request_timeout_seconds: int = Field(default=30, ge=1)
+    runtime_stop_timeout_seconds: int = Field(default=15, ge=1)
+    quota_runtime_max_run_seconds: int = Field(default=1800, ge=1)
+    quota_runtime_cpu_seconds_per_owner: int = Field(default=600, ge=0)
+
     @field_validator("database_url")
     @classmethod
     def _strip_database_url(cls, value: str) -> str:

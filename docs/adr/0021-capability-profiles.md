@@ -297,7 +297,7 @@ L1 React profile 的完整结构（与真实文件字段一致；真实值以文
 | L2 PWA（CAP-6 / #164） | 已实现；单一来源 profile `builder_sandbox/profiles/l2-pwa.json`（静态构建 + 确定性图标 + `verify.pwa` + Pip/Nova PWA 规则 + app host manifest/SW `no-cache` + 安装文档 [`../engineering/pwa.md`](../engineering/pwa.md)） |
 | L3 平台服务端动作（CAP-7 / #165） | 未实现 |
 | L4 托管后端（CAP-8 / #166） | 未实现；需求验证后再评估 |
-| 配额与生命周期（CAP-10 / #168） | 未实现；见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md) |
+| 配额与生命周期（CAP-10 / #168） | CAP-10a 配额、CAP-10b 保留/GC 已实现；CAP-10c PR1（#188）已实现运行时状态机/适配接口/服务契约与配置，watchdog 周期收敛与完整文档见 PR2；见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md) |
 | 能力路由 Eval（CAP-9 / #167） | 已实现；`capability-routing` 套件（12 用例，mock 可跑，门禁 `misaccept_rate=0` 等），基线见 [`../eval-report.md`](../eval-report.md) §9；新增 profile 须补样本 |
 
 **参考**：Epic [#158](https://github.com/AlfredChaos/super-atoms/issues/158)、CAP-1 [#159](https://github.com/AlfredChaos/super-atoms/issues/159)、CAP-10 [#168](https://github.com/AlfredChaos/super-atoms/issues/168)；[`../engineering/limits.md`](../engineering/limits.md)、[`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md)、[`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)、[`../architecture/README.md`](../architecture/README.md)、[ADR 索引](README.md)、[ADR-0003](0003-multifile-builder-pipeline.md)、[ADR-0005](0005-open-source-stack.md)。

@@ -1627,3 +1627,54 @@ class TokenUsageDaily(Base):
         BigInteger, nullable=False, default=0, server_default=sa_text("0")
     )
     updated_at: Mapped[datetime] = _updated_at()
+
+
+class RuntimeInstance(Base):
+    """L3/L4 runtime lifecycle row (CAP-10c; limits.md §11): one row per app = one replica."""
+
+    __tablename__ = "runtime_instances"
+    __table_args__ = (
+        UniqueConstraint("project_id", name="uq_runtime_instances_project_id"),
+        CheckConstraint(
+            _in("state", ("sleeping", "waking", "running", "stopping", "failed", "wake_failed")),
+            name="state_valid",
+        ),
+        CheckConstraint(_in("tier", ("L3", "L4")), name="tier_valid"),
+        CheckConstraint(
+            "wake_attempts >= 0 AND max_run_seconds > 0 AND cpu_seconds_used >= 0",
+            name="usage_non_negative",
+        ),
+        Index("ix_runtime_instances_owner_state", "owner_token_hash", "state"),
+        Index("ix_runtime_instances_state_idle_deadline", "state", "idle_deadline"),
+    )
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    owner_token_hash: Mapped[str] = mapped_column(
+        Text, ForeignKey("owners.token_hash", ondelete="CASCADE"), nullable=False
+    )
+    version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("versions.id", ondelete="SET NULL"), nullable=True
+    )
+    tier: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("'L4'"))
+    state: Mapped[str] = mapped_column(Text, nullable=False, server_default=sa_text("'sleeping'"))
+    idle_deadline: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wake_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    wake_attempts: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0, server_default=sa_text("0")
+    )
+    failure_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    max_run_seconds: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1800, server_default=sa_text("1800")
+    )
+    cpu_seconds_used: Mapped[float] = mapped_column(
+        Double, nullable=False, default=0.0, server_default=sa_text("0")
+    )
+    usage_day: Mapped[date | None] = mapped_column(Date, nullable=True)
+    created_at: Mapped[datetime] = _created_at()
+    updated_at: Mapped[datetime] = _updated_at()

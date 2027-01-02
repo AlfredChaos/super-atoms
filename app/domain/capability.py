@@ -50,7 +50,9 @@ PROFILE_L2_PWA = PWA_PROFILE_ID
 # Failure codes that resending the same request cannot recover from (#154/#156).
 # Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
 # ticket mandate and system_problem card so clients never duplicate this list.
-NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
+NON_RETRYABLE_FAILURE_CODES = frozenset(
+    {"dependency_not_allowed", "source_limits_exceeded"}
+)
 
 COPY_OTHER_FRAMEWORK = (
     "目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"

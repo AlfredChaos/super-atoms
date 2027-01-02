@@ -158,6 +158,10 @@ def normalize_error(
             message = str(raw["message"])[:500]
         if raw.get("details") is not None:
             details = _json_safe(raw["details"])
+    # Sandbox-side build timeout (`limits.timeout_ms`) is the primary timeout
+    # path; normalize it to the same retryable contract as worker HTTP timeouts.
+    if code == "timeout":
+        details = {**(details if isinstance(details, dict) else {}), "retryable": True}
     error: dict[str, Any] = {"code": code, "message": message}
     if details is not None:
         error["details"] = details
@@ -367,7 +371,9 @@ class SandboxClient:
                     error={
                         "code": "timeout",
                         "message": "沙箱构建超时（worker 侧超时限制）",
+                        "details": {"retryable": True},
                     },
+                    duration_ms=int((time.monotonic() - started) * 1000),
                     http_status=None,
                     attempts=attempt,
                 )
@@ -384,6 +390,7 @@ class SandboxClient:
                         "internal_error",
                         f"沙箱调用失败：{exc.__class__.__name__}",
                     ),
+                    duration_ms=int((time.monotonic() - started) * 1000),
                     http_status=None,
                     attempts=attempt,
                 )

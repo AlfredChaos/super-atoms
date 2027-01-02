@@ -1279,8 +1279,14 @@ async function runSuite(foreignTmpDirs) {
 
     await runCase('success_offline_build_and_verify', async () => {
       const request = makeSuccessRequest();
+      const tempBefore = new Set(listTempDirs(config.tmpRoot));
       const res = await postJson(baseUrl, { request });
       const body = res.body;
+      assert(
+        listTempDirs(config.tmpRoot).every((name) => tempBefore.has(name)),
+        'per-request temp dir not cleaned after success',
+        listTempDirs(config.tmpRoot),
+      );
       assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`, body?.error);
       assertEnvelope(body);
       assert(body.request_id === request.request_id, 'request_id mismatch');
@@ -2116,8 +2122,14 @@ export default defineConfig({
     await runCase('build_failed_syntax_error', async () => {
       const req = makeSuccessRequest({ request_id: 'bvr_test_build_fail' });
       req.files['src/App.tsx'] = req.files['src/App.tsx'].replace('function App() {', 'function App( {');
+      const tempBefore = new Set(listTempDirs(config.tmpRoot));
       const res = await postJson(baseUrl, { request: req });
       const body = res.body;
+      assert(
+        listTempDirs(config.tmpRoot).every((name) => tempBefore.has(name)),
+        'per-request temp dir not cleaned after build failure',
+        listTempDirs(config.tmpRoot),
+      );
       assert(res.httpStatus === 200, `expected 200, got ${res.httpStatus}`);
       assertEnvelope(body);
       assert(body.status === 'failed', `expected status failed, got ${body.status}`);
@@ -2168,6 +2180,7 @@ export default defineConfig({
       assert(body.build.error?.code === 'timeout', `expected timeout, got ${JSON.stringify(body.build.error)}`);
       assert(body.build.error.details?.stage === 'install', 'expected stage=install', body.build.error);
       assert(body.build.error.details?.timeout_ms === 25, 'timeout details missing', body.build.error);
+      assert(body.build.error.details?.retryable === true, 'timeout details must be retryable', body.build.error);
       assert(body.build.duration_ms < 10000, `timeout took too long: ${body.build.duration_ms}ms`);
       assert(body.dist === null && body.verify === null, 'dist/verify must be null on timeout');
       return {
@@ -2201,6 +2214,7 @@ export default defineConfig({ plugins: [react(), slowBuild] })
       assert(body.build.error?.code === 'timeout', `expected timeout, got ${JSON.stringify(body.build.error)}`, body.build);
       assert(body.build.error.details?.stage === 'build', 'expected stage=build', body.build.error);
       assert(body.build.error.details?.timeout_ms === 5000, 'timeout details missing', body.build.error);
+      assert(body.build.error.details?.retryable === true, 'timeout details must be retryable', body.build.error);
       assert(body.build.duration_ms < 15000, `build timeout took too long: ${body.build.duration_ms}ms`);
       assert(body.dist === null && body.verify === null, 'dist/verify must be null on timeout');
       return {

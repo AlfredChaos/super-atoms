@@ -1,6 +1,6 @@
 # 能力档位与资源生命周期（配额、清理与 GC）
 
-> **状态**：2027-01-01 起为**设计稿**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。**2027-01-02：§3 配额中的存储与数量配额已由 CAP-10a PR1（#191）实现，实际配置与默认值以 [`limits.md`](limits.md) §9 为准；构建预检/并发/超时/日志由 PR2（#192）接入；§5 版本/资产/预览 GC、预览 TTL、L3/L4 运行时配额/休眠与 §6 周期收敛仍未实现（#187/#188）。** 文中“建议初始值”不再是唯一口径。
+> **状态**：2027-01-01 起为**设计稿**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。**2027-01-02：§3 配额、§4 构建前配额预检/并发/队列/日志/清理已由 CAP-10a（#186）实现，实际配置与默认值以 [`limits.md`](limits.md) §9 为准；§5 版本/资产/预览 GC、预览 TTL、L3/L4 运行时配额/休眠与 §6 周期收敛仍未实现（#187/#188）。** 文中“建议初始值”不再是唯一口径。
 > **相关**：[`limits.md`](limits.md)（已实现的 HTTP/队列/并发/token 限流）、[`lifecycle-state-machines.md`](lifecycle-state-machines.md)（业务状态机）、[`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)（沙箱现状）。
 
 ## 1. 范围与现状
@@ -16,9 +16,9 @@
 - builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi；请求级文件数（≤200）、源码总大小（≤2 MiB）、资产数与大小（≤30 / ≤20 MiB）与 profile 驱动的依赖白名单/离线缓存覆盖校验在构建前执行（L0 纯静态、L1 React、L1 Vue 3、L2 PWA 共用同一校验框架，分别读取 `builder_sandbox/profiles/*.json`）；构建日志截断到 256KB。
 - 版本 `files`/`artifacts` 不可变；已发布版本引用自有 dist；资产被版本/发布引用时不能删除、只能归档（`DELETE /api/projects/{pid}/assets/{aid}` 已实现“被引用归档 / 无引用物理删除”）；预览链接支持生成/轮换/关闭，已发布应用支持 unpublish；版本删除与项目删除未实现；无引用资产的自动 GC 未实现。
 
-**CAP-10a PR1（#191）已实现**：owner/应用（项目）存储配额（含手动编辑/恢复/Nova 草稿完整复制计费与资产任务完成复查）、项目/已发布应用/版本/资产数量配额、`storage_quota_exceeded` / `count_quota_exceeded` 稳定错误码与中文可执行提示、CAP-10a 及共享锁写路径统一全局 advisory 顺序（幂等 → 会话 → 项目 → owner）；owner advisory 在所有 `owners`/`projects` 行锁与 owner 外键子表（idempotency_keys/projects/tickets）写入之前取得（`create_project`/`set_default_project` 不锁 `owners` 行，`lock_owner` 先 advisory 再行锁）；`evaluate_manual_edit_version` 与 `auto_name_project` 统一会话行先于项目行、`publish`/`restore`/attempt `_lock_scope`（含 follow-up drain）统一在行锁/事件写入前取项目 → owner advisory；`quota_rejected` 结构化日志与用量口径（详见 [`limits.md`](limits.md) §9）；构建次数/并发等配置项已预留。构建后写入（Nova 运行覆盖 `version.files`、artifact 写入）的配额复查见 §9 已知局限，归 #192 构建流程统一覆盖。
+**CAP-10a（#186 / #191 / #192）已实现**：owner/应用（项目）存储配额（含手动编辑/恢复/Nova 草稿完整复制计费与资产任务完成复查）、项目/已发布应用/版本/资产数量配额、每日构建次数/并发/排队草稿上限、构建前源码/存储预检、`storage_quota_exceeded` / `source_limits_exceeded` / `count_quota_exceeded` / `build_quota_exceeded` 稳定错误码与中文可执行提示、CAP-10a 及共享锁写路径统一全局 advisory 顺序（幂等 → 会话 → 项目 → owner）；owner advisory 在所有 `owners`/`projects` 行锁与 owner 外键子表（idempotency_keys/projects/tickets）写入之前取得（`create_project`/`set_default_project` 不锁 `owners` 行，`lock_owner` 先 advisory 再行锁）；`evaluate_manual_edit_version` 与 `auto_name_project` 统一会话行先于项目行、`publish`/`restore`/attempt `_lock_scope`（含 follow-up drain）统一在行锁/事件写入前取项目 → owner advisory；`quota_rejected` 结构化日志与用量口径（详见 [`limits.md`](limits.md) §9）。构建日志计入存储配额，保留期限（TTL）仍未实现；Nova 覆盖 `version.files` 先写后查与构建产物预检预留口径见 §9 已知局限。
 
-**尚未实现**：构建前配额预检与并发/队列/超时/日志执行（PR2 / #192）、预览链接 TTL、版本保留与回收站（含版本删除）、无引用资产自动 GC、L4 休眠/唤醒、L3/L4 运行时配额（CPU-秒/内存/执行时长）、watchdog 对运行实例/过期资源的周期收敛、构建日志保留期限、独立 `/metrics` 导出。
+**尚未实现**：预览链接 TTL、版本保留与回收站（含版本删除）、无引用资产自动 GC、L4 休眠/唤醒、L3/L4 运行时配额（CPU-秒/内存/执行时长）、watchdog 对运行实例/过期资源的周期收敛、构建日志保留期限、独立 `/metrics` 导出。
 
 ## 2. 应用档位与运行时生命周期
 
@@ -50,28 +50,29 @@ stateDiagram-v2
 | 数据持久 | 持久数据在数据库或持久卷，不依赖进程内存；实例重启/休眠不丢数据 |
 | 副本与并发 | 每应用默认 1 副本；不提供横向扩容 |
 
-## 3. 配额（存储/数量已由 CAP-10a PR1 #191 实现；构建相关执行见 PR2 #192；实际默认见 [`limits.md`](limits.md) §9）
+## 3. 配额（CAP-10a #191/#192 已实现；实际默认/配置见 [`limits.md`](limits.md) §9）
 
 配额按 owner / 项目 / 应用三级生效；超限在入口或预检阶段拒绝，不创建版本/构建。所有值可按环境配置，默认值面向单节点演示环境。
 
-| 类别 | 配额项 | 作用域 | 建议初始值 | 超限行为 |
+| 类别 | 配额项 | 作用域 | 默认值 | 超限行为（已实现） |
 |---|---|---|---|---|
-| 存储 | 总存储（源文件 + 版本 + 构建产物 + 日志 + 资产 + 预览快照） | owner | 512 MiB（可调） | 已实现（#191）：413 `storage_quota_exceeded` |
-| 存储 | 单应用存储（含历史版本） | 应用 | 50 MiB（可调） | 已实现（#191）：413 `storage_quota_exceeded` |
-| 存储 | 单文件大小 | 文件 | 沿用现有单文件上限（源码 2MB、上传 25MB） | 已实现（上传 25MB；源码预检 #192） |
-| 数量 | 项目数 | owner | 20（含默认项目，可调） | 已实现（#191）：429 `count_quota_exceeded` |
-| 数量 | 应用数（已发布应用） | owner | 10（可调） | 已实现（#191）：429 `count_quota_exceeded` |
-| 数量 | 版本数（未回收） | 项目 | 50（可调） | 已实现（#191）：429 `count_quota_exceeded` |
-| 数量 | 资产数与单资产大小 | 项目 | 100 个未归档；单资产沿用 25MB；总量计入存储配额 | 已实现（#191） |
-| 构建 | 每日构建次数 | owner | 20 次/日 | 配置预留（#191），执行见 #192 |
-| 构建 | 同时进行的构建数 | owner | 2 | 配置预留（#191），执行见 #192 |
-| 构建 | 并发构建总数 | 全局 | 沿用沙箱并发 2（`SANDBOX_MAX_CONCURRENCY`） | 503 `overloaded`（现状）；队列上限见 #192 |
-| 运行时 | 每日 CPU-秒 | owner | 建议 600 CPU-秒/日（L3/L4） | 429 拒绝调用 |
-| 运行时 | 内存上限 | 应用 | 建议 L3 256MB / L4 512MB | 超限终止并记录 |
-| 运行时 | 单次执行时长 | 应用 | 建议 L3 10s；L4 请求 30s | 超时终止并返回错误 |
+| 存储 | 总存储（源文件 + 版本 + 构建产物 + 日志 + 资产 + 预览快照） | owner | 512 MiB（可调） | 413 `storage_quota_exceeded`（`scope=owner`） |
+| 存储 | 单应用存储（含历史版本） | 应用 | 50 MiB（可调） | 413 `storage_quota_exceeded`（`scope=app`） |
+| 存储 | 单文件大小 | 文件 | 沿用现有单文件上限（源码 2MB、上传 25MB） | 上传沿用 413 `file_too_large`；构建预检写 `builds.error`（`source_limits_exceeded`） |
+| 数量 | 项目数 | owner | 20（含默认项目，可调） | 429 `count_quota_exceeded`（`scope=projects`） |
+| 数量 | 应用数（已发布应用） | owner | 10（可调） | 429 `count_quota_exceeded`（`scope=apps`） |
+| 数量 | 版本数（未回收） | 项目 | 50（可调） | 429 `count_quota_exceeded`（`scope=versions`） |
+| 数量 | 资产数与单资产大小 | 项目 | 100 个未归档；单资产沿用 25MB；总量计入存储配额 | 429 `count_quota_exceeded`（`scope=assets`）；单资产大小超限沿用 413 `file_too_large` |
+| 构建 | 每日构建次数 | owner | 20 次/UTC 日 | 429 `build_quota_exceeded`（`scope=daily_builds`，API 带 `Retry-After`；worker 预检拒绝写 `builds.error` 且不计次） |
+| 构建 | 同时进行的构建数 | owner | 2 | 429 `build_quota_exceeded`（`scope=active_builds`，`retryable=true`） |
+| 构建 | 排队草稿 | owner | 20 | 429 `build_quota_exceeded`（`scope=queue_full`，`retryable=true`；API 按将新增草稿的 `used+1` 判定） |
+| 构建 | 并发构建总数 | 全局 | 沿用沙箱并发 2（`SANDBOX_MAX_CONCURRENCY`） | 503 `overloaded`（现状）；构建超时/资产加载失败不消耗每日额度 |
+| 运行时 | 每日 CPU-秒 | owner | 建议 600 CPU-秒/日（L3/L4） | 未实现（#188）；超限返回 429 `runtime_quota_exceeded` |
+| 运行时 | 内存上限 | 应用 | 建议 L3 256MB / L4 512MB | 未实现（#188）；超限终止并记录 |
+| 运行时 | 单次执行时长 | 应用 | 建议 L3 10s；L4 请求 30s | 未实现（#188）；超时终止并返回错误 |
 | 复用 | LLM token 预算 / API 限流 | owner / 全局 | 沿用 [`limits.md`](limits.md) 现有值 | 429（已实现） |
 
-> 数量与存储建议值需要在实现时与现有项目数上限、单版本产物（`max_dist_bytes=10MiB`）、沙箱 `/tmp` 2Gi 一起校准；校准后在本表写实测依据。
+> 单版本产物 `max_dist_bytes=10MiB`、沙箱 `/tmp` 2Gi 与默认值已在 #191/#192 校准；构建前预检按 `max_dist_bytes` 预留产物空间，Phase 3 写入 artifact 前按实际新增字节串行复查存储配额，详细口径见 [`limits.md`](limits.md) §9。
 
 ## 4. 构建沙箱生命周期
 
@@ -81,12 +82,12 @@ stateDiagram-v2
 |---|---|---|
 | 独立临时目录/容器 | 每次构建使用独立临时目录（`/tmp/build/<request_id>`）；若未来容器化则每轮独立容器或每轮重建工作目录 | 临时目录已实现；容器级隔离未实现 |
 | 每轮清理 | 无论成功、失败、超时还是客户端断开都在 `finally` 清理临时目录、终止子进程组（当前实现）；容器/进程级清理随每请求隔离补齐 | 部分已实现 |
-| 超时强杀 | 构建 120s、页面验证 30s、worker 整体 160s；超时后终止子进程并标记 `build.error.code=timeout` | 已实现 |
+| 超时强杀 | 构建 120s（受 `QUOTA_BUILD_TIMEOUT_MS` 夹紧）、页面验证 30s、worker 整体 160s；超时后终止子进程并标记 `build.error.code=timeout`（`details.retryable=true`） | 已实现 |
 | 资源上限 | 文件数、源码/产物字节、产物文件数、资产数与大小、沙箱并发；CPU/内存 cgroup 上限可配置 | 大小/并发已实现；CPU/内存依赖 K8s 限制（待实测） |
 | 构建前预检（请求级） | 请求进入沙箱后、启动构建前校验路径、文件数（≤200）、源码总大小（≤2 MiB）与单文件大小、资产数与大小（≤30 / ≤20 MiB）、依赖白名单；Pip 静态规则复核源码上限 | 已实现（`builder_sandbox/lib/validate.js`、`app/domain/pip.py`） |
-| 构建前配额预检（owner/应用） | 入口或构建前检查 owner/应用存储配额、每日构建次数与并发；超限直接拒绝，不启动沙箱 | 未实现 |
-| 队列与等待 | owner 级构建并发/队列上限；排队超时返回可重试错误，不无限堆积；队列积压进观测 | 未实现 |
-| 日志 | 构建日志截断到 256KB（`builder_sandbox/lib/builder.js` 的 `LOG_LIMIT`）；保留期限与日志字节计入存储配额 | 截断与日志字节计入存储配额已实现（#191）；保留期限未实现 |
+| 构建前配额预检（owner/应用） | 入口或构建前检查 owner/应用存储配额、每日构建次数与并发；超限直接拒绝，不启动沙箱 | 已实现（CAP-10a #192；`app/domain/quotas.py`、`app/worker/version_pipeline.py`） |
+| 队列与等待 | owner 级构建并发/队列上限；排队超时返回可重试错误，不无限堆积；队列积压进观测 | 已实现（并发/草稿队列上限 + `retryable` 错误；自动重排与指标导出未实现） |
+| 日志 | 构建日志截断到 256KB（`builder_sandbox/lib/builder.js` 的 `LOG_LIMIT`）与 worker 20,000 字符；保留期限与日志字节计入存储配额 | 截断与计入存储配额已实现（#191/#192）；保留期限未实现 |
 
 ## 5. 版本、资产与预览的保留与 GC
 
@@ -124,18 +125,19 @@ stateDiagram-v2
 
 ## 6. 观测与错误码
 
-### 6.1 错误响应（稳定错误码，草案）
+### 6.1 错误响应（稳定错误码；CAP-10a 已实现，runtime/preview 仍为草案）
 
-超限不静默失败：返回稳定 HTTP 状态与错误码，带可操作的中文提示，并在日志记录原因与作用域。错误码最终以 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md) 为准；下表为草案，**尚未实现**。
+超限不静默失败：返回稳定 HTTP 状态与错误码，带可操作的中文提示，并在日志记录原因与作用域。错误码最终以 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md) 为准；下表 CAP-10a 配额行已实现，runtime/preview 行仍为草案（#188 等）。
 
-| HTTP | 错误码（草案） | 触发 | 建议 details |
+| HTTP / 落点 | 错误码 | 触发 | details |
 |---|---|---|---|
-| 413 | `storage_quota_exceeded` | owner/应用存储或单文件超限 | `scope`（owner/app/file）、`limit_bytes`、`used_bytes`、`retry_hint` |
-| 413 | `source_limits_exceeded` | 构建前预检：文件数/源码总大小/产物超限 | `limit`、`actual`、`phase` |
-| 429 | `build_quota_exceeded` | 每日构建次数或同时构建数超限 | `scope`、`limit`、`reset_at`、`retry_after_seconds` |
-| 429 | `runtime_quota_exceeded` | L3/L4 CPU-秒、调用次数或并发超限 | `scope`、`limit`、`reset_at` |
-| 503 | `runtime_waking` / `runtime_unavailable` | L4 唤醒中（可带 `Retry-After`）或唤醒失败 | `app_id`、`state`、`retryable` |
-| 410/404 | `preview_expired` | 预览链接超过 TTL | `expired_at` |
+| 413 | `storage_quota_exceeded` | owner/应用存储超限（资产任务完成时写入 `asset_jobs.error`） | `scope`（owner/app）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint` |
+| `builds.error`（非 HTTP API 413） | `source_limits_exceeded` | worker 构建前预检：文件数/单文件/源码总大小超限（不调用沙箱、不计每日额度） | `scope=build_preflight`、`phase=source`、`field`、`limit`、`actual`（单文件含 `path`）、`retryable=false` |
+| 429 | `build_quota_exceeded` | 每日构建次数/同时构建数/排队草稿超限 | `scope`（daily_builds/active_builds/queue_full）、`limit`、`used`、`retryable`、`retry_after_seconds`（daily 另有 `reset_at`） |
+| 429 | `count_quota_exceeded` | 项目/已发布应用/版本/资产数量超限 | `scope`、`limit`、`used`、`retry_hint` |
+| 429（草案） | `runtime_quota_exceeded` | L3/L4 CPU-秒、调用次数或并发超限 | `scope`、`limit`、`reset_at` |
+| 503（草案） | `runtime_waking` / `runtime_unavailable` | L4 唤醒中（可带 `Retry-After`）或唤醒失败 | `app_id`、`state`、`retryable` |
+| 410/404（草案） | `preview_expired` | 预览链接超过 TTL | `expired_at` |
 
 ### 6.2 用量与日志
 

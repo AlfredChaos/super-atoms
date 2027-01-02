@@ -17,6 +17,8 @@ Worker 在 `build_version` 任务中调用。只接受 `application/json`；单�
 
 **超时分两层**：① 沙箱内构建超时 `limits.timeout_ms` 默认/最大 **120000ms**（120s，覆盖 `npm install --offline` + `npm run build`；页面验证另有固定 30s，不占用该预算）；② Worker 调用沙箱的 HTTP 客户端整体超时由环境变量 `BUILDER_SANDBOX_TIMEOUT_SECONDS` 控制，**默认 160s**（空/非法/≤0 回退内置默认；需覆盖 120s 构建 + 验证与传输余量），见 `app/worker/sandbox.py` 与 `.env.example`。
 
+**Worker 侧生命周期（CAP-10a / #192）**：Worker 在调用沙箱前完成 owner 每日构建次数、活跃构建、排队草稿与源码/存储预检，并把 `limits.timeout_ms` 夹紧到 `min(profile, QUOTA_BUILD_TIMEOUT_MS)`（默认 120000）；预检拒绝时不调用沙箱、写入 `builds.status=failed`（`started_at=NULL`）且不消耗每日额度。沙箱返回或超时后，`builds.log` 脱敏并截断到 20,000 字符（`BUILD_LOG_LIMIT`，字节计入存储配额），`builds.duration_ms` 记录构建时长（超时也记录耗时）；`timeout` 错误带 `details.retryable=true`。沙箱每请求临时目录无论成功、构建失败、超时还是客户端断开都在 `finally` 清理并终止子进程组；残留目录由 `builder_sandbox/scripts/run-tests.mjs` 的成功/失败/超时/取消用例检查。
+
 **请求**
 
 ```json
@@ -128,7 +130,7 @@ L0 纯静态契约与中文可操作错误（错误码与字段结构保持不�
 ```
 
 - `status ∈ {passed, failed, error}`：`passed` = 构建成功 + 页面验证无硬错误；`failed` = 构建失败/白名单/页面硬错误（结构化）；`error` = 沙箱内部错误（500/可用性）。
-- `build.status ∈ {passed, failed, error}`；`build.error` 对象：`{code, message, details?}`；错误码至少：`dependency_not_allowed`、`path_invalid`、`limits_exceeded`、`build_failed`、`timeout`、`verify_failed`、`internal_error`。
+- `build.status ∈ {passed, failed, error}`；`build.error` 对象：`{code, message, details?}`；错误码至少：`dependency_not_allowed`、`path_invalid`、`limits_exceeded`、`build_failed`、`timeout`、`verify_failed`、`internal_error`。沙箱内构建超时的 `timeout.details` 含 `stage`、`timeout_ms` 与 `retryable: true`；worker HTTP 超时分支含 `retryable: true`（不含 `stage`/`timeout_ms`）；客户端 `normalize_error` 对所有 `code="timeout"` 统一补 `retryable: true`。
 - `dist.files` 每个 `{path, encoding: "utf8"|"base64", content}`；总大小/文件数不超过 limits；`dist` 由 Worker 写 `artifacts`（不落沙箱持久存储）。
 - `verify`：Playwright/Chromium 打开 dist 首页（本地静态服务）捕获 console/pageerror/failed_requests、DOM 摘要、可选截图；**P0 只做加载/console/DOM 验证，交互冒烟/截图对比 P1**（ADR-0005/0011）；`verify` 失败时 `status=failed`，worker 回喂 Nova（≤2 轮）；L2 PWA 额外返回 `verify.pwa`（见上）。
 - `verify` 的本地静态服务在 dist 根目录没有 `/sdk.js` 时，于 `/sdk.js` 提供平台 SDK 的内存 stub（与 `app/static/sdk.js` 同契约：`get(key)`/`set(key, value)`/`remove(key)`/`list(prefix)`/`batch(ops)` + `clientId`，基于 localStorage/内存；**不写入 dist、不进入响应**），使依赖平台宿主 `/sdk.js` 的应用可通过页面验证；dist 自带 `/sdk.js` 时仍以 dist 文件为准。

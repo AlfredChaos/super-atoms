@@ -195,6 +195,11 @@ def build_version(
 
     if build_id is None and ticket_id is None and is_manual_edit_draft(version_id):
         edit_outcome = evaluate_manual_edit_version(version_id=version_id)
+        edit_build = edit_outcome.get("build")
+        edit_error = edit_build.get("error") if isinstance(edit_build, dict) else None
+        edit_error_code = edit_outcome.get("error_code")
+        if edit_error_code is None and isinstance(edit_error, dict):
+            edit_error_code = edit_error.get("code")
         logger.info(
             "build_version completed (manual edit)",
             extra={
@@ -205,6 +210,10 @@ def build_version(
                 "version_id": version_id,
                 "status": edit_outcome.get("status"),
                 "verdict": edit_outcome.get("verdict"),
+                "duration_ms": (
+                    edit_build.get("duration_ms") if isinstance(edit_build, dict) else None
+                ),
+                "error_code": edit_error_code,
             },
         )
         return f"build_version:{version_id}:manual_edit:{edit_outcome.get('status')}"
@@ -224,6 +233,10 @@ def build_version(
             "version_id": version_id,
             "build_id": outcome.build_id,
             "status": outcome.status,
+            "duration_ms": outcome.duration_ms,
+            "error_code": (
+                outcome.error.get("code") if isinstance(outcome.error, dict) else None
+            ),
         },
     )
     return f"build_version:{version_id}:{outcome.build_id}:{outcome.status}"

@@ -100,6 +100,39 @@ def test_upgrade_from_existing_0000_baseline_is_incremental(db_url: str) -> None
     assert check.returncode == 0, check.stdout + check.stderr
 
 
+def test_runtime_lifecycle_migration_roundtrip(db_url: str) -> None:
+    upgrade = run_cmd([PYTHON, "-m", "alembic", "upgrade", "head"])
+    assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
+    downgrade = run_cmd([PYTHON, "-m", "alembic", "downgrade", "0009_retention_gc"])
+    assert downgrade.returncode == 0, downgrade.stdout + downgrade.stderr
+    assert query(db_url, "SELECT to_regclass('runtime_instances') IS NULL") == [(True,)]
+    assert query(db_url, "SELECT version_num FROM alembic_version") == [
+        ("0009_retention_gc",)
+    ]
+    again = run_cmd([PYTHON, "-m", "alembic", "upgrade", "head"])
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert query(db_url, "SELECT version_num FROM alembic_version") == [
+        ("0010_runtime_lifecycle",)
+    ]
+    constraints = {
+        row[0]
+        for row in query(
+            db_url,
+            "SELECT conname FROM pg_constraint WHERE conrelid = 'runtime_instances'::regclass",
+        )
+    }
+    for name in (
+        "ck_runtime_instances_state_valid",
+        "ck_runtime_instances_tier_valid",
+        "ck_runtime_instances_usage_non_negative",
+        "uq_runtime_instances_project_id",
+        "fk_runtime_instances_project_id_projects",
+    ):
+        assert name in constraints, name
+    check = run_cmd([PYTHON, "-m", "alembic", "check"])
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
 def test_p0_constraints_and_partial_unique_indexes_exist(db_url: str) -> None:
     result = run_cmd([PYTHON, "-m", "app.db", "migrate"])
     assert result.returncode == 0, result.stdout + result.stderr

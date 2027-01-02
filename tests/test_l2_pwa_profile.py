@@ -469,3 +469,71 @@ def test_pwa_pip_hard_rules_require_manifest_icons_and_sw() -> None:
         joined = " ".join(result["failures"])
         for fragment in fragments:
             assert fragment in joined, (fragment, joined)
+
+
+def test_pwa_prompts_and_constraints_cover_pwa_rules() -> None:
+    from app.agent_runtime.prompts import (
+        build_nova_instruction_prompt,
+        build_pip_judge_prompt,
+    )
+    from app.worker.attempt import _nova_constraints
+
+    constraints = "\n".join(_nova_constraints(profile_id=PWA_ID))
+    for fragment in (
+        "L2 PWA",
+        "manifest.webmanifest",
+        "sw.js",
+        "service worker",
+        "icons/icon-192.png",
+        "icons/icon-512.png",
+        "package.json",
+        "localStorage",
+        "window.atomsdb",
+        "/sdk.js",
+        "backend",
+        "SSR",
+    ):
+        assert fragment.lower() in constraints.lower(), fragment
+    feedback = "\n".join(
+        _nova_constraints("verify_failed: PWA 检查未通过", profile_id=PWA_ID)
+    )
+    assert "Previous attempt failed verification" in feedback
+    assert "verify_failed: PWA 检查未通过" in feedback
+
+    prompt = build_nova_instruction_prompt(
+        task="做一个离线可安装的待办 PWA",
+        starter_files=[
+            "index.html",
+            "styles.css",
+            "app.js",
+            "manifest.webmanifest",
+            "sw.js",
+        ],
+        profile_id=PWA_ID,
+    )
+    for fragment in (
+        "L2 PWA 档位规则",
+        "manifest.webmanifest",
+        "sw.js",
+        "serviceWorker.register('./sw.js')",
+        "离线壳",
+        "图标",
+        "localStorage",
+        "window.atomsdb",
+        "/sdk.js",
+    ):
+        assert fragment in prompt, fragment
+    assert "L0 纯静态档位规则" not in prompt
+    assert "PWA 可安装应用" in prompt
+
+    pwa_profile = profile.get_profile(PWA_ID)
+    pip_prompt = build_pip_judge_prompt(
+        checklist=pip.build_checklist(None, profile=pwa_profile),
+        hard_rule_results={},
+        profile=pwa_profile,
+    )
+    assert "l2-pwa" in pip_prompt
+    assert "L2 PWA 档位" in pip_prompt
+    assert "manifest.webmanifest" in pip_prompt
+    assert "service_worker" in pip_prompt
+    assert "L0 纯静态档位" not in pip_prompt

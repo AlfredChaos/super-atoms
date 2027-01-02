@@ -12,7 +12,7 @@
 | 预览 | `https://pv-<preview_slug>.example.com` | 按版本 dist 返回；`/api/apps/{namespace}/state`；`preview_slug` 随机不可枚举 |
 | 已发布应用 | `https://<slug>.example.com` | 按项目 `published_version_id` 返回；`/api/apps/{namespace}/state` |
 | 应用数据 | `/api/apps/{namespace}/state` | **Host 必须匹配 namespace**（`pv-*` 或 slug）；无 owner Cookie |
-| 预览/发布页面 | `GET /{path}`（应用 Host） | SPA fallback 到 `index.html`；index `Cache-Control: no-store` |
+| 预览/发布页面 | `GET /{path}`（应用 Host） | SPA fallback 到 `index.html`；index `Cache-Control: no-store`；PWA manifest/SW `no-cache`（见 [09](09-apps-runtime.md)） |
 | 内部沙箱 | `http://builder-sandbox:PORT/internal/build-and-verify` | 仅集群内 NetworkPolicy 可达，不公网暴露（见 [11-internal-sandbox.md](11-internal-sandbox.md)） |
 
 **开发/联调**：默认同 Host 路由；本地可用 `Host` 头或 `PUBLIC_BASE_URL` 配置；`/api/apps/{namespace}/state` 要求 Host 对应 namespace（避免工作台域跨应用读写）。

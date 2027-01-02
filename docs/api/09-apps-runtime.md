@@ -12,7 +12,18 @@
 
 **通用响应**
 
-- `GET /` 与未知的非 `/api` 路径（SPA fallback）返回 `index.html`（`Cache-Control: no-store`）；`assets/*` 等带内容哈希的静态文件长缓存（`Cache-Control: public, max-age=31536000, immutable` 或等价）。
+- `GET /` 与未知的非 `/api` 路径（SPA fallback）返回 `index.html`（`Cache-Control: no-store`）。
+- 静态资源 `Cache-Control`（预览 `pv-*` 与发布 `<slug>` 一致；L0/L1/L2 应用通用）：
+
+  | 资源 | `Cache-Control` | 说明 |
+  |---|---|---|
+  | `index.html` / SPA fallback | `no-store` | 入口 HTML 每次取最新 |
+  | `manifest.webmanifest`（任意 `*.webmanifest`） | `no-cache` | 每次重新验证；`Content-Type: application/manifest+json` |
+  | `sw.js` / `service-worker.js` 等 service worker | `no-cache` | 不可被长缓存，浏览器更新检查拿到最新脚本 |
+  | `assets/*` | `public, max-age=31536000, immutable` | 带内容哈希的静态资源 |
+  | `icons/*` 与其他非哈希静态文件 | `public, max-age=300` | 固定文件名短缓存（PWA 图标由 profile 颜色生成） |
+
+  PWA 安装、离线壳与更新说明见 [`../engineering/pwa.md`](../engineering/pwa.md)。
 - 响应头包含 CSP（示例）：`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'self' https://super-atoms.example.com`。若环境回退主域 path（ADR-0004/0015），必须按安全降级文档处理（iframe `sandbox` 无 `allow-same-origin`，atomsdb 限制）。
 - 应用 Host **不设置** `sa_owner` Cookie；不开启 CORS；请求 `/api/projects/*` 等 owner API 因无 Cookie 返回 401（且应用域看不到工作台 Cookie）。
 - `/sdk.js` 在应用 Host 上提供（`Content-Type: application/javascript`），由构建产物 `index.html` 引用或用户自行引入；见 §3。

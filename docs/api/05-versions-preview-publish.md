@@ -241,7 +241,7 @@
 
 关闭该版本的预览（`preview_enabled=false`）；**200** `{version_id, preview_enabled:false}`；`pv-*` 立即 404；幂等；不影响已发布 `<slug>`。
 
-> 预览 Host 行为：`GET /`（及静态路径）返回该版本 dist；`index.html` `Cache-Control: no-store`；`/api/apps/pv-<preview_slug>/state` 使用独立命名空间（见 [09-apps-runtime.md](09-apps-runtime.md)）。
+> 预览 Host 行为：`GET /`（及静态路径）返回该版本 dist；`index.html` `Cache-Control: no-store`，`manifest.webmanifest` 与 `sw.js` 为 `no-cache`，`assets/*` 长缓存，其余非哈希静态资源 `public, max-age=300`（与发布 Host 相同，详见 [09-apps-runtime.md](09-apps-runtime.md) 与 [`../engineering/pwa.md`](../engineering/pwa.md)）；`/api/apps/pv-<preview_slug>/state` 使用独立命名空间（见 [09-apps-runtime.md](09-apps-runtime.md)）。
 
 ## 5. 发布
 

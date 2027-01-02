@@ -88,14 +88,136 @@ def test_preview_and_publish_host_serve_l0_static_dist(provider_configured: str)
             assert css.status_code == 200, css.text
             assert css.text == "body { margin: 0; }\n"
             assert css.headers["content-type"].startswith("text/css")
+            assert css.headers["cache-control"] == "public, max-age=300"
             js = client.get("/app.js", headers={"Host": host})
             assert js.status_code == 200, js.text
             assert "localStorage.setItem" in js.text
             assert js.headers["content-type"].startswith("text/javascript")
+            assert js.headers["cache-control"] == "public, max-age=300"
             png = client.get("/assets/logo.png", headers={"Host": host})
             assert png.status_code == 200
             assert png.content == PNG_BYTES
             assert png.headers["content-type"] == "image/png"
+            assert (
+                png.headers["cache-control"]
+                == "public, max-age=31536000, immutable"
+            )
+
+
+def test_pwa_host_cache_headers_apply_to_preview_and_publish(
+    provider_configured: str,
+) -> None:
+    manifest = {
+        "name": "PWA 待办",
+        "short_name": "待办",
+        "start_url": "./",
+        "scope": "./",
+        "display": "standalone",
+        "theme_color": "#2b2620",
+        "background_color": "#f7f3ec",
+        "icons": [{"src": "./icons/icon-192.png", "sizes": "192x192"}],
+    }
+    icon_b64 = base64.b64encode(PNG_BYTES).decode("ascii")
+    pwa_files = [
+        {
+            "path": "index.html",
+            "encoding": "utf8",
+            "content": (
+                "<!doctype html><html><head>"
+                '<link rel="manifest" href="./manifest.webmanifest">'
+                '<link rel="stylesheet" href="./styles.css"></head>'
+                '<body><main>PWA</main><script src="./app.js"></script></body></html>'
+            ),
+        },
+        {
+            "path": "manifest.webmanifest",
+            "encoding": "utf8",
+            "content": json.dumps(manifest, ensure_ascii=False),
+        },
+        {
+            "path": "sw.js",
+            "encoding": "utf8",
+            "content": "self.addEventListener('fetch', () => {});\n",
+        },
+        {
+            "path": "service-worker.js",
+            "encoding": "utf8",
+            "content": "self.addEventListener('fetch', () => {});\n",
+        },
+        {"path": "styles.css", "encoding": "utf8", "content": "body{margin:0}\n"},
+        {
+            "path": "app.js",
+            "encoding": "utf8",
+            "content": "navigator.serviceWorker?.register('./sw.js');\n",
+        },
+        {"path": "icons/icon-192.png", "encoding": "base64", "content": icon_b64},
+        {
+            "path": "assets/app-abc123.js",
+            "encoding": "utf8",
+            "content": ASSET_SENTINEL,
+        },
+    ]
+    with TestClient(create_app()) as client:
+        project, headers, _cookie = bootstrap_project(client, name="PWA 缓存头")
+        project_id = project["id"]
+        version_id = insert_version(provider_configured, project_id, number=1)
+        insert_artifact(
+            provider_configured, project_id, version_id, files=pwa_files
+        )
+        preview = client.post(
+            f"/api/projects/{project_id}/versions/{version_id}/preview-link",
+            headers=headers,
+            json={"rotate": False},
+        )
+        assert preview.status_code == 200, preview.text
+        preview_host = f"pv-{preview.json()['preview_slug']}.{APP_DOMAIN}"
+        published = client.post(
+            f"/api/projects/{project_id}/publish",
+            headers=headers,
+            json={"version_id": version_id, "slug": "pwa-todo"},
+        )
+        assert published.status_code == 200, published.text
+        publish_host = f"pwa-todo.{APP_DOMAIN}"
+        client.cookies.clear()
+
+        for host in (preview_host, publish_host):
+            host_headers = {"Host": host}
+            index = client.get("/", headers=host_headers)
+            assert index.status_code == 200, index.text
+            assert index.headers["cache-control"] == "no-store"
+
+            manifest_response = client.get(
+                "/manifest.webmanifest", headers=host_headers
+            )
+            assert manifest_response.status_code == 200, manifest_response.text
+            assert manifest_response.headers["content-type"].startswith(
+                "application/manifest+json"
+            )
+            assert manifest_response.headers["cache-control"] == "no-cache"
+            assert manifest_response.json()["display"] == "standalone"
+
+            for sw_path in ("/sw.js", "/service-worker.js"):
+                sw = client.get(sw_path, headers=host_headers)
+                assert sw.status_code == 200, sw.text
+                assert sw.headers["content-type"].startswith("text/javascript")
+                assert sw.headers["cache-control"] == "no-cache"
+                assert "addEventListener" in sw.text
+
+            icon = client.get("/icons/icon-192.png", headers=host_headers)
+            assert icon.status_code == 200
+            assert icon.content == PNG_BYTES
+            assert icon.headers["content-type"] == "image/png"
+            assert icon.headers["cache-control"] == "public, max-age=300"
+
+            css = client.get("/styles.css", headers=host_headers)
+            assert css.status_code == 200
+            assert css.headers["cache-control"] == "public, max-age=300"
+
+            asset = client.get("/assets/app-abc123.js", headers=host_headers)
+            assert asset.status_code == 200
+            assert asset.headers["cache-control"] == (
+                "public, max-age=31536000, immutable"
+            )
 
 
 def test_preview_host_serves_dist_headers_and_caching(

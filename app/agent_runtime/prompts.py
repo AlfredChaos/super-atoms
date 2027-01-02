@@ -354,7 +354,24 @@ def _profile_dependency_policy(profile: dict[str, Any] | None = None) -> dict[st
             for dep in sorted(active["deps"]["allow"], key=lambda item: item["name"])
         },
     }
-    if active["build"].get("kind") == "static":
+    if isinstance(active.get("pwa"), dict):
+        pwa = active["pwa"]
+        payload["pwa"] = {
+            "manifest": pwa["manifest"],
+            "service_worker": pwa["service_worker"],
+            "display": pwa["display"],
+            "theme_color": pwa["theme_color"],
+            "background_color": pwa["background_color"],
+            "icons": [icon["src"] for icon in pwa["icons"]],
+        }
+        payload["notes"] = (
+            "L2 PWA 档位只支持纯静态 HTML/CSS/JS + manifest + service worker；"
+            f"必须保留 {pwa['manifest']} 与 {pwa['service_worker']}，在页面链接 manifest "
+            f"并在脚本中注册 ./{pwa['service_worker']}，离线壳缓存页面、manifest 与图标；"
+            "不支持 npm 依赖、package.json、后端/API 或 SSR；"
+            "图标由构建按 profile.pwa.icons 生成，可用 localStorage 或 /sdk.js atomsdb。"
+        )
+    elif active["build"].get("kind") == "static":
         payload["notes"] = (
             "L0 纯静态档位不支持 npm 依赖、package.json、后端/API 或 SSR；"
             "页面只使用静态 HTML/CSS/JS，可用 localStorage 或 /sdk.js atomsdb。"
@@ -385,7 +402,28 @@ def build_nova_instruction_prompt(
         "commands and do not attempt deployment or final verification.",
         f"Task:\n{task}",
     ]
-    if profile["build"].get("kind") == "static":
+    pwa = profile.get("pwa")
+    if isinstance(pwa, dict):
+        manifest = pwa["manifest"]
+        sw = pwa["service_worker"]
+        icons = "、".join(f"./{icon['src']}" for icon in pwa["icons"])
+        sections.append(
+            "L2 PWA 档位规则：只生成纯 HTML/CSS/JS（index.html + 本地相对路径引用的 CSS/JS 文件，"
+            "例如 ./styles.css、./app.js）。不要创建 package.json、npm 依赖、node_modules、"
+            "TypeScript/JSX/Vue 文件或任何后端/服务端/SSR 代码（如 server.py、requirements.txt、"
+            "Express、FastAPI）。必须保留 "
+            f"<link rel=\"manifest\" href=\"./{manifest}\"> 与 <meta name=\"theme-color\">，"
+            f"保留 {manifest}（name/short_name/start_url/scope/display/theme_color/"
+            f"background_color/icons 与 profile 一致）与 {sw}（离线壳在 install 时缓存 "
+            f"'./'、'./{profile['entry']}'、样式、脚本、manifest 与图标并 skipWaiting，"
+            "activate 时 clients.claim，fetch 只处理同源 GET，导航回退到 ./index.html，"
+            f"其余缓存优先）。在 app.js 中调用 navigator.serviceWorker.register('./{sw}')"
+            f"（需 window.isSecureContext）。图标（{icons}）由构建按 profile.pwa.icons 自动生成，"
+            "无需手写二进制文件。数据可用 localStorage，或按需用 "
+            "<script src=\"/sdk.js\"></script> 调用 window.atomsdb（get/set/remove/list/batch）；"
+            "/sdk.js 由平台宿主提供，不要创建 public/sdk.js。"
+        )
+    elif profile["build"].get("kind") == "static":
         sections.append(
             "L0 纯静态档位规则：只生成纯 HTML/CSS/JS（index.html + 本地相对路径引用的 CSS/JS 文件，"
             "例如 ./styles.css、./app.js）。不要创建 package.json、npm 依赖、node_modules、"

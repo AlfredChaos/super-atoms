@@ -279,6 +279,53 @@ def _nova_constraints(
     feedback: str | None = None, *, profile_id: str | None = None
 ) -> list[str]:
     profile = get_profile(profile_id) if profile_id else ACTIVE_PROFILE
+    pwa = profile.get("pwa")
+    if isinstance(pwa, dict):
+        limits = profile["limits"]
+        max_mb = max(1, int(limits["max_source_bytes"]) // (1024 * 1024))
+        entry = profile["entry"]
+        manifest = pwa["manifest"]
+        sw = pwa["service_worker"]
+        icons = ", ".join(f"./{icon['src']}" for icon in pwa["icons"])
+        constraints = [
+            "Work only through file tools in the draft tree.",
+            "Do not run shell commands or deploy.",
+            "Build a pure static L2 PWA HTML/CSS/JS app (no npm, no package.json, no build step).",
+            f"{entry} must reference local CSS/JS with relative paths (e.g. ./styles.css, "
+            f'./app.js), link the manifest with <link rel="manifest" href="./{manifest}">, '
+            "and keep window.isSecureContext service worker registration.",
+            f"Keep {manifest} (name, short_name, start_url, scope, display={pwa['display']}, "
+            f"theme_color={pwa['theme_color']}, background_color={pwa['background_color']}, "
+            f"icons {icons}) and {sw} with an offline shell cache (precache ./{entry}, CSS, JS, "
+            "manifest and icons; install addAll + skipWaiting; activate clients.claim; fetch only "
+            "same-origin GET, navigation falls back to cached index.html, otherwise cache-first).",
+            f"Register ./{sw} from app.js via navigator.serviceWorker.register('./{sw}'). "
+            "The build generates the PNG icons from profile.pwa.icons; do not add package.json "
+            "or binary icons to the draft.",
+            "No backend/API/SSR/server files (e.g. server.py, requirements.txt, Express, "
+            "FastAPI); backend capabilities need a later tier. Do not create package.json, "
+            "package-lock.json, node_modules, or TypeScript/JSX/Vue files. No external "
+            "network requests.",
+            'Persist data with localStorage, or optionally include <script src="/sdk.js">'
+            "</script> and use window.atomsdb (the platform host provides /sdk.js: do not "
+            'create public/sdk.js). Example: await window.atomsdb.set("todos:" + id, row); '
+            'const rows = await window.atomsdb.list("todos:").',
+            f"All files are UTF-8 text at relative paths (<={limits['max_files']} files, "
+            f"<={max_mb}MB total); entry file is {entry}; do not add node_modules/dist.",
+            "Keep the app compact: build the minimum reasonable file set; do not create "
+            "unnecessary modules, libraries, or abstractions.",
+            "Do not re-read files you just wrote or already read in this run; read only "
+            "files you need to change.",
+            "Write each file completely in one tool call when practical; avoid piecemeal "
+            "edits or rewrites.",
+            "Budget total tool calls to <=30; prefer finishing the implementation over "
+            "exhaustive reading or extra polish.",
+        ]
+        if feedback:
+            constraints.append(
+                "Previous attempt failed verification. Fix these problems:\n" + feedback
+            )
+        return constraints
     if profile["build"]["kind"] == "static":
         limits = profile["limits"]
         max_mb = max(1, int(limits["max_source_bytes"]) // (1024 * 1024))

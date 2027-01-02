@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001 - Chinese timeout message keeps its native punctuation.
 """CAP-10a PR2 (#192): build quotas, preflight, timeout and log truncation."""
 
 from __future__ import annotations
@@ -15,8 +16,9 @@ from test_w8_manual_edit import EDITED_APP_TSX, _setup_project, valid_files
 
 from app.core.config import reset_settings_cache
 from app.main import create_app
+from app.worker import sandbox as sandbox_module
 from app.worker import version_pipeline as vp
-from app.worker.sandbox import SandboxClient
+from app.worker.sandbox import SandboxClient, SandboxOutcome
 
 
 def _limits(monkeypatch: pytest.MonkeyPatch, **values: int) -> None:
@@ -38,7 +40,9 @@ def _seed_draft(db_url: str, project_id: str) -> str:
 
 
 def test_build_daily_active_and_queue_quotas(
-    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     with TestClient(create_app()) as client:
         setup = _setup_project(client, provider_configured)
@@ -63,7 +67,19 @@ def test_build_daily_active_and_queue_quotas(
         assert error["details"]["scope"] == "daily_builds"
         assert error["details"]["limit"] == 1 and error["details"]["used"] == 1
         assert error["details"]["retryable"] is True
-
+        quota_logs = [
+            record
+            for record in caplog.records
+            if getattr(record, "action", None) == "quota_rejected"
+        ]
+        assert any(
+            record.error_code == "build_quota_exceeded"
+            and record.quota_scope == "daily_builds"
+            and record.limit == 1
+            and record.used == 1
+            and record.project_id == pid1
+            for record in quota_logs
+        )
         v2 = _seed_draft(provider_configured, pid1)
         second = vp.build_version(version_id=v2, client=sandbox)
         assert second.status == "failed"
@@ -136,11 +152,16 @@ def test_build_daily_active_and_queue_quotas(
         assert queue_blocked.error["code"] == "build_quota_exceeded"
         assert queue_blocked.error["details"]["scope"] == "queue_full"
         assert queue_blocked.error["details"]["retryable"] is True
+        assert queue_blocked.error["details"]["limit"] == 1
+        assert queue_blocked.error["details"]["used"] == 2
+        assert queue_blocked.error["details"]["retry_after_seconds"] == 10
         assert len(sandbox.requests) == 3
 
 
 def test_build_preflight_storage_timeout_and_log_truncation(
-    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     with TestClient(create_app()) as client:
         body, _cookie = bootstrap_cookie(client)
@@ -180,6 +201,28 @@ def test_build_preflight_storage_timeout_and_log_truncation(
         assert rejected_big.error["details"]["field"] == "max_source_bytes"
         assert rejected_big.error["details"]["actual"] == 2_200_000
         assert len(sandbox.requests) == 0
+        assert any(
+            getattr(record, "action", None) == "quota_rejected"
+            and record.error_code == "source_limits_exceeded"
+            and record.quota_scope == "build_preflight"
+            for record in caplog.records
+        )
+
+        # Single file over max_source_file_bytes is also rejected before sandbox.
+        one_big = {"index.html": "x" * (2 * 1024 * 1024 + 1)}
+        v_one_big = query(
+            provider_configured,
+            "INSERT INTO versions(project_id, number, status, branch, source_type, summary, "
+            "files, entry_file, pages) VALUES (%s, 3, 'draft', 'main', 'chat', 'one big', "
+            "%s::jsonb, 'index.html', '[{\"path\": \"/\"}]'::jsonb) RETURNING id::text",
+            (project_id, json.dumps(one_big)),
+        )[0][0]
+        rejected_one_big = vp.build_version(version_id=v_one_big, client=sandbox)
+        assert rejected_one_big.status == "failed"
+        assert rejected_one_big.error["code"] == "source_limits_exceeded"
+        assert rejected_one_big.error["details"]["field"] == "max_source_file_bytes"
+        assert rejected_one_big.error["details"]["path"] == "index.html"
+        assert len(sandbox.requests) == 0
 
         # Storage preflight rejects before sandbox call (app quota tiny).
         v_storage = _seed_draft(provider_configured, project_id)
@@ -213,6 +256,7 @@ def test_build_preflight_storage_timeout_and_log_truncation(
         )
         assert timed_out.error["code"] == "timeout"
         assert timed_out.error["details"]["retryable"] is True
+        assert timed_out.duration_ms is not None and timed_out.duration_ms >= 0
 
         # Timeout cap from settings is propagated; oversized logs truncate to 20k chars.
         _limits(monkeypatch, QUOTA_APP_STORAGE_BYTES=0, QUOTA_BUILD_TIMEOUT_MS=1000)
@@ -227,7 +271,77 @@ def test_build_preflight_storage_timeout_and_log_truncation(
         assert built.log is not None and len(built.log) == 20000
         stored = query(
             provider_configured,
-            "SELECT char_length(log) FROM builds WHERE id = %s",
+            "SELECT char_length(log), duration_ms FROM builds WHERE id = %s",
             (built.build_id,),
-        )[0][0]
-        assert stored == 20000
+        )[0]
+        assert stored == (20000, 25)
+
+        # Oversized dist returned by the sandbox is rejected at persistence time.
+        v_dist = _seed_draft(provider_configured, project_id)
+        dist_sandbox = ScriptedSandbox()
+        dist_sandbox.default = lambda payload: SandboxOutcome(
+            status="passed",
+            build_status="passed",
+            duration_ms=9,
+            dist={
+                "files": [
+                    {
+                        "path": "index.html",
+                        "encoding": "utf8",
+                        "content": "x" * (10 * 1024 * 1024 + 1),
+                    }
+                ],
+                "file_count": 1,
+                "total_bytes": 1,
+            },
+            verify=passed_outcome(payload).verify,
+        )
+        dist_rejected = vp.build_version(version_id=v_dist, client=dist_sandbox)
+        assert dist_rejected.status == "failed"
+        assert dist_rejected.error["code"] == "limits_exceeded"
+        assert len(dist_sandbox.requests) == 1
+        assert (
+            query(
+                provider_configured,
+                "SELECT count(*) FROM artifacts WHERE version_id = %s",
+                (v_dist,),
+            )[0][0]
+            == 0
+        )
+
+        # Worker timeout outcome is persisted with duration and logged with error code.
+        v_timeout = _seed_draft(provider_configured, project_id)
+        timeout_sandbox = ScriptedSandbox()
+        timeout_sandbox.default = lambda payload: SandboxOutcome(
+            status="failed",
+            build_status="failed",
+            error={
+                "code": "timeout",
+                "message": "沙箱构建超时（worker 侧超时限制）",
+                "details": {"retryable": True},
+            },
+            duration_ms=37,
+        )
+        from app.worker import tasks
+
+        monkeypatch.setattr(
+            sandbox_module, "get_sandbox_client", lambda: timeout_sandbox
+        )
+        with caplog.at_level("INFO", logger="super_atoms.worker.tasks"):
+            task_result = tasks.build_version(None, v_timeout)
+        assert task_result.endswith(":failed")
+        row = query(
+            provider_configured,
+            "SELECT status, duration_ms, error->>'code' FROM builds WHERE version_id = %s "
+            "ORDER BY created_at DESC LIMIT 1",
+            (v_timeout,),
+        )[0]
+        assert row == ("failed", 37, "timeout")
+        build_log = next(
+            record
+            for record in caplog.records
+            if getattr(record, "action", None) == "build_version_completed"
+            and getattr(record, "version_id", None) == v_timeout
+        )
+        assert build_log.duration_ms == 37
+        assert build_log.error_code == "timeout"

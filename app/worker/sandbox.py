@@ -369,6 +369,7 @@ class SandboxClient:
                         "message": "沙箱构建超时（worker 侧超时限制）",
                         "details": {"retryable": True},
                     },
+                    duration_ms=int((time.monotonic() - started) * 1000),
                     http_status=None,
                     attempts=attempt,
                 )
@@ -385,6 +386,7 @@ class SandboxClient:
                         "internal_error",
                         f"沙箱调用失败：{exc.__class__.__name__}",
                     ),
+                    duration_ms=int((time.monotonic() - started) * 1000),
                     http_status=None,
                     attempts=attempt,
                 )

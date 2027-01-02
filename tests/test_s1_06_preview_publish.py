@@ -125,11 +125,13 @@ def test_preview_link_create_idempotent_rotate_disable_and_events(
         assert re.fullmatch(r"[0-9a-f]{16,}", body["preview_slug"])
         expected_url = f"https://pv-{body['preview_slug']}.{APP_DOMAIN}"
         assert body["preview_url"] == expected_url
+        assert body["preview_expires_at"] is not None
         assert set(body) == {
             "version_id",
             "preview_slug",
             "preview_url",
             "preview_enabled",
+            "preview_expires_at",
         }
 
         row = query(
@@ -146,6 +148,7 @@ def test_preview_link_create_idempotent_rotate_disable_and_events(
             "preview_slug": body["preview_slug"],
             "preview_url": expected_url,
             "preview_enabled": True,
+            "preview_expires_at": body["preview_expires_at"],
         }
         version_events = events_of(provider_configured, project_id, "version.updated")
         assert len(version_events) == 1
@@ -203,6 +206,7 @@ def test_preview_link_create_idempotent_rotate_disable_and_events(
             "preview_slug": rotated_body["preview_slug"],
             "preview_url": None,
             "preview_enabled": False,
+            "preview_expires_at": None,
         }
         version_events = events_of(provider_configured, project_id, "version.updated")
         assert version_events[-1]["payload"]["version"]["preview_url"] is None

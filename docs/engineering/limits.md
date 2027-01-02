@@ -1,9 +1,9 @@
 # 限流与限额设计（W7-PLATFORM）
 
-> **状态**：2026-12-28 实现并接入限流与 token 预算；**2027-01-02 新增 CAP-10a 资源配额与构建预检/并发/队列限制**（`app/domain/quotas.py`、`app/worker/version_pipeline.py`、`app/domain/{workspace,publishing,assets,versions}.py`），见 §9。
+> **状态**：2026-12-28 实现并接入限流与 token 预算；**2027-01-02 新增 CAP-10a 资源配额与构建预检/并发/队列限制**（`app/domain/quotas.py`、`app/worker/version_pipeline.py`、`app/domain/{workspace,publishing,assets,versions}.py`），见 §9；**同日新增 CAP-10b 保留与 GC**（`app/domain/retention.py`、`app/worker/always_on.py:retention_gc`、迁移 `0009_retention_gc`），见 §10。
 > **对应契约**：[docs/api/12-errors-enums-schemas.md](../api/12-errors-enums-schemas.md)、[observability.md](observability.md)。
-> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，owner 级与全站级每日 token 预算，以及 §9 的存储/数量/构建配额与构建前预检。
-> **全局配额与生命周期**：配额口径与默认值见 §9，设计演进见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；版本/资产/预览 GC 仍属 #187（未实现）。
+> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，owner 级与全站级每日 token 预算，§9 的存储/数量/构建配额与构建前预检，以及 §10 的版本/资产/预览/日志保留与 GC。
+> **全局配额与生命周期**：配额口径与默认值见 §9，保留/GC 口径见 §10；设计演进见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；版本/资产/预览 GC 已由 #187 实现。
 
 ## 1. 背景与约束
 
@@ -307,10 +307,91 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 **已知局限**：
 
-- 存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，大文件会重复计入历史版本。
+- 存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不会同步清理旧版本/资产（周期 GC 见 §10，删除/清空后 `storage_usage` 自动下降）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，大文件会重复计入历史版本。
 - **Nova 源文件覆盖先写后查**：Nova 运行后 `version_row.files = files`（`app/worker/version_pipeline.py`）不先调用 `check_storage_quota`，随后 `build_version` 预检会对包含新源文件的用量复查；若该次预检在更早的每日/活跃/队列限制处失败，超大草稿文件可能暂留库中（不生成 artifact、不再进入沙箱）。构建产物在 Phase 1 按 profile `max_dist_bytes` 保守预留，并在 Phase 3 写入前按项目 advisory → owner advisory 串行化、以 `新产物字节 − 现有 artifact 字节` 精确复查 `check_storage_quota(phase="build_artifact")`；`validate_dist` 上限与 `max_dist_bytes` 预留同时生效。
 - 队列深度用 `versions.status='draft'` 近似（含等待 HITL 的草稿），不是 Procrastinate 队列长度；接受该近似（不新增队列表/迁移），等待 HITL 的草稿也占用排队额度；排队中的任务不会自动重排，超限草稿由调用方重试。
-- 配额超限时不会自动清理旧版本/资产（GC 见 #187），`retry_hint` 提示可执行操作（删除无引用资产、unpublish、联系管理员调高配置）。
+- 配额超限时不会同步清理旧版本/资产（周期 GC 见 §10），`retry_hint` 提示可执行操作（删除无引用资产、unpublish、联系管理员调高配置）。
 - 没有 `/metrics` 导出；`quota_rejected` 日志与数据库用量查询是当前观测口径。
 
 **测试覆盖**：`tests/test_cap10a_quotas.py`（存储/项目/资产/版本/已发布应用数量配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、`set_default_project` vs upload、worker 完成 vs cancel、手动编辑 vs manual finalize、零存储配额并发上传计数、evaluate_manual_edit_version vs auto_name_project、set_default/publish/restore 三路并发、新 `Idempotency-Key` restore/手动编辑 vs set_default/create_project、follow-up drain vs publish、中文提示可执行性）、`tests/test_cap10a_build_lifecycle.py`（每日构建/活跃构建/队列上限与 `retry_after_seconds`、API 429 + `Retry-After`、`quota_rejected` 日志与用量字段、owner 隔离、构建前单文件/文件数/总大小/存储预检不调用沙箱、并发构建 Phase 3 存储预留串行化与 `build_artifact` 拒绝不写 artifact、超大 dist 拒绝、worker 超时错误 `retryable` 与 `duration_ms` 持久化/日志、超时封顶与日志截断到 20,000 字符）、`builder_sandbox/scripts/run-tests.mjs`（success/failure 后临时目录即时清理、timeout 强杀、并发 503 与超时、客户端断开清理、最终无残留目录）。
+
+## 10. 保留与垃圾回收（CAP-10b, #187）
+
+实现：`app/domain/retention.py`（`run_retention_gc`、`cleanup_project`、`restore_deleted_version`、`set_version_pinned`）；周期任务 `app/worker/always_on.py:retention_gc`（Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）；迁移 `alembic/versions/0009_retention_gc.py` 为 `versions` 新增 `pinned`、`deleted_at`、`preview_expires_at`（含 downgrade）。
+
+**配置（`app/core/config.py:Settings`，大写 env 同名；`.env.example` 与 `deploy/k8s/configmap.yaml` 已补齐）**：
+
+| 环境变量 | 默认 | 作用域 / 语义 |
+|---|---|---|
+| `RETENTION_VERSION_KEEP_COUNT` | 20 | 每个项目保留最近 N 个 `verified` 版本（按 `number DESC`；超出集合的软删；`0` 关闭数量保留） |
+| `RETENTION_TRASH_DAYS` | 7 | 回收站保留天数，到期物理删除版本行并级联 `artifacts`/`builds`/`version_assets`（`0` = 下次 GC 即清理） |
+| `RETENTION_DRAFT_TTL_DAYS` | 7 | `draft`/`failed` 版本超过该天数软删；跳过有 `pending/running` build 或活跃 Ticket 的版本（`0` 关闭） |
+| `RETENTION_ASSET_TTL_DAYS` | 7 | 资产 `created_at` 超过该天数后进入 GC：无引用删除，published/pinned 引用只归档（`0` 关闭资产 GC） |
+| `RETENTION_BUILD_LOG_TTL_DAYS` | 30 | `builds.log` 到期置 NULL 释放存储；`builds` 行与 `error` 保留（`0` 关闭） |
+| `RETENTION_PREVIEW_TTL_DAYS` | 7 | 预览链接 TTL（`0` = 永不过期） |
+| `RETENTION_ORPHAN_FILE_TTL_DAYS` | 7 | `DATA_DIR/assets` 中无引用且 mtime 超过该天数的文件删除（`0` 关闭扫描） |
+| `RETENTION_TEMP_TTL_DAYS` | 1 | `DATA_DIR/drafts` 中非 live 版本目录超过该天数删除（`0` 关闭扫描） |
+| `RETENTION_BATCH_LIMIT` | 500 | 单项目每阶段单次 GC 处理上限；剩余下周期继续 |
+
+**版本保留与回收站**：
+
+- 保护集合：`projects.published_version_id`（当前已发布）、`projects.head_version_id`、所有 `conversations.current_version_id`、`versions.pinned=true`。它们永不因数量清理/回收站到期被物理删除。
+- 软删：超出最近 N 个 `verified`（`deleted_at IS NULL` 集合排序）且不在保护集合的版本，或超过 `RETENTION_DRAFT_TTL_DAYS` 的 `draft`/`failed` 版本，置 `deleted_at=now`、`preview_enabled=false`、`preview_expires_at=NULL`（保留 `preview_slug` 供恢复后重新启用），并删除 `DATA_DIR/drafts/<version_id>` 临时目录。软删版本从版本列表/树/详情/文件/差异/发布/恢复/画布派生边/概览/命名/评测目标等读取路径排除；软删阶段数据仍在，不减少 `storage_usage`。
+- 物理清理：`deleted_at <= now - RETENTION_TRASH_DAYS` 且不在保护集合、非 pinned 的版本 → 删除关联 `version`/`preview` 画布节点，删除版本行（PostgreSQL 级联 `builds`、`artifacts`、`version_assets`），删除草稿临时目录。释放源文件 + artifacts + builds/log 存储；`storage_usage` 自动下降。
+- 服务层恢复/置顶：`restore_deleted_version(session, project=..., version_id=...)` 清空 `deleted_at`（回收站到期前有效，幂等）；`set_version_pinned(session, project=..., version=..., pinned=True)` 置顶保护。两者目前仅服务层函数，无 API/UI。
+- 幂等：重复执行同一时间点 GC 计数为 0、`bytes_freed=0`、无报错；每阶段失败记录后继续其它资源，下次 GC 重试。
+
+**资产 GC**：
+
+- 引用判定：`version_assets`（包含回收站中的版本，避免破坏 FK/恢复）、`message_attachments`、`project_id` 内 `canvas_items(item_type='asset')`。任一存在即视为被引用。
+- `created_at` 超过 `RETENTION_ASSET_TTL_DAYS` 的资产：
+  - 无引用且无 `queued/running` `asset_jobs` → 调用 `AssetStore.delete_asset` 删除 `DATA_DIR/assets/<project>/<asset>` 目录，删 `asset.updated`（`deleted=true`）事件与 `assets` 行；释放存储（`assets.bytes`）。
+  - 被 `published_version_id` 或 `pinned=true` 版本引用 → **永不物理删除**；首次到期置 `status='archived'`、`archived_at=now`、写 `asset.updated`；之后 GC 保持 archived 并计入 `assets_protected`。
+  - 被其它版本（草稿/回收站）、消息附件或画布节点引用 → 跳过并计入 `assets_protected`。
+  - 有 `queued/running` `asset_jobs` → 跳过并计入 `assets_skipped`。
+- 文件删除失败（`OSError`/`AssetStoreError`）不删数据库行，记 `gc_item_failed` / `asset_file_delete` failure，下个周期重试；文件已不存在视为成功并清理行。
+
+**构建日志 / 产物 / 预览快照 / 孤儿文件与临时目录**：
+
+- 构建产物 = `artifacts` 行，随版本回收站物理清理级联删除；失败/草稿版本的 artifacts 随草稿 TTL 软删 → 回收站到期物理清理释放存储。
+- 构建日志 = `builds.log`，超过 `RETENTION_BUILD_LOG_TTL_DAYS` 置 NULL；测试/发布状态 `builds.error` 保留。
+- 预览快照 = 版本 `artifacts.files`（无独立文件快照/目录）；随版本保留/回收站与项目清理回收；过期预览链接不删除版本 artifact，仅 Host 拒绝访问（见下）。
+- 孤儿文件：扫描 `DATA_DIR/assets/<project>/<asset>/*` 中不在 `assets.storage_key` / 缩略图 key 集合内且 mtime 超过 `RETENTION_ORPHAN_FILE_TTL_DAYS` 的文件（含 `.upload-*` 残留）删除并清理空目录；owner 作用域只扫描该 owner 的项目目录，全局 GC 扫描全部。
+- 临时目录：`DATA_DIR/drafts/<version_id>` 软删/物理清理时删除；另有 `RETENTION_TEMP_TTL_DAYS` 扫描删除非 live 版本目录（owner 作用域仅限属于该 owner 的版本目录，无法归属的孤儿目录由全局 GC 清理）。builder-sandbox 的 `/tmp/build/build-*` 每次请求 `finally` 清理是既有行为；进程被 SIGKILL 的残留随容器/节点临时目录回收（见已知局限）。
+
+**预览链接 TTL**：
+
+- `versions.preview_expires_at` 由 `POST .../preview-link` 在首次生成、`rotate=true`、从禁用重新启用、或已过期后重新调用时设为 `now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL 永不过期）；已启用、未过期且未 rotate 时幂等返回同一响应且不刷新 TTL。`DELETE .../preview-link` 置 `preview_enabled=false`、`preview_expires_at=NULL`，保留 `preview_slug`。迁移前已存在且未重新调用 `preview-link` 的旧预览链接 `preview_expires_at=NULL`，按永不过期兼容处理直到下次生成/轮换/关闭。
+- 过期预览访问（`pv-<slug>` 静态路径、`/sdk.js`、`/api/apps/pv-<slug>/*`）返回 **410 `preview_expired`**，`details={expired_at, hint:"regenerate_preview_link_or_republish"}`，message 提示重新生成预览链接或重新发布；已发布 `<slug>` 不受预览 TTL 影响。
+- `preview_url`（VersionSummary/版本事件/preview 卡片）在过期、禁用、非 verified 或已软删时为 `null`；`preview_expires_at` 仍返回以便客户端提示续期。`preview.updated` 事件 payload 增加 `preview_expires_at`；VersionSummary 增加 `pinned`、`preview_expires_at`。
+
+**项目清理钩子（服务层，不新增 UI/API）**：
+
+`cleanup_project(session, project, mode="archive" | "delete")`（`app/domain/retention.py`，供 #125 项目删除/归档接口调用）：
+
+- `archive`：所有版本撤销预览（`preview_enabled=false`、`preview_slug=NULL`、`preview_expires_at=NULL`）并下线发布（`published_version_id=NULL`；保留 slug/published_at 作为审计）；保留版本/artifacts/builds/assets 只读数据。L3/L4 运行实例停止随 #188 实现。
+- `delete`：在 `archive` 基础上删除全部版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、`conversations.current_version_id` 与 `projects.head_version_id` 置空，并删除资产文件与 `assets` 行（级联 `asset_jobs`/`message_attachments`）；不删除 `projects` 行本身（由调用方/未来删除接口负责）。重复调用幂等（第二次计数 0）。
+- 返回 `{mode, project_id, previews_revoked, unpublished, versions_deleted, artifacts_deleted, builds_deleted, assets_deleted, canvas_items_deleted, temp_dirs_deleted, bytes_freed, failed, failures}`；写 `action=project_cleanup_completed` 日志。
+
+**锁序与事务**：
+
+- `run_retention_gc` 是纯删除/释放路径（不增加 owner 配额）：每个项目先取项目 advisory（`lock_project`）再做版本/构建日志/资产行写入或删除，不取 owner advisory；这样单事务处理多个项目时不会出现“持有项目 A 的 owner advisory 再等待项目 B advisory”与并发写事务成环。删除只会降低 `storage_usage`，并发配额读取即使看到旧值也只会偏保守。
+- `cleanup_project`、`restore_deleted_version`、`set_version_pinned` 针对单个项目按全局锁序取项目 advisory（`lock_project`）→ owner advisory（`lock_quota_owner`）后才写；项目清理钩子先刷新 `conversations` 行再刷新/删除 `versions` 行，之后才更新/锁定 `projects` 行（行锁顺序 `conversations` → `versions` → `projects`），`delete` 模式在锁定 `projects` 行后才删除 `assets` 行（与显式 `delete_asset` 的项目行 → 资产行顺序一致），避免与现有写路径成环。不改变 CAP-10a 的幂等 → 会话 → 项目 → owner 锁序。
+- 每个项目阶段及单条失败资源使用 savepoint 隔离；单条失败不阻塞同批其它资源；异常记录到 `failures` 与日志，下次周期重试。`RETENTION_BATCH_LIMIT` 限制单项目单阶段处理量。
+- owner 作用域（`owner_token_hash`）只查询/修改该 owner 的项目、版本、资产、构建、孤儿文件与草稿目录；不触碰其他 owner 数据。
+
+**可观测**：
+
+- 结构化日志：`action=retention_gc_completed`（`projects_scanned`、`versions_soft_deleted`、`versions_purged`、`artifacts_purged`、`builds_purged`、`build_logs_cleared`、`assets_archived`、`assets_deleted`、`orphan_files_deleted`、`temp_dirs_deleted`、`bytes_freed`、`failed_count`）；单条失败 `action=gc_item_failed`（`stage` ∈ `asset_file_delete`/`asset_gc_delete`/`asset_gc_archive`/`version_purge`/`orphan_file_delete`/`temp_dir_delete`/`project_retention` 等，`project_id`、`error`）；项目钩子 `action=project_cleanup_completed`。不记录 owner Cookie、密钥或文件内容。
+- 存储/配额释放口径与 §9 完全一致（`storage_usage`：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节 + `builds.log` 字节）；GC 后上传/手动编辑等配额校验立即使用新用量。未新增 `gc_runs` 表或 `/metrics` 导出。
+
+**已知局限**：
+
+- 回收站恢复/置顶只有服务层函数，无 API/UI（版本列表/详情隐藏已软删版本）；版本删除/项目删除/归档接口仍属 #125。
+- 资产 GC 为单阶段直接物理删除（无独立资产回收站/误删恢复期；已归档的引用资产永久保留）。引用判定不含 `assets.meta` 中的任意自由引用；若未来出现新的资产引用表需同步更新 `_gc_assets`。
+- 预览过期不自动删除版本 artifact（版本仍可发布/恢复）；过期预览记录保留直到重新生成/关闭/版本清理。无独立预览快照存储，预览快照即版本 artifact。
+- 孤儿扫描只覆盖 `DATA_DIR/assets` 与 `DATA_DIR/drafts`，不扫描数据库/其他卷；资产缩略图/临时文件仍不计入 §9 `storage_usage`（但会被孤儿扫描按文件 TTL 删除）。
+- builder-sandbox 崩溃残留 `/tmp/build/build-*` 依赖其容器/节点临时目录回收；worker 周期任务不跨 Pod 清理沙箱本地文件系统。
+- 大量历史数据按 `RETENTION_BATCH_LIMIT` 分批，可能需要多个周期清理完；无 `/metrics` 导出，观测依赖结构化日志与返回值。
+
+**测试覆盖**：`tests/test_cap10b_retention_gc.py`（版本保留 N±1 边界、published/head/pinned 保护、软删隐藏与回收站 7 天物理清理及 artifact/build 级联释放、草稿/失败 TTL 与构建中保护、`restore_deleted_version`/`set_version_pinned`、资产无引用超 TTL 删除、published/pinned 引用只归档不物理删除、草稿/画布引用保护、活跃 job 跳过、owner 隔离、CAP-10a 存储配额释放、预览 TTL 到期 410 `preview_expired`/刷新/轮换/发布链接不受影响、构建日志 TTL、孤儿文件与草稿临时目录清理、项目清理钩子 `archive`/`delete` 与幂等、失败 `gc_item_failed` 可观测与重试、`retention_gc` 周期任务注册与执行）。

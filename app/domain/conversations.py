@@ -282,6 +282,7 @@ def patch_conversation(
                     select(Version).where(
                         Version.id == parsed,
                         Version.project_id == conversation.project_id,
+                        Version.deleted_at.is_(None),
                     )
                 )
             else:

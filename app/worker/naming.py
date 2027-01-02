@@ -125,7 +125,9 @@ def _build_context(
     if goals:
         context["requests"] = goals
 
-    versions_query = select(Version).where(Version.project_id == project.id)
+    versions_query = select(Version).where(
+        Version.project_id == project.id, Version.deleted_at.is_(None)
+    )
     if conversation is not None:
         versions_query = versions_query.where(Version.conversation_id == conversation.id)
     versions = session.scalars(

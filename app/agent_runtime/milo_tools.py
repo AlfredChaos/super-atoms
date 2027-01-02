@@ -856,6 +856,7 @@ def get_version(version_id: str) -> dict[str, Any]:
                 .where(
                     Version.id == parsed,
                     Project.owner_token_hash == ctx.owner_token_hash,
+                    Version.deleted_at.is_(None),
                 )
             )
             if version is None:

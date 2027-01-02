@@ -213,7 +213,7 @@ def build_project_overview(
     versions = list(
         session.scalars(
             select(Version)
-            .where(Version.project_id == project.id)
+            .where(Version.project_id == project.id, Version.deleted_at.is_(None))
             .order_by(Version.number.asc())
             .limit(100)
         ).all()
@@ -224,7 +224,12 @@ def build_project_overview(
             (item for item in versions if item.id == project.head_version_id), None
         )
         if version is None:
-            version = session.get(Version, project.head_version_id)
+            version = session.scalar(
+                select(Version).where(
+                    Version.id == project.head_version_id,
+                    Version.deleted_at.is_(None),
+                )
+            )
         if version is not None:
             head_version = {
                 "id": str(version.id),
@@ -431,7 +436,7 @@ def count_project_versions(session: Session, project_id: Any) -> int:
         session.scalar(
             select(func.count())
             .select_from(Version)
-            .where(Version.project_id == project_id)
+            .where(Version.project_id == project_id, Version.deleted_at.is_(None))
         )
         or 0
     )

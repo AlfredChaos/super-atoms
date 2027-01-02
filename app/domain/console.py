@@ -332,7 +332,7 @@ def ticket_detail(session: Session, ticket: Ticket) -> dict[str, Any]:
     versions = list(
         session.scalars(
             select(Version)
-            .where(Version.ticket_id == ticket.id)
+            .where(Version.ticket_id == ticket.id, Version.deleted_at.is_(None))
             .order_by(Version.number.asc())
         ).all()
     )

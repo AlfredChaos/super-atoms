@@ -834,6 +834,8 @@ class Version(Base):
         ),
         Index("ix_versions_project_number", "project_id", "number"),
         Index("ix_versions_project_branch", "project_id", "branch"),
+        Index("ix_versions_project_deleted_at", "project_id", "deleted_at"),
+        Index("ix_versions_project_pinned", "project_id", "pinned"),
     )
 
     id: Mapped[uuid.UUID] = _uuid_pk()
@@ -873,6 +875,13 @@ class Version(Base):
     preview_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=sa_text("true")
     )
+    preview_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    pinned: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=sa_text("false")
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()

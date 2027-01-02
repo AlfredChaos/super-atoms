@@ -1566,7 +1566,11 @@ def use_asset_in_version(
     if version_id is None:
         raise AppError("version_not_found", "No active draft version for this run", status_code=404)
     version = session.scalar(
-        select(Version).where(Version.id == version_id, Version.project_id == project_id)
+        select(Version).where(
+            Version.id == version_id,
+            Version.project_id == project_id,
+            Version.deleted_at.is_(None),
+        )
     )
     if version is None:
         raise AppError("version_not_found", "Version not found", status_code=404)

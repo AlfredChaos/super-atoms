@@ -322,7 +322,11 @@ def _validate_version_for_run(
     version = session.scalar(
         select(Version)
         .join(Project, Project.id == Version.project_id)
-        .where(Version.id == parsed, Project.owner_token_hash == owner_token_hash)
+        .where(
+            Version.id == parsed,
+            Project.owner_token_hash == owner_token_hash,
+            Version.deleted_at.is_(None),
+        )
     )
     if version is None:
         raise AppError("version_not_found", "Version not found", status_code=404)

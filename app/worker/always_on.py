@@ -206,6 +206,19 @@ def dispatch_outbox_once(*, limit: int = 100) -> dict[str, Any]:
     return {"dispatched": len(ids), "ids": ids}
 
 
+def retention_gc_once(
+    *,
+    owner_token_hash: str | None = None,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Run one retention/GC pass (CAP-10b, docs/engineering/limits.md §10)."""
+    from app.core.db import session_scope
+    from app.domain.retention import run_retention_gc
+
+    with session_scope() as session:
+        return run_retention_gc(session, owner_token_hash=owner_token_hash, now=now)
+
+
 def look_around_project(project_id: str) -> dict[str, Any]:
     from app.core.db import session_scope
     from app.domain.ids import parse_uuid
@@ -330,6 +343,18 @@ def dispatch_outbox_task(context: JobContext) -> dict[str, Any]:
     return outcome
 
 
+@app.task(name="retention_gc", pass_context=True)
+def retention_gc(context: JobContext) -> dict[str, Any]:
+    outcome = retention_gc_once()
+    log_outcome = dict(outcome)
+    log_outcome["failures"] = len(outcome.get("failures") or [])
+    logger.info(
+        "retention_gc completed",
+        extra=_log_extra("retention_gc_completed", context, log_outcome),
+    )
+    return outcome
+
+
 @app.task(name="look_around", pass_context=True)
 def look_around_task(context: JobContext, project_id: str) -> dict[str, Any]:
     outcome = look_around_project(project_id)
@@ -368,6 +393,13 @@ def dispatch_outbox_periodic(context: JobContext, timestamp: int) -> dict[str, A
     return dispatch_outbox_task(context)
 
 
+@app.periodic(cron="17 * * * *", periodic_id="retention_gc")
+@app.task(name="retention_gc_periodic", pass_context=True)
+def retention_gc_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
+    del timestamp
+    return retention_gc(context)
+
+
 @app.periodic(cron="0 9 * * *", periodic_id="look_around_scan")
 @app.task(name="look_around_scan_periodic", pass_context=True)
 def look_around_scan_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
@@ -398,6 +430,12 @@ def enqueue_dispatch_outbox() -> int | None:
     return _defer(dispatch_outbox_task, "dispatch_outbox")
 
 
+def enqueue_retention_gc() -> int | None:
+    from app.worker.tasks import _defer
+
+    return _defer(retention_gc, "retention_gc")
+
+
 def enqueue_look_around(project_id: str) -> int | None:
     from app.worker.tasks import _defer
 
@@ -410,6 +448,7 @@ __all__ = [
     "dispatch_outbox_task",
     "enqueue_dispatch_outbox",
     "enqueue_look_around",
+    "enqueue_retention_gc",
     "enqueue_schedule_scan",
     "enqueue_watchdog_tick",
     "look_around_all",
@@ -419,6 +458,9 @@ __all__ = [
     "recover_stalled_jobs",
     "recover_stalled_jobs_once",
     "recover_stalled_jobs_periodic",
+    "retention_gc",
+    "retention_gc_once",
+    "retention_gc_periodic",
     "schedule_scan",
     "schedule_scan_once",
     "watchdog_tick",

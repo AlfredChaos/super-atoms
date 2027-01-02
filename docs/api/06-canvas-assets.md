@@ -202,6 +202,16 @@ Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Leng
 - 若未被引用：删除资产存储文件与元数据，并删除对应 `canvas_items`（节点消失）；**200** `{"id":"as_...","status":"deleted"}`。
 - 删除画布节点（`DELETE /canvas/nodes/{id}`）与资产删除无关；删除节点不删资产（ADR-0007）。
 
+### 资产自动 GC（CAP-10b）
+
+周期任务 `retention_gc`（`app/domain/retention.py`，配置见 [`../engineering/limits.md`](../engineering/limits.md) §10）对 `created_at` 超过 `RETENTION_ASSET_TTL_DAYS`（默认 7 天）的资产执行：
+
+- **无引用**（无任何 `version_assets` 行——含回收站版本、无 `message_attachments`、无画布 `item_type=asset` 节点）且无 `queued/running` `asset_jobs`：删除 `DATA_DIR/assets/<project>/<asset>` 文件与缩略图目录、删除 `assets` 行并写 `asset.updated`（`deleted=true`），释放存储配额（`storage_usage` 自动下降）。
+- **被已发布版本（`projects.published_version_id`）或 `pinned=true` 版本引用**：**永不物理删除**；到期后仅置 `status=archived`、`archived_at=now()` 并写 `asset.updated`，文件保留可读（沿用显式删除的归档语义）。
+- **被其它版本（草稿/回收站）、消息附件或画布节点引用**，或存在活跃 `queued/running` job：跳过（受保护），不归档不删除。
+- 文件删除失败（`OSError`/`AssetStoreError`）时保留资产行，写结构化日志 `action=gc_item_failed`、`stage=asset_file_delete`，并返回在 GC 的 `failures` 中，下个周期重试；重复 GC 幂等。
+- `DATA_DIR/assets` 中不被任何 `storage_key`/缩略图引用且 mtime 超过 `RETENTION_ORPHAN_FILE_TTL_DAYS` 的孤儿文件（含 `.upload-*` 残留）会被同一周期任务清理；`DELETE /api/assets/{asset_id}` 的显式删除/归档行为保持不变。
+
 ### `POST /api/projects/{project_id}/assets/generate`
 
 owner 直接触发 AIGC 生成（不需要 Agent；工具调用路径走 Agent grant，见 04/07）。

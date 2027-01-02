@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import secrets
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import select
@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.domain.events import append_event
-from app.domain.host import app_url, preview_url_for_version
+from app.domain.host import app_url, preview_is_expired, preview_url_for_version
 from app.domain.ids import parse_uuid
 from app.domain.models import Project, Version
 from app.domain.quotas import (
@@ -110,6 +110,7 @@ def _emit_preview_events(session: Session, version: Version, settings: Settings)
             "preview_slug": version.preview_slug,
             "preview_url": preview_url_for_version(version, settings),
             "preview_enabled": bool(version.preview_enabled),
+            "preview_expires_at": iso(version.preview_expires_at),
         },
     )
     append_event(
@@ -122,6 +123,11 @@ def _emit_preview_events(session: Session, version: Version, settings: Settings)
     )
 
 
+def _preview_expiry(settings: Settings, now: datetime) -> datetime | None:
+    days = max(0, int(settings.retention_preview_ttl_days))
+    return now + timedelta(days=days) if days > 0 else None
+
+
 def enable_preview_link(
     session: Session,
     version: Version,
@@ -129,30 +135,42 @@ def enable_preview_link(
     rotate: bool,
     settings: Settings,
 ) -> Version:
-    """Create, rotate or re-enable a preview link; idempotent when already enabled."""
+    """Create, rotate or re-enable a preview link; refreshes an expired link."""
     version = _lock_version(session, version)
+    if version.deleted_at is not None:
+        raise AppError("version_not_found", "Version not found", status_code=404)
     if version.status != "verified":
         raise AppError(
             "version_not_verified",
             "Only verified versions can have a preview link",
             status_code=409,
         )
+    now = datetime.now(UTC)
+    expires_at = _preview_expiry(settings, now)
     if rotate or version.preview_slug is None:
         version.preview_slug = _generate_preview_slug(
             session, previous=version.preview_slug
         )
         version.preview_enabled = True
-        version.updated_at = datetime.now(UTC)
+        version.preview_expires_at = expires_at
+        version.updated_at = now
         session.flush()
         _emit_preview_events(session, version, settings)
         return version
     if not version.preview_enabled:
         version.preview_enabled = True
-        version.updated_at = datetime.now(UTC)
+        version.preview_expires_at = expires_at
+        version.updated_at = now
         session.flush()
         _emit_preview_events(session, version, settings)
         return version
-    # Already enabled and not rotating: return the same link without new events.
+    if preview_is_expired(version, now):
+        version.preview_expires_at = expires_at
+        version.updated_at = now
+        session.flush()
+        _emit_preview_events(session, version, settings)
+        return version
+    # Already enabled, unexpired and not rotating: return the same link unchanged.
     return version
 
 
@@ -167,6 +185,7 @@ def disable_preview_link(
     if not version.preview_enabled:
         return version
     version.preview_enabled = False
+    version.preview_expires_at = None
     version.updated_at = datetime.now(UTC)
     session.flush()
     _emit_preview_events(session, version, settings)
@@ -182,7 +201,11 @@ def latest_verified_version_id(
     """Newest verified version: highest number, then newest created_at/id."""
     return session.scalar(
         select(Version.id)
-        .where(Version.project_id == project_id, Version.status == "verified")
+        .where(
+            Version.project_id == project_id,
+            Version.status == "verified",
+            Version.deleted_at.is_(None),
+        )
         .order_by(Version.number.desc(), Version.created_at.desc(), Version.id.desc())
         .limit(1)
     )
@@ -252,7 +275,11 @@ def _select_publish_version(
         if parsed is None:
             raise AppError("version_not_found", "Version not found", status_code=404)
         version = session.get(Version, parsed)
-        if version is None or version.project_id != project.id:
+        if (
+            version is None
+            or version.project_id != project.id
+            or version.deleted_at is not None
+        ):
             raise AppError("version_not_found", "Version not found", status_code=404)
         if version.status != "verified":
             raise AppError(
@@ -270,7 +297,11 @@ def _select_publish_version(
             "version_not_found", "No verified version available to publish", status_code=404
         )
     version = session.get(Version, candidate_id)
-    if version is None or version.project_id != project.id:
+    if (
+        version is None
+        or version.project_id != project.id
+        or version.deleted_at is not None
+    ):
         raise AppError("version_not_found", "Version not found", status_code=404)
     if version.status != "verified":
         raise AppError(

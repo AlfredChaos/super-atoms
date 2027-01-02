@@ -42,6 +42,8 @@ SUMMARY_KEYS = {
     "preview_slug",
     "preview_url",
     "preview_enabled",
+    "preview_expires_at",
+    "pinned",
     "created_at",
     "verified_at",
 }

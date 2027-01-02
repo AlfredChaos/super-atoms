@@ -6,7 +6,7 @@
 
 | Host | 校验条件 | 行为 |
 |---|---|---|
-| `pv-<preview_slug>.example.com` | 存在 `versions.preview_slug=<preview_slug>`、`status=verified`、`preview_enabled=true` | 返回该版本 dist；`namespace = pv-<preview_slug>`；关闭/轮换预览后 404 |
+| `pv-<preview_slug>.example.com` | 存在 `versions.preview_slug=<preview_slug>`、`status=verified`、`preview_enabled=true`、`deleted_at IS NULL` 且预览未过期（`preview_expires_at IS NULL` 或 `> now`） | 返回该版本 dist；`namespace = pv-<preview_slug>`；关闭/轮换预览后 404；超过 `RETENTION_PREVIEW_TTL_DAYS`（默认 7 天）返回 **410 `preview_expired`**（`details.expired_at`、`details.hint=regenerate_preview_link_or_republish`，message 提示重新生成或重新发布；静态路径、`/sdk.js` 与 `/api/apps/pv-*` 同样 410）；重新调用 `preview-link` 续期/轮换后恢复 |
 | `<slug>.example.com` | 存在 `projects.slug=<slug>` 且 `published_version_id` 非空 | 返回 `published_version_id` 的 dist；`namespace = <slug>`；未发布/下线后 404 |
 | `super-atoms.example.com` | 工作台 | `/api/*`、`/health/*`、工作台 SPA；**不服务** `/api/apps/*` 应用数据（按 namespace Host 校验，返回 404 `namespace_host_mismatch`） |
 
@@ -28,7 +28,7 @@
 - 应用 Host **不设置** `sa_owner` Cookie；不开启 CORS；请求 `/api/projects/*` 等 owner API 因无 Cookie 返回 401（且应用域看不到工作台 Cookie）。
 - `/sdk.js` 在应用 Host 上提供（`Content-Type: application/javascript`），由构建产物 `index.html` 引用或用户自行引入；见 §3。
 
-**资源校验**：发布/预览 dist 来自该版本的 `artifacts`；版本文件树中的媒体资产在构建时已烘焙进 dist（`version_assets`），应用运行时不需要 owner 资产 API/Cookie。
+**资源校验**：发布/预览 dist 来自该版本的 `artifacts`；版本文件树中的媒体资产在构建时已烘焙进 dist（`version_assets`），应用运行时不需要 owner 资产 API/Cookie。预览 TTL 到期只影响 `pv-*` Host，不影响已发布 `<slug>`（已发布版本 ptr 为空或非该版本时 404 `app_not_found`）。
 
 ## 2. 应用数据 API（atomsdb 后端）
 

@@ -139,9 +139,9 @@ Milo 在显式 `chat` / `home` 消息的对话轮中可调用 24 个系统工具
 | type | `data` 关键字段 | 触发 |
 |---|---|---|
 | `version.created` | `version`（Version 摘要：id/number/status/branch/parent/summary） | 新版本草稿或恢复产生 |
-| `version.updated` | `version`（status/verified_at/eval_score/preview 状态） | 构建/验证推进、失败、preview 变更 |
+| `version.updated` | `version`（status/verified_at/eval_score/preview 状态/pinned/preview_expires_at） | 构建/验证推进、失败、preview 变更 |
 | `version.restored` | `version`（含 `restored_from_version_id`、`conversation_id`） | restore 成功 |
-| `preview.updated` | `version_id`, `preview_slug`, `preview_url`, `preview_enabled` | preview-link 生成/轮换/关闭 |
+| `preview.updated` | `version_id`, `preview_slug`, `preview_url`, `preview_enabled`, `preview_expires_at` | preview-link 生成/轮换/关闭/过期后续期（TTL 见 [05](05-versions-preview-publish.md) 与 [limits §10](../engineering/limits.md)） |
 | `build.updated` | `version_id`, `build_id`, `status(pending/running/passed/failed)`, `error?` | 构建开始/结束 |
 | `publish.updated` | `project_id`, `published_version_id`, `published_url`, `published_entry_route`, `published_at`, `slug` | publish/unpublish 成功 |
 

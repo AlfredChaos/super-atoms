@@ -29,6 +29,7 @@ from app.domain.publishing import (
     publish_status,
     unpublish_project,
 )
+from app.domain.serialize import iso
 
 router = APIRouter(tags=["publish"])
 
@@ -48,7 +49,9 @@ def _get_project_version_or_404(
         raise AppError("version_not_found", "Version not found", status_code=404)
     version = session.scalar(
         select(Version).where(
-            Version.id == parsed, Version.project_id == project.id
+            Version.id == parsed,
+            Version.project_id == project.id,
+            Version.deleted_at.is_(None),
         )
     )
     if version is None:
@@ -95,6 +98,7 @@ def create_preview_link(
         "preview_slug": version.preview_slug,
         "preview_url": app_url(settings, f"pv-{version.preview_slug}"),
         "preview_enabled": bool(version.preview_enabled),
+        "preview_expires_at": iso(version.preview_expires_at),
     }
 
 

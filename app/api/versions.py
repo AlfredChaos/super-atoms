@@ -71,6 +71,7 @@ def _get_version_for_owner(
         .where(
             Version.id == parsed,
             Project.owner_token_hash == owner_token_hash,
+            Version.deleted_at.is_(None),
         )
     )
     if version is None:
@@ -86,7 +87,9 @@ def _get_project_version_or_404(
         raise AppError("version_not_found", "Version not found", status_code=404)
     version = session.scalar(
         select(Version).where(
-            Version.id == parsed, Version.project_id == project.id
+            Version.id == parsed,
+            Version.project_id == project.id,
+            Version.deleted_at.is_(None),
         )
     )
     if version is None:

@@ -241,7 +241,9 @@ def ensure_version_quota(session: Session, project: Project) -> None:
     lock_project_quota(session, project.id)
     used = _count(
         session,
-        select(func.count()).select_from(Version).where(Version.project_id == project.id),
+        select(func.count())
+        .select_from(Version)
+        .where(Version.project_id == project.id, Version.deleted_at.is_(None)),
     )
     _require_count(
         session, scope="versions", used=used, limit=limit, project_id=project.id,
@@ -307,7 +309,11 @@ def _owner_queued_builds(session: Session, owner_hash: str) -> int:
     return _count(
         session,
         select(func.count()).select_from(Version).join(Project, Project.id == Version.project_id)
-        .where(Project.owner_token_hash == owner_hash, Version.status == "draft"),
+        .where(
+            Project.owner_token_hash == owner_hash,
+            Version.status == "draft",
+            Version.deleted_at.is_(None),
+        ),
     )
 
 

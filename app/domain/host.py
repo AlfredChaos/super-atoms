@@ -10,6 +10,7 @@ app-data API still rejects it with ``namespace_host_mismatch``.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -110,14 +111,29 @@ def app_url(settings: Settings, subdomain: str) -> str:
     return f"https://{subdomain}.{domain}"
 
 
+def preview_is_expired(version: Version, now: datetime | None = None) -> bool:
+    """Whether a preview link's TTL elapsed (no expiry means never expired)."""
+    expires_at = version.preview_expires_at
+    if expires_at is None:
+        return False
+    current = now or datetime.now(UTC)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    if current.tzinfo is None:
+        current = current.replace(tzinfo=UTC)
+    return expires_at <= current
+
+
 def preview_url_for_version(
     version: Version, settings: Settings | None = None
 ) -> str | None:
-    """Preview URL only for verified versions with preview enabled and a slug."""
+    """Preview URL only for live verified versions with enabled, unexpired preview."""
     if (
         version.status != "verified"
+        or version.deleted_at is not None
         or not version.preview_enabled
         or not version.preview_slug
+        or preview_is_expired(version)
     ):
         return None
     active = settings if settings is not None else get_settings()
@@ -137,6 +153,7 @@ def resolve_app_version(session: Session, route: HostRoute) -> Version | None:
                 Version.preview_slug == slug,
                 Version.status == "verified",
                 Version.preview_enabled.is_(True),
+                Version.deleted_at.is_(None),
             )
         )
     return session.scalar(
@@ -145,6 +162,7 @@ def resolve_app_version(session: Session, route: HostRoute) -> Version | None:
         .where(
             Project.slug == route.label,
             Project.published_version_id == Version.id,
+            Version.deleted_at.is_(None),
         )
     )
 
@@ -184,11 +202,13 @@ def resolve_app_version_with_artifact(
             Version.preview_slug == slug,
             Version.status == "verified",
             Version.preview_enabled.is_(True),
+            Version.deleted_at.is_(None),
         )
     else:
         stmt = stmt.join(Project, Project.id == Version.project_id).where(
             Project.slug == route.label,
             Project.published_version_id == Version.id,
+            Version.deleted_at.is_(None),
         )
     row = session.execute(stmt).first()
     if row is None:

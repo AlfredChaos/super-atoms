@@ -90,6 +90,8 @@ def version_summary(version: Version) -> dict[str, Any]:
         "preview_slug": version.preview_slug,
         "preview_url": preview_url_for(version),
         "preview_enabled": bool(version.preview_enabled),
+        "preview_expires_at": iso(version.preview_expires_at),
+        "pinned": bool(version.pinned),
         "created_at": iso(version.created_at),
         "verified_at": iso(version.verified_at),
     }
@@ -207,6 +209,8 @@ def preview_payload(version: Version) -> dict[str, Any]:
         "version_id": str(version.id),
         "version_number": int(version.number),
         "preview_url": preview_url_for(version),
+        "preview_enabled": bool(version.preview_enabled),
+        "preview_expires_at": iso(version.preview_expires_at),
         "summary": version.summary,
         "eval_score": version.eval_score,
         "status": version.status,
@@ -671,7 +675,9 @@ def list_versions(
             details={"field": "status"},
         )
     bounded = min(max(int(limit), 1), MAX_VERSION_PAGE_LIMIT)
-    query = select(Version).where(Version.project_id == project.id)
+    query = select(Version).where(
+        Version.project_id == project.id, Version.deleted_at.is_(None)
+    )
     if status is not None:
         query = query.where(Version.status == status)
     if branch is not None:
@@ -699,7 +705,9 @@ def version_tree(
     session: Session, project: Project, *, branch: str | None
 ) -> dict[str, Any]:
     """Logical version tree (nodes by number ASC; parent edges for returned nodes)."""
-    query = select(Version).where(Version.project_id == project.id)
+    query = select(Version).where(
+        Version.project_id == project.id, Version.deleted_at.is_(None)
+    )
     if branch is not None:
         query = query.where(Version.branch == branch)
     versions = list(
@@ -924,7 +932,9 @@ def version_diff(
             raise AppError("version_not_found", "Version not found", status_code=404)
         base_version = session.scalar(
             select(Version).where(
-                Version.id == parsed, Version.project_id == version.project_id
+                Version.id == parsed,
+                Version.project_id == version.project_id,
+                Version.deleted_at.is_(None),
             )
         )
         if base_version is None:
@@ -1033,7 +1043,11 @@ def restore_version(
     conversation = _lock_conversation_row(session, conversation.id)
     version = _lock_version_row(session, version.id)
 
-    if version.project_id != project.id or conversation.project_id != project.id:
+    if (
+        version.project_id != project.id
+        or conversation.project_id != project.id
+        or version.deleted_at is not None
+    ):
         raise AppError("version_not_found", "Version not found", status_code=404)
     if version.status != "verified":
         raise AppError(
@@ -1284,7 +1298,7 @@ def create_manual_edit_version(
     lock_owner_quota(session, project.owner_token_hash)
     source = session.scalar(
         select(Version)
-        .where(Version.id == source_version.id)
+        .where(Version.id == source_version.id, Version.deleted_at.is_(None))
         .with_for_update()
         .execution_options(populate_existing=True)
     )
@@ -1302,6 +1316,7 @@ def create_manual_edit_version(
             Version.project_id == project.id,
             Version.source_type == "manual_edit",
             Version.status == "draft",
+            Version.deleted_at.is_(None),
             Version.id != source.id,
         )
         .order_by(Version.number.desc())

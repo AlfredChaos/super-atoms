@@ -602,7 +602,11 @@ def stop_conversation(
 
     draft_version = session.scalar(
         select(Version)
-        .where(Version.ticket_id == ticket.id, Version.status == "draft")
+        .where(
+            Version.ticket_id == ticket.id,
+            Version.status == "draft",
+            Version.deleted_at.is_(None),
+        )
         .order_by(Version.created_at.desc(), Version.number.desc())
         .limit(1)
     )

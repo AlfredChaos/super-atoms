@@ -208,7 +208,11 @@ def derived_edges(session: Session, project_id: uuid.UUID) -> list[dict[str, Any
     edges: list[dict[str, Any]] = []
 
     versions = list(
-        session.scalars(select(Version).where(Version.project_id == project_id)).all()
+        session.scalars(
+            select(Version).where(
+                Version.project_id == project_id, Version.deleted_at.is_(None)
+            )
+        ).all()
     )
     version_ids = {version.id for version in versions}
     for version in versions:
@@ -247,7 +251,7 @@ def derived_edges(session: Session, project_id: uuid.UUID) -> list[dict[str, Any
     usage_rows = session.execute(
         select(VersionAsset, Version)
         .join(Version, Version.id == VersionAsset.version_id)
-        .where(Version.project_id == project_id)
+        .where(Version.project_id == project_id, Version.deleted_at.is_(None))
         .order_by(VersionAsset.asset_id.asc(), Version.number.asc(), VersionAsset.path.asc())
     ).all()
     seen_usage: set[tuple[uuid.UUID, uuid.UUID]] = set()
@@ -455,7 +459,11 @@ def _validate_ref(
         raise AppError(code, f"{item_type} not found", status_code=404)
     if item_type in ("version", "preview"):
         version = session.scalar(
-            select(Version).where(Version.id == parsed, Version.project_id == project.id)
+            select(Version).where(
+                Version.id == parsed,
+                Version.project_id == project.id,
+                Version.deleted_at.is_(None),
+            )
         )
         if version is None:
             raise AppError("version_not_found", "Version not found", status_code=404)

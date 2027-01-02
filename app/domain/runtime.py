@@ -370,7 +370,8 @@ def _finalize_wake(factory: sessionmaker[Session], snapshot: RuntimeInstance, se
         if instance.state != "waking" or (instance.wake_attempts or 0) != attempt:
             logger.info("stale wake ignored", extra={
                 "action": "runtime_wake_stale_ignored", "runtime_id": str(instance.id),
-                "attempt": attempt, "wake_attempts": instance.wake_attempts})
+                "project_id": str(instance.project_id), "attempt": attempt,
+                "wake_attempts": instance.wake_attempts})
             result = _result_from_state(instance)
         elif outcome_state == "running":
             transition_runtime(instance, "running", now=current, reason="wake_ready")
@@ -478,7 +479,7 @@ def ensure_runtime_ready(
         stopped = _stop_instance(factory, stop_target, active, current, active_adapter, stop_reason)
         if stopped is None or stopped.state != "sleeping":
             snapshot = stopped or stop_target
-            return _pending(snapshot, "stopping", snapshot.failure_reason)
+            return _pending(snapshot, snapshot.state, snapshot.failure_reason)
     raise RuntimeError("runtime lifecycle did not converge")
 
 
@@ -550,6 +551,48 @@ def execute_runtime_request(
                                 error=outcome.detail or outcome.state)
     return _finalize_invoke(factory, instance, active, current, "waking",
                             error="invoke_not_ready")
+
+
+def stop_runtime_for_project(
+    session: Session, project: Project, *, adapter: RuntimeAdapter | None = None,
+    now: datetime | None = None, settings: Settings | None = None,
+    reason: str = "project_cleanup",
+) -> RuntimeInstance | None:
+    """Stop an app runtime outside locks for cleanup/GC hooks; idempotent.
+
+    The caller session must hold no uncommitted writes or row locks. Returns
+    None when no runtime row exists, it is already sleeping, or its state has
+    no edge to stopping; otherwise returns the final row (sleeping on success,
+    stopping with failure_reason when adapter.stop failed or is retryable).
+    """
+    active = settings or get_settings()
+    current = normalize_utc(now)
+    factory = _session_factory(session)
+    project_id, owner = project.id, project.owner_token_hash
+    stopped: RuntimeInstance | None = None
+    for _ in range(2):
+        with factory() as tx:
+            lock_project(tx, project_id)
+            lock_quota_owner(tx, owner)
+            snapshot = tx.execute(
+                select(RuntimeInstance).where(
+                    RuntimeInstance.project_id == project_id,
+                    RuntimeInstance.owner_token_hash == owner,
+                ).with_for_update().execution_options(populate_existing=True)
+            ).scalar_one_or_none()
+            if snapshot is None or snapshot.state not in ("running", "waking", "stopping"):
+                tx.commit()
+                return None
+            if snapshot.state in ("running", "waking"):
+                transition_runtime(snapshot, "stopping", now=current, reason=reason)
+                tx.flush()
+            tx.commit()
+        chosen = adapter or get_runtime_adapter(snapshot.tier)
+        stopped = _stop_instance(factory, snapshot, active, current, chosen, reason)
+        if stopped is None or stopped.state not in ("running", "waking"):
+            return stopped
+        # A concurrent request moved the row off stopping; retry once (bounded).
+    return stopped
 
 
 def run_runtime_watchdog(session: Session, *, owner_token_hash: str | None = None,

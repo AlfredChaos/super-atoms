@@ -1,6 +1,6 @@
 # 生命周期与状态机（Lifecycle & State Machines）
 
-> **状态**：2026-12-29（W9-D #93）。以当前 `main` 代码与 `app/domain/models.py` 的 CheckConstraint 为准；枚举汇总另见 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md)。  
+> **状态**：2026-12-29（W9-D #93）；2027-01-02 增补 CAP-10c 运行实例状态机（#188 / #202 / #204）。以当前 `main` 代码与 `app/domain/models.py` 的 CheckConstraint 为准；枚举汇总另见 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md)。
 > **相关**：[架构 §5.5 状态模型](../architecture/03-building-blocks.md)、[架构 §6 运行时视图](../architecture/04-runtime-views.md)、[ADR-0011](../adr/0011-project-issues.md)、[ADR-0014](../adr/0014-conversation-queue-stop-attachments.md)、[ADR-0015](../adr/0015-version-preview-publish.md)、[ADR-0018](../adr/0018-milo-clarify-and-acceptance.md)。  
 > **口径**：`Ticket.stage` 等没有 `building`、`cancelled` 这类枚举时，按代码写实并说明“用哪两个字段表达”。
 
@@ -184,6 +184,35 @@ stateDiagram-v2
 | 预览 / 发布 | 只有 `verified` 可生成预览链接（`POST .../preview-link`，幂等/可轮换，写 `preview_expires_at=now+RETENTION_PREVIEW_TTL_DAYS`）或发布（`POST /api/projects/{pid}/publish`）；`slug` 首次发布后锁定；预览过期 Host 返回 410 `preview_expired`，重新调用 preview-link 续期/轮换，重新发布启用了预览的版本也会刷新 `preview_expires_at`（不自动开启已禁用预览），已发布 `<slug>` 不受影响；详见 [架构 §6.6](../architecture/04-runtime-views.md) |
 | 版本保留 / 回收站（CAP-10b） | 每项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 verified + `published_version_id` + `pinned` + `head_version_id`/`conversations.current_version_id`；超出集合的 verified 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7）的 draft/failed（跳过构建中/活跃 Ticket）软删：`deleted_at=now`、关预览、删 `DATA_DIR/drafts/<id>`，移除 version/preview 画布节点（`canvas_revision`+1、`canvas.updated`），读取路径排除已软删版本（默认 diff 对软删父版本按空基线，资产 `referenced_by_versions`/`restored_from` 隐藏软删版本）；`restore_deleted_version` 可在回收站期恢复（verified 版本重建缺失 version 节点，preview 仅不存在或恢复版本即 head 时更新，写 `version_restored`）；`deleted_at` 超过 `RETENTION_TRASH_DAYS`（默认 7）后物理删除版本行并级联 artifacts/builds/version_assets，删除 version/preview 画布节点（revision+1、`canvas.updated`）；published/head/current/pinned 再次检查后不删；GC/清理行锁顺序 `versions → projects → canvas_items` |
 
+### 5.1 RuntimeInstance（L3/L4 运行实例，CAP-10c #188/#202/#204）
+
+`runtime_instances` 一应用一行（`uq_runtime_instances_project_id` 保证每应用 1 副本）；`state ∈ {sleeping, waking, running, stopping, failed, wake_failed}`，`tier ∈ {L3, L4}`。服务层 `app/domain/runtime.py`（模型/迁移 `alembic/versions/0010_runtime_lifecycle.py`）实现状态机与适配接口，真实 L3/L4 运行时仍属 #165/#166（当前仅 `StubRuntimeAdapter`）。
+
+```mermaid
+stateDiagram-v2
+  [*] --> sleeping: 创建 runtime 行 / 停止完成
+  sleeping --> waking: 首个请求（wake_attempts+1）
+  waking --> running: adapter.wake/status 成功
+  waking --> wake_failed: 超时/失败（可重试）
+  waking --> stopping: 清理钩子停止
+  running --> stopping: 空闲/最大运行时长到期或清理钩子
+  running --> failed: invoke 失败（可重试）
+  stopping --> sleeping: adapter.stop 成功
+  stopping --> failed: 状态机保留边（当前无自动路径）
+  failed --> waking: 下一请求重试
+  wake_failed --> waking: 下一请求重试
+```
+
+| 规则 | 代码事实 |
+|---|---|
+| 状态迁移 | `ALLOWED_TRANSITIONS`：`sleeping→waking`；`waking→running/wake_failed/stopping`；`running→stopping/failed`；`stopping→sleeping/failed`；`failed/wake_failed→waking`；其余 `RuntimeTransitionError`。PR2a 删除 4 条直达 `sleeping` 边；`running → stopping → sleeping` 必须经 `stopping` 且 `adapter.stop` 成功；`stopping → failed` 仅保留边，stop 失败保持 `stopping` + `failure_reason=stop_failed: ...`（可重试） |
+| 服务/适配契约 | `RuntimeAdapter` Protocol（`wake/stop/status/invoke`，受 `timeout_seconds` 约束、不得回调 DB）；`StubRuntimeAdapter` 内存 fake；`ensure_runtime_ready`/`execute_runtime_request`：首个请求置 `waking` 后锁外 `wake`，返回 `ready=false/retryable=true/retry_after_seconds=1` 加载态；后续请求 `status` 推进，`running` 后锁外 `invoke`；`invoke` 只有 `outcome.state == "running"` 才标记 `executed` |
+| 并发/幂等 | 短事务 `lock_project →（需要时）lock_quota_owner → runtime 行 FOR UPDATE`；adapter 调用全部在事务/锁外；`wake_attempts` 代次栅栏只允许匹配当前 attempt 的 `_finalize_wake` 落库（旧 attempt 忽略并写 `runtime_wake_stale_ignored`）；`wake_timeout` 以 `wake_started_at + RUNTIME_WAKE_TIMEOUT_SECONDS + 5s` 宽限判定；真实 adapter 须按 `runtime_id` 幂等/单飞；`uq_runtime_instances_project_id` 单副本 |
+| 配额 | CPU-秒按 `owner_token_hash + usage_day`（UTC）汇总，跨日重置；超限 429 `runtime_quota_exceeded`（`scope=owner_daily_cpu_seconds`、`limit/used/reset_at/retry_after_seconds`、`Retry-After`）并写 `quota_rejected` warning；在途并发可超发为已知局限（接 #166 前预留额度） |
+| 周期收敛 | `runtime_watchdog`（Procrastinate cron `* * * * *`；`RUNTIME_WATCHDOG_INTERVAL_SECONDS=60` 仅作 stale stopping 宽限、`RUNTIME_WATCHDOG_BATCH_LIMIT=200` 限批）：`running` 超空闲/`max_run_seconds` → `stopping→adapter.stop→sleeping`；`waking` 超时（+5s）→ `wake_failed`；stale `stopping` 重试 stop；stop 失败保持 `stopping` 并计 `stop_failed`；逐行短事务 `SKIP LOCKED`，重复执行幂等 |
+| 清理钩子 | `cleanup_project(mode="archive"/"delete")` 进入自身事务前先经独立短事务停止 runtime（`runtime_stopped`）；`run_retention_gc` 回收站版本物理清理命中 runtime `version_id` 时在项目事务提交后停止（`runtimes_stopped`）；stop 失败保留 `stopping`/`failure_reason` 并记 `runtime_stop` failure；owner 隔离、幂等；不持长事务、adapter.stop 锁外；调用方 session 不得带未提交写/行锁 |
+| 已知局限 | 无 HTTP 路由/503 映射（#166）、无 `/metrics`、单节点无 HA；CPU-秒来自 adapter 返回值非 cgroup；`failed/wake_failed` 无直达 `stopping` 边，清理钩子不停止这两态；cleanup 后并发请求仍可再次唤醒直到 #166 项目状态门禁；详见 [`limits.md`](limits.md) §11 |
+
 ---
 
 ## 6. Request / Card（人对 Agent 的闸门）
@@ -230,7 +259,8 @@ stateDiagram-v2
 |---|---|---|---|
 | `schedule_scan`（`app/worker/always_on.py`） | 每分钟 `* * * * *` | 取到期 `schedules`，写 `inbox_events(source=schedule)`，推进 `next_run_at` | `dedupe_key = schedule:tick:{schedule.id}:{instant}`，唯一约束 `(project_id, dedupe_key)`；扫描对 due 行加锁；`schedule:manual` 用随机 UUID（每次手动运行都新建） |
 | `watchdog_tick` | 每 5 分钟 `*/5 * * * *` | ① 过期 pending requests → `expired`；② 运行超时 assignment（默认 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`，跳过 `awaiting_answer/awaiting_review`，并按 `resumed_at` 刷新基准）→ ticket `failed` + `system_problem` 卡；③ 排队超时（默认 `WATCHDOG_QUEUE_TIMEOUT_SECONDS=900`）→ 若已有 `cancel_requested_at` 先走 `stop_ticket`（`done+stopped`，不清除 STOP 标记），否则 ticket `blocked` + 可重试卡；④ `working` 但无 running assignment、以及 `awaiting_answer` 且无 pending request 超时 → 清理/失败；⑤ 超时 `processing` 的 Bot Milo 消息与 Inbox 事件 → `failed`（事件附可重试卡）；⑥ 超过 `ASSET_JOB_STALE_SECONDS`（默认 900s）仍 `running` 的 `asset_jobs` → 重新入队 `asset_job` | 全部幂等；终态/blocked 跳过；使用 `SELECT ... FOR UPDATE SKIP LOCKED`；**不是 LLM 判断跑偏**，只检查时间窗与状态一致性 |
-| `retention_gc`（CAP-10b） | 每小时第 17 分钟 `17 * * * *` | `app/domain/retention.py:run_retention_gc`：版本软删与回收站到期物理清理、草稿/失败 TTL、无引用资产超 TTL 物理删除（published/pinned 引用只归档，不物理删除）、`builds.log` TTL 置 NULL、`DATA_DIR/assets` 孤儿文件与 `DATA_DIR/drafts` 临时目录扫描 | 每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory）且逐项目独立事务提交（孤儿/临时目录各自独立事务）；单项目每阶段 `RETENTION_BATCH_LIMIT`（回收站与资产候选先 SQL 过滤受保护/已归档行再 LIMIT）；资产文件在 DB 删除提交后 unlink；重复执行幂等；savepoint 隔离单条失败并写 `gc_item_failed`，下周期重试 |
+| `retention_gc`（CAP-10b + CAP-10c 钩子） | 每小时第 17 分钟 `17 * * * *` | `app/domain/retention.py:run_retention_gc`：版本软删与回收站到期物理清理、草稿/失败 TTL、无引用资产超 TTL 物理删除（published/pinned 引用只归档，不物理删除）、`builds.log` TTL 置 NULL、`DATA_DIR/assets` 孤儿文件与 `DATA_DIR/drafts` 临时目录扫描；物理清理命中运行中 runtime 版本时提交后经 `stop_runtime_for_project` 停止（`runtimes_stopped`） | 每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory）且逐项目独立事务提交（孤儿/临时目录各自独立事务）；runtime 停止用独立短事务（project advisory → owner advisory → runtime 行锁，adapter.stop 锁外，stop 失败记 `runtime_stop` 并保留 `stopping`）；单项目每阶段 `RETENTION_BATCH_LIMIT`（回收站与资产候选先 SQL 过滤受保护/已归档行再 LIMIT）；资产文件在 DB 删除提交后 unlink；重复执行幂等；savepoint 隔离单条失败并写 `gc_item_failed`，下周期重试 |
+| `runtime_watchdog`（CAP-10c PR2a/PR2b） | 每分钟 `* * * * *` | `app/worker/always_on.py:runtime_watchdog` → `run_runtime_watchdog`：超空闲/`max_run_seconds` 的 `running` → `stopping → adapter.stop → sleeping`；超时 `waking` → `wake_failed`；stale `stopping` 重试 stop；owner 作用域可选 | 逐行短事务 `lock_project → runtime 行 SKIP LOCKED`，adapter.stop 锁外；逐行取当前时间（测试可注入 `now`），重复执行幂等；`RUNTIME_WATCHDOG_INTERVAL_SECONDS=60` 仅作 stale stopping 宽限（cron 固定每分钟），`RUNTIME_WATCHDOG_BATCH_LIMIT=200`；结构化日志 `runtime_watchdog_completed` |
 | `recover_stalled_jobs` | 每分钟 `* * * * *` | 扫描 Procrastinate `doing` job：worker 缺失或心跳超过 `WORKER_STALLED_JOB_TIMEOUT_SECONDS`（默认 60s）→ 重置为 `todo` 并 `attempts+1` 重新入队；达到 `WORKER_STALLED_JOB_MAX_ATTEMPTS`（默认 3）→ 标记 `failed` | 不依赖 `get_stalled_jobs`（3.12 为 async manager API）；同一 `queueing_lock` 已有 `todo` job 时跳过；在 `procrastinate_jobs` 行锁 `SKIP LOCKED` 内执行 |
 | `dispatch_outbox` | 每分钟 | `ui` 通道消息写入即 `sent` 并广播 `system.notice`；`email` / `composio` 保持 `pending` 占位（不调外部服务） | 只处理 pending；每次最多 100 条 |
 | `look_around` | 每天 09:00（另有项目级按需） | 确定性只读巡检：读当前版本/Issue/工单/卡片/定时摘要，出 `suggestion_chips` 卡；不改业务状态、不调 LLM | 结果幂等由卡片/事件路径保证 |

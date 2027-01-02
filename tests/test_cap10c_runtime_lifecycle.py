@@ -16,7 +16,8 @@ from support import execute, query
 from app.core.config import Settings, reset_settings_cache
 from app.core.db import session_scope
 from app.core.errors import AppError
-from app.domain.models import Project, RuntimeInstance
+from app.domain.models import Project, RuntimeInstance, Version
+from app.domain.retention import cleanup_project, run_retention_gc
 from app.domain.runtime import (
     RuntimeAdapterTimeout,
     RuntimeCallResult,
@@ -73,6 +74,29 @@ def _insert_runtime(db_url: str, pid: uuid.UUID, owner: str, **fields: object) -
 def _watchdog(owner: str | None, when: datetime, adapter: StubRuntimeAdapter) -> dict:
     with session_scope() as session:
         return run_runtime_watchdog(session, owner_token_hash=owner, now=when, adapter=adapter)
+
+
+def _cleanup(
+    pid: uuid.UUID, adapter: StubRuntimeAdapter, mode: str, when: datetime
+) -> dict:
+    with session_scope() as session:
+        return cleanup_project(
+            session, session.get(Project, pid), mode=mode, adapter=adapter, now=when
+        )
+
+
+def _trashed_version(project_id: uuid.UUID) -> uuid.UUID:
+    with session_scope() as session:
+        version = Version(
+            project_id=project_id, number=1, status="verified", branch="main",
+            source_type="chat", summary="V1", files={"index.html": "x" * 32},
+            entry_file="index.html", pages=[{"path": "/"}],
+            created_at=_at(-10 * 86400), updated_at=_at(-10 * 86400),
+            deleted_at=_at(-8 * 86400),
+        )
+        session.add(version)
+        session.flush()
+        return version.id
 
 
 def test_runtime_state_machine_config_and_illegal_transitions(
@@ -282,7 +306,7 @@ def test_stop_failure_retry_stub_timeout_and_invoke_state_guard(
 
 
 def test_stale_wake_attempt_ignored_after_retry(
-    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _set_env(monkeypatch, RUNTIME_WAKE_TIMEOUT_SECONDS=1, RUNTIME_IDLE_TIMEOUT_SECONDS=60)
 
@@ -303,7 +327,8 @@ def test_stale_wake_attempt_ignored_after_retry(
             return RuntimeCallResult(state="running")
 
     pid, adapter = _new_project("owner_stale_wake"), RaceAdapter()
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with caplog.at_level(logging.INFO, logger="super_atoms.runtime"), \
+            ThreadPoolExecutor(max_workers=2) as pool:
         first = pool.submit(_call, pid, {"n": 1}, adapter, NOW)
         assert adapter.started[0].wait(timeout=3)
         expired = _call(pid, {"n": 2}, adapter, _at(7))
@@ -316,6 +341,11 @@ def test_stale_wake_attempt_ignored_after_retry(
         done = second.result(timeout=5)
     assert done.ready and done.executed and done.output["echo"] == {"n": 3}
     assert _row(migrated_db, pid, "state, wake_attempts, failure_reason") == ("running", 2, None)
+    stale = [
+        record for record in caplog.records
+        if getattr(record, "action", None) == "runtime_wake_stale_ignored"
+    ]
+    assert len(stale) == 1 and stale[0].project_id == str(pid)
 
 
 def test_concurrent_immediate_ready_requests_execute_with_single_wake(
@@ -433,3 +463,174 @@ def test_requests_do_not_hold_locks_across_adapter_invoke(
         elapsed = time.monotonic() - started
         assert res_b.ready and res_b.executed and elapsed < 0.4
         assert future.result(timeout=5).executed
+
+
+def test_cleanup_project_stops_runtime_idempotent_and_owner_scoped(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RUNTIME_IDLE_TIMEOUT_SECONDS=60, RUNTIME_WAKE_TIMEOUT_SECONDS=30)
+    owner, other = "owner_cleanup_a", "owner_cleanup_b"
+    pa = _new_project(owner, "Archive running")
+    pb = _new_project(other, "Other owner")
+    pc = _new_project(owner, "Archive waking")
+    stub_a, stub_b = StubRuntimeAdapter(cpu_seconds=0.0), StubRuntimeAdapter(cpu_seconds=0.0)
+    stub_wake = StubRuntimeAdapter(wake_state="waking", cpu_seconds=0.0)
+    assert _call(pa, {"a": 1}, stub_a, NOW).executed
+    assert _call(pb, {"b": 1}, stub_b, NOW).executed
+    assert _call(pc, {"c": 1}, stub_wake, NOW).state == "waking"
+    archived = _cleanup(pa, stub_a, "archive", _at(1))
+    assert archived["runtime_stopped"] == 1 and archived["failed"] == 0
+    assert stub_a.stop_calls == 1 and stub_b.stop_calls == 0
+    assert _row(migrated_db, pa, "state, failure_reason") == ("sleeping", None)
+    assert _row(migrated_db, pb, "state") == ("running",)
+    assert _row(migrated_db, pc, "state") == ("waking",)
+    again = _cleanup(pa, stub_a, "archive", _at(2))
+    assert again["runtime_stopped"] == 0 and again["failed"] == 0
+    assert stub_a.stop_calls == 1
+    deleted = _cleanup(pc, stub_wake, "delete", _at(3))
+    assert deleted["runtime_stopped"] == 1 and stub_wake.stop_calls == 1
+    assert _row(migrated_db, pc, "state") == ("sleeping",)
+
+
+def test_cleanup_project_stop_failure_keeps_stopping_and_retries(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RUNTIME_IDLE_TIMEOUT_SECONDS=60)
+    pid = _new_project("owner_cleanup_fail")
+    stub = StubRuntimeAdapter(cpu_seconds=0.0)
+    assert _call(pid, {"a": 1}, stub, NOW).executed
+    stub.stop_state = "failed"
+    failed = _cleanup(pid, stub, "archive", _at(1))
+    assert failed["runtime_stopped"] == 0 and failed["failed"] == 1
+    assert [item["stage"] for item in failed["failures"]] == ["runtime_stop"]
+    assert stub.stop_calls == 1
+    assert _row(migrated_db, pid, "state, failure_reason") == (
+        "stopping", "stop_failed: stop failed"
+    )
+    stub.stop_state = "stopped"
+    retried = _cleanup(pid, stub, "archive", _at(2))
+    assert retried["runtime_stopped"] == 1 and retried["failed"] == 0
+    assert stub.stop_calls == 2
+    assert _row(migrated_db, pid, "state, failure_reason") == ("sleeping", None)
+
+
+def test_retention_gc_version_purge_stops_matching_runtime_only(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RETENTION_VERSION_KEEP_COUNT=0, RETENTION_DRAFT_TTL_DAYS=0,
+             RETENTION_ASSET_TTL_DAYS=0, RETENTION_BUILD_LOG_TTL_DAYS=0,
+             RETENTION_ORPHAN_FILE_TTL_DAYS=0, RETENTION_TEMP_TTL_DAYS=0,
+             RETENTION_TRASH_DAYS=7, RUNTIME_IDLE_TIMEOUT_SECONDS=60)
+    owner, other = "owner_gc_rt", "owner_gc_rt_other"
+    pid, other_pid = _new_project(owner, "GC runtime"), _new_project(other, "Other owner")
+    idle_pid = _new_project(owner, "Unmatched runtime")
+    version_id, other_version = _trashed_version(pid), _trashed_version(other_pid)
+    unmatched_version = _trashed_version(idle_pid)
+    _insert_runtime(migrated_db, pid, owner, version_id=version_id, state="running",
+                    started_at=NOW, idle_deadline=_at(60))
+    _insert_runtime(migrated_db, other_pid, other, version_id=other_version, state="running",
+                    started_at=NOW, idle_deadline=_at(60))
+    _insert_runtime(migrated_db, idle_pid, owner, state="running", started_at=NOW,
+                    idle_deadline=_at(60))
+    stub = StubRuntimeAdapter(cpu_seconds=0.0)
+    with session_scope() as session:
+        out = run_retention_gc(session, owner_token_hash=owner, now=NOW, adapter=stub)
+    assert out["versions_purged"] == 2 and out["runtimes_stopped"] == 1
+    assert out["failed"] == 0 and stub.stop_calls == 1
+    assert _row(migrated_db, pid, "state, version_id") == ("sleeping", None)
+    assert _row(migrated_db, other_pid, "state, version_id") == ("running", other_version)
+    assert _row(migrated_db, idle_pid, "state") == ("running",)
+    assert query(migrated_db, "SELECT id FROM versions WHERE id = %s", (version_id,)) == []
+    assert query(migrated_db, "SELECT id FROM versions WHERE id = %s", (other_version,)) == [
+        (other_version,)
+    ]
+    assert query(migrated_db, "SELECT id FROM versions WHERE id = %s", (unmatched_version,)) == []
+    with session_scope() as session:
+        again = run_retention_gc(session, owner_token_hash=owner, now=NOW, adapter=stub)
+    assert again["versions_purged"] == 0 and again["runtimes_stopped"] == 0
+    assert again["failed"] == 0 and stub.stop_calls == 1
+
+
+def test_retention_gc_stop_failure_records_error_and_watchdog_retries(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RETENTION_VERSION_KEEP_COUNT=0, RETENTION_DRAFT_TTL_DAYS=0,
+             RETENTION_ASSET_TTL_DAYS=0, RETENTION_BUILD_LOG_TTL_DAYS=0,
+             RETENTION_ORPHAN_FILE_TTL_DAYS=0, RETENTION_TEMP_TTL_DAYS=0,
+             RETENTION_TRASH_DAYS=7, RUNTIME_WATCHDOG_INTERVAL_SECONDS=30,
+             RUNTIME_IDLE_TIMEOUT_SECONDS=60)
+    owner, pid = "owner_gc_rt_fail", _new_project("owner_gc_rt_fail", "GC fail")
+    version_id = _trashed_version(pid)
+    _insert_runtime(migrated_db, pid, owner, version_id=version_id, state="running",
+                    started_at=NOW, idle_deadline=_at(60))
+    stub = StubRuntimeAdapter(cpu_seconds=0.0, stop_state="failed")
+    with session_scope() as session:
+        out = run_retention_gc(session, owner_token_hash=owner, now=NOW, adapter=stub)
+    assert out["versions_purged"] == 1 and out["runtimes_stopped"] == 0
+    assert out["failed"] == 1 and out["failures"][0]["stage"] == "runtime_stop"
+    assert _row(migrated_db, pid, "state, failure_reason") == (
+        "stopping", "stop_failed: stop failed"
+    )
+    stub.stop_state = "stopped"
+    recovered = _watchdog(owner, _at(61), stub)
+    assert recovered["stopping_recovered"] == 1
+    assert _row(migrated_db, pid, "state, failure_reason") == ("sleeping", None)
+
+
+def test_cleanup_project_does_not_hold_locks_across_adapter_stop(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RUNTIME_IDLE_TIMEOUT_SECONDS=60)
+    pid = _new_project("owner_cleanup_conc", "Cleanup conc")
+
+    class BlockingStopAdapter(StubRuntimeAdapter):
+        def __init__(self) -> None:
+            super().__init__(cpu_seconds=0.0)
+            self.stop_started = threading.Event()
+            self.release = threading.Event()
+            self.blocked = False
+
+        def stop(self, runtime_id, *, timeout_seconds):
+            if not self.blocked:
+                self.blocked = True
+                self.stop_started.set()
+                assert self.release.wait(timeout=5)
+            return super().stop(runtime_id, timeout_seconds=timeout_seconds)
+
+    blocking = BlockingStopAdapter()
+    assert _call(pid, {"a": 1}, blocking, NOW).executed
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        future = pool.submit(_cleanup, pid, blocking, "archive", _at(1))
+        assert blocking.stop_started.wait(timeout=3)
+        started = time.monotonic()
+        res = _call(pid, {"b": 1}, StubRuntimeAdapter(cpu_seconds=0.0), _at(2))
+        elapsed = time.monotonic() - started
+        assert res.ready and res.executed and elapsed < 0.4
+        blocking.release.set()
+        cleaned = future.result(timeout=5)
+    assert cleaned["runtime_stopped"] == 1 and cleaned["failed"] == 0
+    assert _row(migrated_db, pid, "state") == ("sleeping",)
+
+
+def test_ensure_runtime_ready_reports_actual_state_after_stop(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RUNTIME_IDLE_TIMEOUT_SECONDS=1, RUNTIME_REQUEST_TIMEOUT_SECONDS=10)
+    pid = _new_project("owner_stop_state")
+
+    class StateShiftAdapter(StubRuntimeAdapter):
+        def stop(self, runtime_id, *, timeout_seconds):
+            del timeout_seconds
+            with session_scope() as session:
+                row = session.get(RuntimeInstance, uuid.UUID(runtime_id))
+                assert row is not None
+                row.state = "failed"
+                row.failure_reason = "concurrent_failed"
+            return RuntimeCallResult(state="stopped")
+
+    base = StubRuntimeAdapter(cpu_seconds=0.0)
+    assert _call(pid, {"a": 1}, base, NOW).executed
+    shifted = StateShiftAdapter(cpu_seconds=0.0)
+    result = _call(pid, {"a": 2}, shifted, _at(2))
+    assert result.state == "failed" and result.error == "concurrent_failed"
+    assert not result.ready and result.retryable

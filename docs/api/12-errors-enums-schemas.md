@@ -107,12 +107,14 @@
 | 429 | `global_token_budget_exceeded` | 全站当日（UTC）token 上限耗尽（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`details.scope=global_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
 | 429 | `count_quota_exceeded` | 数量配额超限（CAP-10a）；`details` 含 `scope`（`projects`/`apps`/`versions`/`assets`）、`limit`、`used`、`retry_hint`；中文可操作提示 |
 | 429 | `build_quota_exceeded` | 每日构建次数/并发构建/排队草稿超限（CAP-10a）；`details` 含 `scope`（`daily_builds`/`active_builds`/`queue_full`）、`limit`、`used`、`retryable=true`、`retry_after_seconds`（`daily_builds` 另有 `reset_at`）；API 预检响应头 `Retry-After`（手动编辑按将新增一个草稿 `used+1` 判 queue_full）；worker 侧写入 `builds.error` / `tickets.mandate.error` |
-| 429 | `runtime_quota_exceeded` | 运行时 owner 每日 UTC CPU-秒配额耗尽（CAP-10c）；`details` 含 `scope=owner_daily_cpu_seconds`、`limit`、`used`、`reset_at`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`（当前由服务层抛出，HTTP 路由待 #166 接入） |
+| 429 | `runtime_quota_exceeded` | 运行时 owner 每日 UTC CPU-秒配额耗尽（CAP-10c 服务层已实现；`QUOTA_RUNTIME_CPU_SECONDS_PER_OWNER`，0 关闭）；`details` 含 `scope=owner_daily_cpu_seconds`、`limit`、`used`、`reset_at`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`；拒绝前写 `quota_rejected` warning（HTTP 路由待 #166 接入） |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
 | 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺 `COMPOSIO_API_KEY` 或 Composio REST 网络/非 2xx 失败，W9-C）、依赖不可用（含 `/health/ready` 503） |
 
 > 契约：任何新错误码先在本表登记，再进入代码；错误文案不泄露密钥、内部路径/堆栈、其他租户信息。
+>
+> **CAP-10c 运行时说明**：`runtime_waking` / `runtime_unavailable`（503 + `Retry-After`）是 #166 HTTP 路由的计划映射，当前服务层返回 `RuntimeRequestResult(state, ready, retryable, retry_after_seconds)` 而不抛 HTTP 错误；`runtime_quota_exceeded` 已由服务层 `AppError` 抛出（HTTP 接入 #166）。运行实例状态机、锁序、watchdog 与清理钩子见 [`../engineering/limits.md`](../engineering/limits.md) §11。
 
 ## 3. 枚举汇总
 
@@ -155,7 +157,8 @@
 | `Version.source_type` | `chat` / `issue` / `restore` / `system` / `manual_edit` |
 | `Version.branch` 正则 | `^[a-z0-9][a-z0-9._/-]{0,63}$` |
 | `Build.status` | `pending` / `running` / `passed` / `failed` |
-| `RuntimeInstance.state`（CAP-10c） | `sleeping` / `waking` / `running` / `stopping` / `failed` / `wake_failed`；`tier` ∈ `L3` / `L4` |
+| `RuntimeInstance.state`（CAP-10c） | `sleeping` / `waking` / `running` / `stopping` / `failed` / `wake_failed`；`tier` ∈ `L3` / `L4`（迁移 `0010_runtime_lifecycle`；状态迁移/重试语义见 `limits.md` §11） |
+| `RuntimeInstance` 约束（CAP-10c） | 一应用一行（`uq_runtime_instances_project_id`，每应用最多 1 副本）；持久化 `idle_deadline`、`last_active_at`、`wake_started_at`、`wake_attempts`、`failure_reason`、`started_at`、`stopped_at`、`max_run_seconds`、`cpu_seconds_used`、`usage_day`、`version_id` |
 
 ### 画布、资产与 Provider
 

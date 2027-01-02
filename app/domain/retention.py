@@ -53,11 +53,13 @@ from app.domain.models import (
     Conversation,
     MessageAttachment,
     Project,
+    RuntimeInstance,
     Ticket,
     Version,
     VersionAsset,
 )
 from app.domain.quotas import ensure_version_quota, storage_usage
+from app.domain.runtime import RuntimeAdapter, stop_runtime_for_project
 from app.domain.serialize import iso
 from app.domain.tickets import TERMINAL_TICKET_STAGES
 
@@ -86,6 +88,7 @@ def _empty_counts() -> dict[str, int]:
         "orphan_files_deleted": 0,
         "temp_dirs_deleted": 0,
         "canvas_nodes_deleted": 0,
+        "runtimes_stopped": 0,
         "bytes_freed": 0,
     }
 
@@ -127,6 +130,35 @@ def _record_failure(
 # --------------------------------------------------------------------------- #
 # Version retention / trash
 # --------------------------------------------------------------------------- #
+def _stop_runtime_for_project(
+    session: Session,
+    project: Project,
+    *,
+    adapter: RuntimeAdapter | None,
+    now: datetime,
+    settings: Settings,
+    reason: str,
+    failures: list[dict[str, Any]],
+) -> int:
+    try:
+        stopped = stop_runtime_for_project(
+            session, project, adapter=adapter, now=now, settings=settings, reason=reason
+        )
+    except Exception as exc:
+        _record_failure(failures, "runtime_stop", exc, project_id=project.id)
+        return 0
+    if stopped is None:
+        return 0
+    if stopped.state == "sleeping":
+        return 1
+    detail = stopped.failure_reason or (
+        "runtime stop failed" if stopped.state == "stopping"
+        else f"runtime state {stopped.state} after stop"
+    )
+    _record_failure(failures, "runtime_stop", RuntimeError(detail), project_id=project.id)
+    return 0
+
+
 def _lock_project_row(session: Session, project: Project) -> Project:
     locked = session.scalar(
         select(Project)
@@ -271,7 +303,7 @@ def _purge_trashed_versions(
     now: datetime,
     counts: dict[str, int],
     failures: list[dict[str, Any]],
-) -> None:
+) -> bool:
     cutoff = now - timedelta(days=max(0, int(settings.retention_trash_days)))
     batch = max(1, int(settings.retention_batch_limit))
     protected = _protected_version_ids(session, project)
@@ -295,7 +327,19 @@ def _purge_trashed_versions(
         ).all()
     )
     if not trashed:
-        return
+        return False
+    runtime_row = session.execute(
+        select(RuntimeInstance.version_id, RuntimeInstance.state).where(
+            RuntimeInstance.project_id == project.id,
+            RuntimeInstance.owner_token_hash == project.owner_token_hash,
+        )
+    ).one_or_none()
+    runtime_version_id = (
+        runtime_row.version_id
+        if runtime_row is not None and runtime_row.state in ("running", "waking", "stopping")
+        else None
+    )
+    runtime_affected = False
     # Version rows are locked before the project row (versions -> projects).
     # Only after all version-row locks do we take projects FOR UPDATE, then
     # delete canvas nodes / versions / bump the canvas revision.
@@ -344,7 +388,10 @@ def _purge_trashed_versions(
         counts["artifacts_purged"] += artifact_count
         counts["builds_purged"] += build_count
         counts["canvas_nodes_deleted"] += len(node_ids)
+        if runtime_version_id is not None and version_id == runtime_version_id:
+            runtime_affected = True
         _remove_draft_dir(version_id, settings, counts, failures, project_id=project.id)
+    return runtime_affected
 
 
 # --------------------------------------------------------------------------- #
@@ -689,7 +736,7 @@ def _process_project(
     now: datetime,
     counts: dict[str, int],
     failures: list[dict[str, Any]],
-) -> None:
+) -> bool:
     # GC is a deletion-only path (storage usage can only drop), so it takes
     # only the project advisory before row writes. Each project runs in its own
     # transaction (committed by run_retention_gc right after this returns), so
@@ -700,7 +747,9 @@ def _process_project(
     before = storage_usage(session, project_id=project.id)["total_bytes"]
     _soft_delete_versions(session, project, settings, now, counts, failures)
     _clear_build_logs(session, project, settings, now, counts)
-    _purge_trashed_versions(session, project, settings, now, counts, failures)
+    runtime_affected = _purge_trashed_versions(
+        session, project, settings, now, counts, failures
+    )
     # All version/build row writes are done before the projects row lock inside
     # remove_deleted_version_nodes; this removes nodes for soft-deleted versions
     # and bumps canvas_revision / emits canvas.updated in one batch.
@@ -712,6 +761,7 @@ def _process_project(
     session.flush()
     after = storage_usage(session, project_id=project.id)["total_bytes"]
     counts["bytes_freed"] += max(0, before - after)
+    return runtime_affected
 
 
 def _retention_session_factory(session: Session) -> sessionmaker[Session]:
@@ -727,13 +777,15 @@ def run_retention_gc(
     owner_token_hash: str | None = None,
     now: datetime | None = None,
     settings: Settings | None = None,
+    adapter: RuntimeAdapter | None = None,
 ) -> dict[str, Any]:
     """Run one idempotent retention/GC pass (owner-scoped or all owners).
 
     Each project commits in its own short transaction before the next one is
     locked, and the orphan/temp scans run in separate transactions. The passed
     session is used only to resolve the bound engine; caller pending state is
-    never committed or rolled back by GC.
+    never committed or rolled back by GC. Runtime adapter stops run outside
+    all DB locks after the project transaction commits.
     """
     active = settings or get_settings()
     current = _normalize_now(now)
@@ -748,12 +800,13 @@ def run_retention_gc(
     for project_id in project_ids:
         local = _empty_counts()
         local_failures: list[dict[str, Any]] = []
+        runtime_affected = False
         with factory() as project_session:
             try:
                 project = project_session.get(Project, project_id)
                 if project is None:
                     continue
-                _process_project(
+                runtime_affected = _process_project(
                     project_session, project, active, current, local, local_failures
                 )
                 # Commit per project: releases the projects row lock before the
@@ -765,6 +818,12 @@ def run_retention_gc(
                     failures, "project_retention", exc, project_id=project_id
                 )
                 continue
+            if runtime_affected:
+                local["runtimes_stopped"] += _stop_runtime_for_project(
+                    project_session, project, adapter=adapter, now=current,
+                    settings=active, reason="version_purged",
+                    failures=local_failures,
+                )
         _merge_counts(counts, local)
         failures.extend(local_failures)
 
@@ -813,6 +872,7 @@ def run_retention_gc(
             "orphan_files_deleted": counts["orphan_files_deleted"],
             "temp_dirs_deleted": counts["temp_dirs_deleted"],
             "canvas_nodes_deleted": counts["canvas_nodes_deleted"],
+            "runtimes_stopped": counts["runtimes_stopped"],
             "bytes_freed": counts["bytes_freed"],
             "failed_count": len(failures),
         },
@@ -959,6 +1019,7 @@ def cleanup_project(
     mode: Literal["archive", "delete"] = "archive",
     now: datetime | None = None,
     settings: Settings | None = None,
+    adapter: RuntimeAdapter | None = None,
 ) -> dict[str, Any]:
     """Project archive/delete cleanup hook (#125 calls this from its endpoint).
 
@@ -966,7 +1027,9 @@ def cleanup_project(
     keeping versions/artifacts/assets as read-only data. ``delete`` also deletes
     versions (cascading artifacts/builds/version_assets), asset files/rows and
     asset/version canvas nodes so storage/quota usage is released. It never
-    deletes the ``projects`` row itself and is idempotent.
+    deletes the ``projects`` row itself and is idempotent. The app runtime is
+    stopped before this transaction's locks are taken via independent short
+    transactions (caller session must hold no uncommitted writes/row locks).
     """
     if mode not in ("archive", "delete"):
         raise ValueError("mode must be 'archive' or 'delete'")
@@ -984,10 +1047,18 @@ def cleanup_project(
         "assets_deleted": 0,
         "canvas_items_deleted": 0,
         "temp_dirs_deleted": 0,
+        "runtime_stopped": 0,
         "bytes_freed": 0,
         "failed": 0,
         "failures": failures,
     }
+    # Stop the app runtime before this transaction takes project/owner advisory
+    # and row locks: stops use independent short transactions and adapter.stop
+    # runs outside all locks (CAP-10c, limits.md §11).
+    result["runtime_stopped"] = _stop_runtime_for_project(
+        session, project, adapter=adapter, now=current, settings=active,
+        reason=f"project_{mode}", failures=failures,
+    )
     # Global advisory order: project advisory -> owner advisory before row writes.
     lock_project(session, project.id)
     lock_quota_owner(session, project.owner_token_hash)
@@ -1186,6 +1257,7 @@ def cleanup_project(
             "unpublished": result["unpublished"],
             "versions_deleted": result["versions_deleted"],
             "assets_deleted": result["assets_deleted"],
+            "runtime_stopped": result["runtime_stopped"],
             "bytes_freed": result["bytes_freed"],
             "failed_count": len(failures),
         },

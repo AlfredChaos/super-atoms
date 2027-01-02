@@ -360,10 +360,96 @@ STATIC_STARTER_FILES: dict[str, str] = {
     "app.js": STATIC_APP_JS,
 }
 
+PWA_APP_JS = """// PWA 静态脚本：注册 service worker、响应安装提示，并可用 localStorage 保存数据。
+if ('serviceWorker' in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register('./sw.js').catch(() => {})
+}
+const installButton = document.getElementById('install-app')
+let deferredPrompt = null
+window.addEventListener('beforeinstallprompt', (event) => {
+  event.preventDefault()
+  deferredPrompt = event
+  if (installButton) installButton.hidden = false
+})
+installButton?.addEventListener('click', () => {
+  if (!deferredPrompt) return
+  deferredPrompt.prompt()
+  void deferredPrompt.userChoice.catch(() => null)
+  deferredPrompt = null
+  installButton.hidden = true
+})
+document.documentElement.dataset.ready = 'true'
+"""
+
+
+def _pwa_starter_files(profile: Mapping[str, Any]) -> dict[str, str]:
+    pwa = profile["pwa"]
+    entry = profile["entry"]
+    manifest = {
+        "name": "Super Atoms PWA", "short_name": "Super Atoms",
+        "start_url": "./", "scope": "./", "display": pwa["display"],
+        "background_color": pwa["background_color"], "theme_color": pwa["theme_color"],
+        "icons": [
+            {"src": f"./{i['src']}", "sizes": i["sizes"], "type": "image/png",
+             "purpose": i["purpose"]} for i in pwa["icons"]
+        ],
+    }
+    html = f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="{pwa['theme_color']}" />
+  <link rel="manifest" href="./{pwa['manifest']}" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+  <title>Super Atoms App</title>
+</head>
+<body>
+  <main id="app"><h1>Super Atoms App</h1>
+    <p>可安装到主屏、离线也能打开的 PWA 应用壳；在聊天里描述功能，Nova 会补全它。</p>
+    <button id="install-app" type="button" hidden>安装到主屏</button>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
+"""
+    shell = ["./", f"./{entry}", "./styles.css", "./app.js", f"./{pwa['manifest']}",
+             *(f"./{i['src']}" for i in pwa["icons"])]
+    sw = f"""const CACHE = 'super-atoms-pwa-shell-v1'
+const SHELL = {json.dumps(shell, ensure_ascii=False, indent=2)}
+self.addEventListener('install', (event) => {{
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()))
+}})
+self.addEventListener('activate', (event) => {{
+  const drop = (keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+  event.waitUntil(caches.keys().then(drop).then(() => self.clients.claim()))
+}})
+self.addEventListener('fetch', (event) => {{
+  const request = event.request
+  if (request.method !== 'GET') return
+  if (new URL(request.url).origin !== self.location.origin) return
+  if (request.mode === 'navigate') {{
+    event.respondWith(caches.match('./{entry}').then((c) => c || fetch(request)))
+    return
+  }}
+  const hit = caches.match(request, {{ ignoreSearch: true }}).then((c) => c || fetch(request))
+  event.respondWith(hit)
+}})
+"""
+    return {
+        entry: html,
+        "styles.css": STATIC_STYLES_CSS + "\n#install-app { margin-top: 16px; color: #2b2620; }\n",
+        "app.js": PWA_APP_JS,
+        pwa["manifest"]: json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
+        pwa["service_worker"]: sw,
+    }
+
 
 def starter_files(profile_id: str = DEFAULT_PROFILE_ID) -> dict[str, str]:
     """Return a fresh copy of the starter file map for ``profile_id``."""
     profile = get_profile(profile_id)
+    if "pwa" in profile:
+        return _pwa_starter_files(profile)
     if profile["build"]["kind"] == "static":
         return dict(STATIC_STARTER_FILES)
     if profile["id"] == VUE_PROFILE_ID:

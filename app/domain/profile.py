@@ -16,6 +16,7 @@ from typing import Any
 
 DEFAULT_PROFILE_ID = "l1-react-vite-ts"
 VUE_PROFILE_ID = "l1-vue-vite-ts"
+PWA_PROFILE_ID = "l2-pwa"
 PROFILE_ID = DEFAULT_PROFILE_ID
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "builder_sandbox" / "profiles"
 PROFILE_PATH = PROFILES_DIR / f"{PROFILE_ID}.json"
@@ -58,6 +59,15 @@ _PLAYWRIGHT_ACCEPTANCE_KEYS = (
     "fail_on_page_errors",
     "fail_on_failed_requests",
     "require_dom_content",
+)
+_PWA_KEYS = ("manifest", "service_worker", "display", "theme_color", "background_color", "icons")
+_PWA_ICON_KEYS = ("src", "sizes", "purpose")
+_PWA_DISPLAYS = frozenset({"standalone", "fullscreen", "minimal-ui"})
+_PWA_PURPOSES = frozenset({"any", "maskable"})
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+PWA_REQUEST_SIGNALS = (
+    "pwa", "渐进式web", "渐进式应用", "serviceworker", "service worker", "离线壳",
+    "可安装到主屏", "安装到主屏", "添加到主屏", "添加到主屏幕", "添加到桌面", "manifest.json",
 )
 _LIMIT_KEYS = (
     "max_body_bytes",
@@ -279,10 +289,51 @@ def _validate_range(spec: str, label: str) -> None:
         _fail(f"{label} must be a supported semver range ({parsed['reason']})")
 
 
+def _expect_relative_path(value: Any, label: str, suffix: str) -> str:
+    path = _expect_string(value, label)
+    bad = ".." in path or path.startswith("/") or "\\" in path or not path.endswith(suffix)
+    if bad or path[0] == ".":
+        _fail(f"{label} must be a normalized relative {suffix} path")
+    return path
+
+
+def _validate_pwa(profile: Mapping[str, Any]) -> None:
+    if profile["runtime"] != "static":
+        _fail("profile.pwa requires runtime static")
+    if "pwa" not in profile["app_shapes"]:
+        _fail("profile.app_shapes must include pwa when profile.pwa is set")
+    pwa = _expect_object(profile["pwa"], "profile.pwa")
+    _expect_exact_keys(pwa, _PWA_KEYS, "profile.pwa")
+    _expect_relative_path(pwa["manifest"], "profile.pwa.manifest", ".webmanifest")
+    _expect_relative_path(pwa["service_worker"], "profile.pwa.service_worker", ".js")
+    if pwa["display"] not in _PWA_DISPLAYS:
+        _fail(f"profile.pwa.display must be one of {', '.join(sorted(_PWA_DISPLAYS))}")
+    for key in ("theme_color", "background_color"):
+        if not isinstance(pwa[key], str) or not _COLOR_RE.match(pwa[key]):
+            _fail(f"profile.pwa.{key} must be a #RRGGBB color")
+    icons = pwa["icons"]
+    if not isinstance(icons, list) or not icons:
+        _fail("profile.pwa.icons must be a non-empty array")
+    sizes: set[str] = set()
+    maskable = False
+    for index, raw_icon in enumerate(icons):
+        label = f"profile.pwa.icons[{index}]"
+        icon = _expect_object(raw_icon, label)
+        _expect_exact_keys(icon, _PWA_ICON_KEYS, label)
+        _expect_relative_path(icon["src"], f"{label}.src", ".png")
+        sizes.add(_expect_string(icon["sizes"], f"{label}.sizes"))
+        if icon["purpose"] not in _PWA_PURPOSES:
+            _fail(f"{label}.purpose must be any or maskable")
+        maskable = maskable or icon["purpose"] == "maskable"
+    if "192x192" not in sizes or "512x512" not in sizes or not maskable:
+        _fail("profile.pwa.icons must include 192x192, 512x512 and a maskable icon")
+
+
 def validate_profile(profile: Any) -> dict[str, Any]:
     """Validate the profile schema and internal consistency; return the dict."""
     data = _expect_object(profile, "profile")
-    _expect_exact_keys(data, _TOP_KEYS, "profile")
+    top_keys = _TOP_KEYS + (("pwa",) if "pwa" in data else ())
+    _expect_exact_keys(data, top_keys, "profile")
     if data["schema_version"] != 1 or isinstance(data["schema_version"], bool):
         _fail("profile.schema_version must be 1")
     if not _ID_RE.match(_expect_string(data["id"], "profile.id")):
@@ -298,6 +349,8 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         _fail(f"profile.app_shapes contains unknown shape: {bad_shape}")
     if data["runtime"] not in _RUNTIMES:
         _fail("profile.runtime must be static, function or container")
+    if "pwa" in data:
+        _validate_pwa(data)
     entry = _expect_string(data["entry"], "profile.entry")
     if ".." in entry or entry.startswith("/") or "\\" in entry:
         _fail("profile.entry must be a normalized relative path")
@@ -401,6 +454,12 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         _fail("profile.acceptance.static.required_files must include package.json")
     if entry not in required_files:
         _fail(f"profile.acceptance.static.required_files must include {entry}")
+    if "pwa" in data:
+        for pwa_file in (data["pwa"]["manifest"], data["pwa"]["service_worker"]):
+            if pwa_file not in required_files:
+                _fail(f"profile.acceptance.static.required_files must include {pwa_file} for pwa")
+            if f"{output_dir}/{pwa_file}" not in required_output:
+                _fail(f"profile.build.required_output must include {output_dir}/{pwa_file} for pwa")
     for key in _STATIC_ACCEPTANCE_KEYS:
         if key != "required_files":
             _expect_bool(static_checks[key], f"profile.acceptance.static.{key}")
@@ -535,6 +594,9 @@ def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     paths = [str(key).replace("\\", "/") for key in (files or {}) if isinstance(key, str)]
     if not paths:
         return get_profile(DEFAULT_PROFILE_ID)
+    pwa_markers = {"manifest.webmanifest", "sw.js"}
+    if any(PurePosixPath(path.lower()).name in pwa_markers for path in paths):
+        return get_profile(PWA_PROFILE_ID)
     if any(path.lower().endswith(".vue") for path in paths) or (
         "package.json" in (files or {}) and _package_json_mentions_vue(files or {})
     ):
@@ -612,6 +674,8 @@ def profile_for_request_text(text: Any) -> dict[str, Any]:
     if isinstance(text, str) and text.strip():
         lowered = strip_negated_unsupported(text.strip().lower())
         compact = re.sub(r"\s+", "", lowered)
+        if any(signal in lowered or signal in compact for signal in PWA_REQUEST_SIGNALS):
+            return get_profile(PWA_PROFILE_ID)
         if "vue" in lowered or "vue" in compact:
             return get_profile(VUE_PROFILE_ID)
         for signal in _STATIC_REQUEST_SIGNALS:

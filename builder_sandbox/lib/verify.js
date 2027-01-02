@@ -15,6 +15,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -36,7 +37,66 @@ const MIME_TYPES = {
 };
 
 const LOCAL_ORIGIN_RE = /https?:\/\/(?:127\.0\.0\.1|localhost):\d+/g;
-
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const normalizeWebPath = (value) => String(value ?? '').trim().replace(/^(?:\.\/|\/)+/, '');
+async function checkPwa({ page, context, baseUrl, pwa, remaining }) {
+  const errors = [];
+  const report = { ok: false, secure_context: false, manifest_linked: false, manifest_ok: false, icons_ok: false, service_worker_registered: false, offline_shell_ok: false, errors };
+  const get = (url) => fetch(url, { signal: AbortSignal.timeout(Math.max(500, remaining())) });
+  try {
+    let manifestOk = true;
+    const fail = (message) => { manifestOk = false; errors.push(message); };
+    const res = await get(`${baseUrl}/${normalizeWebPath(pwa.manifest)}`);
+    if (res.status !== 200) fail(`manifest HTTP ${res.status}`);
+    else if (!String(res.headers.get('content-type') || '').includes('application/manifest+json')) fail('manifest content-type must be application/manifest+json');
+    const manifest = manifestOk ? await res.json().catch(() => null) : null;
+    if (manifestOk && !manifest) fail('manifest is not valid JSON');
+    let iconsOk = Boolean(manifest && typeof manifest === 'object');
+    if (iconsOk) {
+      for (const key of ['name', 'short_name', 'start_url']) if (typeof manifest[key] !== 'string' || !manifest[key].trim()) fail(`manifest.${key} missing`);
+      for (const [key, expected] of [['display', pwa.display], ['theme_color', pwa.theme_color], ['background_color', pwa.background_color]]) if (String(manifest[key] ?? '').toLowerCase() !== expected.toLowerCase()) fail(`manifest.${key} must be ${expected}`);
+      const icons = Array.isArray(manifest.icons) ? manifest.icons : [];
+      for (const icon of pwa.icons) {
+        const match = icons.find((item) => item && normalizeWebPath(item.src) === normalizeWebPath(icon.src));
+        if (!match || match.sizes !== icon.sizes || match.type !== 'image/png' || String(match.purpose || 'any') !== icon.purpose) { iconsOk = false; errors.push(`manifest icon ${icon.src} missing or mismatched`); continue; }
+        const iconRes = await get(`${baseUrl}/${normalizeWebPath(icon.src)}`);
+        const bytes = iconRes.ok ? Buffer.from(await iconRes.arrayBuffer()) : null;
+        const [w, h] = icon.sizes.split('x').map(Number);
+        const valid = bytes && bytes.length >= 24 && bytes.subarray(0, 8).equals(PNG_SIGNATURE) && bytes.readUInt32BE(16) === w && bytes.readUInt32BE(20) === h && String(iconRes.headers.get('content-type') || '').includes('image/png');
+        if (!valid) { iconsOk = false; errors.push(`icon ${icon.src} missing or invalid PNG ${icon.sizes}`); }
+      }
+    }
+    report.icons_ok = iconsOk;
+    report.manifest_linked = await page.evaluate(() => Boolean(document.querySelector('link[rel="manifest"]')));
+    if (!report.manifest_linked) errors.push('missing <link rel="manifest">');
+    report.manifest_ok = manifestOk && report.manifest_linked;
+    const sw = await page.evaluate(async () => {
+      const out = { secure_context: window.isSecureContext, supported: 'serviceWorker' in navigator, registered: false, active: false };
+      if (!out.supported || !out.secure_context) return out;
+      try {
+        const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('service worker not ready')), 4000))]);
+        out.registered = true; out.active = Boolean(reg.active);
+      } catch (err) { out.error = String(err?.message || err); }
+      return out;
+    });
+    report.secure_context = Boolean(sw.secure_context);
+    if (!report.secure_context) errors.push('HTTPS/secure context is required for service worker');
+    report.service_worker_registered = Boolean(sw.registered && sw.active);
+    if (!report.service_worker_registered) errors.push(`service worker not registered/active${sw.error ? `: ${sw.error}` : ''}`);
+    if (report.service_worker_registered) {
+      await context.setOffline(true);
+      try {
+        await page.reload({ waitUntil: 'load', timeout: Math.min(8000, Math.max(500, remaining())) });
+        const dom = await page.evaluate(() => ({ title: document.title || '', text: (document.body?.innerText || '').replace(/\s+/g, ' ').trim() }));
+        report.offline_shell_ok = Boolean(dom.title.trim() && dom.text);
+        if (!report.offline_shell_ok) errors.push('offline shell is empty after reload');
+      } catch (err) { errors.push(`offline reload failed: ${sanitizeMessage(err?.message || String(err), baseUrl)}`); }
+      finally { await context.setOffline(false).catch(() => {}); }
+    }
+  } catch (err) { errors.push(sanitizeMessage(err?.message || String(err), baseUrl)); }
+  report.ok = Boolean(report.secure_context && report.manifest_ok && report.icons_ok && report.service_worker_registered && report.offline_shell_ok && errors.length === 0);
+  return report;
+}
 // Shared by per-request verification and the test-suite cold-start warm-up.
 const CHROMIUM_ARGS = [
   '--no-sandbox',
@@ -387,7 +447,7 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
       deviceScaleFactor: 1,
-      serviceWorkers: 'block',
+      serviceWorkers: profile.pwa ? 'allow' : 'block',
     });
     // WebSocket is not covered by page.route. Never forward any ws upgrade:
     // the dist static server has no WebSocket endpoints, so all ws/wss
@@ -497,6 +557,11 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       }
     }
 
+    let pwaReport = null;
+    if (profile.pwa) {
+      pwaReport = await checkPwa({ page, context, baseUrl, pwa: profile.pwa, remaining });
+    }
+
     const playwrightAcceptance = profile.acceptance.playwright;
     // L0 static sites are verified end-to-end here, so an empty DOM is a hard
     // failure with an actionable message. L1 keeps its existing sandbox contract
@@ -508,7 +573,8 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       (playwrightAcceptance.fail_on_console_errors && consoleErrors.length > 0) ||
       (playwrightAcceptance.fail_on_page_errors && pageErrors.length > 0) ||
       (playwrightAcceptance.fail_on_failed_requests && failedRequests.length > 0) ||
-      (enforceDomContent && !domContentOk);
+      (enforceDomContent && !domContentOk) ||
+      (pwaReport !== null && !pwaReport.ok);
 
     let screenshotPngBase64 = null;
     if (captureScreenshot && !hardFailure) {
@@ -529,14 +595,16 @@ export async function verifyDist({ distDir, entryFile, captureScreenshot, config
       }
     }
 
+    const verify = {
+      console_errors: consoleErrors,
+      page_errors: pageErrors,
+      failed_requests: failedRequests,
+      dom,
+      screenshot_png_base64: screenshotPngBase64,
+    };
+    if (pwaReport) verify.pwa = pwaReport;
     return {
-      verify: {
-        console_errors: consoleErrors,
-        page_errors: pageErrors,
-        failed_requests: failedRequests,
-        dom,
-        screenshot_png_base64: screenshotPngBase64,
-      },
+      verify,
       hardFailure,
       counts: {
         console_errors: consoleErrors.length,

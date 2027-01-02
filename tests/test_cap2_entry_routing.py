@@ -15,7 +15,6 @@ from app.domain.capability import (
     COPY_BACKEND_PLANNED,
     COPY_NATIVE_APP,
     COPY_OTHER_FRAMEWORK,
-    COPY_PWA_PLANNED,
     COPY_VAGUE_REQUEST,
     failure_is_retryable,
     route_request_capability,
@@ -221,10 +220,10 @@ def _ensure_draft_snapshot(
         ),
         (
             "做一个可以安装到主屏的 PWA 应用",
-            "reject",
+            "route",
             "pwa",
-            None,
-            "reject_pwa_planned",
+            "l2-pwa",
+            "route_pwa",
         ),
         ("用 Svelte 做一个页面", "reject", "other_framework", None, "reject_other_framework"),
         ("用 Nuxt 3 做一个官网", "reject", "backend", None, "reject_backend_planned"),
@@ -344,7 +343,6 @@ def test_vue_request_routes_without_rejection_copy() -> None:
 def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
     samples = [
         "用 Python FastAPI 做一个记账服务",
-        "做一个可以安装到主屏的 PWA",
         "帮我做一个手机 App",
         "用 Svelte 做一个页面",
         "帮我做个东西",
@@ -352,7 +350,6 @@ def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
     routes = [route_request_capability(text) for text in samples]
     assert {route.reason_code for route in routes} == {
         "reject_backend_planned",
-        "reject_pwa_planned",
         "reject_native_app",
         "reject_other_framework",
         "clarify_vague_request",
@@ -543,13 +540,6 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
         ),
         ("帮我做一个手机 App", "native_app", "reject_native_app", COPY_NATIVE_APP, "home"),
         (
-            "做一个可以安装到主屏的 PWA 应用",
-            "pwa",
-            "reject_pwa_planned",
-            COPY_PWA_PLANNED,
-            "chat",
-        ),
-        (
             "用 Svelte 做一个页面",
             "other_framework",
             "reject_other_framework",
@@ -657,6 +647,13 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
             "route_static_html",
             False,
         ),
+        (
+            "做一个可以安装到主屏的 PWA 应用",
+            "l2-pwa",
+            "pwa",
+            "route_pwa",
+            False,
+        ),
     ],
 )
 def test_supported_requests_route_to_implemented_profile(
@@ -726,6 +723,9 @@ def test_supported_requests_route_to_implemented_profile(
         assert draft.version.entry_file == "index.html"
         assert ("package.json" in draft.version.files) is expect_package_json
         assert "index.html" in draft.version.files
+        if profile_id == "l2-pwa":
+            assert "manifest.webmanifest" in draft.version.files
+            assert "sw.js" in draft.version.files
         if profile_id == "l1-vue-vite-ts":
             assert "src/App.vue" in draft.version.files
             assert "src/App.tsx" not in draft.version.files

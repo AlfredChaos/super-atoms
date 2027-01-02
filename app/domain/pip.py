@@ -110,6 +110,10 @@ L0_DEFAULT_CHECKLIST: tuple[str, ...] = (
     "应用为纯静态 HTML/CSS/JS，交互与数据持久化可用（localStorage 或 /sdk.js atomsdb 均可）",
 )
 
+_SW_REGISTER_RE = re.compile(
+    r"""serviceWorker\s*\.\s*register\s*\(\s*['"]([^'"]+)['"]""", re.IGNORECASE
+)
+
 _L0_FORBIDDEN_EXTENSIONS = frozenset(
     {
         ".py", ".pyw", ".rb", ".php", ".go", ".rs", ".java", ".kt", ".kts", ".cs",
@@ -164,6 +168,59 @@ def _l0_incompatible_problems(files: dict[str, str]) -> list[str]:
                 problems.append(f"{path}：检测到 {label} 后端/SSR 代码")
                 break
     return problems
+
+
+def _pwa_asset_path(src: Any) -> str | None:
+    if not isinstance(src, str):
+        return None
+    value = src.strip().lstrip("/").removeprefix("./")
+    if not value or ".." in value or "\\" in value or value.startswith("."):
+        return None
+    return value
+
+
+def _pwa_problems(
+    profile: Mapping[str, Any], files: Mapping[str, str], dist_paths: set[str]
+) -> list[str]:
+    pwa = profile["pwa"]
+    raw = files.get(str(pwa["manifest"]))
+    errors: list[str] = []
+    manifest: Any = None
+    if raw is None:
+        errors.append(f"缺少 {pwa['manifest']}")
+    else:
+        try:
+            manifest = json.loads(raw)
+        except (TypeError, ValueError):
+            errors.append("manifest 不是合法 JSON")
+    if manifest is not None and not isinstance(manifest, dict):
+        errors.append("manifest 顶层必须是对象")
+        manifest = None
+    if manifest is not None:
+        for field in ("name", "short_name", "start_url"):
+            if not str(manifest.get(field) or "").strip():
+                errors.append(f"manifest 缺少 {field}")
+        icons = manifest.get("icons") if isinstance(manifest.get("icons"), list) else []
+        for icon in pwa["icons"]:
+            match = (x for x in icons if isinstance(x, dict)
+                     and _pwa_asset_path(x.get("src")) == icon["src"])
+            item = next(match, None)
+            if item is None:
+                errors.append(f"manifest.icons 缺少 {icon['src']}")
+            elif (item.get("sizes") != icon["sizes"] or item.get("type") != "image/png"
+                  or str(item.get("purpose") or "any") != icon["purpose"]):
+                errors.append(f"manifest.icons {icon['src']} 的 sizes/type/purpose 不正确")
+    registered = any(
+        _pwa_asset_path(m.group(1)) == pwa["service_worker"]
+        for path, content in files.items() if path.endswith((".js", ".html", ".mjs"))
+        for m in _SW_REGISTER_RE.finditer(content)
+    )
+    if not registered:
+        errors.append(f'源码未找到 serviceWorker.register("./{pwa["service_worker"]}") 注册')
+    for icon in pwa["icons"]:
+        if icon["src"] not in dist_paths:
+            errors.append(f'产物缺少 PWA 图标 {icon["src"]}（由构建按 profile.pwa.icons 生成）')
+    return errors
 
 
 def is_safe_relative_path(path: Any) -> bool:
@@ -595,6 +652,14 @@ def run_hard_rules(
     else:
         failures.extend(f"dist：{item}" for item in dist_errors[:8])
 
+    pwa = profile.get("pwa")
+    pwa_errors = _pwa_problems(profile, file_map, dist_paths) if isinstance(pwa, dict) else []
+    pwa_ok = not pwa_errors
+    if isinstance(pwa, dict) and pwa_ok:
+        evidence.append("pwa：manifest 字段、图标、service worker 注册与产物图标校验通过")
+    elif pwa_errors:
+        failures.extend(f"pwa：{item}" for item in pwa_errors[:8])
+
     limits_ok = source_limits_ok and not any(
         "超出" in item or "超过" in item for item in dist_errors
     )
@@ -686,6 +751,7 @@ def run_hard_rules(
         and page_ok
         and sdk_script_ok
         and atomsdb_ok
+        and pwa_ok
     )
     hard_checks: dict[str, Any] = {
         "manifest_ok": manifest_ok,
@@ -701,6 +767,7 @@ def run_hard_rules(
         "page_ok": page_ok,
         "sdk_script_ok": sdk_script_ok,
         "atomsdb_ok": atomsdb_ok,
+        "pwa_ok": pwa_ok,
         "all_passed": all_passed,
     }
 
@@ -795,6 +862,12 @@ def run_hard_rules(
             ),
         },
     ]
+    if isinstance(pwa, dict):
+        checks.append({
+            "item": "pwa：manifest 字段、图标与 service worker 注册完整",
+            "result": _result(pwa_ok),
+            "evidence": _evidence(pwa_errors, "manifest、图标与 service worker 注册校验通过"),
+        })
     return {
         "hard_checks": hard_checks,
         "checks": checks,

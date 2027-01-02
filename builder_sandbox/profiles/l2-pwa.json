@@ -1,0 +1,23 @@
+{
+  "schema_version": 1, "id": "l2-pwa", "display_name": "PWA 可安装应用",
+  "tier": "L2", "status": "implemented", "app_shapes": ["pwa", "spa"],
+  "runtime": "static", "entry": "index.html",
+  "build": {"kind": "static", "output_dir": "dist", "required_output": ["dist/index.html", "dist/manifest.webmanifest", "dist/sw.js"]},
+  "deps": {"version_policy": "semver-only", "allow": []}, "offline_cache": {},
+  "pwa": {
+    "manifest": "manifest.webmanifest", "service_worker": "sw.js", "display": "standalone",
+    "theme_color": "#2b2620", "background_color": "#f7f3ec",
+    "icons": [
+      {"src": "icons/icon-192.png", "sizes": "192x192", "purpose": "any"},
+      {"src": "icons/icon-512.png", "sizes": "512x512", "purpose": "any"},
+      {"src": "icons/icon-maskable-512.png", "sizes": "512x512", "purpose": "maskable"}
+    ]
+  },
+  "acceptance": {
+    "static": {"required_files": ["index.html", "manifest.webmanifest", "sw.js"], "sdk_script_in_index": false, "atomsdb_calls_required": false},
+    "build": {"dist_limits": true},
+    "playwright": {"fail_on_console_errors": true, "fail_on_page_errors": true, "fail_on_failed_requests": true, "require_dom_content": true}
+  },
+  "limits": {"max_body_bytes": 41943040, "max_files": 200, "max_source_bytes": 2097152, "max_source_file_bytes": 2097152, "max_dist_bytes": 10485760, "max_dist_files": 500, "timeout_ms": 120000, "verify_timeout_ms": 30000, "sandbox_concurrency": 2, "max_assets": 30, "max_assets_bytes": 20971520},
+  "security": {"network": "none", "non_root_uid": 10001, "read_only_rootfs": true, "secrets_injected": false, "tmp_size_limit": "2Gi", "cache_size_limit": "1Gi"}
+}

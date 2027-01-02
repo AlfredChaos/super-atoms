@@ -245,6 +245,30 @@ function makeL0Request(overrides = {}) {
   };
 }
 
+function pwaStarterFiles() {
+  const pwa = getProfile('l2-pwa').pwa;
+  const manifest = { name: 'Super Atoms PWA', short_name: 'Super Atoms', start_url: './', scope: './', display: pwa.display, background_color: pwa.background_color, theme_color: pwa.theme_color, icons: pwa.icons.map((i) => ({ src: `./${i.src}`, sizes: i.sizes, type: 'image/png', purpose: i.purpose })) };
+  const shell = ['./', './index.html', './styles.css', './app.js', `./${pwa.manifest}`, ...pwa.icons.map((i) => `./${i.src}`)];
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="theme-color" content="${pwa.theme_color}" /><link rel="manifest" href="./${pwa.manifest}" /><link rel="icon" type="image/png" href="./icons/icon-192.png" /><link rel="stylesheet" href="./styles.css" /><title>PWA 待办</title></head><body><main><h1>PWA 待办</h1><p>离线应用壳</p><button id="install-app" hidden>安装到主屏</button></main><script type="module" src="./app.js"></script></body></html>`;
+  const app = `if ('serviceWorker' in navigator && window.isSecureContext) {\n  navigator.serviceWorker.register('./${pwa.service_worker}').catch(() => {})\n}\ndocument.documentElement.dataset.ready = 'true'\n`;
+  const sw = `const CACHE = 'pwa-shell-v1'; const SHELL = ${JSON.stringify(shell)};\nself.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));\nself.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));\nself.addEventListener('fetch', (e) => {\n  if (e.request.method !== 'GET') return;\n  if (e.request.mode === 'navigate') { e.respondWith(caches.match('./index.html').then((c) => c || fetch(e.request))); return; }\n  e.respondWith(caches.match(e.request, { ignoreSearch: true }).then((c) => c || fetch(e.request)));\n});\n`;
+  return { 'index.html': html, 'styles.css': 'body { margin: 0; }\n', 'app.js': app, [pwa.manifest]: JSON.stringify(manifest, null, 2), [pwa.service_worker]: sw };
+}
+
+function makePwaRequest(overrides = {}) {
+  return {
+    request_id: 'bvr_test_pwa_todo',
+    version_id: 'v_test_pwa',
+    build_id: 'b_test_pwa',
+    profile_id: 'l2-pwa',
+    entry_file: 'index.html',
+    files: pwaStarterFiles(),
+    limits: {},
+    options: { capture_screenshot: false },
+    ...overrides,
+  };
+}
+
 function makeL0SdkRequest(overrides = {}) {
   const request = makeL0Request({ request_id: 'bvr_test_l0_sdk', ...overrides });
   request.files = { ...request.files };
@@ -325,7 +349,8 @@ function assertDist(dist, limits = SERVER_DEFAULTS) {
 }
 
 function assertVerify(verify) {
-  assertKeys(verify, VERIFY_KEYS, 'verify');
+  const expected = verify && verify.pwa ? [...VERIFY_KEYS, 'pwa'] : VERIFY_KEYS;
+  assertKeys(verify, expected, 'verify');
   assert(Array.isArray(verify.console_errors), 'verify.console_errors must be an array');
   assert(Array.isArray(verify.page_errors), 'verify.page_errors must be an array');
   assert(Array.isArray(verify.failed_requests), 'verify.failed_requests must be an array');
@@ -337,6 +362,10 @@ function assertVerify(verify) {
     verify.screenshot_png_base64 === null || typeof verify.screenshot_png_base64 === 'string',
     'verify.screenshot_png_base64 must be null or string',
   );
+  if (verify.pwa) {
+    for (const key of ['ok', 'secure_context', 'manifest_ok', 'icons_ok', 'service_worker_registered', 'offline_shell_ok']) assert(typeof verify.pwa[key] === 'boolean', `verify.pwa.${key} must be a boolean`);
+    assert(Array.isArray(verify.pwa.errors), 'verify.pwa.errors must be an array');
+  }
 }
 
 function assertStructuredError(res, { httpStatus, code, requestId }) {
@@ -963,6 +992,12 @@ async function runSuite(foreignTmpDirs) {
       assert(l0.acceptance.static.sdk_script_in_index === false, 'L0 sdk_script_in_index must be false');
       assert(l0.acceptance.static.atomsdb_calls_required === false, 'L0 atomsdb_calls_required must be false');
       assert(l0.build.required_output.includes('dist/index.html'), 'L0 required_output must include dist/index.html');
+      const l2 = getProfile('l2-pwa');
+      assert(l2.tier === 'L2' && l2.status === 'implemented' && l2.build.kind === 'static' && l2.pwa.manifest === 'manifest.webmanifest' && l2.pwa.service_worker === 'sw.js', 'unexpected L2 PWA profile', l2);
+      const badPwa = { ...l2, pwa: { ...l2.pwa, theme_color: 'black' } };
+      let badPwaCaught = null;
+      try { validateProfile(badPwa); } catch (err) { badPwaCaught = err; }
+      assert(badPwaCaught && String(badPwaCaught.message).includes('#RRGGBB'), 'bad PWA color should be rejected', badPwaCaught && badPwaCaught.message);
       const l0Cases = [
         [(p) => { p.build.kind = 'wasm'; }, 'profile.build.kind'],
         [(p) => { p.build.command = 'echo hi'; }, 'unknown field'],
@@ -1168,6 +1203,51 @@ async function runSuite(foreignTmpDirs) {
       assert(body.error?.code === 'verify_failed' && body.error.message.includes('标题或正文为空'), 'empty DOM Chinese message', body.error);
       assert(body.verify.dom.title === '' && body.verify.dom.text_excerpt === '', 'empty DOM summary unexpected', body.verify.dom);
       return { summary: 'L0 console/page/request/empty-DOM verify failures return actionable Chinese verify_failed messages' };
+    });
+
+    await runCase('l2_pwa_builds_icons_and_verifies_manifest_sw_offline', async () => {
+      const res = await postJson(baseUrl, { request: makePwaRequest() });
+      const body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'passed', `expected passed, got ${res.httpStatus}/${body.status}`, { error: body.error, build: body.build?.error, verify: body.verify });
+      assertEnvelope(body);
+      assert(body.build.log.includes('static build') && !/\bnpm\b/i.test(body.build.log) && !/vite/i.test(body.build.log), 'L2 PWA build should use static path without npm/vite', body.build.log);
+      const paths = body.dist.files.map((file) => file.path);
+      for (const required of ['index.html', 'app.js', 'styles.css', 'manifest.webmanifest', 'sw.js']) assert(paths.includes(required), `L2 PWA dist missing ${required}`, paths);
+      for (const icon of getProfile('l2-pwa').pwa.icons) {
+        const file = body.dist.files.find((entry) => entry.path === icon.src);
+        const png = file && file.encoding === 'base64' && Buffer.from(file.content, 'base64').subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+        assert(png, `generated icon missing or invalid PNG: ${icon.src}`, paths);
+      }
+      assertVerify(body.verify);
+      const pwa = body.verify.pwa;
+      assert(pwa && pwa.ok === true, 'verify.pwa should report ok', pwa);
+      for (const key of ['secure_context', 'manifest_linked', 'manifest_ok', 'icons_ok', 'service_worker_registered', 'offline_shell_ok']) assert(pwa[key] === true, `verify.pwa.${key} should be true`, pwa);
+      assert(body.verify.console_errors.length === 0 && body.verify.page_errors.length === 0 && body.verify.failed_requests.length === 0 && body.error === null, 'L2 PWA verify errors', body.verify);
+      return { summary: `status=${body.status} dist=${body.dist.file_count}f sw=${pwa.service_worker_registered} offline_shell=${pwa.offline_shell_ok}` };
+    });
+
+    await runCase('l2_pwa_verify_rejects_bad_manifest_sw_and_offline_shell', async () => {
+      const badManifest = makePwaRequest({ request_id: 'bvr_test_pwa_bad_manifest' });
+      const manifest = JSON.parse(badManifest.files['manifest.webmanifest']);
+      manifest.theme_color = '#000000';
+      badManifest.files['manifest.webmanifest'] = JSON.stringify(manifest);
+      let res = await postJson(baseUrl, { request: badManifest });
+      let body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.build.status === 'passed', 'bad manifest should fail verify', body?.build?.error || body?.error);
+      assert(body.error?.code === 'verify_failed' && body.error.message.includes('PWA') && body.verify.pwa?.manifest_ok === false && body.verify.pwa.ok === false, 'bad manifest PWA report mismatch', body);
+      const badSw = makePwaRequest({ request_id: 'bvr_test_pwa_no_sw_register' });
+      badSw.files['app.js'] = badSw.files['app.js'].replace(/serviceWorker\.register\([^\n]+/, 'void 0');
+      res = await postJson(baseUrl, { request: badSw });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.error?.code === 'verify_failed', 'missing SW registration should fail verify', body?.build?.error || body?.error);
+      assert(body.error.message.includes('PWA') && body.verify.pwa?.service_worker_registered === false, 'missing SW registration report mismatch', body);
+      const noOffline = makePwaRequest({ request_id: 'bvr_test_pwa_no_offline_shell' });
+      noOffline.files['sw.js'] = "self.addEventListener('install', () => { self.skipWaiting() })\nself.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()) })\n";
+      res = await postJson(baseUrl, { request: noOffline });
+      body = res.body;
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.error?.code === 'verify_failed', 'SW without offline shell should fail verify', body?.build?.error || body?.error);
+      assert(body.verify.pwa?.ok === false && body.verify.pwa.offline_shell_ok === false, 'offline shell failure not reported', body.verify.pwa);
+      return { summary: 'manifest fields, SW registration and offline shell failures reported as verify_failed with PWA details' };
     });
 
     await runCase('profile_id_request_validation', async () => {

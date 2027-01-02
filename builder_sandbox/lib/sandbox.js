@@ -36,6 +36,11 @@ function staticVerifyFailureMessage(verify) {
   if (!String(dom.title || '').trim() || !String(dom.text_excerpt || '').trim()) {
     parts.push('页面标题或正文为空，请确认 index.html 的 <title> 与页面主体渲染了可见内容');
   }
+  const pwa = verify.pwa;
+  if (pwa && !pwa.ok) {
+    const detail = Array.isArray(pwa.errors) && pwa.errors.length > 0 ? `：${pwa.errors.slice(0, 3).join('；')}` : '';
+    parts.push(`PWA 检查未通过${detail}，请检查 manifest.webmanifest 字段、图标、sw.js 注册与离线缓存`);
+  }
   return `页面验证失败：${parts.join('；') || '页面存在硬错误'}。修复后重试。`;
 }
 

@@ -72,7 +72,7 @@ stateDiagram-v2
 | 运行时 | 单次执行时长 | 应用 | 建议 L3 10s；L4 请求 30s | 未实现（#188）；超时终止并返回错误 |
 | 复用 | LLM token 预算 / API 限流 | owner / 全局 | 沿用 [`limits.md`](limits.md) 现有值 | 429（已实现） |
 
-> 单版本产物 `max_dist_bytes=10MiB`、沙箱 `/tmp` 2Gi 与默认值已在 #191/#192 校准；构建前预检按 `max_dist_bytes` 预留产物空间，详细口径见 [`limits.md`](limits.md) §9。
+> 单版本产物 `max_dist_bytes=10MiB`、沙箱 `/tmp` 2Gi 与默认值已在 #191/#192 校准；构建前预检按 `max_dist_bytes` 预留产物空间，Phase 3 写入 artifact 前按实际新增字节串行复查存储配额，详细口径见 [`limits.md`](limits.md) §9。
 
 ## 4. 构建沙箱生命周期
 

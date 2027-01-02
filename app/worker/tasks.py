@@ -197,6 +197,9 @@ def build_version(
         edit_outcome = evaluate_manual_edit_version(version_id=version_id)
         edit_build = edit_outcome.get("build")
         edit_error = edit_build.get("error") if isinstance(edit_build, dict) else None
+        edit_error_code = edit_outcome.get("error_code")
+        if edit_error_code is None and isinstance(edit_error, dict):
+            edit_error_code = edit_error.get("code")
         logger.info(
             "build_version completed (manual edit)",
             extra={
@@ -210,9 +213,7 @@ def build_version(
                 "duration_ms": (
                     edit_build.get("duration_ms") if isinstance(edit_build, dict) else None
                 ),
-                "error_code": (
-                    edit_error.get("code") if isinstance(edit_error, dict) else None
-                ),
+                "error_code": edit_error_code,
             },
         )
         return f"build_version:{version_id}:manual_edit:{edit_outcome.get('status')}"

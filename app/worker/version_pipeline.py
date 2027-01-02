@@ -892,6 +892,13 @@ def build_version(
                 build_status="failed",
                 error={"code": "version_not_found", "message": "版本或构建记录不存在"},
             )
+        # Global order: project advisory -> owner advisory, before any row
+        # lock/flush. Concurrent Phase 3 writers serialize here so the
+        # artifact delta check below sees every committed artifact.
+        project = session.get(Project, version.project_id)
+        if project is not None:
+            lock_project_quota(session, project.id)
+            lock_owner_quota(session, project.owner_token_hash)
         cancelled = _ticket_cancelled(session, ticket_id)
         now = datetime.now(UTC)
         log_text = redact_text(outcome.log, limit=BUILD_LOG_LIMIT) if outcome.log else None
@@ -925,6 +932,48 @@ def build_version(
                 **error,
                 "message": redact_text(error.get("message"), limit=500),
             }
+
+        if project is not None and outcome.dist is not None:
+            existing_artifact = latest_artifact(session, version.id)
+            existing_bytes = (
+                int(existing_artifact.total_bytes or 0)
+                if existing_artifact is not None
+                else 0
+            )
+            delta_bytes = int(outcome.dist["total_bytes"]) - existing_bytes
+            try:
+                check_storage_quota(
+                    session,
+                    project=project,
+                    additional_bytes=delta_bytes,
+                    phase="build_artifact",
+                )
+            except AppError as exc:
+                quota_error = {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "details": exc.details or {},
+                }
+                finish_build(
+                    session,
+                    build,
+                    status="failed",
+                    duration_ms=outcome.duration_ms,
+                    error=quota_error,
+                    log=log_text,
+                    conversation_id=conversation_id,
+                    ticket_id=ticket_id,
+                )
+                return BuildOutcome(
+                    build_id=str(build.id),
+                    status="failed",
+                    build_status="failed",
+                    error=quota_error,
+                    duration_ms=outcome.duration_ms,
+                    log=log_text,
+                    verify=outcome.verify,
+                    cancelled=cancelled,
+                )
 
         if outcome.status == "passed" and outcome.dist is not None:
             artifact = upsert_artifact(

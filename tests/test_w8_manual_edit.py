@@ -761,7 +761,9 @@ def test_manual_edit_pipeline_verify_failed_never_verified(pipeline_env) -> None
     assert project == (pipeline_env["source_id"], pipeline_env["source_id"])
 
 
-def test_manual_edit_pipeline_judge_failure_marks_failed(pipeline_env) -> None:
+def test_manual_edit_pipeline_judge_failure_marks_failed(
+    pipeline_env, caplog: pytest.LogCaptureFixture
+) -> None:
     from app.worker import tasks
 
     pipeline_env["runtime"].pip_script = [
@@ -776,8 +778,18 @@ def test_manual_edit_pipeline_judge_failure_marks_failed(pipeline_env) -> None:
         )
     ]
     new_id = _create_edit(pipeline_env)
-    out = tasks.build_version(None, new_id)
+    with caplog.at_level("INFO", logger="super_atoms.worker.tasks"):
+        out = tasks.build_version(None, new_id)
     assert out == f"build_version:{new_id}:manual_edit:failed"
+    edit_log = next(
+        record
+        for record in caplog.records
+        if getattr(record, "action", None) == "build_version_completed"
+        and getattr(record, "mode", None) == "manual_edit"
+        and getattr(record, "version_id", None) == new_id
+    )
+    assert edit_log.duration_ms == 25
+    assert edit_log.error_code == "eval_failed"
 
     version = _version_row(pipeline_env["db_url"], new_id)
     assert version["status"] == "failed"

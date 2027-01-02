@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import replace
 
 import httpx
@@ -447,6 +448,109 @@ def test_manual_edit_api_queue_boundary_and_single_rejection_log(
         assert logs[0].quota_scope == "queue_full"
         assert logs[0].project_id == pid
         assert logs[0].limit == 1 and logs[0].used == 2
+
+
+def test_concurrent_builds_reserve_artifact_storage_before_persist(
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.db import get_session_factory
+    from app.domain.quotas import storage_usage
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        pid = setup["project_id"]
+        v1 = _seed_draft(provider_configured, pid)
+        v2 = _seed_draft(provider_configured, pid)
+
+        with get_session_factory()() as session:
+            baseline = storage_usage(session, project_id=pid)["total_bytes"]
+        dist_bytes = 6 * 1024 * 1024
+        app_limit = baseline + 10 * 1024 * 1024 + 1024
+        _limits(
+            monkeypatch,
+            QUOTA_APP_STORAGE_BYTES=app_limit,
+            QUOTA_OWNER_STORAGE_BYTES=0,
+            QUOTA_DAILY_BUILDS_PER_OWNER=0,
+            QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER=0,
+            QUOTA_MAX_QUEUED_BUILDS_PER_OWNER=0,
+        )
+        barrier = threading.Barrier(2)
+        barrier_errors: list[BaseException] = []
+
+        class BarrierSandbox:
+            def build_and_verify(self, payload):
+                try:
+                    barrier.wait(timeout=10)
+                except BaseException as exc:
+                    barrier_errors.append(exc)
+                    raise
+                return SandboxOutcome(
+                    status="passed",
+                    build_status="passed",
+                    duration_ms=25,
+                    log="vite build ok",
+                    dist={
+                        "files": [
+                            {
+                                "path": "index.html",
+                                "encoding": "utf8",
+                                "content": "x" * dist_bytes,
+                            }
+                        ],
+                        "file_count": 1,
+                        "total_bytes": dist_bytes,
+                    },
+                    verify=passed_outcome(payload).verify,
+                )
+
+        results: dict[str, object] = {}
+        errors: list[BaseException] = []
+        threads: list[threading.Thread] = []
+
+        def _run(key: str, version_id: str) -> None:
+            try:
+                results[key] = vp.build_version(
+                    version_id=version_id, client=BarrierSandbox()
+                )
+            except BaseException as exc:  # pragma: no cover - thread failure path
+                errors.append(exc)
+
+        for key, vid in (("a", v1), ("b", v2)):
+            thread = threading.Thread(target=_run, args=(key, vid))
+            threads.append(thread)
+            thread.start()
+        for thread in threads:
+            thread.join(30)
+        assert all(not thread.is_alive() for thread in threads)
+        assert errors == []
+        assert barrier_errors == []
+        outcomes = list(results.values())
+        with get_session_factory()() as session:
+            final_usage = storage_usage(session, project_id=pid)["total_bytes"]
+        assert final_usage <= app_limit, (final_usage, app_limit)
+        assert sorted(outcome.status for outcome in outcomes) == ["failed", "passed"], [
+            (outcome.status, outcome.error) for outcome in outcomes
+        ]
+        failed = next(outcome for outcome in outcomes if outcome.status == "failed")
+        assert failed.error["code"] == "storage_quota_exceeded"
+        assert failed.error["details"]["phase"] == "build_artifact"
+        assert failed.error["details"]["scope"] == "app"
+        artifacts = query(
+            provider_configured,
+            "SELECT version_id::text, total_bytes FROM artifacts "
+            "WHERE project_id = %s AND total_bytes = %s",
+            (pid, dist_bytes),
+        )
+        assert len(artifacts) == 1
+        failed_build = query(
+            provider_configured,
+            "SELECT status, error->>'code', started_at IS NOT NULL FROM builds "
+            "WHERE id = %s",
+            (failed.build_id,),
+        )[0]
+        assert failed_build == ("failed", "storage_quota_exceeded", True)
+        assert final_usage >= baseline + dist_bytes
 
 
 def test_build_asset_error_rejection_does_not_consume_daily_quota(

@@ -19,6 +19,7 @@ from test_pipeline_s1_05 import (
     ScriptedSandbox,
     failed_build_outcome,
     passed_outcome,
+    verify_failed_outcome,
 )
 
 from app.agent_runtime.prompts import PipCheck, PipVerdict
@@ -705,6 +706,36 @@ def test_manual_edit_pipeline_build_failure_marks_failed_without_pointer_change(
         if typ == "version.updated" and payload["version"]["id"] == new_id
     ]
     assert "draft" in statuses and "failed" in statuses
+
+
+def test_manual_edit_pipeline_verify_failed_never_verified(pipeline_env) -> None:
+    from app.worker import tasks
+
+    pipeline_env["sandbox"].default = verify_failed_outcome
+    new_id = _create_edit(pipeline_env)
+    out = tasks.build_version(None, new_id)
+    assert out == f"build_version:{new_id}:manual_edit:failed"
+
+    version = _version_row(pipeline_env["db_url"], new_id)
+    assert version["status"] == "failed"
+    assert version["verified_at"] is None
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "fail"
+    assert detail["judge"]["verdict"] == "pass"
+    assert detail["hard_checks"]["build_passed"] is False
+    assert detail["hard_checks"]["page_ok"] is False
+    assert detail["hard_checks"]["all_passed"] is False
+    assert detail["error"]["code"] == "verify_failed"
+
+    builds = query(
+        pipeline_env["db_url"],
+        "SELECT status, error->>'code' FROM builds WHERE version_id = %s",
+        (new_id,),
+    )
+    assert builds == [("failed", "verify_failed")]
+    conversation, project = _pointer_state(pipeline_env)
+    assert conversation == (pipeline_env["source_id"], "main")
+    assert project == (pipeline_env["source_id"], pipeline_env["source_id"])
 
 
 def test_manual_edit_pipeline_judge_failure_marks_failed(pipeline_env) -> None:

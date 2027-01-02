@@ -147,6 +147,48 @@ def test_pwa_routing_order_handles_framework_combinations() -> None:
             None,
             "reject_other_framework",
         ),
+        (
+            "用 Vue 3 做一个看板，不要用 Angular",
+            "route",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，不要用 Svelte",
+            "route",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "做一个 PWA，不要用 React",
+            "route",
+            "pwa",
+            PWA_ID,
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不用 React",
+            "route",
+            "pwa",
+            PWA_ID,
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不要用 React 和 Vue",
+            "route",
+            "pwa",
+            PWA_ID,
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不用 Svelte 和 Angular",
+            "route",
+            "pwa",
+            PWA_ID,
+            "route_pwa",
+        ),
     ]
     for text, action, category, profile_id, reason_code in cases:
         route = capability.route_request_capability(text)
@@ -156,6 +198,8 @@ def test_pwa_routing_order_handles_framework_combinations() -> None:
             profile_id,
             reason_code,
         ), text
+        if action == "route":
+            assert profile.profile_for_request_text(text)["id"] == profile_id, text
         if action == "reject":
             assert route.reply
             assert any("\u4e00" <= char <= "\u9fff" for char in route.reply)
@@ -179,6 +223,26 @@ def test_profile_for_request_text_pwa_conflicts_do_not_pick_l2() -> None:
     assert (
         profile.profile_for_request_text("用 Svelte 做一个 PWA")["id"]
         == "l1-react-vite-ts"
+    )
+    assert (
+        profile.profile_for_request_text("做一个 PWA，不要用 React")["id"] == PWA_ID
+    )
+    assert (
+        profile.profile_for_request_text("做一个 PWA，不用 React")["id"] == PWA_ID
+    )
+    assert (
+        profile.profile_for_request_text(
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不要用 React 和 Vue"
+        )["id"]
+        == PWA_ID
+    )
+    assert (
+        profile.profile_for_request_text("用 Vue 3 做一个看板，不要用 Angular")["id"]
+        == "l1-vue-vite-ts"
+    )
+    assert (
+        profile.profile_for_request_text("用 Vue 3 做一个页面，不要用 Svelte")["id"]
+        == "l1-vue-vite-ts"
     )
 
 

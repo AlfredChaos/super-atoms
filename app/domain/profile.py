@@ -719,9 +719,28 @@ _L1_REQUEST_HINTS = (
 
 
 # Negated unsupported mentions (e.g. "不需要后端" / "不要用 Vue" / "无需 SSR"
-# / "do not use Vue" / "without Vue") must not trip rejection signals or
-# starter selection. Shared with entry capability routing so both consumers
-# agree on quoted/negated wording.
+# / "do not use Vue" / "without Vue" / "不要用 React 和 Vue" / "不用 Svelte
+# 和 Angular") must not trip rejection signals or starter selection. Shared
+# with entry capability routing so both consumers agree on quoted/negated
+# wording. A single negation can govern a coordinated list of stacks (separated
+# by Chinese/English conjunctions or punctuation).
+_NEGATED_STACK_TOKEN = (
+    r"(?<![a-z])(?:"
+    r"vue(?:\.?js)?\d*|nuxt\d*|ssr|pwa|"
+    r"react[\s-]*native|react(?:\.?js|[- ]?dom)?\d*|"
+    r"svelte(?:kit)?\d*|angular\d*|solid(?:\.?js)?\d*|"
+    r"qwik\d*|ember\d*|astro\d*|backbone\d*|preact\d*|"
+    r"python|fastapi|flask|django|node(?:\.?js)?|express|koa|"
+    r"后端(?:服务)?|服务端(?:接口)?|backend|"
+    r"原生(?:app|应用)?|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店"
+    r")(?![a-z])"
+)
+_NEGATED_STACK_REPEAT = (
+    r"(?:\s*(?:以及|或者|和|与|及|或|、|,|\uFF0C|/|&|\+|"
+    r"(?<![a-z])(?:and|or)(?![a-z]))\s*"
+    + _NEGATED_STACK_TOKEN
+    + r")*"
+)
 _NEGATED_UNSUPPORTED_RE = re.compile(
     r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
     r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
@@ -730,9 +749,8 @@ _NEGATED_UNSUPPORTED_RE = re.compile(
     r"can['\u2019]t|won['\u2019]t|never|avoid|not|without|no)(?![a-z])"
     r")"
     r"\s*(?:(?:用|使用|带|做|要|加|引入|写|开发|搭建|use|using|include)\s*)?"
-    r"(?:vue(?:\.?js)?\d*|nuxt|ssr|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
-    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
-    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)",
+    + _NEGATED_STACK_TOKEN
+    + _NEGATED_STACK_REPEAT,
     re.IGNORECASE,
 )
 

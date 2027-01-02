@@ -322,6 +322,111 @@ def test_negated_backend_mentions_do_not_reject(
 
 
 @pytest.mark.parametrize(
+    ("text", "category", "profile_id", "reason_code"),
+    [
+        (
+            "用 Vue 3 做一个看板，不要用 Angular",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，不要用 Svelte",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，不用 Svelte 和 Angular",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，do not use React or Svelte",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "做一个 PWA，不要用 React",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不用 React",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不要用 React、Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不用 Svelte 和 Angular",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，do not use React and Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不要用 React 和 Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不用 Svelte、Angular",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用 React 做一个页面，不要用 Vue",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "用 React 做一个页面，不要用 Svelte 和 Angular",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "做一个项目管理看板，不要用 Vue 和 Angular",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
+    ],
+)
+def test_negated_framework_mentions_keep_supported_route(
+    text: str,
+    category: str,
+    profile_id: str,
+    reason_code: str,
+) -> None:
+    from app.domain.profile import profile_for_request_text
+
+    route = route_request_capability(text)
+    assert route.action == "route", text
+    assert route.category == category, text
+    assert route.profile_id == profile_id, text
+    assert route.reason_code == reason_code, text
+    assert profile_for_request_text(text)["id"] == profile_id, text
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "用 Vue 3 做一个任务清单，不要 SSR",

@@ -348,8 +348,8 @@ function assertDist(dist, limits = SERVER_DEFAULTS) {
   assert(computed === dist.total_bytes, `dist.total_bytes mismatch: declared ${dist.total_bytes}, computed ${computed}`);
 }
 
-function assertVerify(verify) {
-  const expected = verify && verify.pwa ? [...VERIFY_KEYS, 'pwa'] : VERIFY_KEYS;
+function assertVerify(verify, { expectPwa = false } = {}) {
+  const expected = expectPwa ? [...VERIFY_KEYS, 'pwa'] : VERIFY_KEYS;
   assertKeys(verify, expected, 'verify');
   assert(Array.isArray(verify.console_errors), 'verify.console_errors must be an array');
   assert(Array.isArray(verify.page_errors), 'verify.page_errors must be an array');
@@ -362,7 +362,8 @@ function assertVerify(verify) {
     verify.screenshot_png_base64 === null || typeof verify.screenshot_png_base64 === 'string',
     'verify.screenshot_png_base64 must be null or string',
   );
-  if (verify.pwa) {
+  if (expectPwa) {
+    assert(verify.pwa && typeof verify.pwa === 'object', 'verify.pwa must be an object when expectPwa is set');
     for (const key of ['ok', 'secure_context', 'manifest_ok', 'icons_ok', 'service_worker_registered', 'offline_shell_ok']) assert(typeof verify.pwa[key] === 'boolean', `verify.pwa.${key} must be a boolean`);
     assert(Array.isArray(verify.pwa.errors), 'verify.pwa.errors must be an array');
   }
@@ -1218,7 +1219,7 @@ async function runSuite(foreignTmpDirs) {
         const png = file && file.encoding === 'base64' && Buffer.from(file.content, 'base64').subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
         assert(png, `generated icon missing or invalid PNG: ${icon.src}`, paths);
       }
-      assertVerify(body.verify);
+      assertVerify(body.verify, { expectPwa: true });
       const pwa = body.verify.pwa;
       assert(pwa && pwa.ok === true, 'verify.pwa should report ok', pwa);
       for (const key of ['secure_context', 'manifest_linked', 'manifest_ok', 'icons_ok', 'service_worker_registered', 'offline_shell_ok']) assert(pwa[key] === true, `verify.pwa.${key} should be true`, pwa);

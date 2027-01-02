@@ -86,7 +86,8 @@
 | 409 | `disagreement_already_resolved` | 分歧已裁决为不同值 |
 | 410 | `request_expired` | 请求已过期 |
 | 413 | `payload_too_large` / `file_too_large` / `skill_too_large` / `app_state_quota_exceeded` | 请求/文件/技能/应用状态超限 |
-| 413 | `storage_quota_exceeded` | owner/应用存储配额超限（CAP-10a PR1）；同步请求（上传/生成、手动编辑、恢复、Nova 草稿）返回本错误；资产任务完成时同步检查并写入 `asset_jobs.error`（`{code, message, details}`）且资产置 `failed`。`details` 含 `scope`（`owner`/`app`）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`；中文可操作提示 |
+| 413 | `storage_quota_exceeded` | owner/应用存储配额超限（CAP-10a）；同步请求（上传/生成、手动编辑、恢复、Nova 草稿、构建预检）返回本错误；资产任务完成时同步检查并写入 `asset_jobs.error`（`{code, message, details}`）且资产置 `failed`。`details` 含 `scope`（`owner`/`app`）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`；中文可操作提示 |
+| 413 | `source_limits_exceeded` | 构建前预检源码超限（文件数/单文件/总大小）；`details` 含 `scope=build_preflight`、`phase=source`、`field`、`limit`、`actual`（单文件超限带 `path`）、`retryable=false` |
 | 415 | `unsupported_media_type` / `binary_file` | 上传 MIME 不在白名单；版本文件为非文本 |
 | 416 | `range_not_satisfiable` | `GET /api/assets/{id}/content` 的 `Range` 不合法/越界 |
 | 422 | `validation_error` / `empty_message` / `message_too_long` | 字段校验失败；内容为空/超长 |
@@ -103,7 +104,8 @@
 | 429 | `rate_limited` | 工程性限流：`/api/*` 通用 API、发消息、Webhook 入站、SSE 并发连接数超限；`details.scope ∈ {api_owner, api_ip, messages_owner, messages_conversation, webhook_endpoint, webhook_ip, sse_connections}`，`details` 含 `limit`、`window_seconds`、`retry_after_seconds`；响应头 `Retry-After`、`X-RateLimit-Limit/Remaining/Reset`（见 `docs/engineering/limits.md`） |
 | 429 | `token_budget_exceeded` | owner 当日（UTC）token 预算耗尽（项目 `policy.daily_token_budget` 或默认 `DEMO_DAILY_TOKEN_BUDGET`）；`details.scope=owner_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`budget_source`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
 | 429 | `global_token_budget_exceeded` | 全站当日（UTC）token 上限耗尽（`DEMO_GLOBAL_DAILY_TOKEN_BUDGET`）；`details.scope=global_daily_tokens`，含 `limit`、`used`、`tokens_in`、`tokens_out`、`day`、`resets_at`、`retry_after_seconds`；响应头 `Retry-After` |
-| 429 | `count_quota_exceeded` | 数量配额超限（CAP-10a PR1）；`details` 含 `scope`（`projects`/`apps`/`versions`/`assets`）、`limit`、`used`、`retry_hint`；中文可操作提示 |
+| 429 | `count_quota_exceeded` | 数量配额超限（CAP-10a）；`details` 含 `scope`（`projects`/`apps`/`versions`/`assets`）、`limit`、`used`、`retry_hint`；中文可操作提示 |
+| 429 | `build_quota_exceeded` | 每日构建次数/并发构建/排队草稿超限（CAP-10a）；`details` 含 `scope`（`daily_builds`/`active_builds`/`queue_full`）、`limit`、`used`、`retryable=true`、`retry_after_seconds`（`daily_builds` 另有 `reset_at`）；API 预检响应头 `Retry-After`；worker 侧写入 `builds.error` / `tickets.mandate.error` |
 | 500 | `internal_error` | 未预期服务端错误 |
 | 502 | `upstream_error` / `skill_fetch_failed` / `connector_auth_failed` | 外部 LLM/MCP/AIGC/GitHub/连接器调用失败（有结构化细节时降级为领域错误/卡片） |
 | 503 | `provider_not_configured` / `connector_unavailable` / `service_unavailable` | 系统默认 Provider 缺失、连接器未配置（Composio 缺 `COMPOSIO_API_KEY` 或 Composio REST 网络/非 2xx 失败，W9-C）、依赖不可用（含 `/health/ready` 503） |

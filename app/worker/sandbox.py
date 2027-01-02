@@ -367,6 +367,7 @@ class SandboxClient:
                     error={
                         "code": "timeout",
                         "message": "沙箱构建超时（worker 侧超时限制）",
+                        "details": {"retryable": True},
                     },
                     http_status=None,
                     attempts=attempt,

@@ -41,6 +41,7 @@ from app.domain.models import (
 from app.domain.pagination import decode_cursor, encode_cursor
 from app.domain.quotas import (
     check_storage_quota,
+    ensure_build_quota,
     ensure_version_quota,
     lock_owner_quota,
 )
@@ -1319,6 +1320,9 @@ def create_manual_edit_version(
     files[path] = content
     copied_bytes = sum(
         len(value.encode("utf-8")) for value in files.values() if isinstance(value, str)
+    )
+    ensure_build_quota(
+        session, owner_token_hash=project.owner_token_hash, project_id=project.id
     )
     ensure_version_quota(session, project)
     check_storage_quota(

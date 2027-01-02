@@ -794,7 +794,16 @@ def _run_generation_pipeline(
         if outcome.error_code in (
             "token_budget_exceeded",
             "global_token_budget_exceeded",
+            "build_quota_exceeded",
+            "source_limits_exceeded",
+            "storage_quota_exceeded",
         ):
+            default_message = (
+                "今日 token 预算已用尽"
+                if outcome.error_code
+                in ("token_budget_exceeded", "global_token_budget_exceeded")
+                else "配额或构建预检未通过，请调整输入后重试"
+            )
             action = finalize_failed(
                 ticket_id=ticket_id,
                 assignment_id=assignment_id,
@@ -802,7 +811,7 @@ def _run_generation_pipeline(
                 version_id=version_id,
                 assessment=outcome.assessment,
                 error_code=outcome.error_code,
-                error_message=outcome.error_message or "今日 token 预算已用尽",
+                error_message=outcome.error_message or default_message,
             )
             return "stopped" if action == "stopped" else "failed"
 

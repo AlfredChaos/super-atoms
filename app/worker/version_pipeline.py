@@ -30,8 +30,10 @@ from app.agent_runtime.starter import starter_files
 from app.agent_runtime.tools import normalize_relative_path, safe_join
 from app.core.config import get_settings
 from app.core.db import session_scope
+from app.core.errors import AppError
 from app.domain.assets import load_version_asset_payloads
 from app.domain.builds import (
+    BUILD_LOG_LIMIT,
     artifact_summary,
     create_build,
     delete_artifacts,
@@ -68,9 +70,12 @@ from app.domain.profile import (
     profile_for_request_text,
 )
 from app.domain.quotas import (
+    build_quota_error,
     check_storage_quota,
     ensure_version_quota,
     lock_owner_quota,
+    lock_project_quota,
+    preflight_version_build,
 )
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
@@ -95,6 +100,9 @@ from app.worker.sandbox import (
 )
 
 MAX_REPAIR_ROUNDS = 2
+_REJECTED_BUILD_CODES = frozenset(
+    {"build_quota_exceeded", "source_limits_exceeded", "storage_quota_exceeded"}
+)
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:
@@ -589,6 +597,75 @@ def _updated_pages(version: Version, verify: dict[str, Any] | None) -> list[dict
     return pages
 
 
+def _reject_build(
+    session: Session,
+    *,
+    version: Version,
+    build: Build | None,
+    build_id: uuid.UUID | None,
+    error: dict[str, Any],
+    conversation_id: Any | None = None,
+    ticket_id: Any | None = None,
+) -> BuildOutcome:
+    if build is None:
+        build = create_build(
+            session,
+            version=version,
+            build_id=build_id,
+            conversation_id=conversation_id,
+            ticket_id=ticket_id,
+        )
+    finish_build(
+        session,
+        build,
+        status="failed",
+        duration_ms=0,
+        error=error,
+        log=None,
+        conversation_id=conversation_id,
+        ticket_id=ticket_id,
+    )
+    # Rejected before the sandbox ran: never consumes daily build quota.
+    build.started_at = None
+    session.flush()
+    return BuildOutcome(
+        build_id=str(build.id),
+        status="failed",
+        build_status="failed",
+        error=error,
+    )
+
+
+def _build_precheck_error(
+    session: Session,
+    *,
+    project: Project,
+    version: Version,
+    profile_limits: dict[str, Any],
+    request_limits: dict[str, int],
+) -> dict[str, Any] | None:
+    lock_project_quota(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
+    quota_error = build_quota_error(
+        session, owner_token_hash=project.owner_token_hash, project_id=project.id
+    )
+    if quota_error is not None:
+        return quota_error
+    preflight_error = preflight_version_build(version, profile_limits)
+    if preflight_error is not None:
+        return preflight_error
+    existing = latest_artifact(session, version.id)
+    existing_bytes = int(existing.total_bytes or 0) if existing is not None else 0
+    additional = max(0, int(request_limits.get("max_dist_bytes", 0)) - existing_bytes)
+    try:
+        check_storage_quota(
+            session, project=project, additional_bytes=additional, phase="build_preflight"
+        )
+    except AppError as exc:
+        return {"code": exc.code, "message": exc.message, "details": exc.details or {}}
+    return None
+
+
 def build_version(
     version_id: Any,
     build_id: Any | None = None,
@@ -648,6 +725,12 @@ def build_version(
             # Idempotent repeat: reuse the latest build when no files changed
             # since it finished (version.updated_at is touched on every file sync).
             latest = latest_build(session, version.id)
+            if (
+                latest is not None
+                and isinstance(latest.error, dict)
+                and latest.error.get("code") in _REJECTED_BUILD_CODES
+            ):
+                latest = None
             if latest is not None and latest.finished_at is not None:
                 version_updated = version.updated_at
                 finished = latest.finished_at
@@ -694,6 +777,42 @@ def build_version(
                 cancelled=True,
             )
 
+        if profile_id is None:
+            ticket_uuid = parse_uuid(ticket_id)
+            ticket = session.get(Ticket, ticket_uuid) if ticket_uuid is not None else None
+            profile_id = (
+                profile_id_for_ticket(ticket)
+                if ticket is not None
+                else profile_id_for_version_tree(session, version)
+            )
+        profile = get_profile(profile_id)
+        request_limits = {
+            key: int(profile["limits"][key]) for key in DEFAULT_LIMITS
+        }
+        timeout_cap = max(1, int(get_settings().quota_build_timeout_ms))
+        if "timeout_ms" in request_limits:
+            request_limits["timeout_ms"] = min(
+                request_limits["timeout_ms"], timeout_cap
+            )
+        project = session.get(Project, version.project_id)
+        if project is not None and (build is None or build.status == "pending"):
+            precheck_error = _build_precheck_error(
+                session,
+                project=project,
+                version=version,
+                profile_limits=profile["limits"],
+                request_limits=request_limits,
+            )
+            if precheck_error is not None:
+                return _reject_build(
+                    session,
+                    version=version,
+                    build=build,
+                    build_id=build_uuid,
+                    error=precheck_error,
+                    conversation_id=conversation_id,
+                    ticket_id=ticket_id,
+                )
         if build is None:
             build = create_build(
                 session,
@@ -707,18 +826,6 @@ def build_version(
                 session, build, conversation_id=conversation_id, ticket_id=ticket_id
             )
         resolved_build_id = build.id
-        if profile_id is None:
-            ticket_uuid = parse_uuid(ticket_id)
-            ticket = session.get(Ticket, ticket_uuid) if ticket_uuid is not None else None
-            profile_id = (
-                profile_id_for_ticket(ticket)
-                if ticket is not None
-                else profile_id_for_version_tree(session, version)
-            )
-        profile = get_profile(profile_id)
-        request_limits = {
-            key: int(profile["limits"][key]) for key in DEFAULT_LIMITS
-        }
         assets_payload, asset_error = load_version_asset_payloads(
             session,
             version.id,
@@ -781,7 +888,9 @@ def build_version(
             )
         cancelled = _ticket_cancelled(session, ticket_id)
         now = datetime.now(UTC)
-        log_text = redact_text(outcome.log, limit=20000) if outcome.log else None
+        log_text = redact_text(outcome.log, limit=BUILD_LOG_LIMIT) if outcome.log else None
+        if log_text is not None and len(log_text) > BUILD_LOG_LIMIT:
+            log_text = log_text[:BUILD_LOG_LIMIT]
 
         # Re-validate dist at persistence time (defense in depth for injected clients).
         if outcome.status == "passed" or outcome.build_status == "passed":

@@ -1,9 +1,9 @@
 # 限流与限额设计（W7-PLATFORM）
 
-> **状态**：2026-12-28 实现并接入限流与 token 预算；**2027-01-02 新增 CAP-10a PR1（#191）存储与数量配额**（`app/domain/quotas.py`、`app/domain/{workspace,publishing,assets,versions}.py`、`app/worker/version_pipeline.py`），见 §9。构建预检/并发/超时/日志限制在父 issue #186 的 PR2（#192）。
+> **状态**：2026-12-28 实现并接入限流与 token 预算；**2027-01-02 新增 CAP-10a 资源配额与构建预检/并发/队列限制**（`app/domain/quotas.py`、`app/worker/version_pipeline.py`、`app/domain/{workspace,publishing,assets,versions}.py`），见 §9。
 > **对应契约**：[docs/api/12-errors-enums-schemas.md](../api/12-errors-enums-schemas.md)、[observability.md](observability.md)。
-> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，owner 级与全站级每日 token 预算，以及 §9 的存储/数量配额与预留的构建配额配置。
-> **全局配额与生命周期**：存储/数量配额口径见 §9，设计演进见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；版本/资产/预览 GC 仍属 #187（未实现）。
+> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，owner 级与全站级每日 token 预算，以及 §9 的存储/数量/构建配额与构建前预检。
+> **全局配额与生命周期**：配额口径与默认值见 §9，设计演进见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；版本/资产/预览 GC 仍属 #187（未实现）。
 
 ## 1. 背景与约束
 
@@ -239,7 +239,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 验证命令：`uv run ruff check .`、`uv run pytest -q`（新测试文件 + 既有全量）。
 
-## 9. 资源配额：存储与数量（CAP-10a PR1 / #191）
+## 9. 资源配额与构建限制（CAP-10a, #186）
 
 配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。
 
@@ -258,6 +258,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
   - `restore_version` 与手动编辑端点（`find_replayed_response → restore_version/create_manual_edit_version → save_idempotent_response`）：幂等 advisory → 会话 advisory → 项目 advisory → owner advisory → 行锁/写入；`save_idempotent_response` 的 `idempotency_keys` FK 写入在 owner advisory 持有后进行。
   - `restore_version`：会话 advisory → 项目 advisory → owner advisory → `conversations` 行 → 源 `versions` 行 → 写入 + `ensure_version_nodes`（`projects` 行 `FOR UPDATE`）。
   - `create_manual_edit_version`：项目 advisory → owner advisory → 源版本行 `FOR UPDATE` → 新版本/事件写入（端点入口幂等 advisory 最先）。
+  - `build_version` Phase 1 构建预检：项目 advisory → owner advisory → 每日/活跃/排队/存储预检 → 创建 Build / 标记 running（预检拒绝时写 `builds.status=failed`、`started_at=NULL`，不调用沙箱）。
   - `evaluate_manual_edit_version` 最终事务与 `finalize_manual_edit_*`：会话 advisory → 项目 advisory → owner advisory → `conversations` 行 → `versions` 行 → 写入/事件/`ensure_version_nodes`（`projects` 行）。`auto_name_project` Phase 3 采用同一会话/项目 advisory 与行序（`conversations` 行 → `projects` 行，无 owner advisory）。
   - Attempt 写路径：`_lock_scope`（用于 `_run_ticket_attempt`、`_apply_nova_result`、`_run_generation_pipeline`、`_drain_followups_and_finalize` 以及 `retry_target` 的 ticket 分支）在任何 ticket/assignment/message 行锁或 `project_events` 写入之前取会话 advisory → 项目 advisory → owner advisory；`resume_requirement` 在存在 pre_ticket 时同样先取会话 advisory → 项目 advisory → owner advisory 再锁 request/assignment 行。`ensure_draft_version` 在同一事务内重入项目/owner advisory 后创建 Version/事件（复用分支也受调用方 `_lock_scope` 保护）。
   - 资产上传/AIGC 生成：`check_storage_quota` 先取项目 advisory → owner advisory，再插入资产/任务；`ensure_asset_quota` 在项目 advisory 内计数+插入（即使存储配额为 0）。
@@ -278,22 +279,37 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 | 配置项（env） | 默认 | 作用域 | 执行点 / 超限行为 |
 |---|---|---|---|
-| `QUOTA_OWNER_STORAGE_BYTES` | 512 MiB（500MB–1GB 区间） | owner | 资产上传/生成、资产任务完成（按新 bytes − 旧 bytes）、手动编辑（完整复制文件）、版本恢复（完整文件 + artifact）、Nova 草稿 baseline（完整复制文件）；413 `storage_quota_exceeded`（`scope=owner`，`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`） |
+| `QUOTA_OWNER_STORAGE_BYTES` | 512 MiB（500MB–1GB 区间） | owner | 资产上传/生成、资产任务完成（按新 bytes − 旧 bytes）、手动编辑（完整复制文件）、版本恢复（完整文件 + artifact）、Nova 草稿 baseline（完整复制文件）、构建预检（预留 dist）；413 `storage_quota_exceeded`（`scope=owner`，`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`） |
 | `QUOTA_APP_STORAGE_BYTES` | 50 MiB | 应用（项目，含历史版本） | 同上；413 `storage_quota_exceeded`（`scope=app`） |
 | `QUOTA_MAX_PROJECTS_PER_OWNER` | 20（含默认项目） | owner | `POST /api/projects`、Milo `create_project`；429 `count_quota_exceeded`（`scope=projects`） |
 | `QUOTA_MAX_PUBLISHED_APPS_PER_OWNER` | 10 | owner | `POST /api/projects/{pid}/publish`（首次上线）；429 `count_quota_exceeded`（`scope=apps`）；已发布应用更新版本不重复计数 |
 | `QUOTA_MAX_VERSIONS_PER_PROJECT` | 50 | 项目 | 手动编辑、版本恢复、Nova 新草稿；429 `count_quota_exceeded`（`scope=versions`） |
 | `QUOTA_MAX_ASSETS_PER_PROJECT` | 100（未归档） | 项目 | 资产上传/AIGC 生成；429 `count_quota_exceeded`（`scope=assets`）；计数与插入在项目 advisory 锁内串行（存储配额为 0 时同样生效） |
-| 单文件 25 MiB / 源码 2 MiB | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；源码预检在 PR2（#192）接入 `source_limits_exceeded` |
-| `QUOTA_DAILY_BUILDS_PER_OWNER` / `QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER` / `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` / `QUOTA_BUILD_STALE_SECONDS` / `QUOTA_BUILD_TIMEOUT_MS` | 20 / 2 / 20 / 300 / 120000 | owner / 构建 | **配置项已在 PR1 预留**（默认值不变，不影响现有构建）；执行（429 `build_quota_exceeded`、超时可重试、构建前预检）见 PR2（#192） |
+| 单文件 25 MiB / 源码 2 MiB（`max_source_file_bytes`） | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；构建前预检超限 413 `source_limits_exceeded`（`phase=source`，含 `field`、`limit`、`actual`） |
+| `QUOTA_DAILY_BUILDS_PER_OWNER` | 20 次/UTC 日 | owner | 手动编辑 API 预检 429 + `Retry-After`；worker `build_version` 返回 `build_quota_exceeded`（`scope=daily_builds`，`retryable=true`）；未进入沙箱的拒绝不计入当日次数 |
+| `QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER` | 2 | owner | `build_version` 在项目 advisory → owner advisory 保护下检查 `running` 且未超 `QUOTA_BUILD_STALE_SECONDS`（默认 300s）的构建数；超限 `build_quota_exceeded`（`scope=active_builds`，`retryable=true`，`retry_after_seconds=5`） |
+| `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` | 20 | owner | 统计 owner 的 `versions.status='draft'` 草稿数；超过返回 `build_quota_exceeded`（`scope=queue_full`，`retryable=true`） |
+| `QUOTA_BUILD_TIMEOUT_MS` | 120000 | 构建 | 传入沙箱 `limits.timeout_ms` 的封顶值（`min(profile, quota)`）；沙箱/HTTP 超时返回 `timeout`（`details.retryable=true`） |
+| 构建日志 | 20,000 字符（DB 保留，`BUILD_LOG_LIMIT`） | 构建 | 沙箱侧先截断到 256KB，worker 脱敏后再截断到 20,000 字符；日志字节计入存储配额 |
+
+**构建前预检（`app/worker/version_pipeline.py:build_version`）**：在 `mark_build_running` 与调用 builder-sandbox 之前依次检查：owner 每日构建次数 → owner 活跃构建 → 排队草稿 → 源码预检（文件数 ≤ profile `max_files`、单文件/总大小 ≤ `max_source_file_bytes`/`max_source_bytes`，413 `source_limits_exceeded`）→ owner/app 存储（按 profile `max_dist_bytes` 预留产物空间，扣除该版本已有 artifact）→ 资产载荷加载。任一失败直接写入 `builds.status=failed` + 结构化 `error`（`started_at=NULL`，不消耗每日构建额度），不调用沙箱；拒绝后的草稿可重试（不会复用被拒绝的 Build）。大应用因此在调用沙箱/写盘前被拒绝。构建完成后的实际产物字节与 Nova 运行覆盖 `version.files` 不单独复查（见已知局限）。
 
 **错误与日志**：
 
-- 413 `storage_quota_exceeded`：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
+- 413 `storage_quota_exceeded`（`scope ∈ {owner, app}` + `phase`）与 413 `source_limits_exceeded`（`scope=build_preflight` + `phase=source` + `field/limit/actual`）：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
 - 429 `count_quota_exceeded`（`scope ∈ {projects, apps, versions, assets}`，`limit`、`used`、`retry_hint`）。
+- 429 `build_quota_exceeded`（`scope ∈ {daily_builds, active_builds, queue_full}`，`retryable`、`retry_after_seconds`；API 预检带 `Retry-After` 头）。
 - 资产任务（AIGC 生成与 `upload_process` 后处理）完成时按 `new_bytes − old_bytes` 复查存储配额；超限时任务与资产置 `failed`，`asset_jobs.error` 记录 `{code:"storage_quota_exceeded", message, details}`，不把资产置为 `ready`，并清理本次新写入的文件（上传原文件保留以便释放额度后重试）。资产上传/生成请求仍为 413 同步拒绝。
-- 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；可按 owner/project 直接查询。
+- 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量指标口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；次数按 `builds.started_at`（UTC 日）与 `status='running'` 统计。排障可直接查 `project_events`/`builds.error` 与上述日志。
 
-**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，因此大文件会重复计入历史版本。**构建后写入不复查**：Nova 运行后覆盖草稿文件（`app/worker/version_pipeline.py` 的 `version_row.files = files`）与构建产物写入 `artifacts`（`app/domain/builds.py:upsert_artifact`）尚未调用 `check_storage_quota`（受 profile 2 MiB / 构建预检边界约束），确认归后续 #192 构建流程（构建前预检 + 构建产物字节复核）统一覆盖；在 #192 合并前若构建产物使存储越过上限，PR1 不会回滚已生成的构建字节，属已知缺口。没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
+**并发与原子性**：配额与构建预检使用同一 advisory 锁方案（`lock_project_quota`/`lock_owner_quota` → `lock_project`/`lock_quota_owner`，不锁 `projects`/`owners` 父行）；`build_version` 在同一 Phase 1 事务内按项目 advisory → owner advisory 完成配额/预检 → 创建 Build → 标记 running，因此并发 worker 不会同时挤过活跃/每日/存储上限，也不会与 upload/publish/restore/finalize 的 FK 子行锁成环。API 侧每日构建预检是快速失败路径，最终额度由 worker 事务内检查保证。多副本部署时这些检查仍走 PostgreSQL（天然跨进程安全）；进程内 `RATE_LIMIT_*` 的多副本限制见 §7（#118 非目标）。
 
-**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、`set_default_project` vs upload、worker 完成 vs cancel、手动编辑 vs manual finalize、零存储配额并发上传计数、evaluate_manual_edit_version vs auto_name_project、set_default/publish/restore 三路并发、新 `Idempotency-Key` restore/手动编辑 vs set_default/create_project、follow-up drain vs publish、中文提示可执行性）。
+**已知局限**：
+
+- 存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，大文件会重复计入历史版本。
+- **构建后写入不复查**：Nova 运行后覆盖草稿文件（`app/worker/version_pipeline.py` 的 `version_row.files = files`）与构建产物写入 `artifacts`（`app/domain/builds.py:upsert_artifact`）尚未调用 `check_storage_quota`；构建前预检按 profile `max_dist_bytes` 预留额度，但实际产物字节若与预估值不同不会在 Phase 3 单独复查；若构建产物使存储越过上限，当前不会回滚已生成构建字节，属已知缺口（后续构建产物字节复核跟进）。
+- 队列深度用 `versions.status='draft'` 近似（含等待 HITL 的草稿），不是 Procrastinate 队列长度；排队中的任务不会自动重排，超限草稿由调用方重试。
+- 配额超限时不会自动清理旧版本/资产（GC 见 #187），`retry_hint` 提示可执行操作（删除无引用资产、unpublish、联系管理员调高配置）。
+- 没有 `/metrics` 导出；`quota_rejected` 日志与数据库用量查询是当前观测口径。
+
+**测试覆盖**：`tests/test_cap10a_quotas.py`（存储/项目/资产/版本/已发布应用数量配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、`set_default_project` vs upload、worker 完成 vs cancel、手动编辑 vs manual finalize、零存储配额并发上传计数、evaluate_manual_edit_version vs auto_name_project、set_default/publish/restore 三路并发、新 `Idempotency-Key` restore/手动编辑 vs set_default/create_project、follow-up drain vs publish、中文提示可执行性）、`tests/test_cap10a_build_lifecycle.py`（每日构建/活跃构建/队列上限、API 429 + `Retry-After`、构建前源码/存储预检不调用沙箱、超时可重试、超时封顶与日志截断、临时目录清理）。

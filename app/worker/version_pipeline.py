@@ -67,7 +67,7 @@ from app.domain.profile import (
     profile_for_files,
     profile_for_request_text,
 )
-from app.domain.quotas import ensure_version_quota
+from app.domain.quotas import check_storage_quota, ensure_version_quota
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -471,6 +471,17 @@ def ensure_draft_version(
         else starter_profile_id
     )
     baseline = _baseline_for_parent(parent_version, profile_id=profile_id)
+    baseline_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in baseline.values()
+        if isinstance(value, str)
+    )
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=baseline_bytes,
+        phase="version_draft",
+    )
     profile = get_profile(profile_id)
     version = Version(
         project_id=ticket.project_id,

@@ -73,6 +73,13 @@ def lock_owner_quota(session: Session, owner_token_hash: str) -> None:
     )
 
 
+def lock_project_quota(session: Session, project_id: Any) -> None:
+    """Global lock order: project row FOR UPDATE before owner row (no deadlock)."""
+    session.execute(
+        select(Project.id).where(Project.id == project_id).with_for_update()
+    )
+
+
 def storage_usage(
     session: Session, *, owner_hash: str | None = None, project_id: Any = None
 ) -> dict[str, int]:
@@ -125,13 +132,23 @@ def check_storage_quota(
 ) -> None:
     """Reject (413 storage_quota_exceeded) when owner/app storage would overflow."""
     active = settings or get_settings()
+    owner_limit = max(0, int(active.quota_owner_storage_bytes))
+    app_limit = max(0, int(active.quota_app_storage_bytes))
+    if owner_limit <= 0 and app_limit <= 0:
+        return
     extra = max(0, int(additional_bytes))
-    lock_owner_quota(session, project.owner_token_hash)
+    # Every quota write path locks project row before owner row (publish, restore,
+    # manual edit, draft, upload, generation, asset completion).
+    lock_project_quota(session, project.id)
+    if owner_limit > 0:
+        lock_owner_quota(session, project.owner_token_hash)
     scopes = (
-        ("owner", int(active.quota_owner_storage_bytes),
-         "请删除或归档无引用资产、清理旧版本后重试，或调高 QUOTA_OWNER_STORAGE_BYTES。"),
-        ("app", int(active.quota_app_storage_bytes),
-         "请删除旧版本或无引用资产后重试，或调高 QUOTA_APP_STORAGE_BYTES。"),
+        ("owner", owner_limit,
+         "请删除无引用资产（物理删除后释放存储）后重试，或联系管理员调高 "
+         "QUOTA_OWNER_STORAGE_BYTES。"),
+        ("app", app_limit,
+         "请删除无引用资产（物理删除后释放存储）后重试，或联系管理员调高 "
+         "QUOTA_APP_STORAGE_BYTES。"),
     )
     for scope, limit, hint in scopes:
         if limit > 0:
@@ -146,14 +163,11 @@ def _count(session: Session, stmt: Any) -> int:
 
 def _require_count(
     session: Session, *, scope: str, used: int, limit: int, message: str,
-    project_id: Any = None,
+    retry_hint: str, project_id: Any = None,
 ) -> None:
     if used < limit:
         return
-    details = {
-        "scope": scope, "limit": limit, "used": used,
-        "retry_hint": f"请清理不再使用的资源后重试，或调高对应的 QUOTA_* 配置（上限 {limit}）。",
-    }
+    details = {"scope": scope, "limit": limit, "used": used, "retry_hint": retry_hint}
     raise _reject("count_quota_exceeded", message, details, status=429, project_id=project_id)
 
 
@@ -169,8 +183,9 @@ def ensure_project_quota(session: Session, owner_token_hash: str) -> None:
     )
     _require_count(
         session, scope="projects", used=used, limit=limit,
-        message=f"项目数量已达上限（{limit} 个/owner），请删除不用的项目或联系管理员调高 "
+        message=f"项目数量已达上限（{limit} 个/owner），请联系管理员调高 "
         "QUOTA_MAX_PROJECTS_PER_OWNER 后再试。",
+        retry_hint="请联系管理员调高 QUOTA_MAX_PROJECTS_PER_OWNER 后再试。",
     )
 
 
@@ -178,6 +193,7 @@ def ensure_published_app_quota(session: Session, project: Project) -> None:
     limit = max(0, int(get_settings().quota_max_published_apps_per_owner))
     if limit <= 0 or project.published_version_id is not None:
         return
+    lock_project_quota(session, project.id)
     lock_owner_quota(session, project.owner_token_hash)
     used = _count(
         session,
@@ -190,7 +206,9 @@ def ensure_published_app_quota(session: Session, project: Project) -> None:
     _require_count(
         session, scope="apps", used=used, limit=limit, project_id=project.id,
         message=f"已发布应用数量已达上限（{limit} 个/owner），请先下线不用的应用（unpublish）"
-        "或调高 QUOTA_MAX_PUBLISHED_APPS_PER_OWNER 后再试。",
+        "后重试，或联系管理员调高 QUOTA_MAX_PUBLISHED_APPS_PER_OWNER。",
+        retry_hint="请先下线不用的应用（unpublish）后重试，或联系管理员调高 "
+        "QUOTA_MAX_PUBLISHED_APPS_PER_OWNER。",
     )
 
 
@@ -204,8 +222,9 @@ def ensure_version_quota(session: Session, project: Project) -> None:
     )
     _require_count(
         session, scope="versions", used=used, limit=limit, project_id=project.id,
-        message=f"项目版本数已达上限（{limit} 个/项目），请基于现有版本继续修改，或联系管理员"
-        "调高 QUOTA_MAX_VERSIONS_PER_PROJECT 后再试。",
+        message=f"项目版本数已达上限（{limit} 个/项目），请联系管理员调高 "
+        "QUOTA_MAX_VERSIONS_PER_PROJECT 后再试。",
+        retry_hint="请联系管理员调高 QUOTA_MAX_VERSIONS_PER_PROJECT 后再试。",
     )
 
 
@@ -221,6 +240,8 @@ def ensure_asset_quota(session: Session, project: Project) -> None:
     )
     _require_count(
         session, scope="assets", used=used, limit=limit, project_id=project.id,
-        message=f"项目资产数量已达上限（{limit} 个），请删除或归档不再使用的资产，或调高 "
-        "QUOTA_MAX_ASSETS_PER_PROJECT 后再试。",
+        message=f"项目资产数量已达上限（{limit} 个），请删除不再使用的资产后重试，或联系管理员"
+        "调高 QUOTA_MAX_ASSETS_PER_PROJECT。",
+        retry_hint="请删除不再使用的资产后重试，或联系管理员调高 "
+        "QUOTA_MAX_ASSETS_PER_PROJECT。",
     )

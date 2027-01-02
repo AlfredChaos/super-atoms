@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import select
 
 from app.core.db import session_scope
+from app.core.errors import AppError
 from app.domain.assets import (
     AssetStoreError,
     ProcessedAsset,
@@ -30,7 +31,8 @@ from app.domain.assets import (
     process_asset_bytes,
 )
 from app.domain.ids import parse_uuid
-from app.domain.models import Asset, AssetJob, ProviderConfig
+from app.domain.models import Asset, AssetJob, Project, ProviderConfig
+from app.domain.quotas import check_storage_quota
 from app.worker.common import redact_text
 
 logger = logging.getLogger("super_atoms.worker.asset_jobs")
@@ -241,7 +243,7 @@ def process_asset_job(job_id: str) -> str:
     # Phase 2: file work / mock generation outside any DB transaction.
     processed: ProcessedAsset | None = None
     new_store_info: dict[str, Any] | None = None
-    error_payload: dict[str, str] | None = None
+    error_payload: dict[str, Any] | None = None
     try:
         if snapshot["job_kind"] == "upload_process" and snapshot["upload_data"] is None:
             raise AssetJobError("upload_not_found", "Uploaded source file is missing")
@@ -258,6 +260,17 @@ def process_asset_job(job_id: str) -> str:
 
     # Phase 3: apply result or failure atomically; cancellation wins.
     with session_scope() as session:
+        project_uuid = parse_uuid(snapshot.get("project_id"))
+        project = (
+            session.scalar(
+                select(Project)
+                .where(Project.id == project_uuid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if project_uuid is not None
+            else None
+        )
         job = session.scalar(
             select(AssetJob)
             .where(AssetJob.id == job_uuid)
@@ -287,6 +300,23 @@ def process_asset_job(job_id: str) -> str:
             session.flush()
             emit_job_updated(session, job)
             return "failed"
+        if error_payload is None and processed is not None and new_store_info is not None:
+            delta = int(new_store_info["bytes"]) - int(asset.bytes or 0)
+            if delta > 0 and project is not None:
+                try:
+                    check_storage_quota(
+                        session,
+                        project=project,
+                        additional_bytes=delta,
+                        phase="asset_job_complete",
+                    )
+                except AppError as exc:
+                    _cleanup_new_keys(new_store_info, snapshot.get("asset_storage_key"))
+                    error_payload = {
+                        "code": exc.code,
+                        "message": exc.message,
+                        "details": exc.details,
+                    }
         now = datetime.now(UTC)
         if error_payload is not None or processed is None or new_store_info is None:
             job.status = "failed"

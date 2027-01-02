@@ -86,7 +86,7 @@
 | 409 | `disagreement_already_resolved` | 分歧已裁决为不同值 |
 | 410 | `request_expired` | 请求已过期 |
 | 413 | `payload_too_large` / `file_too_large` / `skill_too_large` / `app_state_quota_exceeded` | 请求/文件/技能/应用状态超限 |
-| 413 | `storage_quota_exceeded` | owner/应用存储配额超限（CAP-10a PR1）；`details` 含 `scope`（`owner`/`app`）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`；中文可操作提示 |
+| 413 | `storage_quota_exceeded` | owner/应用存储配额超限（CAP-10a PR1）；同步请求（上传/生成、手动编辑、恢复、Nova 草稿）返回本错误；资产任务完成时同步检查并写入 `asset_jobs.error`（`{code, message, details}`）且资产置 `failed`。`details` 含 `scope`（`owner`/`app`）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`；中文可操作提示 |
 | 415 | `unsupported_media_type` / `binary_file` | 上传 MIME 不在白名单；版本文件为非文本 |
 | 416 | `range_not_satisfiable` | `GET /api/assets/{id}/content` 的 `Range` 不合法/越界 |
 | 422 | `validation_error` / `empty_message` / `message_too_long` | 字段校验失败；内容为空/超长 |

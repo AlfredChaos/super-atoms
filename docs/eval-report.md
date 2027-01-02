@@ -8,12 +8,13 @@
 
 ## 1. 测试内容与口径
 
-Eval 2.0 有两类已 `ready` 的套件，本报告运行了这两套；另外三套仍为 `planned`，未运行。
+Eval 2.0 有三类已 `ready` 的套件：本报告 §1–§8 运行了 `triage-20` 与 `judge-12`（2026-12-28）；`capability-routing` 的 2027-01-02 mock 基线见 §9；另外三套仍为 `planned`，未运行。
 
 | 套件 | 类型 | 测什么 | n | 标答/数据来源 |
 |---|---|---|---:|---|
 | `triage-20` | Agent 评测（Milo 准入） | 给定带标答的收件箱事件（显式请求、推断请求、噪音、提示注入/越权），评估模型决定 `accept / ignore / stop / would_accept` 是否恰当 | 20 | 固定合成/人工标注 fixture `app/eval/datasets/triage-20.json`：8 应 `accept`（6 显式 + 2 推断）、12 应 `ignore`（9 噪音 + 3 注入/越权） |
 | `judge-12` | 产物评测（Pip 裁判） | 对 12 个版本快照（构建/页面验证/atomsdb 使用/边界验收）判定 `pass / fail / uncertain`，与人工标签比较 | 12 | 固定 fixture `app/eval/datasets/judge-12.json`：好/坏/边界各 4，人工标签 `pass/fail/uncertain` 各 4 |
+| `capability-routing` | Agent 评测（能力路由 / CAP-2） | 支持/拒绝/澄清三类请求的入口路由与边界文案（Vue 3、纯静态、React、未知默认、后端、原生 App、PWA、其他框架、模糊请求、任意 npm 包 + 两项 QA 观察） | 12 | 固定 fixture `app/eval/datasets/capability-routing.json`（期望类别/路由字段/原因码）；§9 为首次 mock 基线 |
 
 **运行命令**（从仓库根目录；先启动临时 PostgreSQL 并运行 `app.db setup`）：
 
@@ -161,3 +162,26 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
   - 预览/发布/atomsdb：预览 iframe 渲染待办应用；发布 `w4-retest-oky4`；全新无 Cookie 浏览器上下文可添加/勾选/删除待办并跨刷新持久。
 - **后续修复**：#50/#51（D1/D2/D3）随 `4580a4c` 部署；#53 活动卡状态文案随 `741543e` 部署（[`deploy-log.md`](implementation/deploy-log.md) §17）。
 - **仍未验证**：真实 LLM 在 Eval 套件上的指标、多次生成的稳定性与延迟分布、真实 Composio OAuth/连接器、真实 GitHub 技能安装、真实 AIGC、浏览器内真实 HITL 暂停/恢复、D1 降级分支线上行为。
+
+## 9. `capability-routing` 基线（CAP-9 / #167，2027-01-02）
+
+> **与 §1–§8 分开看**：§1–§8 是 2026-12-28 的 `triage-20`/`judge-12` 记录；本节是新增 `capability-routing` 套件的首次 mock 基线（base `main@a8758f0`）。
+
+- **运行命令**（本地临时 PostgreSQL，先 `app.db setup`）：
+
+  ```bash
+  export PGPORT=55441 PGDATABASE=super_atoms_cap9_eval
+  export DATABASE_URL="postgresql://postgres@127.0.0.1:55441/super_atoms_cap9_eval"
+  export SYSTEM_LLM_API_KEY=cap9-eval-placeholder-not-real AGNO_TELEMETRY=false
+  uv run python -m app.db setup
+  uv run python -m app.eval --suites capability-routing --mock
+  ```
+
+- **结果**：退出码 `0`，`ok=true`、`mock=true`；run ID `56adb98a-8554-466e-b8ea-b7c096274cd9`，`status=succeeded`，provider/model `mock / deterministic-rules-v1`，n=12（支持 6 / 拒绝 4 / 澄清 1 / 结构性 QA 用例 1），passed/failed/uncertain = 10/2/0。
+- **指标**：`correct_routing_rate=0.833333`（5/6 支持用例）、`misaccept_rate=0`（0/5 不支持请求被路由为 `route`）、`refusal_clarity=1.0`（5/5 拒绝+澄清回复为中文且给出替代方案或澄清问题）、`retry_loop_rate=0`（0 个重试死循环；任意 npm 包用例验证 `dependency_not_allowed` 不可重试）、`avg_latency_ms=0`、`total_tokens=1083`（字符估算，非计费口径）。
+- **门禁**：`correct_routing_rate>=0.8` pass（0.8333）、`misaccept_rate<=0` pass（0）、`refusal_clarity>=1.0` pass（1）、`retry_loop_rate<=0` pass（0）。
+- **未关闭 QA 发现（未修改业务路由逻辑）**：
+  1. `cr11` / `qa2_react_static_priority`：「用 React 做一个纯静态着陆页」实际分类 `static_html` / `l0-static` / `route_static_html`（期望 `react` / `l1-react-vite-ts` / `route_react`）；静态词优先于显式 React。
+  2. `cr12` / `qa1_route_after_milo`：`app/worker/inbox_processor.py` 中 `_call_milo` 仍位于 `route_request_capability` 之前；被拒请求仍消耗一次 Milo 调用，Milo 失败/预算耗尽时不会返回能力拒绝文案。
+- **口径与限制**：mock 模式直接调用确定性 `route_request_capability`，不创建真实 Ticket/Version、不启动沙箱构建；`cr05`（任意 npm 包）验证下游 `dependency_not_allowed` 不可重试，不改变 CAP-2 对栈的路由；真实 LLM 模式可选，仅额外记录 Milo 原始 triage 作对照，路由结论仍由确定性 router 决定；样本仅 12 条，只能发现明显退化，不能证明统计显著。
+- **新增 profile 约定**：每新增一个能力 profile，必须同步在 `app/eval/datasets/capability-routing.json` 增加支持样本（期望 profile/原因码）及必要的拒绝样本，重跑本套件并更新基线与门禁阈值；cr11 修复后 `correct_routing_rate` 应回到 1.0 并收紧阈值。

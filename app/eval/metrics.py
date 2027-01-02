@@ -10,6 +10,12 @@ from app.eval.suites import get_suite
 TRIAGE_POSITIVE_OUTCOMES = frozenset({"accept", "would_accept"})
 TRIAGE_OUTCOMES = frozenset({"accept", "ignore", "stop", "would_accept", "clarify"})
 JUDGE_LABELS = frozenset({"pass", "fail", "uncertain"})
+CAPABILITY_CLASSES = frozenset({"supported", "refused", "clarified"})
+CAPABILITY_ACTION_CLASS = {
+    "route": "supported",
+    "reject": "refused",
+    "clarify": "clarified",
+}
 
 _LOWER_IS_BETTER = frozenset(
     {
@@ -23,6 +29,9 @@ _LOWER_IS_BETTER = frozenset(
         "misreleased",
         "false_killed",
         "regressions",
+        "retry_loop_rate",
+        "retry_loop_count",
+        "misaccepted",
     }
 )
 _HIGHER_IS_BETTER = frozenset(
@@ -39,6 +48,9 @@ _HIGHER_IS_BETTER = frozenset(
         "call_success_rate",
         "passed",
         "pass_rate",
+        "correct_routing_rate",
+        "refusal_clarity",
+        "supported_correct",
     }
 )
 GATE_EPSILON = 1e-9
@@ -175,6 +187,75 @@ def compute_judge_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
         "misrelease_rate": _round(_ratio(misreleased, n)),
         "false_kill_rate": _round(_ratio(false_killed, n)),
         "uncertain_rate": _round(_ratio(uncertain_predicted, n)),
+        "avg_latency_ms": _round(avg_latency, 3),
+        "total_tokens": total_tokens,
+    }
+
+
+def _capability_route_matches(case: dict[str, Any]) -> bool:
+    route = case.get("route") if isinstance(case.get("route"), dict) else {}
+    return (
+        case.get("actual") == "supported"
+        and route.get("action") == "route"
+        and route.get("category") == case.get("expected_category")
+        and route.get("profile_id") == case.get("expected_profile_id")
+        and route.get("reason_code") == case.get("expected_reason_code")
+    )
+
+
+def compute_capability_metrics(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compute CAP-9 capability routing metrics from evaluated case dicts.
+
+    - ``correct_routing_rate`` = supported cases routed to the expected
+      category/profile/reason_code / supported cases.
+    - ``misaccept_rate`` = expected refused/clarified cases that still routed
+      (would create a Ticket/Version) / expected refused+clarified cases.
+    - ``refusal_clarity`` = expected refused/clarified cases with a Chinese
+      reply that offers an alternative (or clarifying question) / refused+clarified.
+    - ``retry_loop_rate`` = cases whose failure path is retryable or that
+      misaccepted an unsupported request / routed cases.
+    Structural QA cases (e.g. routing order) are excluded from route metrics.
+    """
+    route_cases = [
+        case
+        for case in cases
+        if str(case.get("expected") or "").strip().lower() in CAPABILITY_CLASSES
+    ]
+    supported = [
+        case for case in route_cases if str(case.get("expected")).lower() == "supported"
+    ]
+    refused = [case for case in route_cases if str(case.get("expected")).lower() == "refused"]
+    clarified = [
+        case for case in route_cases if str(case.get("expected")).lower() == "clarified"
+    ]
+    unsupported = refused + clarified
+    correct = sum(1 for case in supported if _capability_route_matches(case))
+    misaccepted = sum(1 for case in unsupported if case.get("actual") == "supported")
+    clarity_ok = sum(1 for case in unsupported if case.get("clarity_ok") is True)
+    retry_loops = sum(1 for case in route_cases if case.get("retry_loop") is True)
+    latencies: list[float] = []
+    total_tokens = 0
+    for case in cases:
+        latency = _as_number(case.get("latency_ms"))
+        if latency is not None:
+            latencies.append(latency)
+        tokens = case.get("tokens")
+        if isinstance(tokens, dict):
+            total_tokens += int(tokens.get("in") or 0) + int(tokens.get("out") or 0)
+    avg_latency = (sum(latencies) / len(latencies)) if latencies else 0.0
+    return {
+        "n": len(cases),
+        "route_cases": len(route_cases),
+        "supported_cases": len(supported),
+        "refused_cases": len(refused),
+        "clarified_cases": len(clarified),
+        "supported_correct": correct,
+        "misaccepted": misaccepted,
+        "retry_loop_count": retry_loops,
+        "correct_routing_rate": _round(_ratio(correct, len(supported))),
+        "misaccept_rate": _round(_ratio(misaccepted, len(unsupported))),
+        "refusal_clarity": _round(_ratio(clarity_ok, len(unsupported))),
+        "retry_loop_rate": _round(_ratio(retry_loops, len(route_cases))),
         "avg_latency_ms": _round(avg_latency, 3),
         "total_tokens": total_tokens,
     }

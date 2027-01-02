@@ -243,7 +243,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。
 
-**锁方案（2027-01-02 修订，Round 3）**：CAP-10a 配额写路径以及和它们共享项目/会话/owner 锁的写路径遵守以下获取顺序（不再声称所有既有写路径都只用 advisory；未取 owner advisory 的路径见下）：
+**锁方案（2027-01-02 修订；PR #200 Round 3 补充 publish 行锁顺序）**：CAP-10a 配额写路径以及和它们共享项目/会话/owner 锁的写路径遵守以下获取顺序（不再声称所有既有写路径都只用 advisory；未取 owner advisory 的路径见下）：
 
 1. 幂等 advisory（如适用，namespace `2`）；
 2. 会话 advisory（如适用，namespace `1`）；
@@ -252,9 +252,10 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 5. 行锁与子表写入：需要等待 owner advisory 的事务，不得在取得它之前持有任何行锁、`owners` 行锁或写入 owner 外键子表（`idempotency_keys`/`projects`/`tickets` 等的 FK 检查会对父行取 `KEY SHARE`）。这些路径的行锁顺序统一为 `conversations` 行 → `versions` 行 → `projects` 行。
 
 - **`owners` 行锁规则**：`lock_owner`（`ensure_owner`、`ensure_owner_workspace`）先取 owner advisory 再 `owners FOR UPDATE`；`create_project` 与 `set_default_project` **不锁 `owners` 行**，只用 owner advisory 串行（项目计数/编号/默认切换）。这样带新 `Idempotency-Key` 的 restore/手动编辑在持有 owner advisory 后插入 `idempotency_keys`（FK→`owners` 需 `KEY SHARE`）时不会与等待 owner advisory 的写事务成环。
-- `projects` 行 `FOR UPDATE` 仍由 `publish_project`、`canvas.ensure_version_nodes`/`ensure_card_node` 与命名/版本写入使用，但都在所需 advisory 之后取得；不取 owner advisory 的既有路径（`unpublish_project`、画布单项目写、资产取消/重试/归档等）只取自身行锁/项目 advisory，不会在行锁后等待 owner advisory，因此不形成 owner 环。
+- `projects` 行 `FOR UPDATE` 仍由 `publish_project`、`canvas.ensure_version_nodes`/`ensure_card_node` 与命名/版本写入使用，但都在所需 advisory 之后取得；`publish_project` 还须先锁目标 `versions` 行（见下）。不取 owner advisory 的既有路径（`unpublish_project`、画布单项目写、资产取消/重试/归档等）只取自身行锁/项目 advisory，不会在行锁后等待 owner advisory，因此不形成 owner 环。
 - 各写路径遵循方式：
-  - `publish_project`：项目 advisory → owner advisory → `projects` 行 `FOR UPDATE` → 用刷新后的 project 判断是否已发布并计数（避免重复计数）。
+  - `publish_project`：项目 advisory → owner advisory →（项目 advisory 内 `session.refresh(project)` 读取最新 head）→ 目标 `versions` 行 `FOR UPDATE`（显式 `version_id` 直接按 `id + project_id` 锁；缺省按当前 `project.head_version_id` / 最新 verified 选定后锁）→ `projects` 行 `FOR UPDATE`（刷新并重校验目标版本）→ 用刷新后的 project 判断是否已发布并计数（避免重复计数）→ 写入/事件。行锁顺序为 `versions` 行 → `projects` 行：preview-link 写路径先锁 `versions` 行，随后写 `project_events`（FK 对 `projects` 行取 KEY SHARE）；publish 若先持 `projects FOR UPDATE` 再刷新预览 `versions` 行会与该路径成环，因此 `publish_project` 必须在 `projects FOR UPDATE` 之前锁目标版本行。
+  - `enable_preview_link` / `disable_preview_link`（`POST/DELETE .../preview-link`）：先 `_lock_version`（目标 `versions` 行 `FOR UPDATE`），更新后写 `preview.updated`/`version.updated`（`project_events` FK 对 `projects` 行取 KEY SHARE）；不取 advisory、不锁 `projects` 行。与 `publish_project` 共用 `versions` 行 → `projects` 行（含 FK）顺序。
   - `restore_version` 与手动编辑端点（`find_replayed_response → restore_version/create_manual_edit_version → save_idempotent_response`）：幂等 advisory → 会话 advisory → 项目 advisory → owner advisory → 行锁/写入；`save_idempotent_response` 的 `idempotency_keys` FK 写入在 owner advisory 持有后进行。
   - `restore_version`：会话 advisory → 项目 advisory → owner advisory → `conversations` 行 → 源 `versions` 行 → 写入 + `ensure_version_nodes`（`projects` 行 `FOR UPDATE`）。
   - `create_manual_edit_version`：项目 advisory → owner advisory → 源版本行 `FOR UPDATE` → 新版本/事件写入（端点入口幂等 advisory 最先）。
@@ -265,17 +266,22 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
   - 资产任务完成（AIGC/`upload_process`）：Phase 3 先取项目 advisory → owner advisory，再锁 `asset_jobs`/`assets` 行，随后按 `new_bytes − old_bytes` 复查存储配额（同一事务内 advisory 重入）。
   - `create_project` / `set_default_project`：owner advisory 后计数/插入项目/执行多行 `projects` 更新，不锁 `owners` 行；项目行更新晚于 owner advisory。
   - 资产取消/重试/归档：不取 owner advisory；只操作项目子行/事件，不等待 owner advisory，因此不会与上述路径成环。
-- 并发回归（真实 PostgreSQL，`tests/test_cap10a_quotas.py`）：
-  - upload vs publish/restore（`test_concurrent_upload_and_project_locked_write_no_deadlock`）
-  - `set_default_project` vs upload（`test_set_default_project_vs_upload_no_deadlock`）
-  - 资产任务完成 vs cancel（`test_asset_worker_completion_vs_cancel_no_deadlock`）
-  - 手动编辑 vs manual finalize（`test_manual_edit_vs_manual_finalize_no_deadlock`）
-  - 零存储配额下并发上传资产计数（`test_zero_storage_quota_serializes_asset_count`）
-  - 真实 `evaluate_manual_edit_version`（verified/failed 两分支）vs `auto_name_project`（`test_evaluate_manual_edit_vs_auto_name_no_deadlock`）
-  - `set_default_project` vs `publish_project` vs `restore_version` 三路交叉（`test_set_default_publish_restore_three_way_no_deadlock`）
-  - 新 `Idempotency-Key` 的 restore/手动编辑（真实 endpoint：`find_replayed_response → restore/create_manual_edit_version → save_idempotent_response`）vs `set_default_project` / `create_project`（`test_idempotent_version_write_vs_owner_write_no_deadlock`，4 组）
-  - 真实 `_drain_followups_and_finalize` vs `publish_project`（`test_followup_drain_vs_publish_no_deadlock`）
-  - 红→绿：旧 head `60b8508` 复制 Round 2 测试文件 3 failed（两个 evaluate vs naming 分支 + 三路 set_default/publish/restore）；旧 head `7820533` 复制本轮测试文件 5 failed（4 组 idempotent write vs owner write + follow-up vs publish，均为 `DeadlockDetected`）；当前实现 19 passed。
+- 并发回归（真实 PostgreSQL）：
+  - `tests/test_cap10a_quotas.py`：
+    - upload vs publish/restore（`test_concurrent_upload_and_project_locked_write_no_deadlock`）
+    - `set_default_project` vs upload（`test_set_default_project_vs_upload_no_deadlock`）
+    - 资产任务完成 vs cancel（`test_asset_worker_completion_vs_cancel_no_deadlock`）
+    - 手动编辑 vs manual finalize（`test_manual_edit_vs_manual_finalize_no_deadlock`）
+    - 零存储配额下并发上传资产计数（`test_zero_storage_quota_serializes_asset_count`）
+    - 真实 `evaluate_manual_edit_version`（verified/failed 两分支）vs `auto_name_project`（`test_evaluate_manual_edit_vs_auto_name_no_deadlock`）
+    - `set_default_project` vs `publish_project` vs `restore_version` 三路交叉（`test_set_default_publish_restore_three_way_no_deadlock`）
+    - 新 `Idempotency-Key` 的 restore/手动编辑（真实 endpoint：`find_replayed_response → restore/create_manual_edit_version → save_idempotent_response`）vs `set_default_project` / `create_project`（`test_idempotent_version_write_vs_owner_write_no_deadlock`，4 组）
+    - 真实 `_drain_followups_and_finalize` vs `publish_project`（`test_followup_drain_vs_publish_no_deadlock`）
+    - 红→绿：旧 head `60b8508` 复制 Round 2 测试文件 3 failed（两个 evaluate vs naming 分支 + 三路 set_default/publish/restore）；旧 head `7820533` 复制本轮测试文件 5 failed（4 组 idempotent write vs owner write + follow-up vs publish，均为 `DeadlockDetected`）；当前实现 19 passed。
+  - `tests/test_cap10b_retention_gc.py`：
+    - `publish_project` vs `enable_preview_link(rotate=True)`（`test_publish_vs_preview_link_enable_rotate_no_deadlock`）
+    - `publish_project` vs `disable_preview_link`（`test_publish_vs_preview_link_disable_no_deadlock`）
+    - 红→绿：旧 head `f3cc94f7` 复制 Round 3 测试文件 2 failed（均为 PostgreSQL `DeadlockDetected`）；当前实现 2 passed。
 
 | 配置项（env） | 默认 | 作用域 | 执行点 / 超限行为 |
 |---|---|---|---|
@@ -363,7 +369,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 **预览链接 TTL**：
 
 - `versions.preview_expires_at` 由 `POST .../preview-link` 在首次生成、`rotate=true`、从禁用重新启用、或已过期后重新调用时设为 `now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL 永不过期）；已启用、未过期且未 rotate 时幂等返回同一响应且不刷新 TTL。`DELETE .../preview-link` 置 `preview_enabled=false`、`preview_expires_at=NULL`，保留 `preview_slug`。迁移前已存在且未重新调用 `preview-link` 的旧预览链接 `preview_expires_at=NULL`，按永不过期兼容处理直到下次生成/轮换/关闭。
-- `publish_project` 发布版本时，若该版本 `preview_enabled=true` 且 `preview_slug` 非空，同时刷新 `preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL）并写 `preview.updated`/`version.updated`，因此重新发布可恢复/续期 `pv-*`；已禁用预览或未生成预览链接的版本发布不会自动开启预览。
+- `publish_project` 发布版本时（按 §9 先锁目标 `versions` 行再锁 `projects` 行），若该版本 `preview_enabled=true` 且 `preview_slug` 非空，同时刷新 `preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL）并写 `preview.updated`/`version.updated`，因此重新发布可恢复/续期 `pv-*`；已禁用预览或未生成预览链接的版本发布不会自动开启预览。
 - 过期预览访问（`pv-<slug>` 静态路径、`/sdk.js`、`/api/apps/pv-<slug>/*`）返回 **410 `preview_expired`**，`details={expired_at, hint:"regenerate_preview_link_or_republish"}`，message 提示重新生成预览链接或重新发布；已发布 `<slug>` 不受预览 TTL 影响。
 - `preview_url`（VersionSummary/版本事件/preview 卡片）在过期、禁用、非 verified 或已软删时为 `null`；`preview_expires_at` 仍返回以便客户端提示续期。`preview.updated` 事件 payload 增加 `preview_expires_at`；VersionSummary 增加 `pinned`、`preview_expires_at`。
 

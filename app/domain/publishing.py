@@ -267,41 +267,67 @@ def _page_paths(version: Version) -> list[str]:
     return paths
 
 
-def _select_publish_version(
+def _publish_target_version_id(
     session: Session, project: Project, version_id: str | None
-) -> Version:
+) -> uuid.UUID | None:
     if version_id is not None:
         parsed = parse_uuid(version_id)
         if parsed is None:
             raise AppError("version_not_found", "Version not found", status_code=404)
-        version = session.get(Version, parsed)
-        if (
-            version is None
-            or version.project_id != project.id
-            or version.deleted_at is not None
-        ):
-            raise AppError("version_not_found", "Version not found", status_code=404)
-        if version.status != "verified":
-            raise AppError(
-                "version_not_verified",
-                "Only verified versions can be published",
-                status_code=409,
-            )
-        return version
+        return parsed
+    if project.head_version_id is not None:
+        return project.head_version_id
+    return latest_verified_version_id(session, project.id)
 
-    candidate_id = project.head_version_id
-    if candidate_id is None:
-        candidate_id = latest_verified_version_id(session, project.id)
-    if candidate_id is None:
-        raise AppError(
-            "version_not_found", "No verified version available to publish", status_code=404
-        )
-    version = session.get(Version, candidate_id)
+
+def _lock_publish_version(
+    session: Session, project: Project, target_id: uuid.UUID | None
+) -> Version | None:
+    if target_id is None:
+        return None
+    return session.execute(
+        select(Version)
+        .where(Version.id == target_id, Version.project_id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+
+
+def _select_publish_version(
+    session: Session,
+    project: Project,
+    version_id: str | None,
+    *,
+    locked_version: Version | None,
+) -> Version:
+    if version_id is not None:
+        expected_id = parse_uuid(version_id)
+        if expected_id is None:
+            raise AppError("version_not_found", "Version not found", status_code=404)
+    else:
+        expected_id = project.head_version_id
+        if expected_id is None:
+            expected_id = latest_verified_version_id(session, project.id)
+        if expected_id is None:
+            raise AppError(
+                "version_not_found",
+                "No verified version available to publish",
+                status_code=404,
+            )
+    version = locked_version
     if (
         version is None
+        or version.id != expected_id
         or version.project_id != project.id
-        or version.deleted_at is not None
     ):
+        if version_id is None and version is not None:
+            # The project advisory serializes head writes; treat an unexpected
+            # target move as a retryable conflict instead of publishing stale.
+            raise AppError(
+                "conflict", "Project changed during publish, please retry", status_code=409
+            )
+        raise AppError("version_not_found", "Version not found", status_code=404)
+    if version.deleted_at is not None:
         raise AppError("version_not_found", "Version not found", status_code=404)
     if version.status != "verified":
         raise AppError(
@@ -373,15 +399,24 @@ def publish_project(
     settings: Settings,
 ) -> dict[str, Any]:
     """Publish a verified version; pointer change and events share one transaction."""
-    # Global order: project advisory -> owner advisory -> row locks. The owner
-    # advisory is taken before ``projects FOR UPDATE`` so set_default_project /
-    # restore / publish cycles cannot form; the count check below reads the
-    # refreshed project row to keep already-published idempotency.
+    # Global order: project advisory -> owner advisory -> row locks in
+    # ``versions -> projects`` order. The owner advisory is taken before any
+    # row lock so set_default_project / restore / publish cycles cannot form.
+    # Lock the target version row before ``projects FOR UPDATE``: preview-link
+    # writers lock versions first and then touch project_events (FK KEY SHARE
+    # on projects), and preview TTL refresh writes the version row.
     lock_project_quota(session, project.id)
     lock_owner_quota(session, project.owner_token_hash)
+    # Refresh under the project advisory so implicit target selection reads the
+    # current head before locking the version row.
+    session.refresh(project)
+    target_id = _publish_target_version_id(session, project, version_id)
+    locked_version = _lock_publish_version(session, project, target_id)
     project = _lock_project(session, project)
     ensure_published_app_quota(session, project, locks_acquired=True)
-    version = _select_publish_version(session, project, version_id)
+    version = _select_publish_version(
+        session, project, version_id, locked_version=locked_version
+    )
     route = entry_route if entry_route is not None else "/"
     if not isinstance(route, str) or not route or route not in _page_paths(version):
         raise AppError(

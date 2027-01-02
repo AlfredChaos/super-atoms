@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,8 +26,9 @@ from s1_06_helpers import (
 from support import execute, query
 
 from app.core.config import get_settings, reset_settings_cache
-from app.core.db import session_scope
+from app.core.db import get_session_factory, session_scope
 from app.core.errors import AppError
+from app.domain import publishing as publishing_domain
 from app.domain.assets import get_asset_store
 from app.domain.models import (
     Artifact,
@@ -44,6 +47,7 @@ from app.domain.retention import (
     run_retention_gc,
     set_version_pinned,
 )
+from app.domain.serialize import iso
 from app.domain.workspace import create_project, ensure_owner
 from app.main import create_app
 
@@ -1619,3 +1623,221 @@ def test_cleanup_project_direct_delete_emits_preview_publish_and_project_events(
     assert project_events[0]["payload"]["summary"] == "Project deleted"
     assert project_events[0]["payload"]["head_version_id"] is None
     assert project_events[0]["payload"]["published_version_id"] is None
+
+
+def _race_publish_and_preview_link(
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    mode: str,
+) -> None:
+    """Real-PG interleaving: preview-link holds the versions row before its event
+    insert while publish waits to refresh the preview TTL (Round 3 deadlock)."""
+    _set_env(monkeypatch, RETENTION_PREVIEW_TTL_DAYS=7)
+    owner = f"owner_gc_preview_race_{mode}"
+    project_id = _new_project(owner, f"预览并发 {mode}")
+    initial_slug = "aaaaaaaaaaaaaaaa"
+    version_id = _insert_version(
+        project_id,
+        number=1,
+        preview_enabled=True,
+        preview_slug=initial_slug,
+        preview_expires_at=datetime.now(UTC) + timedelta(days=7),
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (version_id, project_id),
+    )
+    slug = f"preview-race-{mode}"
+    settings = get_settings()
+    factory = get_session_factory()
+    preview_holding = threading.Event()
+    release_preview = threading.Event()
+    publish_has_advisory = threading.Event()
+    errors: list[Exception] = []
+    results: dict[str, object] = {}
+    refs: dict[str, threading.Thread | None] = {"preview": None, "publish": None}
+
+    real_emit = publishing_domain._emit_preview_events
+
+    def wrapped_emit(session, version, active_settings):
+        if threading.current_thread() is refs["preview"]:
+            preview_holding.set()
+            assert release_preview.wait(15)
+        real_emit(session, version, active_settings)
+
+    real_lock_owner_quota = publishing_domain.lock_owner_quota
+
+    def wrapped_lock_owner_quota(session, owner_token_hash):
+        real_lock_owner_quota(session, owner_token_hash)
+        if threading.current_thread() is refs["publish"]:
+            publish_has_advisory.set()
+
+    monkeypatch.setattr(publishing_domain, "_emit_preview_events", wrapped_emit)
+    monkeypatch.setattr(
+        publishing_domain, "lock_owner_quota", wrapped_lock_owner_quota
+    )
+
+    def preview_worker() -> None:
+        session = factory()
+        try:
+            version = session.get(Version, version_id)
+            assert version is not None
+            if mode == "disable":
+                publishing_domain.disable_preview_link(
+                    session, version, settings=settings
+                )
+            else:
+                rotated = publishing_domain.enable_preview_link(
+                    session, version, rotate=True, settings=settings
+                )
+                results["rotated_slug"] = rotated.preview_slug
+            session.commit()
+            results["preview_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def publish_worker() -> None:
+        session = factory()
+        try:
+            project = session.get(Project, project_id)
+            assert project is not None
+            publishing_domain.publish_project(
+                session,
+                project,
+                version_id=str(version_id) if mode == "enable" else None,
+                entry_route="/",
+                slug=slug,
+                settings=settings,
+            )
+            session.commit()
+            results["publish_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    preview_thread = threading.Thread(target=preview_worker)
+    publish_thread = threading.Thread(target=publish_worker)
+    refs["preview"] = preview_thread
+    refs["publish"] = publish_thread
+    try:
+        preview_thread.start()
+        assert preview_holding.wait(10)
+        publish_thread.start()
+        assert publish_has_advisory.wait(10)
+        # Let publish reach its blocking point (old head: projects locked then
+        # waits on versions flush; new head: waits on versions FOR UPDATE).
+        time.sleep(0.5)
+        assert publish_thread.is_alive()
+        release_preview.set()
+        preview_thread.join(20)
+        publish_thread.join(20)
+    finally:
+        release_preview.set()
+        for thread in (preview_thread, publish_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not preview_thread.is_alive() and not publish_thread.is_alive()
+    assert errors == []
+    assert results.get("preview_done") is True
+    assert results.get("publish_done") is True
+
+    version_row = query(
+        provider_configured,
+        "SELECT preview_enabled, preview_slug, preview_expires_at, status "
+        "FROM versions WHERE id = %s",
+        (version_id,),
+    )[0]
+    project_row = query(
+        provider_configured,
+        "SELECT published_version_id::text, slug, published_entry_route, published_at "
+        "FROM projects WHERE id = %s",
+        (project_id,),
+    )[0]
+    assert project_row[0] == str(version_id)
+    assert project_row[1] == slug
+    assert project_row[2] == "/"
+    assert project_row[3] is not None
+
+    publish_events = events_of(provider_configured, project_id, "publish.updated")
+    assert len(publish_events) == 1
+    publish_payload = publish_events[0]["payload"]
+    assert publish_payload["project_id"] == str(project_id)
+    assert publish_payload["published_version_id"] == project_row[0]
+    assert publish_payload["slug"] == project_row[1]
+    assert publish_payload["published_entry_route"] == project_row[2]
+    assert publish_payload["published_at"] == iso(project_row[3])
+    assert publish_payload["published_url"] == f"https://{slug}.{APP_DOMAIN}"
+
+    project_events = events_of(provider_configured, project_id, "project.updated")
+    assert len(project_events) == 1
+    project_payload = project_events[0]["payload"]
+    assert project_payload["head_version_id"] == str(version_id)
+    assert project_payload["published_version_id"] == str(version_id)
+    assert project_payload["slug"] == slug
+
+    preview_events = events_of(provider_configured, project_id, "preview.updated")
+    version_events = events_of(provider_configured, project_id, "version.updated")
+    if mode == "enable":
+        rotated_slug = str(results["rotated_slug"])
+        assert rotated_slug != initial_slug
+        assert version_row[0] is True
+        assert version_row[1] == rotated_slug
+        assert version_row[2] is not None
+        assert version_row[3] == "verified"
+        assert len(preview_events) == 2
+        assert len(version_events) == 2
+        first_preview = preview_events[0]["payload"]
+        last_preview = preview_events[-1]["payload"]
+        assert first_preview["preview_slug"] == rotated_slug
+        assert first_preview["preview_enabled"] is True
+        assert (
+            first_preview["preview_expires_at"] != last_preview["preview_expires_at"]
+        )
+        assert last_preview == {
+            "version_id": str(version_id),
+            "preview_slug": version_row[1],
+            "preview_url": f"https://pv-{rotated_slug}.{APP_DOMAIN}",
+            "preview_enabled": version_row[0],
+            "preview_expires_at": iso(version_row[2]),
+        }
+        last_version = version_events[-1]["payload"]["version"]
+        assert last_version["preview_slug"] == version_row[1]
+        assert last_version["preview_enabled"] is True
+        assert last_version["preview_expires_at"] == iso(version_row[2])
+    else:
+        assert version_row[0] is False
+        assert version_row[1] == initial_slug
+        assert version_row[2] is None
+        assert version_row[3] == "verified"
+        assert len(preview_events) == 1
+        assert len(version_events) == 1
+        assert preview_events[0]["payload"] == {
+            "version_id": str(version_id),
+            "preview_slug": initial_slug,
+            "preview_url": None,
+            "preview_enabled": False,
+            "preview_expires_at": None,
+        }
+        summary = version_events[0]["payload"]["version"]
+        assert summary["preview_slug"] == initial_slug
+        assert summary["preview_enabled"] is False
+        assert summary["preview_expires_at"] is None
+
+
+def test_publish_vs_preview_link_enable_rotate_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _race_publish_and_preview_link(provider_configured, monkeypatch, mode="enable")
+
+
+def test_publish_vs_preview_link_disable_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _race_publish_and_preview_link(provider_configured, monkeypatch, mode="disable")

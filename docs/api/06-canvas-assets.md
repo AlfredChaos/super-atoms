@@ -65,6 +65,8 @@
 
 **自动节点规则（领域事件自动创建/维护，幂等 `(project_id,item_type,ref_id)` 唯一）**
 
+> 节点存在性：版本软删/物理清理、资产 GC 删除、项目 `cleanup_project(mode="delete")` 删除领域对象时，会先锁 `projects` 行，再删除对应 `version`/`preview`/`asset` 节点，`canvas_revision` +1 并写 `canvas.updated`（`changed.change="node_deleted"`，`changed.reason ∈ {version_deleted, version_purged, asset_deleted, project_cleanup}`）；`canvas_snapshot` 额外过滤指向已软删/不存在版本的 `version`/`preview` 节点（防御历史残留），不会返回悬空节点。
+
 - `asset`：上传完成或 AIGC 成功且 `place_on_canvas=true` 时创建（默认归入「素材」分组；若分组不存在则服务端按需创建 `label="素材"`）。
 - `version`：verified 时创建；`preview`：项目的当前预览节点指向最新 verified/预览版本（每项目最多一个 `preview` 节点，更新 ref_id）。
 - `card`：待处理/需要展示的卡片创建（`preview`/`approval`/`system_problem` 等按卡片协议自动投影）；`bot`：项目创建时为 Milo/Nova/Pip/Scout 创建四个节点。
@@ -151,7 +153,7 @@
 
 - `kind ∈ {image, video, audio, text, other}`；`source ∈ {upload, aigc, app}`；`status ∈ {pending, processing, ready, failed, archived}`；`created_by ∈ {owner, agent, system}`。
 - `meta` 可包含 AIGC `prompt/provider/model/params`（不包含密钥）；文本资产可在 `meta.text` 保存 ≤256KB UTF-8 文本快照（超过则只存文件，`meta.has_text=false`）。
-- `content_url` / `thumbnail_url` 是 owner API 相对路径（需要 Cookie）；不暴露内部 `storage_key`。`referenced_by_versions` 来自 `version_assets`；发布后删除画布节点不影响它。
+- `content_url` / `thumbnail_url` 是 owner API 相对路径（需要 Cookie）；不暴露内部 `storage_key`。`referenced_by_versions` 来自 `version_assets`，只返回同项目未软删版本（已软删/回收站版本视为不存在，但其 `version_assets` 引用仍保护资产不被物理 GC，直到回收站物理清理）；发布后删除画布节点不影响它。
 - `thumbnail_url` 对 image/video 可用，其他 kind 为 null。
 
 ## 3. 资产 API

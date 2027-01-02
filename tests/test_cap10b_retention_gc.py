@@ -23,13 +23,16 @@ from s1_06_helpers import (
     insert_artifact,
     insert_version,
 )
+from sqlalchemy.orm import Session
 from support import execute, query
 
 from app.core.config import get_settings, reset_settings_cache
 from app.core.db import get_session_factory, session_scope
 from app.core.errors import AppError
+from app.domain import canvas as canvas_domain
 from app.domain import publishing as publishing_domain
-from app.domain.assets import get_asset_store
+from app.domain.assets import asset_dict, get_asset_store
+from app.domain.canvas import canvas_snapshot
 from app.domain.models import (
     Artifact,
     Asset,
@@ -48,6 +51,7 @@ from app.domain.retention import (
     set_version_pinned,
 )
 from app.domain.serialize import iso
+from app.domain.versions import version_detail, version_diff
 from app.domain.workspace import create_project, ensure_owner
 from app.main import create_app
 
@@ -88,6 +92,7 @@ def _insert_version(
     preview_slug: str | None = None,
     preview_expires_at: datetime | None = None,
     parent_version_id: uuid.UUID | None = None,
+    restored_from_version_id: uuid.UUID | None = None,
     files: dict[str, Any] | None = None,
 ) -> uuid.UUID:
     created = created_at or _now()
@@ -108,6 +113,7 @@ def _insert_version(
             pinned=pinned,
             deleted_at=deleted_at,
             parent_version_id=parent_version_id,
+            restored_from_version_id=restored_from_version_id,
             verified_at=created if status == "verified" else None,
             created_at=created,
             updated_at=created,
@@ -301,6 +307,41 @@ def _run_gc(owner_hash: str | None = None, *, now: datetime | None = None) -> di
 def _storage(project_id: uuid.UUID) -> int:
     with session_scope() as session:
         return storage_usage(session, project_id=project_id)["total_bytes"]
+
+
+def _canvas_revision(project_id: uuid.UUID) -> int:
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        return int(project.canvas_revision)
+
+
+def _insert_canvas_node(
+    project_id: uuid.UUID,
+    *,
+    item_type: str,
+    ref_id: uuid.UUID,
+    x: float = 0.0,
+    y: float = 0.0,
+) -> uuid.UUID:
+    node_id = uuid.uuid4()
+    with session_scope() as session:
+        session.add(
+            CanvasItem(
+                id=node_id,
+                project_id=project_id,
+                item_type=item_type,
+                ref_id=ref_id,
+                x=x,
+                y=y,
+                width=160.0,
+                height=100.0,
+                z_index=1,
+                data={},
+            )
+        )
+        session.flush()
+    return node_id
 
 
 def _asset_dir_exists(project_id: uuid.UUID, asset_id: uuid.UUID) -> bool:
@@ -1047,9 +1088,11 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
     artifact_id = _insert_artifact(project_id, version, total_bytes=222)
     build_id = _insert_build(project_id, version, log="cleanup-log-" + "q" * 50, created_at=now)
     asset_id, _, _ = _create_asset(project_id, bytes_len=180, created_at=now)
+    asset_node_id = uuid.uuid4()
     with session_scope() as session:
         session.add(
             CanvasItem(
+                id=asset_node_id,
                 project_id=project_id,
                 item_type="asset",
                 ref_id=asset_id,
@@ -1158,6 +1201,7 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         assert len(events_of(provider_configured, project_id, "publish.updated")) == 1
         assert len(events_of(provider_configured, project_id, "project.updated")) == 1
 
+        cleanup_revision_before = _canvas_revision(project_id)
         with session_scope() as session:
             project = session.get(Project, project_id)
             deleted = cleanup_project(session, project, mode="delete", now=now)
@@ -1168,6 +1212,18 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         assert deleted["canvas_items_deleted"] == 1
         assert deleted["failed"] == 0
         assert deleted["bytes_freed"] == before
+        assert _canvas_revision(project_id) == cleanup_revision_before + 1
+        cleanup_canvas_events = events_of(
+            provider_configured, project_id, "canvas.updated"
+        )
+        assert len(cleanup_canvas_events) == 1
+        assert cleanup_canvas_events[0]["payload"]["revision"] == cleanup_revision_before + 1
+        assert cleanup_canvas_events[0]["payload"]["changed"] == {
+            "node_ids": [str(asset_node_id)],
+            "group_ids": [],
+            "change": "node_deleted",
+            "reason": "project_cleanup",
+        }
         assert _storage(project_id) == 0
         assert _asset_dir_exists(project_id, asset_id) is False
         assert query(provider_configured, "SELECT id FROM versions WHERE id = %s", (version,)) == []
@@ -1212,6 +1268,10 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         assert deleted_again["bytes_freed"] == 0
         assert deleted_again["previews_revoked"] == 0
         assert deleted_again["unpublished"] == 0
+        assert _canvas_revision(project_id) == cleanup_revision_before + 1
+        assert (
+            len(events_of(provider_configured, project_id, "canvas.updated")) == 1
+        )
         assert len(events_of(provider_configured, project_id, "preview.updated")) == 1
         assert len(events_of(provider_configured, project_id, "publish.updated")) == 1
         assert len(events_of(provider_configured, project_id, "project.updated")) == 2
@@ -1841,3 +1901,583 @@ def test_publish_vs_preview_link_disable_no_deadlock(
     provider_configured: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _race_publish_and_preview_link(provider_configured, monkeypatch, mode="disable")
+
+
+def test_gc_soft_delete_removes_version_canvas_nodes_and_bumps_revision(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_soft_delete_canvas"
+    project_id = _new_project(owner, "软删画布节点")
+    now = _now()
+    v1 = _insert_version(
+        project_id,
+        number=1,
+        created_at=now - timedelta(days=5),
+        files={"index.html": "v1"},
+    )
+    v2 = _insert_version(
+        project_id,
+        number=2,
+        created_at=now - timedelta(days=1),
+        files={"index.html": "v2"},
+    )
+    v1_version_node = _insert_canvas_node(project_id, item_type="version", ref_id=v1)
+    v1_preview_node = _insert_canvas_node(project_id, item_type="preview", ref_id=v1)
+    v2_version_node = _insert_canvas_node(project_id, item_type="version", ref_id=v2)
+    initial_revision = _canvas_revision(project_id)
+
+    first = _run_gc(owner, now=now)
+    assert first["versions_soft_deleted"] == 1
+    assert first["versions_purged"] == 0
+    assert first["failed"] == 0
+    assert query(
+        provider_configured,
+        "SELECT deleted_at IS NOT NULL FROM versions WHERE id = %s",
+        (v1,),
+    ) == [(True,)]
+    remaining_nodes = {
+        row[0]
+        for row in query(
+            provider_configured,
+            "SELECT id FROM canvas_items WHERE project_id = %s "
+            "AND item_type IN ('version', 'preview')",
+            (project_id,),
+        )
+    }
+    assert remaining_nodes == {v2_version_node}
+    assert _canvas_revision(project_id) == initial_revision + 1
+    assert first.get("canvas_nodes_deleted") == 2
+    events = events_of(provider_configured, project_id, "canvas.updated")
+    assert len(events) == 1
+    payload = events[0]["payload"]
+    assert payload["revision"] == initial_revision + 1
+    changed = payload["changed"]
+    assert changed["change"] == "node_deleted"
+    assert changed["reason"] == "version_deleted"
+    assert changed["group_ids"] == []
+    assert set(changed["node_ids"]) == {
+        str(v1_version_node),
+        str(v1_preview_node),
+    }
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        snapshot = canvas_snapshot(session, project)
+    snapshot_ids = {node["id"] for node in snapshot["nodes"]}
+    assert str(v2_version_node) in snapshot_ids
+    assert str(v1_version_node) not in snapshot_ids
+    assert str(v1_preview_node) not in snapshot_ids
+    assert snapshot["revision"] == initial_revision + 1
+
+    second = _run_gc(owner, now=now + timedelta(minutes=1))
+    assert second["versions_soft_deleted"] == 0
+    assert second["canvas_nodes_deleted"] == 0
+    assert _canvas_revision(project_id) == initial_revision + 1
+    assert len(events_of(provider_configured, project_id, "canvas.updated")) == 1
+
+    # Defense in depth: a stale node pointing at a soft-deleted version is
+    # hidden from the snapshot, then removed (with revision/event) by GC.
+    stale_preview = _insert_canvas_node(project_id, item_type="preview", ref_id=v1)
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        stale_snapshot = canvas_snapshot(session, project)
+    assert str(stale_preview) not in {node["id"] for node in stale_snapshot["nodes"]}
+    assert not any(
+        edge["edge_type"] == "preview_version" and edge["source"]["id"] == str(v1)
+        for edge in stale_snapshot["edges"]
+    )
+    third = _run_gc(owner, now=now + timedelta(minutes=2))
+    assert third["versions_soft_deleted"] == 0
+    assert third["canvas_nodes_deleted"] == 1
+    assert _canvas_revision(project_id) == initial_revision + 2
+    events_after = events_of(provider_configured, project_id, "canvas.updated")
+    assert len(events_after) == 2
+    last = events_after[-1]["payload"]
+    assert last["revision"] == initial_revision + 2
+    assert last["changed"]["node_ids"] == [str(stale_preview)]
+    assert last["changed"]["reason"] == "version_deleted"
+
+
+def test_version_diff_default_parent_ignores_soft_deleted_parent(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    with TestClient(create_app()) as client:
+        project, headers, _ = bootstrap_project(client, name="软删父版本 diff")
+        project_id = uuid.UUID(project["id"])
+        owner_hash = query(
+            provider_configured,
+            "SELECT owner_token_hash FROM projects WHERE id = %s",
+            (project["id"],),
+        )[0][0]
+        now = _now()
+        v1 = _insert_version(
+            project_id,
+            number=1,
+            created_at=now - timedelta(days=5),
+            files={"index.html": "old\n", "legacy.js": "legacy\n"},
+        )
+        v2 = _insert_version(
+            project_id,
+            number=2,
+            created_at=now - timedelta(days=1),
+            parent_version_id=v1,
+            files={"index.html": "new\n", "app.js": "app\n"},
+        )
+        before = client.get(f"/api/versions/{v2}/diff", headers=headers)
+        assert before.status_code == 200, before.text
+        assert before.json()["against_version_id"] == str(v1)
+
+        result = _run_gc(owner_hash, now=now)
+        assert result["versions_soft_deleted"] == 1
+        assert query(
+            provider_configured,
+            "SELECT deleted_at IS NOT NULL FROM versions WHERE id = %s",
+            (v1,),
+        ) == [(True,)]
+
+        after = client.get(f"/api/versions/{v2}/diff", headers=headers)
+        assert after.status_code == 200, after.text
+        body = after.json()
+        assert body["against_version_id"] is None
+        assert [(item["path"], item["status"]) for item in body["files"]] == [
+            ("app.js", "added"),
+            ("index.html", "added"),
+        ]
+        assert all(
+            item["deletions"] == 0 and item["additions"] > 0
+            for item in body["files"]
+        )
+        explicit = client.get(f"/api/versions/{v2}/diff?against={v1}", headers=headers)
+        assert explicit.status_code == 404
+        assert explicit.json()["error"]["code"] == "version_not_found"
+        with session_scope() as session:
+            version = session.get(Version, v2)
+            assert version is not None
+            domain_diff = version_diff(session, version, against=None)
+        assert domain_diff["against_version_id"] is None
+
+
+def test_asset_references_and_restored_from_hide_soft_deleted_versions(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_soft_refs"
+    project_id = _new_project(owner, "软删引用")
+    now = _now()
+    old = now - timedelta(days=10)
+    v1 = _insert_version(
+        project_id,
+        number=1,
+        created_at=now - timedelta(days=5),
+        files={"index.html": "v1"},
+    )
+    v2 = _insert_version(
+        project_id,
+        number=2,
+        created_at=now - timedelta(days=1),
+        restored_from_version_id=v1,
+        files={"index.html": "v2"},
+    )
+    asset_id, _, _ = _create_asset(project_id, bytes_len=70, created_at=old)
+    _ref_version(v1, asset_id)
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        asset = session.get(Asset, asset_id)
+        version = session.get(Version, v2)
+        assert project is not None and asset is not None and version is not None
+        assert [
+            item["id"] for item in asset_dict(session, asset)["referenced_by_versions"]
+        ] == [str(v1)]
+        assert version_detail(session, version)["restored_from"]["id"] == str(v1)
+
+    first = _run_gc(owner, now=now)
+    assert first["versions_soft_deleted"] == 1
+    assert first["assets_deleted"] == 0
+    assert query(
+        provider_configured,
+        "SELECT deleted_at IS NOT NULL FROM versions WHERE id = %s",
+        (v1,),
+    ) == [(True,)]
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        asset = session.get(Asset, asset_id)
+        version = session.get(Version, v2)
+        assert project is not None and asset is not None and version is not None
+        assert asset_dict(session, asset)["referenced_by_versions"] == []
+        detail = version_detail(session, version)
+        assert detail["restored_from_version_id"] == str(v1)
+        assert detail["restored_from"] is None
+
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    second = _run_gc(owner, now=now)
+    assert second["assets_protected"] == 1
+    assert second["assets_deleted"] == 0
+    assert query(
+        provider_configured, "SELECT status FROM assets WHERE id = %s", (asset_id,)
+    ) == [("ready",)]
+
+
+def _race_canvas_write_and_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    project_id: uuid.UUID,
+    node_id: uuid.UUID,
+    initial_revision: int,
+    canvas_action: str,
+    worker_action: str,
+    owner: str,
+    now: datetime,
+) -> tuple[list[Exception], dict[str, Any], dict[str, Any]]:
+    errors: list[Exception] = []
+    canvas_result: dict[str, Any] = {}
+    worker_result: dict[str, Any] = {}
+    refs: dict[str, threading.Thread | None] = {"canvas": None, "worker": None}
+    canvas_holding_project = threading.Event()
+    release_canvas = threading.Event()
+    worker_locked_canvas = threading.Event()
+    state = {"signaled": False}
+
+    real_get_node = canvas_domain._get_node
+
+    def wrapped_get_node(session, project, node):
+        if threading.current_thread() is refs["canvas"]:
+            canvas_holding_project.set()
+            if not release_canvas.wait(15):
+                raise AssertionError("test did not release canvas worker")
+        return real_get_node(session, project, node)
+
+    real_execute = Session.execute
+
+    def wrapped_execute(self, statement, *args, **kwargs):
+        result = real_execute(self, statement, *args, **kwargs)
+        if (
+            threading.current_thread() is refs["worker"]
+            and not state["signaled"]
+            and "delete from canvas_items" in str(statement).lower()
+        ):
+            state["signaled"] = True
+            worker_locked_canvas.set()
+        return result
+
+    monkeypatch.setattr(canvas_domain, "_get_node", wrapped_get_node)
+    monkeypatch.setattr(Session, "execute", wrapped_execute)
+
+    def canvas_worker() -> None:
+        session = get_session_factory()()
+        try:
+            project = session.get(Project, project_id)
+            assert project is not None
+            if canvas_action == "patch":
+                canvas_result.update(
+                    canvas_domain.patch_node(
+                        session,
+                        project,
+                        str(node_id),
+                        fields={"x": 123},
+                        base_revision=initial_revision,
+                    )
+                )
+            else:
+                canvas_result.update(
+                    canvas_domain.delete_node(
+                        session,
+                        project,
+                        str(node_id),
+                        base_revision=initial_revision,
+                    )
+                )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def worker_fn() -> None:
+        session = get_session_factory()()
+        try:
+            if worker_action == "gc":
+                worker_result.update(
+                    run_retention_gc(session, owner_token_hash=owner, now=now)
+                )
+            else:
+                project = session.get(Project, project_id)
+                assert project is not None
+                worker_result.update(
+                    cleanup_project(session, project, mode="delete", now=now)
+                )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    canvas_thread = threading.Thread(target=canvas_worker)
+    worker_thread = threading.Thread(target=worker_fn)
+    refs["canvas"] = canvas_thread
+    refs["worker"] = worker_thread
+    try:
+        canvas_thread.start()
+        assert canvas_holding_project.wait(10)
+        worker_thread.start()
+        # Old head: worker deletes canvas_items before touching projects, so the
+        # signal fires immediately. Fixed head: worker blocks on projects FOR
+        # UPDATE first and times out here.
+        worker_locked_canvas.wait(1.0)
+        release_canvas.set()
+        canvas_thread.join(20)
+        worker_thread.join(20)
+    finally:
+        release_canvas.set()
+        for thread in (canvas_thread, worker_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not canvas_thread.is_alive() and not worker_thread.is_alive()
+    return errors, canvas_result, worker_result
+
+
+def test_gc_purge_vs_canvas_patch_node_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_canvas_patch"
+    project_id = _new_project(owner, "GC 画布并发 patch")
+    now = _now()
+    old = now - timedelta(days=10)
+    trashed = _insert_version(project_id, number=1, created_at=old, deleted_at=old)
+    live = _insert_version(project_id, number=2, created_at=now - timedelta(days=1))
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (live, project_id),
+    )
+    node_id = _insert_canvas_node(project_id, item_type="version", ref_id=trashed)
+    initial_revision = _canvas_revision(project_id)
+    asset_id, _, _ = _create_asset(project_id, bytes_len=88, created_at=old)
+
+    errors, canvas_result, result = _race_canvas_write_and_worker(
+        monkeypatch,
+        project_id=project_id,
+        node_id=node_id,
+        initial_revision=initial_revision,
+        canvas_action="patch",
+        worker_action="gc",
+        owner=owner,
+        now=now,
+    )
+    assert errors == []
+    assert result["failed"] == 0
+    assert result["failures"] == []
+    assert result["versions_purged"] == 1
+    assert result["assets_deleted"] == 1
+    assert result["canvas_nodes_deleted"] == 1
+    assert canvas_result["revision"] == initial_revision + 1
+    final_revision = _canvas_revision(project_id)
+    assert final_revision == initial_revision + 2
+    assert query(
+        provider_configured, "SELECT id FROM versions WHERE id = %s", (trashed,)
+    ) == []
+    assert query(
+        provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+    ) == []
+    assert query(
+        provider_configured, "SELECT id FROM canvas_items WHERE id = %s", (node_id,)
+    ) == []
+    canvas_events = events_of(provider_configured, project_id, "canvas.updated")
+    assert [event["payload"]["revision"] for event in canvas_events] == [
+        initial_revision + 1,
+        final_revision,
+    ]
+    assert canvas_events[-1]["payload"]["changed"]["reason"] == "version_purged"
+    assert canvas_events[-1]["payload"]["changed"]["node_ids"] == [str(node_id)]
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        snapshot = canvas_snapshot(session, project)
+    assert snapshot["revision"] == final_revision
+    assert str(node_id) not in {node["id"] for node in snapshot["nodes"]}
+
+
+def test_gc_purge_vs_canvas_delete_node_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_canvas_delete"
+    project_id = _new_project(owner, "GC 画布并发 delete")
+    now = _now()
+    old = now - timedelta(days=10)
+    trashed = _insert_version(project_id, number=1, created_at=old, deleted_at=old)
+    live = _insert_version(project_id, number=2, created_at=now - timedelta(days=1))
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (live, project_id),
+    )
+    node_id = _insert_canvas_node(project_id, item_type="version", ref_id=trashed)
+    initial_revision = _canvas_revision(project_id)
+    asset_id, _, _ = _create_asset(project_id, bytes_len=88, created_at=old)
+
+    errors, canvas_result, result = _race_canvas_write_and_worker(
+        monkeypatch,
+        project_id=project_id,
+        node_id=node_id,
+        initial_revision=initial_revision,
+        canvas_action="delete",
+        worker_action="gc",
+        owner=owner,
+        now=now,
+    )
+    assert errors == []
+    assert result["failed"] == 0
+    assert result["failures"] == []
+    assert result["versions_purged"] == 1
+    assert result["assets_deleted"] == 1
+    assert result["canvas_nodes_deleted"] == 0
+    assert canvas_result["revision"] == initial_revision + 1
+    assert canvas_result["deleted_node_id"] == str(node_id)
+    final_revision = _canvas_revision(project_id)
+    assert final_revision == initial_revision + 1
+    assert query(
+        provider_configured, "SELECT id FROM versions WHERE id = %s", (trashed,)
+    ) == []
+    assert query(
+        provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+    ) == []
+    assert query(
+        provider_configured, "SELECT id FROM canvas_items WHERE id = %s", (node_id,)
+    ) == []
+    canvas_events = events_of(provider_configured, project_id, "canvas.updated")
+    assert [event["payload"]["revision"] for event in canvas_events] == [final_revision]
+    assert canvas_events[-1]["payload"]["changed"]["node_ids"] == [str(node_id)]
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        snapshot = canvas_snapshot(session, project)
+    assert snapshot["revision"] == final_revision
+    assert str(node_id) not in {node["id"] for node in snapshot["nodes"]}
+
+
+def test_project_cleanup_delete_vs_canvas_patch_node_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_cleanup_canvas_patch"
+    project_id = _new_project(owner, "清理画布并发 patch")
+    now = _now()
+    version = _insert_version(project_id, number=1, created_at=now)
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (version, project_id),
+    )
+    node_id = _insert_canvas_node(project_id, item_type="version", ref_id=version)
+    initial_revision = _canvas_revision(project_id)
+
+    errors, canvas_result, result = _race_canvas_write_and_worker(
+        monkeypatch,
+        project_id=project_id,
+        node_id=node_id,
+        initial_revision=initial_revision,
+        canvas_action="patch",
+        worker_action="cleanup",
+        owner=owner,
+        now=now,
+    )
+    assert errors == []
+    assert result["failed"] == 0
+    assert result["failures"] == []
+    assert result["versions_deleted"] == 1
+    assert result["canvas_items_deleted"] == 1
+    assert canvas_result["revision"] == initial_revision + 1
+    final_revision = _canvas_revision(project_id)
+    assert final_revision == initial_revision + 2
+    assert query(
+        provider_configured, "SELECT id FROM versions WHERE id = %s", (version,)
+    ) == []
+    assert query(
+        provider_configured, "SELECT id FROM canvas_items WHERE id = %s", (node_id,)
+    ) == []
+    assert query(
+        provider_configured,
+        "SELECT head_version_id, published_version_id FROM projects WHERE id = %s",
+        (project_id,),
+    ) == [(None, None)]
+    canvas_events = events_of(provider_configured, project_id, "canvas.updated")
+    assert [event["payload"]["revision"] for event in canvas_events] == [
+        initial_revision + 1,
+        final_revision,
+    ]
+    assert canvas_events[-1]["payload"]["changed"]["reason"] == "project_cleanup"
+    assert canvas_events[-1]["payload"]["changed"]["node_ids"] == [str(node_id)]
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        snapshot = canvas_snapshot(session, project)
+    assert snapshot["revision"] == final_revision
+    assert str(node_id) not in {node["id"] for node in snapshot["nodes"]}

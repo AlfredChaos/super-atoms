@@ -327,13 +327,25 @@ def canvas_snapshot(session: Session, project: Project) -> dict[str, Any]:
             .order_by(CanvasGroup.z_index.asc(), CanvasGroup.created_at.asc(), CanvasGroup.id.asc())
         ).all()
     )
-    nodes = list(
+    raw_nodes = list(
         session.scalars(
             select(CanvasItem)
             .where(CanvasItem.project_id == project.id)
             .order_by(CanvasItem.z_index.asc(), CanvasItem.created_at.asc(), CanvasItem.id.asc())
         ).all()
     )
+    live_version_ids = set(
+        session.scalars(
+            select(Version.id).where(
+                Version.project_id == project.id, Version.deleted_at.is_(None)
+            )
+        ).all()
+    )
+    nodes = [
+        node
+        for node in raw_nodes
+        if node.item_type not in ("version", "preview") or node.ref_id in live_version_ids
+    ]
     return {
         "project_id": str(project.id),
         "revision": int(project.canvas_revision),
@@ -394,6 +406,88 @@ def _bump_and_emit(
             data={"revision": int(project.canvas_revision), "changed": changed},
         )
     return int(project.canvas_revision)
+
+
+def _delete_projected_nodes_locked(
+    session: Session,
+    locked: Project,
+    nodes: list[CanvasItem],
+    *,
+    reason: str,
+) -> list[str]:
+    if not nodes:
+        return []
+    node_ids = [str(node.id) for node in nodes]
+    session.execute(delete(CanvasItem).where(CanvasItem.id.in_([node.id for node in nodes])))
+    session.flush()
+    _bump_and_emit(
+        session,
+        locked,
+        {
+            "node_ids": node_ids,
+            "group_ids": [],
+            "change": "node_deleted",
+            "reason": reason,
+        },
+    )
+    return node_ids
+
+
+def remove_projected_nodes(
+    session: Session,
+    project: Project,
+    *,
+    item_types: tuple[str, ...],
+    ref_ids: set[uuid.UUID],
+    reason: str,
+) -> list[str]:
+    """Delete canvas nodes for refs removed by retention/cleanup.
+
+    Locks the ``projects`` row BEFORE touching ``canvas_items`` so the global
+    order stays ``versions -> projects -> canvas_items``; callers invoke this
+    only after their version-row writes. When nodes are removed, bumps
+    ``canvas_revision`` and emits ``canvas.updated`` in the same transaction.
+    """
+    locked = _lock_project(session, project.id)
+    if not ref_ids:
+        return []
+    nodes = list(
+        session.scalars(
+            select(CanvasItem)
+            .where(
+                CanvasItem.project_id == locked.id,
+                CanvasItem.item_type.in_(item_types),
+                CanvasItem.ref_id.in_(ref_ids),
+            )
+            .order_by(CanvasItem.id.asc())
+        ).all()
+    )
+    return _delete_projected_nodes_locked(session, locked, nodes, reason=reason)
+
+
+def remove_deleted_version_nodes(
+    session: Session,
+    project: Project,
+    *,
+    reason: str = "version_deleted",
+) -> list[str]:
+    """Remove version/preview nodes whose version is soft-deleted or gone."""
+    locked = _lock_project(session, project.id)
+    live_ids = select(Version.id).where(
+        Version.project_id == locked.id, Version.deleted_at.is_(None)
+    )
+    nodes = list(
+        session.scalars(
+            select(CanvasItem)
+            .where(
+                CanvasItem.project_id == locked.id,
+                CanvasItem.item_type.in_(("version", "preview")),
+                CanvasItem.ref_id.notin_(live_ids),
+            )
+            .order_by(CanvasItem.id.asc())
+        ).all()
+    )
+    return _delete_projected_nodes_locked(session, locked, nodes, reason=reason)
 
 
 # --------------------------------------------------------------------------- #

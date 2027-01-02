@@ -767,7 +767,10 @@ def asset_dict(session: Session, asset: Asset) -> dict[str, Any]:
     references = session.execute(
         select(VersionAsset, Version)
         .join(Version, Version.id == VersionAsset.version_id)
-        .where(VersionAsset.asset_id == asset.id)
+        .where(
+            VersionAsset.asset_id == asset.id,
+            Version.deleted_at.is_(None),
+        )
         .order_by(Version.number.asc(), VersionAsset.path.asc())
     ).all()
     thumbnail_url = (

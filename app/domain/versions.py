@@ -795,6 +795,7 @@ def version_detail(session: Session, version: Version) -> dict[str, Any]:
             select(Version).where(
                 Version.id == version.restored_from_version_id,
                 Version.project_id == version.project_id,
+                Version.deleted_at.is_(None),
             )
         )
         if source is not None:
@@ -959,10 +960,13 @@ def version_diff(
         if base_version is None:
             raise AppError("version_not_found", "Version not found", status_code=404)
     elif version.parent_version_id is not None:
+        # A soft-deleted parent is treated as nonexistent: same empty baseline
+        # as a root version, never leaking its files until physical purge.
         base_version = session.scalar(
             select(Version).where(
                 Version.id == version.parent_version_id,
                 Version.project_id == version.project_id,
+                Version.deleted_at.is_(None),
             )
         )
 

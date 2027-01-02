@@ -22,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import and_, delete, func, not_, or_, select, update
+from sqlalchemy import and_, func, not_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -33,6 +33,7 @@ from app.domain.assets import (
     emit_asset_updated,
     get_asset_store,
 )
+from app.domain.canvas import remove_deleted_version_nodes, remove_projected_nodes
 from app.domain.events import append_event
 from app.domain.locks import lock_project, lock_quota_owner
 from app.domain.models import (
@@ -76,6 +77,7 @@ def _empty_counts() -> dict[str, int]:
         "assets_skipped": 0,
         "orphan_files_deleted": 0,
         "temp_dirs_deleted": 0,
+        "canvas_nodes_deleted": 0,
         "bytes_freed": 0,
     }
 
@@ -117,6 +119,18 @@ def _record_failure(
 # --------------------------------------------------------------------------- #
 # Version retention / trash
 # --------------------------------------------------------------------------- #
+def _lock_project_row(session: Session, project: Project) -> Project:
+    locked = session.scalar(
+        select(Project)
+        .where(Project.id == project.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
+    return locked
+
+
 def _protected_version_ids(session: Session, project: Project) -> set[uuid.UUID]:
     protected: set[uuid.UUID] = set()
     if project.published_version_id is not None:
@@ -269,10 +283,15 @@ def _purge_trashed_versions(
             .where(*conditions)
             .order_by(Version.deleted_at.asc(), Version.id.asc())
             .limit(batch)
+            .with_for_update()
         ).all()
     )
     if not trashed:
         return
+    # Version rows are locked before the project row (versions -> projects).
+    # Only after all version-row locks do we take projects FOR UPDATE, then
+    # delete canvas nodes / versions / bump the canvas revision.
+    project = _lock_project_row(session, project)
     for version in trashed:
         if version.pinned or version.id in protected:
             continue
@@ -295,12 +314,12 @@ def _purge_trashed_versions(
         )
         try:
             with session.begin_nested():
-                session.execute(
-                    delete(CanvasItem).where(
-                        CanvasItem.project_id == project.id,
-                        CanvasItem.item_type.in_(("version", "preview")),
-                        CanvasItem.ref_id == version_id,
-                    )
+                node_ids = remove_projected_nodes(
+                    session,
+                    project,
+                    item_types=("version", "preview"),
+                    ref_ids={version_id},
+                    reason="version_purged",
                 )
                 session.delete(version)
                 session.flush()
@@ -316,6 +335,7 @@ def _purge_trashed_versions(
         counts["versions_purged"] += 1
         counts["artifacts_purged"] += artifact_count
         counts["builds_purged"] += build_count
+        counts["canvas_nodes_deleted"] += len(node_ids)
         _remove_draft_dir(version_id, settings, counts, failures, project_id=project.id)
 
 
@@ -357,6 +377,9 @@ def _gc_assets(
     days = max(0, int(settings.retention_asset_ttl_days))
     if days <= 0:
         return
+    # Project row lock before asset/canvas/event writes: matches canvas writers
+    # (projects -> canvas_items) and serializes asset protection checks.
+    project = _lock_project_row(session, project)
     cutoff = now - timedelta(days=days)
     batch = max(1, int(settings.retention_batch_limit))
     base_conditions = [Asset.project_id == project.id, Asset.created_at <= cutoff]
@@ -467,12 +490,12 @@ def _gc_assets(
             continue
         try:
             with session.begin_nested():
-                session.execute(
-                    delete(CanvasItem).where(
-                        CanvasItem.project_id == project.id,
-                        CanvasItem.item_type == "asset",
-                        CanvasItem.ref_id == asset_id,
-                    )
+                node_ids = remove_projected_nodes(
+                    session,
+                    project,
+                    item_types=("asset",),
+                    ref_ids={asset_id},
+                    reason="asset_deleted",
                 )
                 append_event(
                     session,
@@ -497,6 +520,7 @@ def _gc_assets(
             )
             continue
         counts["assets_deleted"] += 1
+        counts["canvas_nodes_deleted"] += len(node_ids)
     for asset in archive_candidates:
         asset_id = asset.id
         try:
@@ -655,8 +679,15 @@ def _process_project(
     session.refresh(project)
     before = storage_usage(session, project_id=project.id)["total_bytes"]
     _soft_delete_versions(session, project, settings, now, counts, failures)
-    _purge_trashed_versions(session, project, settings, now, counts, failures)
     _clear_build_logs(session, project, settings, now, counts)
+    _purge_trashed_versions(session, project, settings, now, counts, failures)
+    # All version/build row writes are done before the projects row lock inside
+    # remove_deleted_version_nodes; this removes nodes for soft-deleted versions
+    # and bumps canvas_revision / emits canvas.updated in one batch.
+    node_ids = remove_deleted_version_nodes(
+        session, project, reason="version_deleted"
+    )
+    counts["canvas_nodes_deleted"] += len(node_ids)
     _gc_assets(session, project, settings, now, counts, failures)
     session.flush()
     after = storage_usage(session, project_id=project.id)["total_bytes"]
@@ -736,6 +767,7 @@ def run_retention_gc(
             "assets_deleted": counts["assets_deleted"],
             "orphan_files_deleted": counts["orphan_files_deleted"],
             "temp_dirs_deleted": counts["temp_dirs_deleted"],
+            "canvas_nodes_deleted": counts["canvas_nodes_deleted"],
             "bytes_freed": counts["bytes_freed"],
             "failed_count": len(failures),
         },
@@ -902,13 +934,17 @@ def cleanup_project(
     session.refresh(project)
     before = storage_usage(session, project_id=project.id)["total_bytes"]
     changed = False
-    versions = list(
-        session.scalars(
-            select(Version)
-            .where(Version.project_id == project.id)
-            .order_by(Version.number.asc(), Version.id.asc())
-        ).all()
+    versions_stmt = (
+        select(Version)
+        .where(Version.project_id == project.id)
+        .order_by(Version.number.asc(), Version.id.asc())
     )
+    if mode == "delete":
+        # Row-lock order: conversations -> versions -> projects. Lock all
+        # version rows before taking the project row lock or touching canvas.
+        versions = list(session.scalars(versions_stmt.with_for_update()).all())
+    else:
+        versions = list(session.scalars(versions_stmt).all())
     unpublished = project.published_version_id is not None
     conversations: list[Conversation] = []
     if mode == "delete":
@@ -922,7 +958,6 @@ def cleanup_project(
                 conversation.current_version_id = None
                 conversation.updated_at = current
                 changed = True
-        # Row-lock order: conversations -> versions -> projects.
         if conversations:
             session.flush()
     preview_versions: list[Version] = []
@@ -941,8 +976,12 @@ def cleanup_project(
             changed = True
     if preview_versions:
         session.flush()
-        for version in preview_versions:
-            _emit_preview_revoked_event(session, version)
+
+    # Version-row phase is complete: take the projects row lock before any
+    # canvas_items delete, asset row write, or project_events insert.
+    project = _lock_project_row(session, project)
+    for version in preview_versions:
+        _emit_preview_revoked_event(session, version)
 
     if mode == "archive":
         if unpublished:
@@ -961,6 +1000,9 @@ def cleanup_project(
         if unpublished:
             result["unpublished"] = 1
             changed = True
+        project.published_version_id = None
+        project.head_version_id = None
+        version_ids: list[uuid.UUID] = []
         if versions:
             result["artifacts_deleted"] = int(
                 session.scalar(
@@ -978,14 +1020,15 @@ def cleanup_project(
                 )
                 or 0
             )
-            canvas_result = session.execute(
-                delete(CanvasItem).where(
-                    CanvasItem.project_id == project.id,
-                    CanvasItem.item_type.in_(("version", "preview")),
-                )
-            )
-            result["canvas_items_deleted"] += int(canvas_result.rowcount or 0)
             version_ids = [version.id for version in versions]
+            node_ids = remove_projected_nodes(
+                session,
+                project,
+                item_types=("version", "preview"),
+                ref_ids=set(version_ids),
+                reason="project_cleanup",
+            )
+            result["canvas_items_deleted"] += len(node_ids)
             for version in versions:
                 session.delete(version)
             session.flush()
@@ -997,19 +1040,11 @@ def cleanup_project(
                     version_id, active, counts, failures, project_id=project.id
                 )
                 result["temp_dirs_deleted"] += counts["temp_dirs_deleted"]
-        project.published_version_id = None
-        project.head_version_id = None
         assets = list(
             session.scalars(
                 select(Asset).where(Asset.project_id == project.id)
             ).all()
         )
-        if assets:
-            # Lock the project row after versions and before asset row deletes
-            # (same project -> asset order as explicit delete_asset).
-            session.execute(
-                select(Project).where(Project.id == project.id).with_for_update()
-            )
         if changed:
             project.updated_at = current
             project.last_activity_at = current
@@ -1018,7 +1053,7 @@ def cleanup_project(
             _emit_publish_unpublished_event(session, project)
         if assets:
             store = get_asset_store(active)
-            deleted_asset_ids: list[uuid.UUID] = []
+            deleted_assets: list[Asset] = []
             for asset in assets:
                 try:
                     store.delete_asset(str(project.id), str(asset.id))
@@ -1031,30 +1066,32 @@ def cleanup_project(
                         asset_id=asset.id,
                     )
                     continue
-                deleted_asset_ids.append(asset.id)
-                append_event(
+                deleted_assets.append(asset)
+            if deleted_assets:
+                deleted_asset_ids = {asset.id for asset in deleted_assets}
+                node_ids = remove_projected_nodes(
                     session,
-                    project.id,
-                    "asset.updated",
-                    data={
-                        "asset_id": str(asset.id),
-                        "project_id": str(project.id),
-                        "status": "deleted",
-                        "deleted": True,
-                    },
+                    project,
+                    item_types=("asset",),
+                    ref_ids=deleted_asset_ids,
+                    reason="project_cleanup",
                 )
-                session.delete(asset)
-            if deleted_asset_ids:
-                asset_canvas = session.execute(
-                    delete(CanvasItem).where(
-                        CanvasItem.project_id == project.id,
-                        CanvasItem.item_type == "asset",
-                        CanvasItem.ref_id.in_(deleted_asset_ids),
+                result["canvas_items_deleted"] += len(node_ids)
+                for asset in deleted_assets:
+                    append_event(
+                        session,
+                        project.id,
+                        "asset.updated",
+                        data={
+                            "asset_id": str(asset.id),
+                            "project_id": str(project.id),
+                            "status": "deleted",
+                            "deleted": True,
+                        },
                     )
-                )
-                result["canvas_items_deleted"] += int(asset_canvas.rowcount or 0)
+                    session.delete(asset)
                 session.flush()
-                result["assets_deleted"] = len(deleted_asset_ids)
+                result["assets_deleted"] = len(deleted_assets)
                 changed = True
         if changed:
             project.updated_at = current

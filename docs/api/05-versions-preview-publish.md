@@ -56,7 +56,7 @@
 }
 ```
 
-`eval_detail` 为最近一次 Pip 验收摘要（可为 null）；完整评测记录见 Eval API。
+`eval_detail` 为最近一次 Pip 验收摘要（可为 null）；完整评测记录见 Eval API。`restored_from` 仅在来源版本（`restored_from_version_id`）仍存活（同项目且未软删）时返回摘要，否则为 `null`（`restored_from_version_id` 字段仍保留 id）。
 
 ### Page
 
@@ -188,7 +188,7 @@
 ```
 
 - `status ∈ {added, modified, deleted, renamed?}`（P0 不追踪 rename，按 added/deleted）；`patch` 为 unified diff 文本；总 patch 超过 256KB 时截断并 `truncated:true`（仍返回文件列表/计数）。
-- `against` 必须同项目版本；否则 404/422。
+- `against` 必须同项目版本；否则 404/422。缺省 `against` 且 `parent_version_id` 对应版本已软删（或不存在）时，按无 parent 的空基线返回（`against_version_id=null`，所有文件为 `added`），不会读取回收站父版本文件。
 
 ## 3. 恢复（Restore）
 
@@ -250,8 +250,8 @@
 
 ### 版本保留与回收站（CAP-10b）
 
-- 每个项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 `verified` 版本，以及 `projects.published_version_id`、`projects.head_version_id`、`conversations.current_version_id`、`versions.pinned=true` 的版本；其余旧 `verified` 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7 天；跳过 `builds(pending/running)`/活跃 Ticket）的 `draft`/`failed` 版本由周期任务 `retention_gc` 软删入回收站（`deleted_at=now`、关预览、清 `preview_expires_at`、删除 `DATA_DIR/drafts/<version_id>`）。
-- 回收站版本保留 `RETENTION_TRASH_DAYS`（默认 7 天）后物理删除：删除版本行并级联 `artifacts`、`builds`、`version_assets`，删除 version/preview 画布节点，释放源文件与构建产物存储；`projects.published_version_id`/`head_version_id`/`conversations.current_version_id`/`pinned` 版本永不物理删除。
+- 每个项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 `verified` 版本，以及 `projects.published_version_id`、`projects.head_version_id`、`conversations.current_version_id`、`versions.pinned=true` 的版本；其余旧 `verified` 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7 天；跳过 `builds(pending/running)`/活跃 Ticket）的 `draft`/`failed` 版本由周期任务 `retention_gc` 软删入回收站（`deleted_at=now`、关预览、清 `preview_expires_at`、删除 `DATA_DIR/drafts/<version_id>`），并移除其 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`）；软删后版本列表/树/详情/文件/差异默认 parent/恢复/发布/画布快照均视为不存在。
+- 回收站版本保留 `RETENTION_TRASH_DAYS`（默认 7 天）后物理删除：删除版本行并级联 `artifacts`、`builds`、`version_assets`，删除 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`），释放源文件与构建产物存储；`projects.published_version_id`/`head_version_id`/`conversations.current_version_id`/`pinned` 版本永不物理删除。
 - 回收站期间可调用服务函数 `restore_deleted_version` 恢复，或用 `set_version_pinned` 置顶保护（当前无 API/UI，软件层供后续回收站界面使用）。API 列表/详情/文件/差异/恢复/发布均不返回或接受已软删版本（404 `version_not_found`）。
 - 周期任务与配置详见 [`../engineering/limits.md`](../engineering/limits.md) §10；本轮未新增版本删除或回收站 API。
 

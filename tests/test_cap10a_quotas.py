@@ -6,6 +6,7 @@ import io
 import os
 import threading
 import uuid
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 import pytest
@@ -404,8 +405,12 @@ def test_concurrent_upload_and_project_locked_write_no_deadlock(
             session.close()
 
     def _locked_write() -> None:
+        from app.domain.locks import lock_project
+
         session = get_session_factory()()
         try:
+            # Global order: project advisory lock before project row lock.
+            lock_project(session, project_uuid)
             project = session.scalar(
                 select(Project).where(Project.id == project_uuid).with_for_update()
             )
@@ -446,4 +451,405 @@ def test_concurrent_upload_and_project_locked_write_no_deadlock(
     assert errors == []
     assert query(
         provider_configured, "SELECT count(*) FROM assets WHERE project_id = %s", (pid,)
+    )[0][0] == 1
+
+
+def test_set_default_project_vs_upload_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, no_enqueue: None
+) -> None:
+    from test_w2_02_assets import make_png
+
+    from app.core.db import get_session_factory
+    from app.domain import assets as assets_domain
+    from app.domain import quotas, workspace
+    from app.domain.models import Project
+
+    with TestClient(create_app()) as client:
+        body, cookie = bootstrap_cookie(client)
+        headers = owner_headers(cookie)
+        pid1 = body["default_project"]["id"]
+        second = client.post("/api/projects", headers=headers, json={"name": "P2"})
+        assert second.status_code == 201, second.text
+        pid2 = second.json()["id"]
+    owner_hash = str(
+        query(
+            provider_configured,
+            "SELECT owner_token_hash FROM projects WHERE id = %s",
+            (pid1,),
+        )[0][0]
+    )
+    _limits(
+        monkeypatch,
+        QUOTA_OWNER_STORAGE_BYTES=10_000_000,
+        QUOTA_APP_STORAGE_BYTES=10_000_000,
+    )
+    owner_locked, project_locked = threading.Event(), threading.Event()
+    errors: list[Exception] = []
+    refs: dict[str, threading.Thread | None] = {"setter": None, "uploader": None}
+    real_lock_owner = workspace.lock_owner
+
+    def wrapped_lock_owner(session, token_hash: str):
+        owner = real_lock_owner(session, token_hash)
+        if threading.current_thread() is refs["setter"]:
+            owner_locked.set()
+            assert project_locked.wait(5)
+        return owner
+
+    real_lock_project_quota = quotas.lock_project_quota
+
+    def wrapped_lock_project_quota(session, project_id):
+        real_lock_project_quota(session, project_id)
+        if threading.current_thread() is refs["uploader"]:
+            project_locked.set()
+
+    def setter() -> None:
+        session = get_session_factory()()
+        try:
+            workspace.set_default_project(
+                session, owner_hash, session.get(Project, uuid.UUID(pid2))
+            )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def uploader() -> None:
+        session = get_session_factory()()
+        try:
+            assets_domain.create_uploaded_asset(
+                session,
+                session.get(Project, uuid.UUID(pid1)),
+                filename="race.png",
+                mime="image/png",
+                data=make_png(16, 16),
+            )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    monkeypatch.setattr(workspace, "lock_owner", wrapped_lock_owner)
+    monkeypatch.setattr(quotas, "lock_project_quota", wrapped_lock_project_quota)
+    setter_thread = threading.Thread(target=setter)
+    uploader_thread = threading.Thread(target=uploader)
+    refs["setter"], refs["uploader"] = setter_thread, uploader_thread
+    setter_thread.start()
+    assert owner_locked.wait(5)
+    uploader_thread.start()
+    uploader_thread.join(15)
+    setter_thread.join(15)
+    assert not uploader_thread.is_alive() and not setter_thread.is_alive()
+    assert errors == []
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM assets WHERE project_id = %s",
+        (pid1,),
+    )[0][0] == 1
+    assert query(
+        provider_configured,
+        "SELECT is_default FROM projects WHERE id = %s",
+        (pid2,),
+    )[0][0] is True
+
+
+def test_asset_worker_completion_vs_cancel_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sqlalchemy.orm import Session
+    from test_w2_02_assets import make_png, setup_project, upload
+
+    from app.core.db import get_session_factory
+    from app.domain import assets as assets_domain
+    from app.domain.models import AssetJob, Project
+    from app.worker import asset_jobs
+
+    with TestClient(create_app()) as client:
+        project, headers, _ = setup_project(client, monkeypatch)
+        pid = project["id"]
+        response = upload(client, headers, pid, data=make_png(32, 32))
+        assert response.status_code == 202, response.text
+        payload = response.json()
+        job_id, asset_id = payload["job_id"], payload["asset"]["id"]
+
+    phase3_ready, start_phase3 = threading.Event(), threading.Event()
+    cancel_locked, release_cancel = threading.Event(), threading.Event()
+    worker_project_ready = threading.Event()
+    errors: list[Exception] = []
+    results: list[str] = []
+    refs: dict[str, threading.Thread | None] = {"worker": None, "cancel": None}
+    state = {"calls": 0}
+    real_scope = asset_jobs.session_scope
+
+    @contextmanager
+    def gated_scope():
+        if threading.current_thread() is refs["worker"]:
+            state["calls"] += 1
+            if state["calls"] == 2:
+                phase3_ready.set()
+                assert start_phase3.wait(5)
+        with real_scope() as session:
+            yield session
+
+    real_emit_job = assets_domain.emit_job_updated
+
+    def wrapped_emit_job(session, job):
+        if threading.current_thread() is refs["cancel"]:
+            cancel_locked.set()
+            assert release_cancel.wait(5)
+        return real_emit_job(session, job)
+
+    real_scalar = Session.scalar
+
+    def wrapped_scalar(self, statement, *args, **kwargs):
+        result = real_scalar(self, statement, *args, **kwargs)
+        if (
+            threading.current_thread() is refs["worker"]
+            and phase3_ready.is_set()
+            and isinstance(result, Project)
+        ):
+            worker_project_ready.set()
+        return result
+
+    def worker() -> None:
+        try:
+            results.append(asset_jobs.process_asset_job(job_id))
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            errors.append(exc)
+
+    def cancel() -> None:
+        session = get_session_factory()()
+        try:
+            job = session.get(AssetJob, uuid.UUID(job_id))
+            assets_domain.cancel_job(session, job)
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    monkeypatch.setattr(asset_jobs, "session_scope", gated_scope)
+    monkeypatch.setattr(assets_domain, "emit_job_updated", wrapped_emit_job)
+    monkeypatch.setattr(Session, "scalar", wrapped_scalar)
+    worker_thread = threading.Thread(target=worker)
+    cancel_thread = threading.Thread(target=cancel)
+    refs["worker"], refs["cancel"] = worker_thread, cancel_thread
+    worker_thread.start()
+    assert phase3_ready.wait(10)
+    cancel_thread.start()
+    assert cancel_locked.wait(5)
+    start_phase3.set()
+    assert worker_project_ready.wait(5)
+    release_cancel.set()
+    worker_thread.join(15)
+    cancel_thread.join(15)
+    assert not worker_thread.is_alive() and not cancel_thread.is_alive()
+    assert errors == []
+    assert results == ["cancelled"]
+    assert query(
+        provider_configured,
+        "SELECT status FROM asset_jobs WHERE id = %s",
+        (job_id,),
+    )[0][0] == "cancelled"
+    assert query(
+        provider_configured,
+        "SELECT status FROM assets WHERE id = %s",
+        (asset_id,),
+    )[0][0] == "failed"
+
+
+def test_manual_edit_vs_manual_finalize_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, no_enqueue: None
+) -> None:
+    from sqlalchemy.orm import Session
+
+    from app.core.db import get_session_factory
+    from app.domain import versions as versions_domain
+    from app.domain.models import Conversation, Project, Version
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        pid = setup["project_id"]
+        source_id = setup["source_id"]
+        conversation_id = setup["conversation_id"]
+    execute(
+        provider_configured,
+        "UPDATE versions SET status = 'draft', verified_at = NULL, branch = 'main' "
+        "WHERE id = %s",
+        (source_id,),
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = NULL WHERE id = %s",
+        (pid,),
+    )
+    execute(
+        provider_configured,
+        "UPDATE conversations SET current_version_id = NULL, current_branch = 'main' "
+        "WHERE id = %s",
+        (conversation_id,),
+    )
+
+    version_locked, release_finalize = threading.Event(), threading.Event()
+    manual_project_row_locked = threading.Event()
+    errors: list[Exception] = []
+    finalized: list[str] = []
+    edited: list[uuid.UUID] = []
+    refs: dict[str, threading.Thread | None] = {"finalize": None, "manual": None}
+    real_emit_version = versions_domain.emit_version_updated
+
+    def wrapped_emit_version(session, version, **kwargs):
+        if threading.current_thread() is refs["finalize"]:
+            version_locked.set()
+            assert release_finalize.wait(5)
+        return real_emit_version(session, version, **kwargs)
+
+    real_execute = Session.execute
+
+    def wrapped_execute(self, statement, *args, **kwargs):
+        result = real_execute(self, statement, *args, **kwargs)
+        if (
+            threading.current_thread() is refs["manual"]
+            and not manual_project_row_locked.is_set()
+        ):
+            text = str(statement).lower()
+            if "from projects" in text and "for update" in text:
+                manual_project_row_locked.set()
+        return result
+
+    def finalize_thread() -> None:
+        session = get_session_factory()()
+        try:
+            action = versions_domain.finalize_manual_edit_verified_in_session(
+                session,
+                version=session.get(Version, uuid.UUID(source_id)),
+                project=session.get(Project, uuid.UUID(pid)),
+                conversation=session.get(Conversation, uuid.UUID(conversation_id)),
+                assessment={"verdict": "pass", "eval_score": "1/1", "eval_detail": {}},
+            )
+            session.commit()
+            finalized.append(action)
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def manual_thread() -> None:
+        session = get_session_factory()()
+        try:
+            created = versions_domain.create_manual_edit_version(
+                session,
+                project=session.get(Project, uuid.UUID(pid)),
+                source_version=session.get(Version, uuid.UUID(source_id)),
+                path="src/App.tsx",
+                content=EDITED_APP_TSX,
+            )
+            session.commit()
+            edited.append(created.id)
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    monkeypatch.setattr(versions_domain, "emit_version_updated", wrapped_emit_version)
+    monkeypatch.setattr(Session, "execute", wrapped_execute)
+    finalize_worker = threading.Thread(target=finalize_thread)
+    manual_worker = threading.Thread(target=manual_thread)
+    refs["finalize"], refs["manual"] = finalize_worker, manual_worker
+    finalize_worker.start()
+    assert version_locked.wait(5)
+    manual_worker.start()
+    # Old head: manual edit locks the project row, then waits the source version
+    # row held by finalize. New head: manual edit blocks on the project advisory
+    # lock held by finalize (no projects FOR UPDATE query fires).
+    manual_project_row_locked.wait(0.5)
+    release_finalize.set()
+    manual_worker.join(15)
+    finalize_worker.join(15)
+    assert not manual_worker.is_alive() and not finalize_worker.is_alive()
+    assert errors == []
+    assert finalized == ["verified"]
+    assert len(edited) == 1
+    assert query(
+        provider_configured,
+        "SELECT status FROM versions WHERE id = %s",
+        (source_id,),
+    )[0][0] == "verified"
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM versions WHERE project_id = %s",
+        (pid,),
+    )[0][0] == 2
+
+
+def test_zero_storage_quota_serializes_asset_count(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_w2_02_assets import make_png
+
+    from app.core.db import get_session_factory
+    from app.core.errors import AppError
+    from app.domain import assets as assets_domain
+    from app.domain.models import Project
+
+    with TestClient(create_app()) as client:
+        body, _ = bootstrap_cookie(client)
+        pid = body["default_project"]["id"]
+    _limits(
+        monkeypatch,
+        QUOTA_OWNER_STORAGE_BYTES=0,
+        QUOTA_APP_STORAGE_BYTES=0,
+        QUOTA_MAX_ASSETS_PER_PROJECT=1,
+    )
+    real_ensure = assets_domain.ensure_asset_quota
+    barrier = threading.Barrier(2, timeout=0.4)
+    successes: list[uuid.UUID] = []
+    errors: list[AppError] = []
+
+    def wrapped_ensure(session, project) -> None:
+        real_ensure(session, project)
+        with suppress(threading.BrokenBarrierError):
+            barrier.wait()
+
+    def create_asset(index: int) -> None:
+        session = get_session_factory()()
+        try:
+            asset, _job = assets_domain.create_uploaded_asset(
+                session,
+                session.get(Project, uuid.UUID(pid)),
+                filename=f"zero-{index}.png",
+                mime="image/png",
+                data=make_png(8, 8),
+            )
+            session.commit()
+            successes.append(asset.id)
+        except AppError as exc:
+            session.rollback()
+            errors.append(exc)
+        except Exception as exc:  # pragma: no cover - unexpected failure path
+            session.rollback()
+            raise AssertionError(str(exc)) from exc
+        finally:
+            session.close()
+
+    monkeypatch.setattr(assets_domain, "ensure_asset_quota", wrapped_ensure)
+    threads = [threading.Thread(target=create_asset, args=(i,)) for i in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(15)
+    assert all(not thread.is_alive() for thread in threads)
+    assert len(successes) == 1
+    assert [error.code for error in errors] == ["count_quota_exceeded"]
+    assert errors[0].status_code == 429
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM assets WHERE project_id = %s",
+        (pid,),
     )[0][0] == 1

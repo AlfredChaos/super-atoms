@@ -241,7 +241,14 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 ## 9. 资源配额：存储与数量（CAP-10a PR1 / #191）
 
-配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。配额写操作统一锁顺序：**项目行 `FOR UPDATE` 先于 owner 行 `FOR UPDATE`**（`lock_project_quota` → `lock_owner_quota`，覆盖上传、生成、手动编辑、恢复、发布、Nova 草稿与资产完成），避免并发上传与发布/恢复互相等待死锁；两端 `QUOTA_*_STORAGE_BYTES=0` 时直接跳过存储锁。
+配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。
+
+**锁方案（2027-01-02 修订）**：配额写路径不锁 `projects`/`owners` 父行，改用 PostgreSQL 事务级 advisory lock 串行化，避免与子表写入的 FK `KEY SHARE`/既有子行事务成环：
+
+- `lock_project_quota` 复用 `locks.py:lock_project`（namespace 3，按项目）；`lock_owner_quota` 使用 `locks.py:lock_quota_owner`（namespace 0，按 owner，叶子锁，不再锁 `owners` 行）。
+- 统一获取顺序：会话 advisory（如适用）→ 项目 advisory → 子行行锁；项目内的 `owner` 配额锁为叶子锁（需要 owner 级计数的路径在项目锁之后取）。`publish_project` 先项目 advisory 再 `projects` 行 `FOR UPDATE`；`restore`/手动编辑/`evaluate_manual_edit_version`/`finalize_*` 以项目 advisory 串行，不再对 `projects` 行做 `FOR UPDATE`（项目 head 更新由普通 UPDATE 完成，不阻塞子表 FK `KEY SHARE`）。
+- 覆盖写路径：资产上传/AIGC 生成、资产任务完成（AIGC/`upload_process` 完成后按新 bytes − 旧 bytes 复查）、资产数量计数（即使 `QUOTA_OWNER_STORAGE_BYTES=0` 且 `QUOTA_APP_STORAGE_BYTES=0`，`ensure_asset_quota` 也在项目 advisory 锁内计数+插入）、版本数量计数、项目/已发布应用数量计数、手动编辑、版本恢复、Nova/追问草稿、手动编辑 finalize、`publish`；`set_default_project` 与资产取消/重试/归档保留既有子行/owner 行锁，与 advisory 方案共存（不再与配额路径互等 `projects`/`owners` 行）。
+- 并发回归（真实 PostgreSQL，`tests/test_cap10a_quotas.py`）：upload vs publish/restore、`set_default_project` vs upload、worker 完成 vs `cancel_job`、手动编辑 vs manual finalize、零存储配额下并发上传的资产计数；旧方案 `4a9fe54` 上对应 4 个测试失败（含 3 处 `DeadlockDetected`），当前实现全部通过。
 
 | 配置项（env） | 默认 | 作用域 | 执行点 / 超限行为 |
 |---|---|---|---|
@@ -250,7 +257,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 | `QUOTA_MAX_PROJECTS_PER_OWNER` | 20（含默认项目） | owner | `POST /api/projects`、Milo `create_project`；429 `count_quota_exceeded`（`scope=projects`） |
 | `QUOTA_MAX_PUBLISHED_APPS_PER_OWNER` | 10 | owner | `POST /api/projects/{pid}/publish`（首次上线）；429 `count_quota_exceeded`（`scope=apps`）；已发布应用更新版本不重复计数 |
 | `QUOTA_MAX_VERSIONS_PER_PROJECT` | 50 | 项目 | 手动编辑、版本恢复、Nova 新草稿；429 `count_quota_exceeded`（`scope=versions`） |
-| `QUOTA_MAX_ASSETS_PER_PROJECT` | 100（未归档） | 项目 | 资产上传/AIGC 生成；429 `count_quota_exceeded`（`scope=assets`） |
+| `QUOTA_MAX_ASSETS_PER_PROJECT` | 100（未归档） | 项目 | 资产上传/AIGC 生成；429 `count_quota_exceeded`（`scope=assets`）；计数与插入在项目 advisory 锁内串行（存储配额为 0 时同样生效） |
 | 单文件 25 MiB / 源码 2 MiB | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；源码预检在 PR2（#192）接入 `source_limits_exceeded` |
 | `QUOTA_DAILY_BUILDS_PER_OWNER` / `QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER` / `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` / `QUOTA_BUILD_STALE_SECONDS` / `QUOTA_BUILD_TIMEOUT_MS` | 20 / 2 / 20 / 300 / 120000 | owner / 构建 | **配置项已在 PR1 预留**（默认值不变，不影响现有构建）；执行（429 `build_quota_exceeded`、超时可重试、构建前预检）见 PR2（#192） |
 
@@ -261,6 +268,6 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 - 资产任务（AIGC 生成与 `upload_process` 后处理）完成时按 `new_bytes − old_bytes` 复查存储配额；超限时任务与资产置 `failed`，`asset_jobs.error` 记录 `{code:"storage_quota_exceeded", message, details}`，不把资产置为 `ready`，并清理本次新写入的文件（上传原文件保留以便释放额度后重试）。资产上传/生成请求仍为 413 同步拒绝。
 - 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；可按 owner/project 直接查询。
 
-**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，因此大文件会重复计入历史版本；没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
+**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，因此大文件会重复计入历史版本。**构建后写入不复查**：Nova 运行后覆盖草稿文件（`app/worker/version_pipeline.py` 的 `version_row.files = files`）与构建产物写入 `artifacts`（`app/domain/builds.py:upsert_artifact`）尚未调用 `check_storage_quota`（受 profile 2 MiB / 构建预检边界约束），确认归后续 #192 构建流程（构建前预检 + 构建产物字节复核）统一覆盖；在 #192 合并前若构建产物使存储越过上限，PR1 不会回滚已生成的构建字节，属已知缺口。没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
 
-**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、中文提示可执行性）。
+**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、`set_default_project` vs upload、worker 完成 vs cancel、手动编辑 vs manual finalize、零存储配额并发上传计数、中文提示可执行性）。

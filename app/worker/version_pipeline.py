@@ -94,10 +94,10 @@ MAX_REPAIR_ROUNDS = 2
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:
+    """Global order: conversation advisory lock, then project advisory lock."""
     if ticket.conversation_id is not None:
         lock_conversation(session, ticket.conversation_id)
-    else:
-        lock_project(session, ticket.project_id)
+    lock_project(session, ticket.project_id)
 
 
 def _reload_ticket(session: Session, ticket_id: uuid.UUID) -> Ticket | None:
@@ -1811,6 +1811,19 @@ def evaluate_manual_edit_version(
     passed = assessment["verdict"] == "pass" and judge.get("status") != "token_budget"
 
     with session_scope() as session:
+        # Lock advisory scope first (conversation → project), matching restore/
+        # manual-edit/quota paths; never take projects FOR UPDATE before a
+        # version row or child FK checks can deadlock.
+        if conversation_id is not None:
+            lock_conversation(session, conversation_id)
+        lock_project(session, project_id)
+        project_row = session.scalar(
+            select(Project)
+            .where(Project.id == project_id)
+            .execution_options(populate_existing=True)
+        )
+        if project_row is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
         version_row = session.scalar(
             select(Version)
             .where(Version.id == version_uuid)
@@ -1818,14 +1831,6 @@ def evaluate_manual_edit_version(
             .execution_options(populate_existing=True)
         )
         if version_row is None:
-            return {"status": "not_found", "version_id": str(version_uuid)}
-        project_row = session.scalar(
-            select(Project)
-            .where(Project.id == version_row.project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if project_row is None:
             return {"status": "not_found", "version_id": str(version_uuid)}
         conversation_row = None
         if version_row.conversation_id is not None:

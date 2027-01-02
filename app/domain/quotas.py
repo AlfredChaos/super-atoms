@@ -17,7 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
-from app.domain.models import Asset, Owner, Project, Version
+from app.domain.locks import lock_project, lock_quota_owner
+from app.domain.models import Asset, Project, Version
 
 logger = logging.getLogger("super_atoms.quotas")
 
@@ -67,17 +68,23 @@ def _reject(
 
 
 def lock_owner_quota(session: Session, owner_token_hash: str) -> None:
-    """Serialize quota checks and writes for one owner in the current transaction."""
-    session.execute(
-        select(Owner.token_hash).where(Owner.token_hash == owner_token_hash).with_for_update()
-    )
+    """Serialize owner quota checks across projects (leaf advisory lock).
+
+    Never takes the ``owners`` row lock: quota paths must not conflict with
+    existing owner-row writers (bootstrap/set_default) or FK key-share checks.
+    """
+    lock_quota_owner(session, owner_token_hash)
 
 
 def lock_project_quota(session: Session, project_id: Any) -> None:
-    """Global lock order: project row FOR UPDATE before owner row (no deadlock)."""
-    session.execute(
-        select(Project.id).where(Project.id == project_id).with_for_update()
-    )
+    """Serialize project quota checks with the shared project advisory lock.
+
+    ``projects`` is an FK parent for almost every project child; a row-level
+    ``FOR UPDATE`` here deadlocks with child-first writers (events, assets,
+    version finalization). The advisory lock avoids that and matches
+    ``lock_project`` ordering already used by version pipelines/canvas.
+    """
+    lock_project(session, project_id)
 
 
 def storage_usage(
@@ -137,8 +144,8 @@ def check_storage_quota(
     if owner_limit <= 0 and app_limit <= 0:
         return
     extra = max(0, int(additional_bytes))
-    # Every quota write path locks project row before owner row (publish, restore,
-    # manual edit, draft, upload, generation, asset completion).
+    # Advisory-only quota serialization: project lock before owner lock; no
+    # parent-row FOR UPDATE so FK key-share and child-row writers cannot deadlock.
     lock_project_quota(session, project.id)
     if owner_limit > 0:
         lock_owner_quota(session, project.owner_token_hash)
@@ -175,6 +182,7 @@ def ensure_project_quota(session: Session, owner_token_hash: str) -> None:
     limit = max(0, int(get_settings().quota_max_projects_per_owner))
     if limit <= 0:
         return
+    lock_owner_quota(session, owner_token_hash)
     used = _count(
         session,
         select(func.count()).select_from(Project).where(
@@ -216,6 +224,7 @@ def ensure_version_quota(session: Session, project: Project) -> None:
     limit = max(0, int(get_settings().quota_max_versions_per_project))
     if limit <= 0:
         return
+    lock_project_quota(session, project.id)
     used = _count(
         session,
         select(func.count()).select_from(Version).where(Version.project_id == project.id),
@@ -232,6 +241,8 @@ def ensure_asset_quota(session: Session, project: Project) -> None:
     limit = max(0, int(get_settings().quota_max_assets_per_project))
     if limit <= 0:
         return
+    # Serialize count + insert even when both storage quotas are disabled (0).
+    lock_project_quota(session, project.id)
     used = _count(
         session,
         select(func.count()).select_from(Asset).where(

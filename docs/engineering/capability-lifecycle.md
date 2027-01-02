@@ -16,7 +16,7 @@
 - builder-sandbox 每请求独立临时目录并在响应/超时后清理；构建超时 120s、页面验证 30s；并发信号量 2；`/tmp` 2Gi、`/cache` 1Gi；请求级文件数（≤200）、源码总大小（≤2 MiB）、资产数与大小（≤30 / ≤20 MiB）与 profile 驱动的依赖白名单/离线缓存覆盖校验在构建前执行（L0 纯静态、L1 React、L1 Vue 3 共用同一校验框架，分别读取 `builder_sandbox/profiles/*.json`）；构建日志截断到 256KB。
 - 版本 `files`/`artifacts` 不可变；已发布版本引用自有 dist；资产被版本/发布引用时不能删除、只能归档（`DELETE /api/projects/{pid}/assets/{aid}` 已实现“被引用归档 / 无引用物理删除”）；预览链接支持生成/轮换/关闭，已发布应用支持 unpublish；版本删除与项目删除未实现；无引用资产的自动 GC 未实现。
 
-**CAP-10a PR1（#191）已实现**：owner/应用（项目）存储配额（含手动编辑/恢复/Nova 草稿完整复制计费与资产任务完成复查）、项目/已发布应用/版本/资产数量配额、`storage_quota_exceeded` / `count_quota_exceeded` 稳定错误码与中文可执行提示、统一“项目行先于 owner 行”锁顺序、`quota_rejected` 结构化日志与用量口径（详见 [`limits.md`](limits.md) §9）；构建次数/并发等配置项已预留。
+**CAP-10a PR1（#191）已实现**：owner/应用（项目）存储配额（含手动编辑/恢复/Nova 草稿完整复制计费与资产任务完成复查）、项目/已发布应用/版本/资产数量配额、`storage_quota_exceeded` / `count_quota_exceeded` 稳定错误码与中文可执行提示、项目/owner 事务级 advisory lock 统一串行（不锁 `projects`/`owners` 父行，避免与 FK/子行写路径死锁）、`quota_rejected` 结构化日志与用量口径（详见 [`limits.md`](limits.md) §9）；构建次数/并发等配置项已预留。构建后写入（Nova 运行覆盖 `version.files`、artifact 写入）的配额复查见 §9 已知局限，归 #192 构建流程统一覆盖。
 
 **尚未实现**：构建前配额预检与并发/队列/超时/日志执行（PR2 / #192）、预览链接 TTL、版本保留与回收站（含版本删除）、无引用资产自动 GC、L4 休眠/唤醒、L3/L4 运行时配额（CPU-秒/内存/执行时长）、watchdog 对运行实例/过期资源的周期收敛、构建日志保留期限、独立 `/metrics` 导出。
 

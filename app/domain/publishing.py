@@ -17,7 +17,7 @@ from app.domain.events import append_event
 from app.domain.host import app_url, preview_url_for_version
 from app.domain.ids import parse_uuid
 from app.domain.models import Project, Version
-from app.domain.quotas import ensure_published_app_quota
+from app.domain.quotas import ensure_published_app_quota, lock_project_quota
 from app.domain.serialize import iso
 from app.domain.versions import version_summary
 
@@ -338,6 +338,10 @@ def publish_project(
     settings: Settings,
 ) -> dict[str, Any]:
     """Publish a verified version; pointer change and events share one transaction."""
+    # Advisory project lock before the project row lock: quota writers hold the
+    # advisory lock while touching project children (FK key-share), so taking
+    # the row lock first would create an advisory/row cycle.
+    lock_project_quota(session, project.id)
     project = _lock_project(session, project)
     ensure_published_app_quota(session, project)
     version = _select_publish_version(session, project, version_id)

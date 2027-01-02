@@ -32,7 +32,7 @@ from app.domain.assets import (
 )
 from app.domain.ids import parse_uuid
 from app.domain.models import Asset, AssetJob, Project, ProviderConfig
-from app.domain.quotas import check_storage_quota
+from app.domain.quotas import check_storage_quota, lock_project_quota
 from app.worker.common import redact_text
 
 logger = logging.getLogger("super_atoms.worker.asset_jobs")
@@ -261,16 +261,20 @@ def process_asset_job(job_id: str) -> str:
     # Phase 3: apply result or failure atomically; cancellation wins.
     with session_scope() as session:
         project_uuid = parse_uuid(snapshot.get("project_id"))
+        # No parent-row FOR UPDATE here: project_events/child writers take FK
+        # KEY SHARE on projects. The project advisory lock serializes quota
+        # checks and completion without FK row-lock cycles.
         project = (
             session.scalar(
                 select(Project)
                 .where(Project.id == project_uuid)
-                .with_for_update()
                 .execution_options(populate_existing=True)
             )
             if project_uuid is not None
             else None
         )
+        if project is not None:
+            lock_project_quota(session, project.id)
         job = session.scalar(
             select(AssetJob)
             .where(AssetJob.id == job_uuid)

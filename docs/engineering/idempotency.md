@@ -115,16 +115,17 @@ flowchart LR
 | 层 | 机制 | 代码位置 | 保护对象 |
 |---|---|---|---|
 | 数据库行锁 | `SELECT ... FOR UPDATE` / `SKIP LOCKED` | `inbox.py`、`tickets.py`、`issues.py`、`webhooks.py`、`watchdog.py` | Ticket/Issue/Request/Inbox/卡片状态迁移 |
+| 事务级 advisory lock（namespace 0） | `lock_quota_owner` | `locks.py` | CAP-10a owner 级配额写串行；在项目 advisory 之后、任何 `owners`/`projects` 行锁、owner 外键子表或项目子表 FK 写入之前获取（advisory，不是 `owners` 行锁；`create_project`/`set_default_project` 只用它串行） |
 | 事务级 advisory lock（namespace 1） | `pg_advisory_xact_lock(conversation_hash)` | `app/domain/locks.py:lock_conversation` | 会话消息入队/编辑/取消/STOP 与 Worker 处理串行 |
 | 事务级 advisory lock（namespace 2） | `lock_idempotency` | `locks.py` | 同 owner+route+key 的并发重放 |
-| 事务级 advisory lock（namespace 3） | `lock_project` | `locks.py` | 项目级一次性初始化/agent 修复、Issue 派发、webhook 去重、画布/版本创建序列化 |
+| 事务级 advisory lock（namespace 3） | `lock_project` | `locks.py` | 项目级一次性初始化/agent 修复、Issue 派发、webhook 去重、画布/版本创建、CAP-10a 项目配额/资产完成串行 |
 | 事务级 advisory lock（namespace 4） | `lock_run_admission` | `locks.py` | **保留**用于未来多副本 DB 级 run 准入；当前 run 并发用进程内信号量（[limits.md](limits.md)） |
 | 数据库唯一约束 | `uq_inbox_events_project_dedupe`、`uq_issues_project_number`、`uq_versions_project_number`、`uq_projects_owner_key`、`uq_projects_slug`、`uq_projects_owner_default`（默认项目唯一）、`uq_canvas_items_project_type_ref`、`idempotency_keys` PK、`message_attachments` 等 | `alembic/versions/0001_p0_schema.py`、`0002_idempotency_keys.py` | 重复实体兜底 |
 | 乐观锁 | 画布写入必须带 `base_revision`，与 `projects.canvas_revision` 不等 → `409 canvas_revision_conflict` | `app/domain/canvas.py:_require_revision` | 画布节点/分组/视口并发写 |
 | 应用层互斥（进程内） | `_EVENT_LOCKS` 按事件/会话 ID 的线程锁；`_WORKER_RUN_LIMITER` 信号量 | `inbox_processor.py`、`attempt.py` | 同进程重复任务/并发 run 准入；**单 worker 进程假设**（当前部署 1 副本 + 并发 2） |
 | 状态前置条件 | 只允许 `queued` 消息编辑/取消；只允许 `failed/blocked` Ticket 重试；只允许 `verified` 发布/恢复；请求一次性回答；工单终态不可写 | 各 domain 模块 | 防止迟到重放覆盖结果 |
 
-> **没有 owner 级 advisory lock**：任务描述里的“owner 级 advisory lock”与代码不符——`locks.py` 的四个 namespace 是 conversation / idempotency / project / run_admission。跨项目事务互斥靠 project 锁或行锁；owner 级并发限制是 `Ratelimit`/token 预算，不是锁。
+> **owner 级 advisory lock 仅用于 CAP-10a 配额写**：`locks.py` 的 namespace 为 0（quota owner）/ 1（conversation）/ 2（idempotency）/ 3（project）/ 4（run_admission 预留）。全局顺序为幂等 → 会话 → 项目 → owner；需要等待 owner advisory 的路径不得先持有行锁、`owners` 行锁或写 owner 外键子表（`idempotency_keys` 等 FK 取父行 `KEY SHARE`）；`lock_owner` 也先 advisory 再 `owners FOR UPDATE`，`create_project`/`set_default_project` 不锁 `owners` 行（详见 [limits.md](limits.md) §9）。owner 级 run 并发限制仍是 `Ratelimit`/token 预算与进程内信号量（见 [limits.md](limits.md) §7）。
 
 ---
 

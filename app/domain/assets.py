@@ -42,6 +42,7 @@ from app.domain.models import (
     VersionAsset,
 )
 from app.domain.pagination import decode_cursor, encode_cursor
+from app.domain.quotas import check_storage_quota, ensure_asset_quota
 from app.domain.serialize import iso
 
 logger = logging.getLogger("super_atoms.assets")
@@ -1150,6 +1151,10 @@ def create_uploaded_asset(
         )
     normalized_mime = validate_upload(data, mime or "")
     target_group = validate_canvas_group(session, project, group_id)
+    check_storage_quota(
+        session, project=project, additional_bytes=len(data), phase="asset_upload"
+    )
+    ensure_asset_quota(session, project)
     kind = kind_for_mime(normalized_mime)
     asset_id = uuid.uuid4()
     store = get_asset_store()
@@ -1247,6 +1252,8 @@ def create_generation(
             details={"field": "params"},
         )
     target_group = validate_canvas_group(session, project, group_id)
+    check_storage_quota(session, project=project, phase="asset_generate")
+    ensure_asset_quota(session, project)
     provider = resolve_media_provider(
         session, owner_token_hash=owner_token_hash, provider_config_id=provider_config_id
     )

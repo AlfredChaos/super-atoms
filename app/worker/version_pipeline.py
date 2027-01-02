@@ -67,6 +67,11 @@ from app.domain.profile import (
     profile_for_files,
     profile_for_request_text,
 )
+from app.domain.quotas import (
+    check_storage_quota,
+    ensure_version_quota,
+    lock_owner_quota,
+)
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -93,10 +98,10 @@ MAX_REPAIR_ROUNDS = 2
 
 
 def _lock_ticket_scope(session: Session, ticket: Ticket) -> None:
+    """Global order: conversation advisory lock, then project advisory lock."""
     if ticket.conversation_id is not None:
         lock_conversation(session, ticket.conversation_id)
-    else:
-        lock_project(session, ticket.project_id)
+    lock_project(session, ticket.project_id)
 
 
 def _reload_ticket(session: Session, ticket_id: uuid.UUID) -> Ticket | None:
@@ -444,7 +449,10 @@ def ensure_draft_version(
         )
 
     # New draft version: project-scoped advisory lock keeps numbering stable.
+    # Owner advisory acquired before Version insert / child FK writes.
     lock_project(session, ticket.project_id)
+    lock_owner_quota(session, project.owner_token_hash)
+    ensure_version_quota(session, project)
     max_number = session.scalar(
         select(func.max(Version.number)).where(Version.project_id == ticket.project_id)
     )
@@ -469,6 +477,17 @@ def ensure_draft_version(
         else starter_profile_id
     )
     baseline = _baseline_for_parent(parent_version, profile_id=profile_id)
+    baseline_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in baseline.values()
+        if isinstance(value, str)
+    )
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=baseline_bytes,
+        phase="version_draft",
+    )
     profile = get_profile(profile_id)
     version = Version(
         project_id=ticket.project_id,
@@ -1805,6 +1824,34 @@ def evaluate_manual_edit_version(
     )
 
     with session_scope() as session:
+        # Global order: conversation advisory -> project advisory -> owner
+        # advisory, then row locks in conversation -> version -> project order.
+        # Never hold the conversation row while waiting for the project row
+        # (auto_name_project Phase 3 uses the same conversation-first order).
+        probe = session.get(Version, version_uuid)
+        if probe is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        project_id = probe.project_id
+        resolved_conversation_id = probe.conversation_id
+        if resolved_conversation_id is not None:
+            lock_conversation(session, resolved_conversation_id)
+        lock_project(session, project_id)
+        project_row = session.scalar(
+            select(Project)
+            .where(Project.id == project_id)
+            .execution_options(populate_existing=True)
+        )
+        if project_row is None:
+            return {"status": "not_found", "version_id": str(version_uuid)}
+        lock_owner_quota(session, project_row.owner_token_hash)
+        conversation_row = None
+        if resolved_conversation_id is not None:
+            conversation_row = session.scalar(
+                select(Conversation)
+                .where(Conversation.id == resolved_conversation_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
         version_row = session.scalar(
             select(Version)
             .where(Version.id == version_uuid)
@@ -1813,22 +1860,6 @@ def evaluate_manual_edit_version(
         )
         if version_row is None:
             return {"status": "not_found", "version_id": str(version_uuid)}
-        project_row = session.scalar(
-            select(Project)
-            .where(Project.id == version_row.project_id)
-            .with_for_update()
-            .execution_options(populate_existing=True)
-        )
-        if project_row is None:
-            return {"status": "not_found", "version_id": str(version_uuid)}
-        conversation_row = None
-        if version_row.conversation_id is not None:
-            conversation_row = session.scalar(
-                select(Conversation)
-                .where(Conversation.id == version_row.conversation_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
         if passed:
             action = finalize_manual_edit_verified_in_session(
                 session,

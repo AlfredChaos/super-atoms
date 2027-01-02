@@ -1,9 +1,9 @@
 # 限流与限额设计（W7-PLATFORM）
 
-> **状态**：2026-12-28 实现并接入（`app/core/ratelimit.py`、`app/domain/token_usage.py`、`app/api/middleware.py`、`app/worker/*`）。
+> **状态**：2026-12-28 实现并接入限流与 token 预算；**2027-01-02 新增 CAP-10a PR1（#191）存储与数量配额**（`app/domain/quotas.py`、`app/domain/{workspace,publishing,assets,versions}.py`、`app/worker/version_pipeline.py`），见 §9。构建预检/并发/超时/日志限制在父 issue #186 的 PR2（#192）。
 > **对应契约**：[docs/api/12-errors-enums-schemas.md](../api/12-errors-enums-schemas.md)、[observability.md](observability.md)。
-> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，以及 owner 级与全站级每日 token 预算。
-> **全局配额与生命周期**：owner/项目/应用存储与数量配额、构建清理、版本/资产/预览 GC 见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；本文只记录已实现的限流与预算。
+> **范围**：在线 demo 的 HTTP / 消息队列 / Webhook / SSE / Agent run 并发保护，owner 级与全站级每日 token 预算，以及 §9 的存储/数量配额与预留的构建配额配置。
+> **全局配额与生命周期**：存储/数量配额口径见 §9，设计演进见 [`capability-lifecycle.md`](capability-lifecycle.md)（对应 [ADR-0021](../adr/0021-capability-profiles.md)）；版本/资产/预览 GC 仍属 #187（未实现）。
 
 ## 1. 背景与约束
 
@@ -238,3 +238,62 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 - 正常路径：低用量下检查通过、请求正常。
 
 验证命令：`uv run ruff check .`、`uv run pytest -q`（新测试文件 + 既有全量）。
+
+## 9. 资源配额：存储与数量（CAP-10a PR1 / #191）
+
+配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。
+
+**锁方案（2027-01-02 修订，Round 3）**：CAP-10a 配额写路径以及和它们共享项目/会话/owner 锁的写路径遵守以下获取顺序（不再声称所有既有写路径都只用 advisory；未取 owner advisory 的路径见下）：
+
+1. 幂等 advisory（如适用，namespace `2`）；
+2. 会话 advisory（如适用，namespace `1`）；
+3. 项目 advisory（`lock_project_quota` / `lock_project`，namespace `3`）；
+4. owner 配额 advisory（`lock_owner_quota` → `locks.py:lock_quota_owner`，namespace `0`；advisory，不是 `owners` 行锁）；
+5. 行锁与子表写入：需要等待 owner advisory 的事务，不得在取得它之前持有任何行锁、`owners` 行锁或写入 owner 外键子表（`idempotency_keys`/`projects`/`tickets` 等的 FK 检查会对父行取 `KEY SHARE`）。这些路径的行锁顺序统一为 `conversations` 行 → `versions` 行 → `projects` 行。
+
+- **`owners` 行锁规则**：`lock_owner`（`ensure_owner`、`ensure_owner_workspace`）先取 owner advisory 再 `owners FOR UPDATE`；`create_project` 与 `set_default_project` **不锁 `owners` 行**，只用 owner advisory 串行（项目计数/编号/默认切换）。这样带新 `Idempotency-Key` 的 restore/手动编辑在持有 owner advisory 后插入 `idempotency_keys`（FK→`owners` 需 `KEY SHARE`）时不会与等待 owner advisory 的写事务成环。
+- `projects` 行 `FOR UPDATE` 仍由 `publish_project`、`canvas.ensure_version_nodes`/`ensure_card_node` 与命名/版本写入使用，但都在所需 advisory 之后取得；不取 owner advisory 的既有路径（`unpublish_project`、画布单项目写、资产取消/重试/归档等）只取自身行锁/项目 advisory，不会在行锁后等待 owner advisory，因此不形成 owner 环。
+- 各写路径遵循方式：
+  - `publish_project`：项目 advisory → owner advisory → `projects` 行 `FOR UPDATE` → 用刷新后的 project 判断是否已发布并计数（避免重复计数）。
+  - `restore_version` 与手动编辑端点（`find_replayed_response → restore_version/create_manual_edit_version → save_idempotent_response`）：幂等 advisory → 会话 advisory → 项目 advisory → owner advisory → 行锁/写入；`save_idempotent_response` 的 `idempotency_keys` FK 写入在 owner advisory 持有后进行。
+  - `restore_version`：会话 advisory → 项目 advisory → owner advisory → `conversations` 行 → 源 `versions` 行 → 写入 + `ensure_version_nodes`（`projects` 行 `FOR UPDATE`）。
+  - `create_manual_edit_version`：项目 advisory → owner advisory → 源版本行 `FOR UPDATE` → 新版本/事件写入（端点入口幂等 advisory 最先）。
+  - `evaluate_manual_edit_version` 最终事务与 `finalize_manual_edit_*`：会话 advisory → 项目 advisory → owner advisory → `conversations` 行 → `versions` 行 → 写入/事件/`ensure_version_nodes`（`projects` 行）。`auto_name_project` Phase 3 采用同一会话/项目 advisory 与行序（`conversations` 行 → `projects` 行，无 owner advisory）。
+  - Attempt 写路径：`_lock_scope`（用于 `_run_ticket_attempt`、`_apply_nova_result`、`_run_generation_pipeline`、`_drain_followups_and_finalize` 以及 `retry_target` 的 ticket 分支）在任何 ticket/assignment/message 行锁或 `project_events` 写入之前取会话 advisory → 项目 advisory → owner advisory；`resume_requirement` 在存在 pre_ticket 时同样先取会话 advisory → 项目 advisory → owner advisory 再锁 request/assignment 行。`ensure_draft_version` 在同一事务内重入项目/owner advisory 后创建 Version/事件（复用分支也受调用方 `_lock_scope` 保护）。
+  - 资产上传/AIGC 生成：`check_storage_quota` 先取项目 advisory → owner advisory，再插入资产/任务；`ensure_asset_quota` 在项目 advisory 内计数+插入（即使存储配额为 0）。
+  - 资产任务完成（AIGC/`upload_process`）：Phase 3 先取项目 advisory → owner advisory，再锁 `asset_jobs`/`assets` 行，随后按 `new_bytes − old_bytes` 复查存储配额（同一事务内 advisory 重入）。
+  - `create_project` / `set_default_project`：owner advisory 后计数/插入项目/执行多行 `projects` 更新，不锁 `owners` 行；项目行更新晚于 owner advisory。
+  - 资产取消/重试/归档：不取 owner advisory；只操作项目子行/事件，不等待 owner advisory，因此不会与上述路径成环。
+- 并发回归（真实 PostgreSQL，`tests/test_cap10a_quotas.py`）：
+  - upload vs publish/restore（`test_concurrent_upload_and_project_locked_write_no_deadlock`）
+  - `set_default_project` vs upload（`test_set_default_project_vs_upload_no_deadlock`）
+  - 资产任务完成 vs cancel（`test_asset_worker_completion_vs_cancel_no_deadlock`）
+  - 手动编辑 vs manual finalize（`test_manual_edit_vs_manual_finalize_no_deadlock`）
+  - 零存储配额下并发上传资产计数（`test_zero_storage_quota_serializes_asset_count`）
+  - 真实 `evaluate_manual_edit_version`（verified/failed 两分支）vs `auto_name_project`（`test_evaluate_manual_edit_vs_auto_name_no_deadlock`）
+  - `set_default_project` vs `publish_project` vs `restore_version` 三路交叉（`test_set_default_publish_restore_three_way_no_deadlock`）
+  - 新 `Idempotency-Key` 的 restore/手动编辑（真实 endpoint：`find_replayed_response → restore/create_manual_edit_version → save_idempotent_response`）vs `set_default_project` / `create_project`（`test_idempotent_version_write_vs_owner_write_no_deadlock`，4 组）
+  - 真实 `_drain_followups_and_finalize` vs `publish_project`（`test_followup_drain_vs_publish_no_deadlock`）
+  - 红→绿：旧 head `60b8508` 复制 Round 2 测试文件 3 failed（两个 evaluate vs naming 分支 + 三路 set_default/publish/restore）；旧 head `7820533` 复制本轮测试文件 5 failed（4 组 idempotent write vs owner write + follow-up vs publish，均为 `DeadlockDetected`）；当前实现 19 passed。
+
+| 配置项（env） | 默认 | 作用域 | 执行点 / 超限行为 |
+|---|---|---|---|
+| `QUOTA_OWNER_STORAGE_BYTES` | 512 MiB（500MB–1GB 区间） | owner | 资产上传/生成、资产任务完成（按新 bytes − 旧 bytes）、手动编辑（完整复制文件）、版本恢复（完整文件 + artifact）、Nova 草稿 baseline（完整复制文件）；413 `storage_quota_exceeded`（`scope=owner`，`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`） |
+| `QUOTA_APP_STORAGE_BYTES` | 50 MiB | 应用（项目，含历史版本） | 同上；413 `storage_quota_exceeded`（`scope=app`） |
+| `QUOTA_MAX_PROJECTS_PER_OWNER` | 20（含默认项目） | owner | `POST /api/projects`、Milo `create_project`；429 `count_quota_exceeded`（`scope=projects`） |
+| `QUOTA_MAX_PUBLISHED_APPS_PER_OWNER` | 10 | owner | `POST /api/projects/{pid}/publish`（首次上线）；429 `count_quota_exceeded`（`scope=apps`）；已发布应用更新版本不重复计数 |
+| `QUOTA_MAX_VERSIONS_PER_PROJECT` | 50 | 项目 | 手动编辑、版本恢复、Nova 新草稿；429 `count_quota_exceeded`（`scope=versions`） |
+| `QUOTA_MAX_ASSETS_PER_PROJECT` | 100（未归档） | 项目 | 资产上传/AIGC 生成；429 `count_quota_exceeded`（`scope=assets`）；计数与插入在项目 advisory 锁内串行（存储配额为 0 时同样生效） |
+| 单文件 25 MiB / 源码 2 MiB | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；源码预检在 PR2（#192）接入 `source_limits_exceeded` |
+| `QUOTA_DAILY_BUILDS_PER_OWNER` / `QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER` / `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` / `QUOTA_BUILD_STALE_SECONDS` / `QUOTA_BUILD_TIMEOUT_MS` | 20 / 2 / 20 / 300 / 120000 | owner / 构建 | **配置项已在 PR1 预留**（默认值不变，不影响现有构建）；执行（429 `build_quota_exceeded`、超时可重试、构建前预检）见 PR2（#192） |
+
+**错误与日志**：
+
+- 413 `storage_quota_exceeded`：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
+- 429 `count_quota_exceeded`（`scope ∈ {projects, apps, versions, assets}`，`limit`、`used`、`retry_hint`）。
+- 资产任务（AIGC 生成与 `upload_process` 后处理）完成时按 `new_bytes − old_bytes` 复查存储配额；超限时任务与资产置 `failed`，`asset_jobs.error` 记录 `{code:"storage_quota_exceeded", message, details}`，不把资产置为 `ready`，并清理本次新写入的文件（上传原文件保留以便释放额度后重试）。资产上传/生成请求仍为 413 同步拒绝。
+- 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；可按 owner/project 直接查询。
+
+**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，因此大文件会重复计入历史版本。**构建后写入不复查**：Nova 运行后覆盖草稿文件（`app/worker/version_pipeline.py` 的 `version_row.files = files`）与构建产物写入 `artifacts`（`app/domain/builds.py:upsert_artifact`）尚未调用 `check_storage_quota`（受 profile 2 MiB / 构建预检边界约束），确认归后续 #192 构建流程（构建前预检 + 构建产物字节复核）统一覆盖；在 #192 合并前若构建产物使存储越过上限，PR1 不会回滚已生成的构建字节，属已知缺口。没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
+
+**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、`set_default_project` vs upload、worker 完成 vs cancel、手动编辑 vs manual finalize、零存储配额并发上传计数、evaluate_manual_edit_version vs auto_name_project、set_default/publish/restore 三路并发、新 `Idempotency-Key` restore/手动编辑 vs set_default/create_project、follow-up drain vs publish、中文提示可执行性）。

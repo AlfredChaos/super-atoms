@@ -17,6 +17,11 @@ from app.domain.events import append_event
 from app.domain.host import app_url, preview_url_for_version
 from app.domain.ids import parse_uuid
 from app.domain.models import Project, Version
+from app.domain.quotas import (
+    ensure_published_app_quota,
+    lock_owner_quota,
+    lock_project_quota,
+)
 from app.domain.serialize import iso
 from app.domain.versions import version_summary
 
@@ -337,7 +342,14 @@ def publish_project(
     settings: Settings,
 ) -> dict[str, Any]:
     """Publish a verified version; pointer change and events share one transaction."""
+    # Global order: project advisory -> owner advisory -> row locks. The owner
+    # advisory is taken before ``projects FOR UPDATE`` so set_default_project /
+    # restore / publish cycles cannot form; the count check below reads the
+    # refreshed project row to keep already-published idempotency.
+    lock_project_quota(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
     project = _lock_project(session, project)
+    ensure_published_app_quota(session, project, locks_acquired=True)
     version = _select_publish_version(session, project, version_id)
     route = entry_route if entry_route is not None else "/"
     if not isinstance(route, str) or not route or route not in _page_paths(version):

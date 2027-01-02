@@ -3,9 +3,16 @@
 Lock keys are namespaced 61-bit values:
 - conversation loop (S1-02 message enqueue/edit/cancel/stop; S1-04 worker): namespace ``1``
 - idempotency key (same owner + route + Idempotency-Key): namespace ``2``
+- project serialization (agent healing, canvas/version creation, quota writes): namespace ``3``
+- quota owner serialization (CAP-10a): namespace ``0`` (namespace ``4`` stays reserved)
 
-Callers must always take the idempotency lock (when used) before the
-conversation lock to keep a single global order and avoid deadlocks.
+Global advisory order (never invert): idempotency -> conversation -> project ->
+quota owner. On paths that wait for the owner advisory, no row lock and no
+owner-FK child write/FK check (projects, idempotency_keys, tickets, ...) may
+happen first; ``owners`` row locks also take the owner advisory before
+``owners FOR UPDATE`` (create_project/set_default_project use the advisory
+without locking the ``owners`` row). Row locks then follow the consistent
+conversation -> version -> project order. See docs/engineering/limits.md §9.
 """
 
 from __future__ import annotations
@@ -19,6 +26,7 @@ from sqlalchemy.orm import Session
 _NAMESPACE_CONVERSATION = 1 << 61
 _NAMESPACE_IDEMPOTENCY = 2 << 61
 _NAMESPACE_PROJECT = 3 << 61
+_NAMESPACE_QUOTA_OWNER = 0
 _HASH_MASK = (1 << 61) - 1
 
 
@@ -39,6 +47,10 @@ def project_lock_key(project_id: uuid.UUID | str) -> int:
     return _NAMESPACE_PROJECT | _hash61(f"project:{project_id}")
 
 
+def quota_owner_lock_key(owner_token_hash: str) -> int:
+    return _NAMESPACE_QUOTA_OWNER | _hash61(f"quota-owner:{owner_token_hash}")
+
+
 def _acquire(session: Session, key: int) -> None:
     session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
 
@@ -56,5 +68,15 @@ def lock_idempotency(
 
 
 def lock_project(session: Session, project_id: uuid.UUID | str) -> None:
-    """Serialize one-time project agent healing without deadlocking row updates."""
+    """Serialize project-scoped writes without taking parent-row locks."""
     _acquire(session, project_lock_key(project_id))
+
+
+def lock_quota_owner(session: Session, owner_token_hash: str) -> None:
+    """Serialize owner-scoped quota writes across projects.
+
+    Must be acquired after the project advisory lock (when used) and before
+    any ``owners``/``projects`` row lock or owner-FK/project-child write/FK
+    check; never take it after locking rows.
+    """
+    _acquire(session, quota_owner_lock_key(owner_token_hash))

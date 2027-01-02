@@ -190,6 +190,19 @@ class Settings(BaseSettings):
     demo_daily_token_budget: int = Field(default=5_000_000, ge=0)
     demo_global_daily_token_budget: int = Field(default=50_000_000, ge=0)
 
+    # Resource quotas (CAP-10a; docs/engineering/limits.md §9). 0 disables that check.
+    quota_owner_storage_bytes: int = Field(default=512 * 1024 * 1024, ge=0)
+    quota_app_storage_bytes: int = Field(default=50 * 1024 * 1024, ge=0)
+    quota_max_projects_per_owner: int = Field(default=20, ge=0)
+    quota_max_published_apps_per_owner: int = Field(default=10, ge=0)
+    quota_max_versions_per_project: int = Field(default=50, ge=0)
+    quota_max_assets_per_project: int = Field(default=100, ge=0)
+    quota_daily_builds_per_owner: int = Field(default=20, ge=0)
+    quota_max_active_builds_per_owner: int = Field(default=2, ge=0)
+    quota_max_queued_builds_per_owner: int = Field(default=20, ge=0)
+    quota_build_stale_seconds: int = Field(default=300, ge=1)
+    quota_build_timeout_ms: int = Field(default=120_000, ge=1)
+
     @field_validator("database_url")
     @classmethod
     def _strip_database_url(cls, value: str) -> str:

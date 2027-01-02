@@ -35,6 +35,7 @@ from app.agent_runtime.prompts import (
 from app.core.db import session_scope
 from app.domain.events import append_event
 from app.domain.ids import parse_uuid
+from app.domain.locks import lock_conversation, lock_project
 from app.domain.models import Conversation, Issue, Message, Project, Ticket, Version
 from app.domain.serialize import conversation_dict
 from app.domain.templates import DEFAULT_PROJECT_NAME
@@ -271,22 +272,27 @@ def auto_name_project(
 
     # Phase 3: short write transaction — re-check placeholders under row locks so
     # a manual rename that landed while the LLM was running is never overwritten.
+    # Global lock order: conversation advisory -> project advisory -> row locks
+    # (conversation row before project row), matching evaluate_manual_edit_version.
     with session_scope() as session:
-        project = session.scalar(
-            select(Project).where(Project.id == project_uuid).with_for_update()
-        )
-        if project is None:
-            return "not_found"
+        if conversation_uuid is not None:
+            lock_conversation(session, conversation_uuid)
+        lock_project(session, project_uuid)
         conversation = None
         if conversation_uuid is not None:
             conversation = session.scalar(
                 select(Conversation)
                 .where(
                     Conversation.id == conversation_uuid,
-                    Conversation.project_id == project.id,
+                    Conversation.project_id == project_uuid,
                 )
                 .with_for_update()
             )
+        project = session.scalar(
+            select(Project).where(Project.id == project_uuid).with_for_update()
+        )
+        if project is None:
+            return "not_found"
         now = datetime.now(UTC)
         project_changed = False
         summary_parts: list[str] = []

@@ -39,6 +39,11 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pagination import decode_cursor, encode_cursor
+from app.domain.quotas import (
+    check_storage_quota,
+    ensure_version_quota,
+    lock_owner_quota,
+)
 from app.domain.serialize import (
     card_dict,
     conversation_dict,
@@ -356,6 +361,9 @@ def finalize_verified_in_session(
         stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
         return "stopped"
 
+    # Serialize version/workflow writes with the project advisory lock (never
+    # hold a parent-row FOR UPDATE while waiting on version/child rows).
+    lock_project(session, ticket.project_id)
     now = datetime.now(UTC)
     detail = assessment.get("eval_detail")
     version.status = "verified"
@@ -470,6 +478,7 @@ def finalize_failed_in_session(
         stop_ticket(session, ticket, conversation_id=ticket.conversation_id)
         return "stopped"
 
+    lock_project(session, ticket.project_id)
     now = datetime.now(UTC)
     detail = assessment.get("eval_detail")
     if version is not None and version.status == "draft":
@@ -544,6 +553,7 @@ def mark_version_failed_for_error(
     if version is None or version.status != "draft":
         return version
 
+    lock_project(session, ticket.project_id)
     now = datetime.now(UTC)
     checks = [
         {
@@ -992,15 +1002,6 @@ def _lock_conversation_row(session: Session, conversation_id: uuid.UUID) -> Conv
     ).scalar_one()
 
 
-def _lock_project_row(session: Session, project_id: uuid.UUID) -> Project:
-    return session.execute(
-        select(Project)
-        .where(Project.id == project_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    ).scalar_one()
-
-
 def _lock_version_row(session: Session, version_id: uuid.UUID) -> Version:
     return session.execute(
         select(Version)
@@ -1025,8 +1026,10 @@ def restore_version(
     """
     lock_conversation(session, conversation.id)
     lock_project(session, project.id)
+    # Owner advisory before row locks: restore writes project children/head and
+    # check_storage_quota below re-acquires these transaction-scoped locks.
+    lock_owner_quota(session, project.owner_token_hash)
     conversation = _lock_conversation_row(session, conversation.id)
-    project = _lock_project_row(session, project.id)
     version = _lock_version_row(session, version.id)
 
     if version.project_id != project.id or conversation.project_id != project.id:
@@ -1049,6 +1052,20 @@ def restore_version(
             status_code=409,
         )
 
+    ensure_version_quota(session, project)
+    source_files = version.files if isinstance(version.files, dict) else {}
+    source_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in source_files.values()
+        if isinstance(value, str)
+    )
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=source_bytes + int(source_artifact.total_bytes or 0),
+        phase="version_restore",
+    )
+
     now = datetime.now(UTC)
     branch = (conversation.current_branch or "").strip() or project.default_branch
     parent_version_id = conversation.current_version_id
@@ -1061,7 +1078,6 @@ def restore_version(
         if version.summary
         else f"恢复自 V{version.number}"
     )
-    source_files = version.files if isinstance(version.files, dict) else {}
 
     restored = Version(
         project_id=project.id,
@@ -1260,7 +1276,11 @@ def create_manual_edit_version(
     content: str,
 ) -> Version:
     """Create a new draft version copying source files with one path replaced."""
+    # Project advisory lock serializes with finalize/restore/quota paths without
+    # taking the parent ``projects`` row FOR UPDATE (FK key-share safe).
     lock_project(session, project.id)
+    # Owner advisory before locking the source version row / writing a child row.
+    lock_owner_quota(session, project.owner_token_hash)
     source = session.scalar(
         select(Version)
         .where(Version.id == source_version.id)
@@ -1295,13 +1315,23 @@ def create_manual_edit_version(
         )
     validate_manual_edit_path(source, path)
     validate_manual_edit_content(content)
+    files = copy.deepcopy(source.files if isinstance(source.files, dict) else {})
+    files[path] = content
+    copied_bytes = sum(
+        len(value.encode("utf-8")) for value in files.values() if isinstance(value, str)
+    )
+    ensure_version_quota(session, project)
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=copied_bytes,
+        phase="version_manual_edit",
+    )
     conversation = _resolve_edit_conversation(session, project, source)
     max_number = session.scalar(
         select(func.max(Version.number)).where(Version.project_id == project.id)
     )
     now = datetime.now(UTC)
-    files = copy.deepcopy(source.files if isinstance(source.files, dict) else {})
-    files[path] = content
     pages = (
         copy.deepcopy(source.pages)
         if isinstance(source.pages, list)
@@ -1352,6 +1382,12 @@ def finalize_manual_edit_verified_in_session(
         return "verified"
     if version.status != "draft":
         return "idempotent"
+    if conversation is not None and conversation.project_id == project.id:
+        lock_conversation(session, conversation.id)
+    lock_project(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
+    if conversation is not None and conversation.project_id == project.id:
+        conversation = _lock_conversation_row(session, conversation.id)
     now = datetime.now(UTC)
     detail = assessment.get("eval_detail")
     version.status = "verified"
@@ -1430,6 +1466,8 @@ def finalize_manual_edit_failed_in_session(
         return "failed"
     if version.status != "draft":
         return "idempotent"
+    lock_project(session, project.id)
+    lock_owner_quota(session, project.owner_token_hash)
     now = datetime.now(UTC)
     raw_detail = assessment.get("eval_detail")
     detail = dict(raw_detail) if isinstance(raw_detail, dict) else {}

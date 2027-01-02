@@ -241,11 +241,11 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 ## 9. 资源配额：存储与数量（CAP-10a PR1 / #191）
 
-配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。配额写操作在事务内对 `owners.token_hash` 行加 `FOR UPDATE` 锁（`lock_owner_quota`），避免并发请求同时挤过上限。
+配置在 `app/core/config.py:Settings`（大写 env 同名，`0` 关闭单项检查；默认面向单节点演示；`.env.example` 与 `deploy/k8s/configmap.yaml` 保留同名配置项）。使用量直接从 `assets` / `artifacts` / `versions.files` / `builds.log` 计算（`app/domain/quotas.py:storage_usage`），不新增计数表/迁移；owner 维度查询一律带 `owner_token_hash` 过滤，owner 隔离。配额写操作统一锁顺序：**项目行 `FOR UPDATE` 先于 owner 行 `FOR UPDATE`**（`lock_project_quota` → `lock_owner_quota`，覆盖上传、生成、手动编辑、恢复、发布、Nova 草稿与资产完成），避免并发上传与发布/恢复互相等待死锁；两端 `QUOTA_*_STORAGE_BYTES=0` 时直接跳过存储锁。
 
 | 配置项（env） | 默认 | 作用域 | 执行点 / 超限行为 |
 |---|---|---|---|
-| `QUOTA_OWNER_STORAGE_BYTES` | 512 MiB（500MB–1GB 区间） | owner | 资产上传/生成、手动编辑、版本恢复；413 `storage_quota_exceeded`（`scope=owner`，`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`） |
+| `QUOTA_OWNER_STORAGE_BYTES` | 512 MiB（500MB–1GB 区间） | owner | 资产上传/生成、资产任务完成（按新 bytes − 旧 bytes）、手动编辑（完整复制文件）、版本恢复（完整文件 + artifact）、Nova 草稿 baseline（完整复制文件）；413 `storage_quota_exceeded`（`scope=owner`，`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`） |
 | `QUOTA_APP_STORAGE_BYTES` | 50 MiB | 应用（项目，含历史版本） | 同上；413 `storage_quota_exceeded`（`scope=app`） |
 | `QUOTA_MAX_PROJECTS_PER_OWNER` | 20（含默认项目） | owner | `POST /api/projects`、Milo `create_project`；429 `count_quota_exceeded`（`scope=projects`） |
 | `QUOTA_MAX_PUBLISHED_APPS_PER_OWNER` | 10 | owner | `POST /api/projects/{pid}/publish`（首次上线）；429 `count_quota_exceeded`（`scope=apps`）；已发布应用更新版本不重复计数 |
@@ -256,10 +256,11 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 **错误与日志**：
 
-- 413 `storage_quota_exceeded`：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。
+- 413 `storage_quota_exceeded`：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
 - 429 `count_quota_exceeded`（`scope ∈ {projects, apps, versions, assets}`，`limit`、`used`、`retry_hint`）。
+- 资产任务（AIGC 生成与 `upload_process` 后处理）完成时按 `new_bytes − old_bytes` 复查存储配额；超限时任务与资产置 `failed`，`asset_jobs.error` 记录 `{code:"storage_quota_exceeded", message, details}`，不把资产置为 `ready`，并清理本次新写入的文件（上传原文件保留以便释放额度后重试）。资产上传/生成请求仍为 413 同步拒绝。
 - 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；可按 owner/project 直接查询。
 
-**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；AIGC 生成任务完成时新增的字节下次写入/构建检查才计入；超限时不自动清理旧版本/资产（GC 见 #187），`retry_hint` 提示手动清理或调高配置；没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
+**已知局限**：存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，因此大文件会重复计入历史版本；没有独立 `/metrics` 导出，以 `quota_rejected` 日志与数据库查询作为观测口径。
 
-**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、配置可调）。
+**测试覆盖**：`tests/test_cap10a_quotas.py`（项目/资产/版本/已发布应用数量配额、owner/应用存储配额、owner 隔离、手动编辑/恢复/Nova 草稿完整复制计费、AIGC 与上传后处理完成复查、并发上传与发布/恢复无死锁、中文提示可执行性）。

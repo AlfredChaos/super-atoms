@@ -1275,6 +1275,8 @@ def create_manual_edit_version(
 ) -> Version:
     """Create a new draft version copying source files with one path replaced."""
     lock_project(session, project.id)
+    # Lock order: project row before owner row / version row (deadlock avoidance).
+    project = _lock_project_row(session, project.id)
     source = session.scalar(
         select(Version)
         .where(Version.id == source_version.id)
@@ -1309,11 +1311,16 @@ def create_manual_edit_version(
         )
     validate_manual_edit_path(source, path)
     validate_manual_edit_content(content)
+    files = copy.deepcopy(source.files if isinstance(source.files, dict) else {})
+    files[path] = content
+    copied_bytes = sum(
+        len(value.encode("utf-8")) for value in files.values() if isinstance(value, str)
+    )
     ensure_version_quota(session, project)
     check_storage_quota(
         session,
         project=project,
-        additional_bytes=len(content.encode("utf-8")),
+        additional_bytes=copied_bytes,
         phase="version_manual_edit",
     )
     conversation = _resolve_edit_conversation(session, project, source)
@@ -1321,8 +1328,6 @@ def create_manual_edit_version(
         select(func.max(Version.number)).where(Version.project_id == project.id)
     )
     now = datetime.now(UTC)
-    files = copy.deepcopy(source.files if isinstance(source.files, dict) else {})
-    files[path] = content
     pages = (
         copy.deepcopy(source.pages)
         if isinstance(source.pages, list)

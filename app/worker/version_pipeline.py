@@ -101,7 +101,15 @@ from app.worker.sandbox import (
 
 MAX_REPAIR_ROUNDS = 2
 _REJECTED_BUILD_CODES = frozenset(
-    {"build_quota_exceeded", "source_limits_exceeded", "storage_quota_exceeded"}
+    {
+        "build_quota_exceeded",
+        "source_limits_exceeded",
+        "storage_quota_exceeded",
+        "limits_exceeded",
+        "asset_not_found",
+        "asset_mime_not_bakeable",
+        "asset_checksum_mismatch",
+    }
 )
 
 
@@ -651,7 +659,9 @@ def _build_precheck_error(
     )
     if quota_error is not None:
         return quota_error
-    preflight_error = preflight_version_build(version, profile_limits)
+    preflight_error = preflight_version_build(
+        version, profile_limits, project_id=project.id
+    )
     if preflight_error is not None:
         return preflight_error
     existing = latest_artifact(session, version.id)
@@ -813,6 +823,25 @@ def build_version(
                     conversation_id=conversation_id,
                     ticket_id=ticket_id,
                 )
+        # Asset loading can fail on missing/oversized/invalid assets; reject
+        # before mark_build_running so started_at stays NULL and daily quota
+        # is not consumed (same as other preflight rejections).
+        assets_payload, asset_error = load_version_asset_payloads(
+            session,
+            version.id,
+            max_assets=int(request_limits.get("max_assets", 30)),
+            max_bytes=int(request_limits.get("max_assets_bytes", 20 * 1024 * 1024)),
+        )
+        if asset_error is not None:
+            return _reject_build(
+                session,
+                version=version,
+                build=build,
+                build_id=build_uuid,
+                error=asset_error,
+                conversation_id=conversation_id,
+                ticket_id=ticket_id,
+            )
         if build is None:
             build = create_build(
                 session,
@@ -826,29 +855,6 @@ def build_version(
                 session, build, conversation_id=conversation_id, ticket_id=ticket_id
             )
         resolved_build_id = build.id
-        assets_payload, asset_error = load_version_asset_payloads(
-            session,
-            version.id,
-            max_assets=int(request_limits.get("max_assets", 30)),
-            max_bytes=int(request_limits.get("max_assets_bytes", 20 * 1024 * 1024)),
-        )
-        if asset_error is not None:
-            finish_build(
-                session,
-                build,
-                status="failed",
-                duration_ms=0,
-                error=asset_error,
-                log=None,
-                conversation_id=conversation_id,
-                ticket_id=ticket_id,
-            )
-            return BuildOutcome(
-                build_id=str(build.id),
-                status="failed",
-                build_status="failed",
-                error=asset_error,
-            )
         payload = build_payload(
             version=version,
             build_id=build.id,
@@ -1994,6 +2000,7 @@ def evaluate_manual_edit_version(
         "eval_score": assessment.get("eval_score"),
         "error_code": None if passed else error_code,
         "error_message": None if passed else error_message,
+        "build": build_dict,
     }
 
 

@@ -55,6 +55,7 @@ def test_build_daily_active_and_queue_quotas(
         first = vp.build_version(version_id=v1, client=sandbox)
         assert first.status == "passed", first
         assert len(sandbox.requests) == 1
+        caplog.clear()
         blocked_api = client.put(
             f"/api/versions/{source_id}/files/src/App.tsx",
             headers=headers,
@@ -72,13 +73,14 @@ def test_build_daily_active_and_queue_quotas(
             for record in caplog.records
             if getattr(record, "action", None) == "quota_rejected"
         ]
-        assert any(
-            record.error_code == "build_quota_exceeded"
-            and record.quota_scope == "daily_builds"
-            and record.limit == 1
-            and record.used == 1
-            and record.project_id == pid1
-            for record in quota_logs
+        # One rejection must emit exactly one quota_rejected warning (no double log).
+        assert len(quota_logs) == 1
+        assert (
+            quota_logs[0].error_code == "build_quota_exceeded"
+            and quota_logs[0].quota_scope == "daily_builds"
+            and quota_logs[0].limit == 1
+            and quota_logs[0].used == 1
+            and quota_logs[0].project_id == pid1
         )
         v2 = _seed_draft(provider_configured, pid1)
         second = vp.build_version(version_id=v2, client=sandbox)
@@ -200,13 +202,28 @@ def test_build_preflight_storage_timeout_and_log_truncation(
         assert rejected_big.error["code"] == "source_limits_exceeded"
         assert rejected_big.error["details"]["field"] == "max_source_bytes"
         assert rejected_big.error["details"]["actual"] == 2_200_000
+        assert rejected_big.error["details"]["retryable"] is False
         assert len(sandbox.requests) == 0
-        assert any(
-            getattr(record, "action", None) == "quota_rejected"
+        source_logs = [
+            record
+            for record in caplog.records
+            if getattr(record, "action", None) == "quota_rejected"
             and record.error_code == "source_limits_exceeded"
             and record.quota_scope == "build_preflight"
-            for record in caplog.records
+        ]
+        assert any(
+            record.project_id == project_id
+            and record.used == 2_200_000
+            and record.limit == 2_097_152
+            for record in source_logs
         )
+
+        started = query(
+            provider_configured,
+            "SELECT count(*) FROM builds WHERE id = %s AND started_at IS NOT NULL",
+            (rejected_big.build_id,),
+        )[0][0]
+        assert started == 0
 
         # Single file over max_source_file_bytes is also rejected before sandbox.
         one_big = {"index.html": "x" * (2 * 1024 * 1024 + 1)}
@@ -345,3 +362,178 @@ def test_build_preflight_storage_timeout_and_log_truncation(
         )
         assert build_log.duration_ms == 37
         assert build_log.error_code == "timeout"
+
+
+def test_sandbox_timeout_response_normalizes_retryable() -> None:
+    # Sandbox-side build timeout response (HTTP 200 failed/timeout) is
+    # normalized to the same retryable contract as worker HTTP timeouts.
+    def _sandbox_timeout(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "status": "failed",
+                "build": {
+                    "status": "failed",
+                    "duration_ms": 25,
+                    "log": "npm install killed",
+                    "error": {
+                        "code": "timeout",
+                        "message": "npm install exceeded timeout_ms=25",
+                        "details": {"stage": "install", "timeout_ms": 25},
+                    },
+                },
+                "error": None,
+                "dist": None,
+                "verify": None,
+            },
+        )
+
+    sandbox_timeout_client = SandboxClient(
+        base_url="http://sandbox.test",
+        transport=httpx.MockTransport(_sandbox_timeout),
+        retries=0,
+    )
+    sandbox_timed_out = sandbox_timeout_client.build_and_verify(
+        {"version_id": "v", "build_id": "b", "files": {}, "limits": {}}
+    )
+    assert sandbox_timed_out.status == "failed"
+    assert sandbox_timed_out.error["code"] == "timeout"
+    assert sandbox_timed_out.error["details"] == {
+        "stage": "install",
+        "timeout_ms": 25,
+        "retryable": True,
+    }
+
+
+def test_manual_edit_api_queue_boundary_and_single_rejection_log(
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        headers, pid, source_id = setup["headers"], setup["project_id"], setup["source_id"]
+        _seed_draft(provider_configured, pid)
+        _limits(monkeypatch, QUOTA_MAX_QUEUED_BUILDS_PER_OWNER=1)
+        caplog.clear()
+        response = client.put(
+            f"/api/versions/{source_id}/files/src/App.tsx",
+            headers=headers,
+            json={"content": EDITED_APP_TSX},
+        )
+        assert response.status_code == 429, response.text
+        assert response.headers.get("retry-after") == "10"
+        error = response.json()["error"]
+        assert error["code"] == "build_quota_exceeded"
+        assert error["details"]["scope"] == "queue_full"
+        assert error["details"]["limit"] == 1
+        assert error["details"]["used"] == 2
+        assert error["details"]["retryable"] is True
+        assert (
+            query(
+                provider_configured,
+                "SELECT count(*) FROM versions WHERE project_id = %s",
+                (pid,),
+            )[0][0]
+            == 2
+        )
+        logs = [
+            record
+            for record in caplog.records
+            if getattr(record, "action", None) == "quota_rejected"
+        ]
+        assert len(logs) == 1
+        assert logs[0].error_code == "build_quota_exceeded"
+        assert logs[0].quota_scope == "queue_full"
+        assert logs[0].project_id == pid
+        assert logs[0].limit == 1 and logs[0].used == 2
+
+
+def test_build_asset_error_rejection_does_not_consume_daily_quota(
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import uuid
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        _headers, pid, _source_id = (
+            setup["headers"],
+            setup["project_id"],
+            setup["source_id"],
+        )
+        _limits(monkeypatch, QUOTA_DAILY_BUILDS_PER_OWNER=1)
+        sandbox = ScriptedSandbox()
+        v_asset = _seed_draft(provider_configured, pid)
+        asset_id = str(uuid.uuid4())
+        execute(
+            provider_configured,
+            "INSERT INTO assets(id, project_id, kind, source, status, original_filename, "
+            "storage_key, mime, bytes) VALUES (%s, %s, 'image', 'upload', 'ready', "
+            "'missing.png', %s, 'image/png', 4)",
+            (asset_id, pid, f"assets/{pid}/{asset_id}/missing.png"),
+        )
+        execute(
+            provider_configured,
+            "INSERT INTO version_assets(version_id, asset_id, path) "
+            "VALUES (%s, %s, 'public/assets/missing.png')",
+            (v_asset, asset_id),
+        )
+        rejected_asset = vp.build_version(version_id=v_asset, client=sandbox)
+        assert rejected_asset.status == "failed"
+        assert rejected_asset.error["code"] == "asset_not_found"
+        assert sandbox.requests == []
+        assert query(
+            provider_configured,
+            "SELECT status, started_at, error->>'code' FROM builds WHERE id = %s",
+            (rejected_asset.build_id,),
+        )[0] == ("failed", None, "asset_not_found")
+
+        # Asset count overflow is also rejected before mark_build_running.
+        v_many_assets = _seed_draft(provider_configured, pid)
+        execute(
+            provider_configured,
+            "INSERT INTO version_assets(version_id, asset_id, path) "
+            "SELECT %s, %s, 'public/assets/f' || i || '.png' "
+            "FROM generate_series(1, 31) AS i",
+            (v_many_assets, asset_id),
+        )
+        rejected_assets = vp.build_version(version_id=v_many_assets, client=sandbox)
+        assert rejected_assets.status == "failed"
+        assert rejected_assets.error["code"] == "limits_exceeded"
+        assert sandbox.requests == []
+        assert query(
+            provider_configured,
+            "SELECT status, started_at, error->>'code' FROM builds WHERE id = %s",
+            (rejected_assets.build_id,),
+        )[0] == ("failed", None, "limits_exceeded")
+
+        # Neither rejection consumed the daily quota; after fixing the asset
+        # reference the same draft can retry in a fresh Build.
+        assert (
+            query(
+                provider_configured,
+                "SELECT count(*) FROM builds b JOIN projects p ON p.id = b.project_id "
+                "WHERE p.id = %s AND b.started_at IS NOT NULL",
+                (pid,),
+            )[0][0]
+            == 0
+        )
+        execute(
+            provider_configured,
+            "DELETE FROM version_assets WHERE version_id = %s",
+            (v_asset,),
+        )
+        retried = vp.build_version(version_id=v_asset, client=sandbox)
+        assert retried.status == "passed", retried
+        assert retried.build_id != rejected_asset.build_id
+        assert len(sandbox.requests) == 1
+        assert (
+            query(
+                provider_configured,
+                "SELECT count(*) FROM builds b JOIN projects p ON p.id = b.project_id "
+                "WHERE p.id = %s AND b.started_at IS NOT NULL",
+                (pid,),
+            )[0][0]
+            == 1
+        )

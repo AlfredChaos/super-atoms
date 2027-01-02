@@ -53,18 +53,25 @@ def _reject(
     status: int,
     project_id: Any = None,
     headers: dict[str, str] | None = None,
+    log: bool = True,
 ) -> AppError:
-    logger.warning(
-        "quota rejected",
-        extra={
-            "action": "quota_rejected",
-            "error_code": code,
-            "quota_scope": details.get("scope"),
-            "limit": details.get("limit", details.get("limit_bytes")),
-            "used": details.get("used", details.get("used_bytes")),
-            "project_id": str(project_id) if project_id is not None else None,
-        },
-    )
+    if log:
+        used = details.get("used")
+        if used is None:
+            used = details.get("used_bytes")
+        if used is None:
+            used = details.get("actual")
+        logger.warning(
+            "quota rejected",
+            extra={
+                "action": "quota_rejected",
+                "error_code": code,
+                "quota_scope": details.get("scope"),
+                "limit": details.get("limit", details.get("limit_bytes")),
+                "used": used,
+                "project_id": str(project_id) if project_id is not None else None,
+            },
+        )
     return AppError(code, message, status_code=status, details=details, headers=headers)
 
 
@@ -306,7 +313,7 @@ def _owner_queued_builds(session: Session, owner_hash: str) -> int:
 
 def _build_error(
     *, scope: str, limit: int, used: int, message: str, retry_after: int,
-    project_id: Any = None, reset_at: str | None = None,
+    reset_at: str | None = None,
 ) -> dict[str, Any]:
     details: dict[str, Any] = {
         "scope": scope, "limit": limit, "used": used,
@@ -314,13 +321,13 @@ def _build_error(
     }
     if reset_at is not None:
         details["reset_at"] = reset_at
-    _reject("build_quota_exceeded", message, details, status=429, project_id=project_id)
     return {"code": "build_quota_exceeded", "message": message, "details": details}
 
 
 def build_quota_error(
     session: Session, *, owner_token_hash: str, project_id: Any = None,
     now: datetime | None = None, settings: Settings | None = None,
+    pending_drafts: int = 0,
 ) -> dict[str, Any] | None:
     """Return a retryable build_quota_exceeded error dict, or None."""
     active = settings or get_settings()
@@ -330,49 +337,73 @@ def build_quota_error(
         used = _owner_builds_today(session, owner_token_hash, current)
         if used >= daily:
             next_day = _day_start(current) + timedelta(days=1)
-            return _build_error(
-                scope="daily_builds", limit=daily, used=used, project_id=project_id,
+            details_error = _build_error(
+                scope="daily_builds", limit=daily, used=used,
                 retry_after=max(1, math.ceil((next_day - current).total_seconds())),
                 reset_at=next_day.isoformat(),
                 message=f"今日构建次数已达上限（{daily} 次/日），请在 UTC 次日 0 点"
                 f"（{next_day.isoformat()}）后重试。",
             )
+            _reject(
+                details_error["code"], details_error["message"],
+                details_error["details"], status=429, project_id=project_id,
+            )
+            return details_error
     active_limit = max(0, int(active.quota_max_active_builds_per_owner))
     if active_limit > 0:
         stale = max(1, int(active.quota_build_stale_seconds))
         used = _owner_active_builds(session, owner_token_hash, current, stale)
         if used >= active_limit:
-            return _build_error(
-                scope="active_builds", limit=active_limit, used=used, project_id=project_id,
+            details_error = _build_error(
+                scope="active_builds", limit=active_limit, used=used,
                 retry_after=5,
                 message=f"同时进行的构建已达上限（{active_limit} 个），请等待当前构建结束后重试。",
             )
+            _reject(
+                details_error["code"], details_error["message"],
+                details_error["details"], status=429, project_id=project_id,
+            )
+            return details_error
     queue_limit = max(0, int(active.quota_max_queued_builds_per_owner))
     if queue_limit > 0:
-        used = _owner_queued_builds(session, owner_token_hash)
+        existing = _owner_queued_builds(session, owner_token_hash)
+        used = existing + max(0, int(pending_drafts))
         if used > queue_limit:
-            return _build_error(
-                scope="queue_full", limit=queue_limit, used=used, project_id=project_id,
+            details_error = _build_error(
+                scope="queue_full", limit=queue_limit, used=used,
                 retry_after=10,
                 message=f"排队中的构建超过上限（{queue_limit} 个），请等待已有构建完成后再试。",
             )
+            _reject(
+                details_error["code"], details_error["message"],
+                details_error["details"], status=429, project_id=project_id,
+            )
+            return details_error
     return None
 
 
 def ensure_build_quota(
-    session: Session, *, owner_token_hash: str, project_id: Any = None
+    session: Session, *, owner_token_hash: str, project_id: Any = None,
+    pending_drafts: int = 0,
 ) -> None:
     """API precheck: raise 429 build_quota_exceeded with Retry-After."""
-    error = build_quota_error(session, owner_token_hash=owner_token_hash, project_id=project_id)
+    error = build_quota_error(
+        session, owner_token_hash=owner_token_hash, project_id=project_id,
+        pending_drafts=pending_drafts,
+    )
     if error is None:
         return
     details = error.get("details") or {}
     headers = {"Retry-After": str(max(1, int(details.get("retry_after_seconds") or 1)))}
-    raise _reject(error["code"], error["message"], details, status=429, headers=headers)
+    raise _reject(
+        error["code"], error["message"], details, status=429,
+        project_id=project_id, headers=headers, log=False,
+    )
 
 
 def _source_limit_error(
-    field: str, limit: int, actual: int, message: str, *, path: str | None = None
+    field: str, limit: int, actual: int, message: str, *,
+    path: str | None = None, project_id: Any = None,
 ) -> dict[str, Any]:
     details: dict[str, Any] = {
         "scope": "build_preflight", "phase": "source", "field": field,
@@ -380,11 +411,15 @@ def _source_limit_error(
     }
     if path is not None:
         details["path"] = path
-    _reject("source_limits_exceeded", message, details, status=413)
+    _reject(
+        "source_limits_exceeded", message, details, status=413, project_id=project_id
+    )
     return {"code": "source_limits_exceeded", "message": message, "details": details}
 
 
-def preflight_version_build(version: Version, limits: dict[str, Any]) -> dict[str, Any] | None:
+def preflight_version_build(
+    version: Version, limits: dict[str, Any], *, project_id: Any = None
+) -> dict[str, Any] | None:
     """Reject oversized source payloads before calling builder-sandbox."""
     raw = version.files if isinstance(version.files, dict) else {}
     files = {str(key): value for key, value in raw.items() if isinstance(value, str)}
@@ -398,17 +433,19 @@ def preflight_version_build(version: Version, limits: dict[str, Any]) -> dict[st
             return _source_limit_error(
                 "max_source_file_bytes", max_file, size,
                 f"文件 {path} 超过单文件源码上限（{max_file} 字节），请拆分或精简后再构建。",
-                path=path,
+                path=path, project_id=project_id,
             )
         total += size
     if max_files > 0 and len(files) > max_files:
         return _source_limit_error(
             "max_files", max_files, len(files),
             f"源码文件数超过构建前预检上限（{max_files} 个），请合并或精简后再构建。",
+            project_id=project_id,
         )
     if max_total > 0 and total > max_total:
         return _source_limit_error(
             "max_source_bytes", max_total, total,
             f"源码总大小超过构建前预检上限（{max_total} 字节），请精简后再构建。",
+            project_id=project_id,
         )
     return None

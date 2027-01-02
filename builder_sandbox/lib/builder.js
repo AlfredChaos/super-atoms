@@ -687,6 +687,9 @@ function truncateLog(log) {
 
 function failure({ code, message, details, duration_ms, log, install_ms, build_ms, cleanup }) {
   const internal = code === 'internal_error';
+  // Build timeouts are retryable (worker normalizes this too, contract parity).
+  const errorDetails =
+    code === 'timeout' ? { ...(details || {}), retryable: true } : details;
   return {
     ok: false,
     ...(internal ? { internal: true } : {}),
@@ -694,7 +697,7 @@ function failure({ code, message, details, duration_ms, log, install_ms, build_m
       status: internal ? 'error' : 'failed',
       duration_ms,
       log,
-      error: { code, message, details },
+      error: { code, message, details: errorDetails },
     },
     timings: { install_ms, build_ms },
     cleanup,

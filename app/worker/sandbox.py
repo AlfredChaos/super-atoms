@@ -158,6 +158,10 @@ def normalize_error(
             message = str(raw["message"])[:500]
         if raw.get("details") is not None:
             details = _json_safe(raw["details"])
+    # Sandbox-side build timeout (`limits.timeout_ms`) is the primary timeout
+    # path; normalize it to the same retryable contract as worker HTTP timeouts.
+    if code == "timeout":
+        details = {**(details if isinstance(details, dict) else {}), "retryable": True}
     error: dict[str, Any] = {"code": code, "message": message}
     if details is not None:
         error["details"] = details

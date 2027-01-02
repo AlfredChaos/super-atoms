@@ -422,7 +422,7 @@ Body `{"label": "GitHub CI", "enabled": true}`；生成随机 endpoint id + 签�
 
 ### `POST /api/tickets/{ticket_id}/retry`
 
-仅 `stage ∈ {failed, blocked}` 且 `mandate.error.retryable` 不为 `false`（当前唯一不可恢复码为 `dependency_not_allowed`）的工单可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**（失败码不可恢复时 `details.reason="error_not_retryable"`）；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。能力不匹配导致的失败不提供原样重试（#154/#156）。
+仅 `stage ∈ {failed, blocked}` 且 `mandate.error.retryable` 不为 `false`（当前不可恢复码为 `dependency_not_allowed`、`source_limits_exceeded`）的工单可重试：`stage=queued`、`outcome=null`、清 `cancel_requested_at`、创建新的 attempt（Worker 调度）；若不满足 **409 `ticket_not_retryable`**（失败码不可恢复时 `details.reason="error_not_retryable"`）；**202** 返回 Ticket。不重放已完成副作用；重试需重新过权限/审批。能力不匹配导致的失败不提供原样重试（#154/#156）。
 
 ### `GET /api/projects/{project_id}/decisions`
 

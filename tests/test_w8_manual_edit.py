@@ -584,12 +584,24 @@ def _pointer_state(pipeline_env: dict[str, Any]) -> tuple[Any, Any]:
     )
 
 
-def test_manual_edit_pipeline_verified_updates_version_and_pointers(pipeline_env) -> None:
+def test_manual_edit_pipeline_verified_updates_version_and_pointers(
+    pipeline_env, caplog: pytest.LogCaptureFixture
+) -> None:
     from app.worker import tasks
 
     new_id = _create_edit(pipeline_env)
-    out = tasks.build_version(None, new_id)
+    with caplog.at_level("INFO", logger="super_atoms.worker.tasks"):
+        out = tasks.build_version(None, new_id)
     assert out == f"build_version:{new_id}:manual_edit:verified"
+    edit_log = next(
+        record
+        for record in caplog.records
+        if getattr(record, "action", None) == "build_version_completed"
+        and getattr(record, "mode", None) == "manual_edit"
+        and getattr(record, "version_id", None) == new_id
+    )
+    assert edit_log.duration_ms == 25
+    assert edit_log.error_code is None
 
     version = _version_row(pipeline_env["db_url"], new_id)
     assert version["status"] == "verified"
@@ -665,13 +677,24 @@ def test_manual_edit_pipeline_verified_updates_version_and_pointers(pipeline_env
 
 def test_manual_edit_pipeline_build_failure_marks_failed_without_pointer_change(
     pipeline_env,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from app.worker import tasks
 
     pipeline_env["sandbox"].script = [failed_build_outcome()]
     new_id = _create_edit(pipeline_env)
-    out = tasks.build_version(None, new_id)
+    with caplog.at_level("INFO", logger="super_atoms.worker.tasks"):
+        out = tasks.build_version(None, new_id)
     assert out == f"build_version:{new_id}:manual_edit:failed"
+    edit_log = next(
+        record
+        for record in caplog.records
+        if getattr(record, "action", None) == "build_version_completed"
+        and getattr(record, "mode", None) == "manual_edit"
+        and getattr(record, "version_id", None) == new_id
+    )
+    assert edit_log.duration_ms == 30
+    assert edit_log.error_code == "build_failed"
 
     version = _version_row(pipeline_env["db_url"], new_id)
     assert version["status"] == "failed"

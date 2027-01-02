@@ -568,6 +568,7 @@ def test_failure_retryability_distinguishes_non_recoverable_codes() -> None:
     assert failure_is_retryable("build_failed") is True
     assert failure_is_retryable("run_failed") is True
     assert failure_is_retryable("dependency_not_allowed") is False
+    assert failure_is_retryable("source_limits_exceeded") is False
 
 
 class _RoutingRuntime:

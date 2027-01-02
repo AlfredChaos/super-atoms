@@ -131,7 +131,7 @@
 - `content` 非字符串、缺省、含 NUL 或非法 UTF-8 → **422 `invalid_file_content`**；UTF-8 字节数 > 256KB（`262144`）→ **413 `file_too_large`**。
 - 源版本正在构建（最新 `Build.status ∈ {pending, running}`、源版本关联活跃 Ticket、或源版本本身就是进行中的 `manual_edit` draft）→ **409 `version_building`**。
 - 同一项目已有进行中的手动编辑构建（存在 `source_type="manual_edit"` 且 `status="draft"` 的版本）→ **409 `edit_in_progress`**（`details.version_id` 指向进行中的版本；项目级串行）。
-- 配额/构建预检：owner 当日构建次数、活跃构建数或排队草稿超限 → **429 `build_quota_exceeded`**（`details.scope ∈ {daily_builds, active_builds, queue_full}`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`）；项目/版本数量或 owner/应用存储超限 → **429 `count_quota_exceeded`** / **413 `storage_quota_exceeded`**（中文可操作提示；草稿按完整复制后的 `files` 字节计费）。
+- 配额/构建预检：owner 当日构建次数、活跃构建数或排队草稿超限 → **429 `build_quota_exceeded`**（`details.scope ∈ {daily_builds, active_builds, queue_full}`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`；排队草稿按“将新增一个草稿”即 `used+1 > limit` 判定，避免 201 后异步失败）；项目/版本数量或 owner/应用存储超限 → **429 `count_quota_exceeded`** / **413 `storage_quota_exceeded`**（中文可操作提示；草稿按完整复制后的 `files` 字节计费）。
 - 所有校验通过后，按项目 advisory lock 串行分配 `number = max+1`。
 
 **行为**

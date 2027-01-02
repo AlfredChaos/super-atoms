@@ -130,7 +130,7 @@ L0 纯静态契约与中文可操作错误（错误码与字段结构保持不�
 ```
 
 - `status ∈ {passed, failed, error}`：`passed` = 构建成功 + 页面验证无硬错误；`failed` = 构建失败/白名单/页面硬错误（结构化）；`error` = 沙箱内部错误（500/可用性）。
-- `build.status ∈ {passed, failed, error}`；`build.error` 对象：`{code, message, details?}`；错误码至少：`dependency_not_allowed`、`path_invalid`、`limits_exceeded`、`build_failed`、`timeout`、`verify_failed`、`internal_error`。
+- `build.status ∈ {passed, failed, error}`；`build.error` 对象：`{code, message, details?}`；错误码至少：`dependency_not_allowed`、`path_invalid`、`limits_exceeded`、`build_failed`、`timeout`、`verify_failed`、`internal_error`。`timeout` 的 `details` 含 `stage`、`timeout_ms` 与 `retryable: true`（沙箱与 worker 归一化均补齐）。
 - `dist.files` 每个 `{path, encoding: "utf8"|"base64", content}`；总大小/文件数不超过 limits；`dist` 由 Worker 写 `artifacts`（不落沙箱持久存储）。
 - `verify`：Playwright/Chromium 打开 dist 首页（本地静态服务）捕获 console/pageerror/failed_requests、DOM 摘要、可选截图；**P0 只做加载/console/DOM 验证，交互冒烟/截图对比 P1**（ADR-0005/0011）；`verify` 失败时 `status=failed`，worker 回喂 Nova（≤2 轮）；L2 PWA 额外返回 `verify.pwa`（见上）。
 - `verify` 的本地静态服务在 dist 根目录没有 `/sdk.js` 时，于 `/sdk.js` 提供平台 SDK 的内存 stub（与 `app/static/sdk.js` 同契约：`get(key)`/`set(key, value)`/`remove(key)`/`list(prefix)`/`batch(ops)` + `clientId`，基于 localStorage/内存；**不写入 dist、不进入响应**），使依赖平台宿主 `/sdk.js` 的应用可通过页面验证；dist 自带 `/sdk.js` 时仍以 dist 文件为准。

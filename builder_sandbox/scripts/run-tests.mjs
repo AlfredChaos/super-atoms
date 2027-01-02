@@ -2180,6 +2180,7 @@ export default defineConfig({
       assert(body.build.error?.code === 'timeout', `expected timeout, got ${JSON.stringify(body.build.error)}`);
       assert(body.build.error.details?.stage === 'install', 'expected stage=install', body.build.error);
       assert(body.build.error.details?.timeout_ms === 25, 'timeout details missing', body.build.error);
+      assert(body.build.error.details?.retryable === true, 'timeout details must be retryable', body.build.error);
       assert(body.build.duration_ms < 10000, `timeout took too long: ${body.build.duration_ms}ms`);
       assert(body.dist === null && body.verify === null, 'dist/verify must be null on timeout');
       return {
@@ -2213,6 +2214,7 @@ export default defineConfig({ plugins: [react(), slowBuild] })
       assert(body.build.error?.code === 'timeout', `expected timeout, got ${JSON.stringify(body.build.error)}`, body.build);
       assert(body.build.error.details?.stage === 'build', 'expected stage=build', body.build.error);
       assert(body.build.error.details?.timeout_ms === 5000, 'timeout details missing', body.build.error);
+      assert(body.build.error.details?.retryable === true, 'timeout details must be retryable', body.build.error);
       assert(body.build.duration_ms < 15000, `build timeout took too long: ${body.build.duration_ms}ms`);
       assert(body.dist === null && body.verify === null, 'dist/verify must be null on timeout');
       return {

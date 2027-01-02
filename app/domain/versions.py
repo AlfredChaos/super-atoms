@@ -1322,7 +1322,10 @@ def create_manual_edit_version(
         len(value.encode("utf-8")) for value in files.values() if isinstance(value, str)
     )
     ensure_build_quota(
-        session, owner_token_hash=project.owner_token_hash, project_id=project.id
+        session,
+        owner_token_hash=project.owner_token_hash,
+        project_id=project.id,
+        pending_drafts=1,
     )
     ensure_version_quota(session, project)
     check_storage_quota(

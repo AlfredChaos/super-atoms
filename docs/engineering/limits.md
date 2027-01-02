@@ -285,22 +285,23 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 | `QUOTA_MAX_PUBLISHED_APPS_PER_OWNER` | 10 | owner | `POST /api/projects/{pid}/publish`（首次上线）；429 `count_quota_exceeded`（`scope=apps`）；已发布应用更新版本不重复计数 |
 | `QUOTA_MAX_VERSIONS_PER_PROJECT` | 50 | 项目 | 手动编辑、版本恢复、Nova 新草稿；429 `count_quota_exceeded`（`scope=versions`） |
 | `QUOTA_MAX_ASSETS_PER_PROJECT` | 100（未归档） | 项目 | 资产上传/AIGC 生成；429 `count_quota_exceeded`（`scope=assets`）；计数与插入在项目 advisory 锁内串行（存储配额为 0 时同样生效） |
-| 单文件 25 MiB / 源码 2 MiB（`max_source_file_bytes`） | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；构建前预检超限 413 `source_limits_exceeded`（`phase=source`，含 `field`、`limit`、`actual`） |
-| `QUOTA_DAILY_BUILDS_PER_OWNER` | 20 次/UTC 日 | owner | 手动编辑 API 预检 429 + `Retry-After`；worker `build_version` 返回 `build_quota_exceeded`（`scope=daily_builds`，`retryable=true`）；未进入沙箱的拒绝不计入当日次数 |
+| 单文件 25 MiB / 源码 2 MiB（`max_source_file_bytes`） | 现有上限 | 文件 | 上传沿用 `file_too_large`（413）；构建前预检超限写入 `builds.error` 的 `source_limits_exceeded`（`scope=build_preflight`、`phase=source`，含 `field`、`limit`、`actual`；仅 worker 构建拒因，不是 API HTTP 413） |
+| `QUOTA_DAILY_BUILDS_PER_OWNER` | 20 次/UTC 日 | owner | 手动编辑 API 预检 429 + `Retry-After`；worker `build_version` 返回 `build_quota_exceeded`（`scope=daily_builds`，`retryable=true`）；未进入沙箱的拒绝（含配额/源码/存储/资产预检）不计入当日次数 |
 | `QUOTA_MAX_ACTIVE_BUILDS_PER_OWNER` | 2 | owner | `build_version` 在项目 advisory → owner advisory 保护下检查 `running` 且未超 `QUOTA_BUILD_STALE_SECONDS`（默认 300s）的构建数；超限 `build_quota_exceeded`（`scope=active_builds`，`retryable=true`，`retry_after_seconds=5`） |
-| `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` | 20 | owner | 统计 owner 的 `versions.status='draft'` 草稿数；超过返回 `build_quota_exceeded`（`scope=queue_full`，`retryable=true`） |
-| `QUOTA_BUILD_TIMEOUT_MS` | 120000 | 构建 | 传入沙箱 `limits.timeout_ms` 的封顶值（`min(profile, quota)`）；沙箱/HTTP 超时返回 `timeout`（`details.retryable=true`） |
+| `QUOTA_MAX_QUEUED_BUILDS_PER_OWNER` | 20 | owner | 统计 owner 的 `versions.status='draft'` 草稿数；手动编辑 API 按“将新增一个草稿”判定（`used+1 > limit`，与 worker 看到新草稿后的计数一致），API 429 + `Retry-After`，worker 返回 `build_quota_exceeded`（`scope=queue_full`，`retryable=true`） |
+| `QUOTA_BUILD_TIMEOUT_MS` | 120000 | 构建 | 传入沙箱 `limits.timeout_ms` 的封顶值（`min(profile, quota)`）；沙箱/HTTP 超时返回 `timeout`（`details.retryable=true`，沙箱原始响应与 worker `normalize_error` 均补齐） |
 | 构建日志 | 20,000 字符（DB 保留，`BUILD_LOG_LIMIT`） | 构建 | 沙箱侧先截断到 256KB，worker 脱敏后再截断到 20,000 字符；日志字节计入存储配额 |
 
-**构建前预检（`app/worker/version_pipeline.py:build_version`）**：在 `mark_build_running` 与调用 builder-sandbox 之前依次检查：owner 每日构建次数 → owner 活跃构建 → 排队草稿 → 源码预检（文件数 ≤ profile `max_files`、单文件/总大小 ≤ `max_source_file_bytes`/`max_source_bytes`，413 `source_limits_exceeded`）→ owner/app 存储（按 profile `max_dist_bytes` 预留产物空间，扣除该版本已有 artifact）→ 资产载荷加载。任一失败直接写入 `builds.status=failed` + 结构化 `error`（`started_at=NULL`，不消耗每日构建额度），不调用沙箱；拒绝后的草稿可重试（不会复用被拒绝的 Build）。大应用因此在调用沙箱/写盘前被拒绝。构建完成后的实际产物字节与 Nova 运行覆盖 `version.files` 不单独复查（见已知局限）。
+**构建前预检（`app/worker/version_pipeline.py:build_version`）**：在 `mark_build_running` 与调用 builder-sandbox 之前依次检查：owner 每日构建次数 → owner 活跃构建 → 排队草稿 → 源码预检（文件数 ≤ profile `max_files`、单文件/总大小 ≤ `max_source_file_bytes`/`max_source_bytes`，`source_limits_exceeded`）→ owner/app 存储（按 profile `max_dist_bytes` 预留产物空间，扣除该版本已有 artifact）→ 资产载荷加载（`asset_not_found` / `limits_exceeded` / `asset_mime_not_bakeable` / `asset_checksum_mismatch` 也在 `mark_build_running` 前拒绝）。任一失败直接写入 `builds.status=failed` + 结构化 `error`（`started_at=NULL`，不消耗每日构建额度），不调用沙箱；拒绝后的草稿可重试（不会复用被拒绝的 Build，包括资产错误码）。大应用因此在调用沙箱/写盘前被拒绝。构建完成后的实际产物字节与 Nova 运行覆盖 `version.files` 不单独复查（见已知局限）。
 
 **错误与日志**：
 
-- 413 `storage_quota_exceeded`（`scope ∈ {owner, app}` + `phase`）与 413 `source_limits_exceeded`（`scope=build_preflight` + `phase=source` + `field/limit/actual`）：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
+- 413 `storage_quota_exceeded`（`scope ∈ {owner, app}` + `phase`）：中文可操作提示（`message` 与 `details.retry_hint`）；HTTP 响应走标准错误信封。提示只列当前可执行操作：删除无引用资产（物理删除释放存储/数量）、下线不用的应用（unpublish）、联系管理员调高对应 `QUOTA_*`；不提示归档减存储、删版本或删项目。
+- `source_limits_exceeded`（`scope=build_preflight` + `phase=source` + `field/limit/actual`，单文件带 `path`，`retryable=false`）：**仅作为 worker 构建前预检拒因写入 `builds.error`**（不调用沙箱、不消耗每日额度），不是 API HTTP 413 响应、不出现在 HTTP 错误信封；中文可操作 `message`。`failure_is_retryable` 将它列为不可原样重试码，工单失败卡片不显示「重试」。
 - 429 `count_quota_exceeded`（`scope ∈ {projects, apps, versions, assets}`，`limit`、`used`、`retry_hint`）。
-- 429 `build_quota_exceeded`（`scope ∈ {daily_builds, active_builds, queue_full}`，`retryable`、`retry_after_seconds`；API 预检带 `Retry-After` 头）。
+- 429 `build_quota_exceeded`（`scope ∈ {daily_builds, active_builds, queue_full}`，`retryable`、`retry_after_seconds`；API 预检带 `Retry-After` 头；**每次拒绝只写一条 `quota_rejected` 日志**）。
 - 资产任务（AIGC 生成与 `upload_process` 后处理）完成时按 `new_bytes − old_bytes` 复查存储配额；超限时任务与资产置 `failed`，`asset_jobs.error` 记录 `{code:"storage_quota_exceeded", message, details}`，不把资产置为 `ready`，并清理本次新写入的文件（上传原文件保留以便释放额度后重试）。资产上传/生成请求仍为 413 同步拒绝。
-- 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）。用量指标口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；次数按 `builds.started_at`（UTC 日）与 `status='running'` 统计；构建时长写入 `builds.duration_ms`，任务完成日志 `build_version_completed` 附带 `duration_ms` 与 `error_code`。排障可直接查 `project_events`/`builds.error` 与上述日志。
+- 每次拒绝写结构化 warning 日志：`action=quota_rejected`、`error_code`、`quota_scope`、`limit`、`used`、`project_id`（不记录 owner Cookie 或文件内容）；`source_limits_exceeded` 日志的 `used` 取 `details.actual`，`project_id` 为所属项目。用量指标口径：`assets.bytes` + `artifacts.total_bytes` + `versions.files` UTF-8 字节数 + `builds.log` 字节数；次数按 `builds.started_at`（UTC 日）与 `status='running'` 统计；构建时长写入 `builds.duration_ms`，任务完成日志 `build_version_completed` 附带 `duration_ms` 与 `error_code`（手动编辑路径同时带 `mode=manual_edit` 与 build 的耗时/错误码）。排障可直接查 `project_events`/`builds.error` 与上述日志。
 
 **并发与原子性**：配额与构建预检使用同一 advisory 锁方案（`lock_project_quota`/`lock_owner_quota` → `lock_project`/`lock_quota_owner`，不锁 `projects`/`owners` 父行）；`build_version` 在同一 Phase 1 事务内按项目 advisory → owner advisory 完成配额/预检 → 创建 Build → 标记 running，因此并发 worker 不会同时挤过活跃/每日/存储上限，也不会与 upload/publish/restore/finalize 的 FK 子行锁成环。API 侧每日构建预检是快速失败路径，最终额度由 worker 事务内检查保证。多副本部署时这些检查仍走 PostgreSQL（天然跨进程安全）；进程内 `RATE_LIMIT_*` 的多副本限制见 §7（#118 非目标）。
 
@@ -308,7 +309,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 - 存储用量按数据库记录计算（不扫描磁盘），资产缩略图/临时文件未计入；超限时不自动清理旧版本/资产（GC 见 #187）；手动编辑/草稿/恢复均按完整复制后的版本字节计费，大文件会重复计入历史版本。
 - **Nova 源文件覆盖先写后查**：Nova 运行后 `version_row.files = files`（`app/worker/version_pipeline.py`）不先调用 `check_storage_quota`，随后 `build_version` 预检会对包含新源文件的用量复查；若该次预检在更早的每日/活跃/队列限制处失败，超大草稿文件可能暂留库中（不生成 artifact、不再进入沙箱）。构建产物写入 `artifacts` 受预检按 profile `max_dist_bytes` 预留额度与 `validate_dist` 上限双重约束，实际产物字节不会越过预检通过的预留空间，故未在 Phase 3 重复检查。
-- 队列深度用 `versions.status='draft'` 近似（含等待 HITL 的草稿），不是 Procrastinate 队列长度；排队中的任务不会自动重排，超限草稿由调用方重试。
+- 队列深度用 `versions.status='draft'` 近似（含等待 HITL 的草稿），不是 Procrastinate 队列长度；接受该近似（不新增队列表/迁移），等待 HITL 的草稿也占用排队额度；排队中的任务不会自动重排，超限草稿由调用方重试。
 - 配额超限时不会自动清理旧版本/资产（GC 见 #187），`retry_hint` 提示可执行操作（删除无引用资产、unpublish、联系管理员调高配置）。
 - 没有 `/metrics` 导出；`quota_rejected` 日志与数据库用量查询是当前观测口径。
 

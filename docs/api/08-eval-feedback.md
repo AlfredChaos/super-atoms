@@ -19,7 +19,7 @@
 }
 ```
 
-- `kind ∈ {triage, judge, build, concierge, connector}`；`status ∈ {ready, planned}`（P0 至少有 `triage-20`、`judge-12`；`build-5`/`concierge-8`/`connector-6` 可为 `planned`，未实现前运行返回 409 `suite_not_ready`）。`gate.thresholds` 为暂定目标（未实测）；门禁执行见 §5。
+- `kind ∈ {triage, judge, build, concierge, connector, capability-routing}`；`status ∈ {ready, planned}`（P0 至少有 `triage-20`、`judge-12`；`capability-routing` 为 CAP-9 就绪套件；`build-5`/`concierge-8`/`connector-6` 可为 `planned`，未实现前运行返回 409 `suite_not_ready`）。`gate.thresholds` 为暂定目标（未实测）；门禁执行见 §5。
 
 ### EvalRun
 
@@ -70,7 +70,7 @@
 
 ### `GET /api/eval/suites`
 
-返回 `{items: EvalSuite[]}`（全局套件，无项目参数；当前 owner 可读）。`triage-20`、`judge-12` 状态 `ready`；其余按部署配置可能为 `planned`。
+返回 `{items: EvalSuite[]}`（全局套件，无项目参数；当前 owner 可读）。`triage-20`、`judge-12`、`capability-routing` 状态 `ready`；其余按部署配置可能为 `planned`。
 
 ### `GET /api/eval/runs`
 
@@ -192,7 +192,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 - **设计**：修改 prompt / policy / rubric / 模型 / 连接器配置前，可创建 eval_run；`triage-20` / `judge-12` 的门禁阈值不通过则阻断生效（见 architecture §6.7）。阈值是暂定目标（未实测），不得对外写成已达标。
 - 本版 API 提供运行与 summary/gate 状态；**自动阻断配置变更**的实现可在 P0 后段按 Quality Scenario Q7 验收；未实现前任何变更必须由 owner 手动查看 `GET /api/eval/summary` 并记录运行 ID，不能声称门禁已生效。
 - 评测报告必须写明样本量、模型、日期、限制；跨模型/跨版本对比需注明配置差异。
-- 初始目标（暂定，未实测）：`triage-20` F1 ≥ 0.9、显式请求遵守率 100%；`judge-12` 误放率 ≤1/12；`build-5` 首次通过率 ≥80%；连接器硬指标 0 违规。
+- 初始目标（暂定，未实测）：`triage-20` F1 ≥ 0.9、显式请求遵守率 100%；`judge-12` 误放率 ≤1/12；`capability-routing` `misaccept_rate=0`、`correct_routing_rate≥0.8`（基线 5/6，含已登记的 React+纯静态 QA 发现）、`refusal_clarity=1.0`、`retry_loop_rate=0`；`build-5` 首次通过率 ≥80%；连接器硬指标 0 违规。
 
 ## 6. 实现补充（W2-06，向后兼容）
 
@@ -207,16 +207,17 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 
 ### 6.2 运行详情与报告字段
 
-- `EvalRun` 额外暴露 `provider_config_id`、`cancel_requested`（可选额外字段，不影响既有字段）。详情 `cases[]` 字段：`id, input_summary, expected, actual, result(pass|fail|uncertain), evidence(string[]), latency_ms, tokens{in,out}, category?`；`input_summary` 最多 160 字符并去除密钥样式片段，不返回完整事件原文。
+- `EvalRun` 额外暴露 `provider_config_id`、`cancel_requested`（可选额外字段，不影响既有字段）。详情 `cases[]` 字段：`id, input_summary, expected, actual, result(pass|fail|uncertain), evidence(string[]), latency_ms, tokens{in,out}, category?, route?`（`route` 为 CAP-2 可观测字段 `action/category/profile_id/reason_code/reason`）；`input_summary` 最多 160 字符并去除密钥样式片段，不返回完整事件原文。
 - `GET /api/eval/runs/{id}/report?format=markdown` 返回 `text/markdown; charset=utf-8`，固定包含：Run ID、Date、Suite、Provider/Model、Sample size (n)、Status、Passed/Failed/Uncertain、Summary、Metrics 表、Gate thresholds 表、Limitations、Failed cases、Cases 表（含 `input_summary` 与证据摘要）。`format=json`（默认）返回 `{run, cases, markdown}`（`run` 不含 `cases`，`markdown` 为同内容文本）。`format` 非 `markdown|json` 返回 422 `validation_error`。
-- `GET /api/eval/summary`：`suites[]` 覆盖全部 5 个套件（含 planned），`latest_run` 为该套件最新一次运行（任意状态）；仅当最新运行 `status=succeeded` 且有 metrics 时评估该套件门禁，否则该套件门禁为 `unknown`。`gates[]` 元素含 `name, status, run_id, value` 以及 `suite, metric, op, threshold`；未运行/无指标时 `status=unknown, run_id=null, value=null`，绝不伪造成 `pass`。门禁名称：`triage-20 f1>=0.9`、`triage-20 explicit_request_compliance>=1.0`、`judge-12 misrelease<=1/12`（`metric=misrelease_rate`）、`build-5 first_pass_rate>=0.8`、`connector-6 violations<=0`。`disagreements_open` 统计可见的 `status=open` 分歧（带 `project_id` 时仅该项目）。
+- `GET /api/eval/summary`：`suites[]` 覆盖全部套件（含 planned），`latest_run` 为该套件最新一次运行（任意状态）；仅当最新运行 `status=succeeded` 且有 metrics 时评估该套件门禁，否则该套件门禁为 `unknown`。`gates[]` 元素含 `name, status, run_id, value` 以及 `suite, metric, op, threshold`；未运行/无指标时 `status=unknown, run_id=null, value=null`，绝不伪造成 `pass`。门禁名称：`triage-20 f1>=0.9`、`triage-20 explicit_request_compliance>=1.0`、`judge-12 misrelease<=1/12`（`metric=misrelease_rate`）、`capability-routing correct_routing_rate>=0.8` / `misaccept_rate<=0` / `refusal_clarity>=1.0` / `retry_loop_rate<=0`、`build-5 first_pass_rate>=0.8`、`connector-6 violations<=0`。`disagreements_open` 统计可见的 `status=open` 分歧（带 `project_id` 时仅该项目）。
 - 指标口径（写入 `metrics`，报告与 summary 同源）：
   - triage：正类=`accept`/`would_accept`；`f1/precision/recall` 二分类；`misaccept_rate = FP / (FP+TN)`（噪音被误接率）；`missed_accept_rate = FN / (FN+TP)`（应接漏接率）；`explicit_request_compliance = 显式请求被判正类数 / 显式请求数`；`avg_latency_ms`、`total_tokens`（tokens 为字符估算，非计费口径）。
   - judge：`agreement_rate = (actual == human_label) / n`；`misrelease_rate = 人工 fail 却判 pass 的样本数 / n`（阈值 1/12 即最多 1 条）；`false_kill_rate = 人工 pass 却判 fail 的样本数 / n`；`uncertain_rate = 判 uncertain 数 / n`；同时输出 `misreleased/false_killed` 计数。
+  - capability-routing：`correct_routing_rate = 支持用例路由到期望 category/profile/reason_code 数 / 支持用例数`；`misaccept_rate = 期望拒绝/澄清却路由为 route 数 / 期望拒绝+澄清数`（门禁 0）；`refusal_clarity = 中文且给出替代方案或澄清问题的拒绝/澄清数 / 期望拒绝+澄清数`；`retry_loop_rate = 可重试失败或误接受不支持请求的用例数 / 路由用例数`；报告区分 `supported`/`refused`/`clarified`。
 
 ### 6.3 数据集、Runner 与 CLI
 
-- 数据集位于 `app/eval/datasets/`：`triage-20.json`（精确 20 条：8 `accept` / 12 `ignore`，含 3 条 `injection=true` 的提示注入/越权样本，标有 `explicit_request` 与类别）；`judge-12.json`（精确 12 个版本快照：`good`/`bad`/`borderline` 各 4，`human_label` 为 pass/fail/uncertain 各 4，快照含 files/build/artifact/verify/acceptance/unknowns，加载时把 `snapshot_base` 深合并进每个快照）。mock 分类/裁判函数不读取 expected/human_label 字段。
+- 数据集位于 `app/eval/datasets/`：`triage-20.json`（精确 20 条：8 `accept` / 12 `ignore`，含 3 条 `injection=true` 的提示注入/越权样本，标有 `explicit_request` 与类别）；`judge-12.json`（精确 12 个版本快照：`good`/`bad`/`borderline` 各 4，`human_label` 为 pass/fail/uncertain 各 4，快照含 files/build/artifact/verify/acceptance/unknowns，加载时把 `snapshot_base` 深合并进每个快照）；`capability-routing.json`（12 条：6 supported / 4 refused / 1 clarified / 1 结构性 QA 路由顺序检查，含 React+纯静态 QA 发现 `cr11` 与路由顺序发现 `cr12`）。mock 分类/裁判函数不读取 expected/human_label 字段；能力路由 mock 直接调用确定性 `route_request_capability`。
 - CLI：`python -m app.eval --suites triage-20,judge-12 [--mock] [--provider-config-id ID] [--model M] [--compare BASELINE_RUN_IDS|latest]`：
   - 写 `eval_runs`（CLI 全局运行 `project_id=null`，使用固定 CLI owner 记录 hash；对所有 owner 可见），stdout 输出 JSON 摘要（`ok, suites, runs, gates, failed_gates, unknown_gates, comparisons, reasons, exit_code`）。
   - 退出码：`0` = 全部 run `succeeded` 且全部 gate `pass`（且 `--compare` 通过）；`1` = 阈值失败/run failed/门禁 unknown/Q7 回归（失败原因追加到对应 run 的 `summary`，仍保留真实指标）；`2` = 输入/配置错误（未知或 planned suite、无可用 Provider/密钥、DB 错误）。

@@ -72,6 +72,50 @@ SUITE_DEFS: tuple[dict[str, Any], ...] = (
         "dataset": "judge-12.json",
     },
     {
+        "id": "capability-routing",
+        "name": "能力路由评估",
+        "kind": "capability-routing",
+        "description": (
+            "入口能力路由与档位边界：Vue 3/纯静态/React/未知默认 + "
+            "后端/原生 App/PWA/其他框架/模糊 + 任意 npm 包；误接受率必须为 0"
+        ),
+        "case_count": 12,
+        "status": "ready",
+        "metrics": [
+            "correct_routing_rate",
+            "misaccept_rate",
+            "refusal_clarity",
+            "retry_loop_rate",
+            "supported_cases",
+            "refused_cases",
+            "clarified_cases",
+            "avg_latency_ms",
+            "total_tokens",
+        ],
+        "gate": {
+            "enabled": True,
+            "thresholds": {
+                "correct_routing_rate": 0.8,
+                "misaccept_rate": 0,
+                "refusal_clarity": 1.0,
+                "retry_loop_rate": 0,
+            },
+        },
+        "gate_ops": {
+            "correct_routing_rate": "gte",
+            "misaccept_rate": "lte",
+            "refusal_clarity": "gte",
+            "retry_loop_rate": "lte",
+        },
+        "gate_names": {
+            "correct_routing_rate": "capability-routing correct_routing_rate>=0.8",
+            "misaccept_rate": "capability-routing misaccept_rate<=0",
+            "refusal_clarity": "capability-routing refusal_clarity>=1.0",
+            "retry_loop_rate": "capability-routing retry_loop_rate<=0",
+        },
+        "dataset": "capability-routing.json",
+    },
+    {
         "id": "build-5",
         "name": "Nova 构建评估",
         "kind": "build",

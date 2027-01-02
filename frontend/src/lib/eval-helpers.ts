@@ -5,7 +5,11 @@ export type EvalTabId = "artifact" | "agent";
 
 export const EVAL_TABS: Array<{ id: EvalTabId; label: string; kinds: string[] }> = [
   { id: "artifact", label: "产物评测", kinds: ["build", "judge"] },
-  { id: "agent", label: "Agent 评测", kinds: ["triage", "concierge", "connector"] },
+  {
+    id: "agent",
+    label: "Agent 评测",
+    kinds: ["triage", "concierge", "connector", "capability-routing"],
+  },
 ];
 
 export const SUITE_KIND_LABELS: Record<string, string> = {
@@ -14,6 +18,7 @@ export const SUITE_KIND_LABELS: Record<string, string> = {
   build: "Nova 构建",
   concierge: "Milo 对话",
   connector: "连接器能力",
+  "capability-routing": "能力路由",
 };
 
 export function suiteKindLabel(kind: string | null | undefined): string {
@@ -36,6 +41,7 @@ export function runMatchesTab(run: Pick<EvalRun, "suite" | "suite_kind">, tab: E
     "build-5": "build",
     "concierge-8": "concierge",
     "connector-6": "connector",
+    "capability-routing": "capability-routing",
   };
   const kind = run.suite_kind || kindFromSuite[run.suite] || "";
   return tabDef.kinds.includes(kind);

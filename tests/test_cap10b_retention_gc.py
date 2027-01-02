@@ -29,8 +29,11 @@ from support import execute, query
 from app.core.config import get_settings, reset_settings_cache
 from app.core.db import get_session_factory, session_scope
 from app.core.errors import AppError
+from app.domain import assets as assets_domain
 from app.domain import canvas as canvas_domain
+from app.domain import messages as messages_domain
 from app.domain import publishing as publishing_domain
+from app.domain import retention as retention_domain
 from app.domain.assets import asset_dict, get_asset_store
 from app.domain.canvas import canvas_snapshot
 from app.domain.models import (
@@ -39,6 +42,8 @@ from app.domain.models import (
     AssetJob,
     Build,
     CanvasItem,
+    Conversation,
+    Message,
     Project,
     Version,
     VersionAsset,
@@ -52,7 +57,7 @@ from app.domain.retention import (
 )
 from app.domain.serialize import iso
 from app.domain.versions import version_detail, version_diff
-from app.domain.workspace import create_project, ensure_owner
+from app.domain.workspace import create_project, ensure_owner, set_default_project
 from app.main import create_app
 
 
@@ -1311,14 +1316,21 @@ def test_gc_failures_are_observable_and_retryable(
                 raise OSError("disk boom")
             return real_store.delete_asset(project_id, asset_id)
 
+    # Make the leftover file old enough for the orphan scan to reclaim it.
+    store = get_asset_store(get_settings())
+    orphan_file = store.assets_root / str(project_id) / str(asset_id) / "upload.png"
+    old_ts = (now - timedelta(days=10)).timestamp()
+    os.utime(orphan_file, (old_ts, old_ts))
     monkeypatch.setattr(
         "app.domain.retention.get_asset_store", lambda settings=None: FlakyStore()
     )
     with caplog.at_level(logging.INFO, logger="super_atoms.retention"):
         failed = _run_gc(owner, now=now)
-    assert failed["assets_deleted"] == 0
+    # DB row delete commits before the file unlink; a post-commit unlink error
+    # is observable but never leaves a surviving asset row without its bytes.
+    assert failed["assets_deleted"] == 1
     assert failed["failed"] == 1
-    assert failed["bytes_freed"] == 0
+    assert failed["bytes_freed"] == asset_bytes
     failure = failed["failures"][0]
     assert failure["stage"] == "asset_file_delete"
     assert failure["project_id"] == str(project_id)
@@ -1337,18 +1349,63 @@ def test_gc_failures_are_observable_and_retryable(
     assert _asset_dir_exists(project_id, asset_id)
     assert query(
         provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
-    ) == [(asset_id,)]
+    ) == []
 
     caplog.clear()
+    _set_env(monkeypatch, RETENTION_ORPHAN_FILE_TTL_DAYS=7)
+    recovered = _run_gc(owner, now=now)
+    assert recovered["orphan_files_deleted"] == 1
+    assert recovered["failed"] == 0
+    assert recovered["failures"] == []
+    assert _asset_dir_exists(project_id, asset_id) is False
+
+
+def test_asset_gc_db_failure_keeps_file_and_row(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_db_failure"
+    project_id = _new_project(owner, "资产 GC DB 失败")
+    now = _now()
+    asset_id, _, asset_bytes = _create_asset(
+        project_id, bytes_len=91, created_at=now - timedelta(days=10)
+    )
+    real_append_event = retention_domain.append_event
+
+    def failing_append_event(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("event insert failed")
+
+    monkeypatch.setattr(retention_domain, "append_event", failing_append_event)
+    failed = _run_gc(owner, now=now)
+    assert failed["assets_deleted"] == 0
+    assert failed["failed"] == 1
+    assert failed["bytes_freed"] == 0
+    assert failed["failures"][0]["stage"] == "asset_gc_delete"
+    assert "RuntimeError: event insert failed" in failed["failures"][0]["error"]
+    # Rollback of the asset delete must keep both the DB row and its files.
+    assert query(
+        provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+    ) == [(asset_id,)]
+    assert _asset_dir_exists(project_id, asset_id)
+
+    monkeypatch.setattr(retention_domain, "append_event", real_append_event)
     retried = _run_gc(owner, now=now)
     assert retried["assets_deleted"] == 1
     assert retried["failed"] == 0
     assert retried["failures"] == []
     assert retried["bytes_freed"] == asset_bytes
-    assert _asset_dir_exists(project_id, asset_id) is False
     assert query(
         provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
     ) == []
+    assert _asset_dir_exists(project_id, asset_id) is False
 
 
 def test_retention_gc_periodic_task_registered_and_runs(
@@ -2481,3 +2538,532 @@ def test_project_cleanup_delete_vs_canvas_patch_node_no_deadlock(
         snapshot = canvas_snapshot(session, project)
     assert snapshot["revision"] == final_revision
     assert str(node_id) not in {node["id"] for node in snapshot["nodes"]}
+
+
+def _create_conversation_message(project_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
+    with session_scope() as session:
+        conversation = Conversation(
+            project_id=project_id,
+            title="并发附件会话",
+            thread_key=f"thread-{uuid.uuid4().hex[:12]}",
+        )
+        session.add(conversation)
+        session.flush()
+        message = Message(
+            project_id=project_id,
+            conversation_id=conversation.id,
+            role="user",
+            status="queued",
+            queue_order=1,
+            content="replace attachments",
+        )
+        session.add(message)
+        session.flush()
+        return conversation.id, message.id
+
+
+def test_gc_vs_set_default_project_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Per-project GC transactions + id-ordered default switch avoid a
+    projects row-lock cycle when GC scans two projects under one owner."""
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_set_default_race"
+    with session_scope() as session:
+        ensure_owner(session, owner)
+        first = create_project(
+            session,
+            owner,
+            name="GC 并发默认 A",
+            description="",
+            priority="P1",
+            tags=[],
+        )
+        second = create_project(
+            session,
+            owner,
+            name="GC 并发默认 B",
+            description="",
+            priority="P1",
+            tags=[],
+        )
+    small, large = sorted([first.id, second.id])
+    execute(
+        provider_configured,
+        "UPDATE projects SET is_default = (id = %s) WHERE owner_token_hash = %s",
+        (large, owner),
+    )
+    now = _now()
+    factory = get_session_factory()
+    gc_holding_first = threading.Event()
+    release_gc = threading.Event()
+    state = {"paused": False}
+    refs: dict[str, threading.Thread | None] = {"gc": None, "setter": None}
+    errors: list[Exception] = []
+    completed: dict[str, object] = {}
+    real_lock_project_row = canvas_domain._lock_project
+
+    def wrapped_lock_project_row(session: Session, project_id: uuid.UUID) -> Project:
+        locked = real_lock_project_row(session, project_id)
+        if (
+            threading.current_thread() is refs["gc"]
+            and project_id == small
+            and not state["paused"]
+        ):
+            state["paused"] = True
+            gc_holding_first.set()
+            if not release_gc.wait(15):
+                raise AssertionError("test did not release GC")
+        return locked
+
+    monkeypatch.setattr(canvas_domain, "_lock_project", wrapped_lock_project_row)
+
+    def gc_worker() -> None:
+        session = factory()
+        try:
+            completed["gc"] = run_retention_gc(
+                session, owner_token_hash=owner, now=now
+            )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def setter_worker() -> None:
+        session = factory()
+        try:
+            project = session.get(Project, small)
+            assert project is not None
+            updated = set_default_project(session, owner, project)
+            session.commit()
+            completed["default"] = str(updated.id)
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    gc_thread = threading.Thread(target=gc_worker)
+    setter_thread = threading.Thread(target=setter_worker)
+    refs["gc"], refs["setter"] = gc_thread, setter_thread
+    try:
+        gc_thread.start()
+        assert gc_holding_first.wait(10)
+        setter_thread.start()
+        # Old head: setter locks the larger default row, then waits for the
+        # paused GC's smaller row; GC later asks for the larger row -> cycle.
+        time.sleep(0.5)
+        release_gc.set()
+        gc_thread.join(20)
+        setter_thread.join(20)
+    finally:
+        release_gc.set()
+        for thread in (gc_thread, setter_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not gc_thread.is_alive() and not setter_thread.is_alive()
+    assert errors == []
+    gc_result = completed["gc"]
+    assert isinstance(gc_result, dict)
+    assert gc_result["failed"] == 0
+    assert gc_result["failures"] == []
+    assert gc_result["projects_scanned"] == 2
+    assert completed["default"] == str(small)
+    assert query(
+        provider_configured,
+        "SELECT id::text FROM projects WHERE owner_token_hash = %s AND is_default",
+        (owner,),
+    ) == [(str(small),)]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM projects WHERE owner_token_hash = %s",
+        (owner,),
+    )[0][0] == 2
+
+
+def test_gc_vs_use_asset_in_version_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_use_asset_race"
+    project_id = _new_project(owner, "GC 与 use_asset 并发")
+    now = _now()
+    old = now - timedelta(days=10)
+    version_id = _insert_version(project_id, number=1, created_at=old)
+    asset_id, _, _ = _create_asset(project_id, bytes_len=88, created_at=old)
+    factory = get_session_factory()
+    use_paused = threading.Event()
+    release_use = threading.Event()
+    refs: dict[str, threading.Thread | None] = {"use": None, "gc": None}
+    state = {"paused": False}
+    errors: list[Exception] = []
+    results: dict[str, Any] = {}
+    real_emit_asset_updated = assets_domain.emit_asset_updated
+
+    def wrapped_emit_asset_updated(
+        session: Session, asset: Asset, *, summary: str | None = None
+    ) -> None:
+        if threading.current_thread() is refs["use"] and not state["paused"]:
+            state["paused"] = True
+            use_paused.set()
+            if not release_use.wait(15):
+                raise AssertionError("test did not release use_asset")
+        real_emit_asset_updated(session, asset, summary=summary)
+
+    monkeypatch.setattr(
+        assets_domain, "emit_asset_updated", wrapped_emit_asset_updated
+    )
+
+    def use_worker() -> None:
+        session = factory()
+        try:
+            results["use"] = assets_domain.use_asset_in_version(
+                session,
+                project_id=project_id,
+                version_id=version_id,
+                asset_id=str(asset_id),
+                target_path="public/assets/a.png",
+            )
+            session.commit()
+            results["use_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def gc_worker() -> None:
+        session = factory()
+        try:
+            results["gc"] = run_retention_gc(
+                session, owner_token_hash=owner, now=now
+            )
+            session.commit()
+            results["gc_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    use_thread = threading.Thread(target=use_worker)
+    gc_thread = threading.Thread(target=gc_worker)
+    refs["use"], refs["gc"] = use_thread, gc_thread
+    try:
+        use_thread.start()
+        assert use_paused.wait(10)
+        gc_thread.start()
+        time.sleep(0.5)
+        release_use.set()
+        use_thread.join(20)
+        gc_thread.join(20)
+    finally:
+        release_use.set()
+        for thread in (use_thread, gc_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not use_thread.is_alive() and not gc_thread.is_alive()
+    assert errors == []
+    assert results.get("use_done") is True
+    assert results.get("gc_done") is True
+    assert results["use"]["ok"] is True
+    gc_result = results["gc"]
+    assert gc_result["failed"] == 0
+    assert gc_result["failures"] == []
+    assert gc_result["assets_deleted"] == 0
+    assert gc_result["assets_protected"] == 1
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM version_assets WHERE asset_id = %s",
+        (asset_id,),
+    )[0][0] == 1
+    assert query(
+        provider_configured,
+        "SELECT status FROM assets WHERE id = %s",
+        (asset_id,),
+    ) == [("ready",)]
+    assert _asset_dir_exists(project_id, asset_id)
+
+
+@pytest.mark.parametrize("action", ["gc", "cleanup"])
+def test_gc_and_cleanup_vs_update_message_attachment_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = f"owner_gc_message_race_{action}"
+    project_id = _new_project(owner, f"GC/清理与消息附件并发 {action}")
+    now = _now()
+    asset_id, _, _ = _create_asset(
+        project_id, bytes_len=86, created_at=now - timedelta(days=10)
+    )
+    _, message_id = _create_conversation_message(project_id)
+    factory = get_session_factory()
+    update_paused = threading.Event()
+    release_update = threading.Event()
+    refs: dict[str, threading.Thread | None] = {"update": None, "worker": None}
+    state = {"paused": False}
+    errors: list[Exception] = []
+    results: dict[str, Any] = {}
+    real_append_event = messages_domain.append_event
+
+    def wrapped_append_event(
+        session: Session, project_id_arg: uuid.UUID, event_type: str, **kwargs: Any
+    ) -> Any:
+        if (
+            threading.current_thread() is refs["update"]
+            and event_type == "message.updated"
+            and not state["paused"]
+        ):
+            state["paused"] = True
+            update_paused.set()
+            if not release_update.wait(15):
+                raise AssertionError("test did not release update_message")
+        return real_append_event(session, project_id_arg, event_type, **kwargs)
+
+    monkeypatch.setattr(messages_domain, "append_event", wrapped_append_event)
+
+    def update_worker() -> None:
+        session = factory()
+        try:
+            messages_domain.update_message(
+                session,
+                message_id,
+                content_set=False,
+                content_raw=None,
+                attachments_set=True,
+                attachment_ids=[str(asset_id)],
+            )
+            session.commit()
+            results["update_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def retention_worker() -> None:
+        session = factory()
+        try:
+            if action == "gc":
+                results["result"] = run_retention_gc(
+                    session, owner_token_hash=owner, now=now
+                )
+            else:
+                project = session.get(Project, project_id)
+                assert project is not None
+                results["result"] = cleanup_project(
+                    session, project, mode="delete", now=now
+                )
+            session.commit()
+            results["worker_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    update_thread = threading.Thread(target=update_worker)
+    worker_thread = threading.Thread(target=retention_worker)
+    refs["update"], refs["worker"] = update_thread, worker_thread
+    try:
+        update_thread.start()
+        assert update_paused.wait(10)
+        worker_thread.start()
+        time.sleep(0.5)
+        release_update.set()
+        update_thread.join(20)
+        worker_thread.join(20)
+    finally:
+        release_update.set()
+        for thread in (update_thread, worker_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not update_thread.is_alive() and not worker_thread.is_alive()
+    assert errors == []
+    assert results.get("update_done") is True
+    assert results.get("worker_done") is True
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM messages WHERE id = %s",
+        (message_id,),
+    )[0][0] == 1
+    attachment_count = int(
+        query(
+            provider_configured,
+            "SELECT count(*) FROM message_attachments WHERE message_id = %s "
+            "AND asset_id = %s",
+            (message_id, asset_id),
+        )[0][0]
+    )
+    result = results["result"]
+    assert result["failed"] == 0
+    assert result["failures"] == []
+    if action == "gc":
+        assert result["assets_deleted"] == 0
+        assert result["assets_protected"] == 1
+        assert attachment_count == 1
+        assert query(
+            provider_configured,
+            "SELECT status FROM assets WHERE id = %s",
+            (asset_id,),
+        ) == [("ready",)]
+        assert _asset_dir_exists(project_id, asset_id)
+    else:
+        assert result["assets_deleted"] == 1
+        # Deleting the asset cascades the message attachment in the same tx.
+        assert attachment_count == 0
+        assert query(
+            provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+        ) == []
+        assert _asset_dir_exists(project_id, asset_id) is False
+
+
+def test_restore_deleted_version_rebuilds_canvas_nodes_and_revision(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_restore_canvas"
+    project_id = _new_project(owner, "恢复重建画布节点")
+    now = _now()
+    old = now - timedelta(days=5)
+    v1 = _insert_version(
+        project_id,
+        number=1,
+        created_at=old,
+        preview_enabled=True,
+        preview_slug="restorepreview123456",
+        preview_expires_at=now + timedelta(days=1),
+    )
+    v2 = _insert_version(project_id, number=2, created_at=now - timedelta(days=2))
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (v2, project_id),
+    )
+    _insert_canvas_node(project_id, item_type="version", ref_id=v1)
+    _insert_canvas_node(project_id, item_type="preview", ref_id=v1)
+    initial_revision = _canvas_revision(project_id)
+
+    first = _run_gc(owner, now=now)
+    assert first["versions_soft_deleted"] == 1
+    assert first["canvas_nodes_deleted"] == 2
+    assert first["failed"] == 0
+    soft_deleted_revision = _canvas_revision(project_id)
+    assert soft_deleted_revision == initial_revision + 1
+
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        restored = restore_deleted_version(
+            session, project=project, version_id=v1, now=now
+        )
+        assert restored.deleted_at is None
+    restored_revision = _canvas_revision(project_id)
+    assert restored_revision == soft_deleted_revision + 1
+    nodes = query(
+        provider_configured,
+        "SELECT item_type FROM canvas_items WHERE project_id = %s AND ref_id = %s "
+        "ORDER BY item_type",
+        (project_id, v1),
+    )
+    assert nodes == [("preview",), ("version",)]
+    canvas_events = events_of(provider_configured, project_id, "canvas.updated")
+    assert canvas_events[-1]["payload"]["revision"] == restored_revision
+    assert canvas_events[-1]["payload"]["changed"]["reason"] == "version_restored"
+    assert sorted(canvas_events[-1]["payload"]["changed"]["node_ids"]) == sorted(
+        str(row[0])
+        for row in query(
+            provider_configured,
+            "SELECT id::text FROM canvas_items WHERE project_id = %s AND ref_id = %s",
+            (project_id, v1),
+        )
+    )
+
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        idempotent = restore_deleted_version(
+            session, project=project, version_id=v1, now=now
+        )
+        assert idempotent.deleted_at is None
+    assert _canvas_revision(project_id) == restored_revision
+
+
+def test_cleanup_project_delete_rollback_keeps_asset_row_and_files(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_cleanup_rollback"
+    project_id = _new_project(owner, "清理回滚保文件")
+    now = _now()
+    asset_id, _, _ = _create_asset(project_id, bytes_len=73, created_at=now)
+    node_id = _insert_canvas_node(project_id, item_type="asset", ref_id=asset_id)
+    session = get_session_factory()()
+    try:
+        project = session.get(Project, project_id)
+        assert project is not None
+        result = cleanup_project(session, project, mode="delete", now=now)
+        assert result["assets_deleted"] == 1
+        # The unlink is deferred until commit; before commit both the row and
+        # files still exist so a rollback cannot orphan a live asset.
+        assert _asset_dir_exists(project_id, asset_id)
+        assert query(
+            provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+        ) == [(asset_id,)]
+        session.rollback()
+    finally:
+        session.close()
+    assert _asset_dir_exists(project_id, asset_id)
+    assert query(
+        provider_configured, "SELECT id FROM assets WHERE id = %s", (asset_id,)
+    ) == [(asset_id,)]
+    assert query(
+        provider_configured, "SELECT id FROM canvas_items WHERE id = %s", (node_id,)
+    ) == [(node_id,)]

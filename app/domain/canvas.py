@@ -1055,7 +1055,11 @@ def ensure_bot_nodes(
 
 
 def ensure_version_nodes(
-    session: Session, project: Project, version: Version
+    session: Session,
+    project: Project,
+    version: Version,
+    *,
+    reason: str = "version_verified",
 ) -> list[CanvasItem]:
     """Project a verified version node and point the single preview node to it."""
     locked = _lock_project(session, project.id)
@@ -1108,7 +1112,7 @@ def ensure_version_nodes(
                 "node_ids": changed_nodes,
                 "group_ids": [],
                 "change": "auto_nodes",
-                "reason": "version_verified",
+                "reason": reason,
             },
         )
     return []

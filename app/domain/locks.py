@@ -12,7 +12,13 @@ owner-FK child write/FK check (projects, idempotency_keys, tickets, ...) may
 happen first; ``owners`` row locks also take the owner advisory before
 ``owners FOR UPDATE`` (create_project/set_default_project use the advisory
 without locking the ``owners`` row). Row locks then follow the consistent
-conversation -> version -> project order. See docs/engineering/limits.md §9.
+conversation -> version -> project order, then project children
+(canvas_items/assets) only after the project row. Asset child writers
+(upload/generate/use_asset/delete/retry/cancel and message attachment
+enqueue/edit) take the project advisory before asset/message row locks, FK
+checks and events; GC runs one short transaction per project and
+set_default_project locks its two projects rows by Project.id ASC. See
+docs/engineering/limits.md §9.
 """
 
 from __future__ import annotations

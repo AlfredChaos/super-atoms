@@ -31,6 +31,7 @@ from app.domain.assets import (
     process_asset_bytes,
 )
 from app.domain.ids import parse_uuid
+from app.domain.locks import lock_project
 from app.domain.models import Asset, AssetJob, Project, ProviderConfig
 from app.domain.quotas import (
     check_storage_quota,
@@ -158,6 +159,12 @@ def process_asset_job(job_id: str) -> str:
 
     # Phase 1: claim the queued job in a short transaction.
     with session_scope() as session:
+        job = session.scalar(select(AssetJob).where(AssetJob.id == job_uuid))
+        if job is None:
+            return "not_found"
+        # Serialize with asset GC/cleanup before locking asset_jobs/assets rows
+        # or writing asset/job events.
+        lock_project(session, job.project_id)
         job = session.scalar(
             select(AssetJob)
             .where(AssetJob.id == job_uuid)

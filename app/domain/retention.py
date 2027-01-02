@@ -4,12 +4,15 @@
 Single-project services (``cleanup_project``/``restore_deleted_version``/
 ``set_version_pinned``) take the project advisory then owner advisory before
 any row lock or child write. ``run_retention_gc`` is deletion-only and takes
-only the project advisory per project before row writes. GC is idempotent:
-soft-deleted versions stay in trash for ``RETENTION_TRASH_DAYS`` before their
-rows/artifacts/builds are physically deleted; unreferenced old assets are
-deleted only when no version, message attachment or canvas node references
-them, while assets referenced by a published or pinned version are archived
-and never physically removed.
+only the project advisory per project before row writes; each project and the
+orphan/temp scans run in their own short transaction so project row locks are
+released immediately. GC is idempotent: soft-deleted versions stay in trash
+for ``RETENTION_TRASH_DAYS`` before their rows/artifacts/builds are physically
+deleted; unreferenced old assets are deleted only when no version, message
+attachment or canvas node references them, while assets referenced by a
+published or pinned version are archived and never physically removed. Asset
+files are unlinked only after the DB transaction commits (rollback keeps
+files intact; failed unlinks leave an orphan directory for the orphan scan).
 """
 
 from __future__ import annotations
@@ -23,17 +26,22 @@ from pathlib import Path
 from typing import Any, Literal
 
 from sqlalchemy import and_, func, not_, or_, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.domain.assets import (
-    AssetStoreError,
     asset_thumbnail_key,
     emit_asset_updated,
     get_asset_store,
+    schedule_asset_file_deletion,
 )
-from app.domain.canvas import remove_deleted_version_nodes, remove_projected_nodes
+from app.domain.canvas import (
+    ensure_version_nodes,
+    remove_deleted_version_nodes,
+    remove_projected_nodes,
+)
 from app.domain.events import append_event
 from app.domain.locks import lock_project, lock_quota_owner
 from app.domain.models import (
@@ -475,19 +483,9 @@ def _gc_assets(
         )
 
     store = get_asset_store(settings)
+    project_id = project.id
     for asset in delete_candidates:
         asset_id = asset.id
-        try:
-            store.delete_asset(str(project.id), str(asset_id))
-        except (AssetStoreError, OSError) as exc:
-            _record_failure(
-                failures,
-                "asset_file_delete",
-                exc,
-                project_id=project.id,
-                asset_id=asset_id,
-            )
-            continue
         try:
             with session.begin_nested():
                 node_ids = remove_projected_nodes(
@@ -499,11 +497,11 @@ def _gc_assets(
                 )
                 append_event(
                     session,
-                    project.id,
+                    project_id,
                     "asset.updated",
                     data={
                         "asset_id": str(asset_id),
-                        "project_id": str(project.id),
+                        "project_id": str(project_id),
                         "status": "deleted",
                         "deleted": True,
                     },
@@ -515,10 +513,31 @@ def _gc_assets(
                 failures,
                 "asset_gc_delete",
                 exc,
-                project_id=project.id,
+                project_id=project_id,
                 asset_id=asset_id,
             )
             continue
+
+        def _on_file_delete_error(
+            exc: Exception, *, asset_id: uuid.UUID = asset_id
+        ) -> None:
+            _record_failure(
+                failures,
+                "asset_file_delete",
+                exc,
+                project_id=project_id,
+                asset_id=asset_id,
+            )
+
+        # Only unlink bytes after the DB delete commits; a rollback/deadlock
+        # discards this callback, so an existing asset row never loses files.
+        schedule_asset_file_deletion(
+            session,
+            store=store,
+            project_id=project_id,
+            asset_id=asset_id,
+            on_error=_on_file_delete_error,
+        )
         counts["assets_deleted"] += 1
         counts["canvas_nodes_deleted"] += len(node_ids)
     for asset in archive_candidates:
@@ -672,9 +691,10 @@ def _process_project(
     failures: list[dict[str, Any]],
 ) -> None:
     # GC is a deletion-only path (storage usage can only drop), so it takes
-    # only the project advisory before row writes. Skipping the owner advisory
-    # avoids holding it across multiple projects in one transaction (which
-    # could deadlock with another project's write waiting on the owner lock).
+    # only the project advisory before row writes. Each project runs in its own
+    # transaction (committed by run_retention_gc right after this returns), so
+    # project row locks are never held across projects and the owner advisory
+    # is not needed.
     lock_project(session, project.id)
     session.refresh(project)
     before = storage_usage(session, project_id=project.id)["total_bytes"]
@@ -694,6 +714,13 @@ def _process_project(
     counts["bytes_freed"] += max(0, before - after)
 
 
+def _retention_session_factory(session: Session) -> sessionmaker[Session]:
+    """Independent transactions for per-project GC and orphan/temp scans."""
+    bind = session.get_bind()
+    engine = bind if isinstance(bind, Engine) else bind.engine
+    return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
 def run_retention_gc(
     session: Session,
     *,
@@ -701,53 +728,71 @@ def run_retention_gc(
     now: datetime | None = None,
     settings: Settings | None = None,
 ) -> dict[str, Any]:
-    """Run one idempotent retention/GC pass (owner-scoped or all owners)."""
+    """Run one idempotent retention/GC pass (owner-scoped or all owners).
+
+    Each project commits in its own short transaction before the next one is
+    locked, and the orphan/temp scans run in separate transactions. The passed
+    session is used only to resolve the bound engine; caller pending state is
+    never committed or rolled back by GC.
+    """
     active = settings or get_settings()
     current = _normalize_now(now)
     counts = _empty_counts()
     failures: list[dict[str, Any]] = []
-    project_stmt = select(Project).order_by(Project.id.asc())
+    factory = _retention_session_factory(session)
+    project_stmt = select(Project.id).order_by(Project.id.asc())
     if owner_token_hash is not None:
         project_stmt = project_stmt.where(Project.owner_token_hash == owner_token_hash)
-    projects = list(session.scalars(project_stmt).all())
-    for project in projects:
+    with factory() as probe:
+        project_ids = list(probe.scalars(project_stmt).all())
+    for project_id in project_ids:
         local = _empty_counts()
         local_failures: list[dict[str, Any]] = []
-        try:
-            with session.begin_nested():
-                _process_project(session, project, active, current, local, local_failures)
-        except Exception as exc:
-            _record_failure(
-                failures, "project_retention", exc, project_id=project.id
-            )
-            continue
+        with factory() as project_session:
+            try:
+                project = project_session.get(Project, project_id)
+                if project is None:
+                    continue
+                _process_project(
+                    project_session, project, active, current, local, local_failures
+                )
+                # Commit per project: releases the projects row lock before the
+                # next project and runs post-commit asset file unlinks.
+                project_session.commit()
+            except Exception as exc:
+                project_session.rollback()
+                _record_failure(
+                    failures, "project_retention", exc, project_id=project_id
+                )
+                continue
         _merge_counts(counts, local)
         failures.extend(local_failures)
 
-    session.flush()
     for stage, handler in (
         ("orphan_files", _cleanup_orphan_files),
         ("temp_dirs", _cleanup_temp_dirs),
     ):
         local = _empty_counts()
         local_failures = []
-        try:
-            with session.begin_nested():
+        with factory() as stage_session:
+            try:
                 handler(
-                    session,
+                    stage_session,
                     active,
                     current,
                     owner_token_hash,
                     local,
                     local_failures,
                 )
-        except Exception as exc:
-            _record_failure(failures, stage, exc)
+                stage_session.commit()
+            except Exception as exc:
+                stage_session.rollback()
+                _record_failure(failures, stage, exc)
         _merge_counts(counts, local)
         failures.extend(local_failures)
 
     result: dict[str, Any] = {
-        "projects_scanned": len(projects),
+        "projects_scanned": len(project_ids),
         **counts,
         "failed": len(failures),
         "failures": failures,
@@ -757,7 +802,7 @@ def run_retention_gc(
         extra={
             "action": "retention_gc_completed",
             "owner_scoped": owner_token_hash is not None,
-            "projects_scanned": len(projects),
+            "projects_scanned": len(project_ids),
             "versions_soft_deleted": counts["versions_soft_deleted"],
             "versions_purged": counts["versions_purged"],
             "artifacts_purged": counts["artifacts_purged"],
@@ -831,6 +876,10 @@ def restore_deleted_version(
         version.deleted_at = None
         version.updated_at = _normalize_now(now)
         session.flush()
+        if version.status == "verified":
+            # Soft-delete removed the projected canvas nodes; rebuild them
+            # after the version row update (row order versions -> projects).
+            ensure_version_nodes(session, project, version, reason="version_restored")
     return version
 
 
@@ -934,18 +983,9 @@ def cleanup_project(
     session.refresh(project)
     before = storage_usage(session, project_id=project.id)["total_bytes"]
     changed = False
-    versions_stmt = (
-        select(Version)
-        .where(Version.project_id == project.id)
-        .order_by(Version.number.asc(), Version.id.asc())
-    )
-    if mode == "delete":
-        # Row-lock order: conversations -> versions -> projects. Lock all
-        # version rows before taking the project row lock or touching canvas.
-        versions = list(session.scalars(versions_stmt.with_for_update()).all())
-    else:
-        versions = list(session.scalars(versions_stmt).all())
     unpublished = project.published_version_id is not None
+    # Row-lock order: conversations -> versions -> projects. Update/lock the
+    # conversations rows before taking any version row lock.
     conversations: list[Conversation] = []
     if mode == "delete":
         conversations = list(
@@ -960,6 +1000,17 @@ def cleanup_project(
                 changed = True
         if conversations:
             session.flush()
+    versions_stmt = (
+        select(Version)
+        .where(Version.project_id == project.id)
+        .order_by(Version.number.asc(), Version.id.asc())
+    )
+    if mode == "delete":
+        # Lock all version rows before taking the project row lock or touching
+        # canvas/asset rows.
+        versions = list(session.scalars(versions_stmt.with_for_update()).all())
+    else:
+        versions = list(session.scalars(versions_stmt).all())
     preview_versions: list[Version] = []
     for version in versions:
         if (
@@ -1053,46 +1104,58 @@ def cleanup_project(
             _emit_publish_unpublished_event(session, project)
         if assets:
             store = get_asset_store(active)
-            deleted_assets: list[Asset] = []
+            deleted_asset_ids = {asset.id for asset in assets}
+            node_ids = remove_projected_nodes(
+                session,
+                project,
+                item_types=("asset",),
+                ref_ids=deleted_asset_ids,
+                reason="project_cleanup",
+            )
+            result["canvas_items_deleted"] += len(node_ids)
+            cleanup_project_id = project.id
             for asset in assets:
-                try:
-                    store.delete_asset(str(project.id), str(asset.id))
-                except (AssetStoreError, OSError) as exc:
+                asset_id = asset.id
+                append_event(
+                    session,
+                    cleanup_project_id,
+                    "asset.updated",
+                    data={
+                        "asset_id": str(asset_id),
+                        "project_id": str(cleanup_project_id),
+                        "status": "deleted",
+                        "deleted": True,
+                    },
+                )
+                session.delete(asset)
+
+                def _on_cleanup_file_error(
+                    exc: Exception,
+                    *,
+                    aid: uuid.UUID = asset_id,
+                    pid: uuid.UUID = cleanup_project_id,
+                ) -> None:
                     _record_failure(
                         failures,
                         "project_cleanup_asset_file",
                         exc,
-                        project_id=project.id,
-                        asset_id=asset.id,
+                        project_id=pid,
+                        asset_id=aid,
                     )
-                    continue
-                deleted_assets.append(asset)
-            if deleted_assets:
-                deleted_asset_ids = {asset.id for asset in deleted_assets}
-                node_ids = remove_projected_nodes(
+                    result["failed"] = len(failures)
+
+                # Unlink files only after the DB delete commits (rollback keeps
+                # every surviving asset row's bytes intact).
+                schedule_asset_file_deletion(
                     session,
-                    project,
-                    item_types=("asset",),
-                    ref_ids=deleted_asset_ids,
-                    reason="project_cleanup",
+                    store=store,
+                    project_id=cleanup_project_id,
+                    asset_id=asset_id,
+                    on_error=_on_cleanup_file_error,
                 )
-                result["canvas_items_deleted"] += len(node_ids)
-                for asset in deleted_assets:
-                    append_event(
-                        session,
-                        project.id,
-                        "asset.updated",
-                        data={
-                            "asset_id": str(asset.id),
-                            "project_id": str(project.id),
-                            "status": "deleted",
-                            "deleted": True,
-                        },
-                    )
-                    session.delete(asset)
-                session.flush()
-                result["assets_deleted"] = len(deleted_assets)
-                changed = True
+            session.flush()
+            result["assets_deleted"] = len(assets)
+            changed = True
         if changed:
             project.updated_at = current
             project.last_activity_at = current

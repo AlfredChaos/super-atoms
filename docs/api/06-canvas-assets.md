@@ -65,7 +65,7 @@
 
 **自动节点规则（领域事件自动创建/维护，幂等 `(project_id,item_type,ref_id)` 唯一）**
 
-> 节点存在性：版本软删/物理清理、资产 GC 删除、项目 `cleanup_project(mode="delete")` 删除领域对象时，会先锁 `projects` 行，再删除对应 `version`/`preview`/`asset` 节点，`canvas_revision` +1 并写 `canvas.updated`（`changed.change="node_deleted"`，`changed.reason ∈ {version_deleted, version_purged, asset_deleted, project_cleanup}`）；`canvas_snapshot` 额外过滤指向已软删/不存在版本的 `version`/`preview` 节点（防御历史残留），不会返回悬空节点。
+> 节点存在性：版本软删/物理清理、资产 GC 删除、项目 `cleanup_project(mode="delete")` 删除领域对象时，会先锁 `projects` 行，再删除对应 `version`/`preview`/`asset` 节点，`canvas_revision` +1 并写 `canvas.updated`（`changed.change="node_deleted"`，`changed.reason ∈ {version_deleted, version_purged, asset_deleted, project_cleanup}`）；`restore_deleted_version` 恢复 verified 版本时重建节点并写 `canvas.updated`（`changed.change="auto_nodes"`，`reason="version_restored"`）；`canvas_snapshot` 额外过滤指向已软删/不存在版本的 `version`/`preview` 节点（防御历史残留），不会返回悬空节点。
 
 - `asset`：上传完成或 AIGC 成功且 `place_on_canvas=true` 时创建（默认归入「素材」分组；若分组不存在则服务端按需创建 `label="素材"`）。
 - `version`：verified 时创建；`preview`：项目的当前预览节点指向最新 verified/预览版本（每项目最多一个 `preview` 节点，更新 ref_id）。
@@ -208,10 +208,10 @@ Owner 鉴权后返回原文件二进制（`Content-Type: <mime>`、`Content-Leng
 
 周期任务 `retention_gc`（`app/domain/retention.py`，配置见 [`../engineering/limits.md`](../engineering/limits.md) §10）对 `created_at` 超过 `RETENTION_ASSET_TTL_DAYS`（默认 7 天）的资产执行：
 
-- **无引用**（无任何 `version_assets` 行——含回收站版本、无 `message_attachments`、无画布 `item_type=asset` 节点）且无 `queued/running` `asset_jobs`：删除 `DATA_DIR/assets/<project>/<asset>` 文件与缩略图目录、删除 `assets` 行并写 `asset.updated`（`deleted=true`），释放存储配额（`storage_usage` 自动下降）。
+- **无引用**（无任何 `version_assets` 行——含回收站版本、无 `message_attachments`、无画布 `item_type=asset` 节点）且无 `queued/running` `asset_jobs`：删除 `assets` 行并写 `asset.updated`（`deleted=true`），事务提交后删除 `DATA_DIR/assets/<project>/<asset>` 文件与缩略图目录，释放存储配额（`storage_usage` 自动下降）。
 - **被已发布版本（`projects.published_version_id`）或 `pinned=true` 版本引用**：**永不物理删除**；到期后仅置 `status=archived`、`archived_at=now()` 并写 `asset.updated`，文件保留可读（沿用显式删除的归档语义）。
 - **被其它版本（草稿/回收站）、消息附件或画布节点引用**，或存在活跃 `queued/running` job：跳过（受保护），不归档不删除。
-- 文件删除失败（`OSError`/`AssetStoreError`）时保留资产行，写结构化日志 `action=gc_item_failed`、`stage=asset_file_delete`，并返回在 GC 的 `failures` 中，下个周期重试；重复 GC 幂等。
+- 文件删除时机：资产 GC/清理先删除并提交 `assets` 数据库行（级联附件/任务/画布节点并写事件），成功后在事务提交回调里删除 `DATA_DIR/assets/<project>/<asset>` 文件目录；回滚/死锁/中途异常不会删除文件（不会出现行仍在、文件已删）。提交后 unlink 失败（`OSError`/`AssetStoreError`）时记录结构化日志 `action=gc_item_failed`、`stage=asset_file_delete`（清理钩子 `project_cleanup_asset_file`）并进入返回的 `failures`，遗留目录由孤儿文件扫描回收；重复 GC 幂等。
 - `DATA_DIR/assets` 中不被任何 `storage_key`/缩略图引用且 mtime 超过 `RETENTION_ORPHAN_FILE_TTL_DAYS` 的孤儿文件（含 `.upload-*` 残留）会被同一周期任务清理；`DELETE /api/assets/{asset_id}` 的显式删除/归档行为保持不变。
 
 ### `POST /api/projects/{project_id}/assets/generate`

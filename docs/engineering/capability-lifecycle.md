@@ -98,7 +98,7 @@ stateDiagram-v2
 | 规则 | 约定 | 状态 |
 |---|---|---|
 | 保留集合 | 每个项目保留：最近 N 个 verified 版本（默认 N=20，`RETENTION_VERSION_KEEP_COUNT`）+ 当前已发布版本 + pinned 版本（`versions.pinned`）+ `head_version_id`/`conversations.current_version_id` | 已实现（`app/domain/retention.py`；迁移 `0009_retention_gc`） |
-| 软删/回收站 | 超出保留集合的版本先软删（`versions.deleted_at=now`、关预览、移除 version/preview 画布节点并 `canvas_revision`+1/`canvas.updated`），进入回收站 `RETENTION_TRASH_DAYS=7` 天；期间 `restore_deleted_version` 可恢复；默认 diff 对软删父版本按空基线 | 已实现（服务层恢复；无 API/UI） |
+| 软删/回收站 | 超出保留集合的版本先软删（`versions.deleted_at=now`、关预览、移除 version/preview 画布节点并 `canvas_revision`+1/`canvas.updated`），进入回收站 `RETENTION_TRASH_DAYS=7` 天；期间 `restore_deleted_version` 可恢复（verified 版本重建画布节点、`canvas.updated` reason `version_restored`）；默认 diff 对软删父版本按空基线 | 已实现（服务层恢复；无 API/UI） |
 | 物理清理 | 回收站到期后物理删除版本行并级联 artifacts/builds/version_assets；删除版本/预览画布节点（revision+1、`canvas.updated`）与 `DATA_DIR/drafts/<version_id>`；先 `versions` 行后 `projects` 行锁；存储自动释放 | 已实现 |
 | 保护 | 草稿（`draft`/`failed`）超过 `RETENTION_DRAFT_TTL_DAYS=7` 软删（跳过构建中/活跃 Ticket）；pinned、已发布、head/current 不在清理范围 | 已实现 |
 
@@ -149,7 +149,7 @@ stateDiagram-v2
 
 ### 6.3 周期收敛（watchdog + retention_gc）
 
-- 已实现 `retention_gc`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）：版本软删/回收站到期物理清理、草稿/失败 TTL、无引用资产 GC（published/pinned 引用只归档）、构建日志 TTL、孤儿资产文件与 `DATA_DIR/drafts` 临时目录扫描；每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory），单项目每阶段受 `RETENTION_BATCH_LIMIT=500` 限制（回收站与资产候选在 SQL 先过滤受保护/已归档行再 LIMIT），重复执行幂等，失败写 `gc_item_failed` 日志并下周期重试（详见 [`limits.md`](limits.md) §10）。
+- 已实现 `retention_gc`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）：版本软删/回收站到期物理清理、草稿/失败 TTL、无引用资产 GC（published/pinned 引用只归档）、构建日志 TTL、孤儿资产文件与 `DATA_DIR/drafts` 临时目录扫描；每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory）且**逐项目独立事务提交**（项目行锁不跨项目持有；孤儿/临时目录各自独立事务），单项目每阶段受 `RETENTION_BATCH_LIMIT=500` 限制（回收站与资产候选在 SQL 先过滤受保护/已归档行再 LIMIT），资产文件在 DB 删除提交后 unlink，重复执行幂等，失败写 `gc_item_failed` 日志并下周期重试（详见 [`limits.md`](limits.md) §10）。
 - 已实现既有 `watchdog_tick`（每 5 分钟）与 `recover_stalled_jobs`；L4 空闲实例停止/孤儿运行实例回收/过期 `waking` 复位仍随 #188 后续实现。
 - 预览 TTL 由请求路径 `HostRoutingMiddleware` 实时判定（过期返回 410 `preview_expired`，不删除版本 artifact）；版本软删/物理清理与项目清理钩子会撤销预览链接。
 - 所有周期任务幂等；清理顺序：先撤销预览/下线发布，再软删，最后物理删除；被引用或被保护资源跳过并计入观测统计。

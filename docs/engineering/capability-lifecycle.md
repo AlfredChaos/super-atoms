@@ -1,6 +1,6 @@
 # 能力档位与资源生命周期（配额、清理与 GC）
 
-> **状态**：2027-01-01 起为**设计稿**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。**2027-01-02：§3 配额、§4 构建前配额预检/并发/队列/日志/清理已由 CAP-10a（#186）实现，§5 版本/资产/预览 GC、预览 TTL、构建日志 TTL 与项目清理钩子已由 CAP-10b（#187）实现，实际配置与默认值以 [`limits.md`](limits.md) §9/§10 为准；L3/L4 运行时配额/休眠与 §6 运行实例周期收敛仍未实现（#188）。** 文中“建议初始值”不再是唯一口径。
+> **状态**：2027-01-01 起为**设计稿**；对应 [GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)（CAP-10），档位与 profile 契约见 [ADR-0021](../adr/0021-capability-profiles.md)。**2027-01-02：§3 配额、§4 构建前配额预检/并发/队列/日志/清理已由 CAP-10a（#186）实现；§5 版本/资产/预览 GC、预览 TTL、构建日志 TTL 与项目清理钩子已由 CAP-10b（#187）实现；CAP-10c（#188 / #202 / #204）已实现 L3/L4 运行时生命周期服务层（`runtime_instances` 状态机、`RuntimeAdapter` 契约/stub、`ensure_runtime_ready`/`execute_runtime_request`、`runtime_watchdog` 周期收敛、retention/cleanup 停止钩子与配置），实际配置与默认值以 [`limits.md`](limits.md) §9/§10/§11 为准；真实 L3 平台动作（#165）与 L4 托管后端（#166）运行时/HTTP 路由仍未实现。** 文中“建议初始值”不再是唯一口径。
 > **相关**：[`limits.md`](limits.md)（已实现的 HTTP/队列/并发/token 限流）、[`lifecycle-state-machines.md`](lifecycle-state-machines.md)（业务状态机）、[`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md)（沙箱现状）。
 
 ## 1. 范围与现状
@@ -20,7 +20,7 @@
 
 **CAP-10b（#187）已实现**：版本保留（默认保留最近 `RETENTION_VERSION_KEEP_COUNT=20` 个 verified + 当前已发布 + pinned + head/current）、软删回收站（`versions.deleted_at`，默认 `RETENTION_TRASH_DAYS=7` 后物理清理并释放 artifacts/builds/version_assets 存储）、草稿/失败版本 TTL（`RETENTION_DRAFT_TTL_DAYS=7`，跳过构建中/活跃 Ticket）、无引用资产超 TTL 清理（`RETENTION_ASSET_TTL_DAYS=7`；被 published/pinned 版本引用的资产只归档不物理删除；其他引用/活跃 job 保护）、构建日志 TTL（`RETENTION_BUILD_LOG_TTL_DAYS=30` 置 NULL）、孤儿文件与草稿临时目录扫描（`RETENTION_ORPHAN_FILE_TTL_DAYS=7`、`RETENTION_TEMP_TTL_DAYS=1`）、预览链接 TTL（`RETENTION_PREVIEW_TTL_DAYS=7`，过期返回 410 `preview_expired`，重新调用 preview-link 续期/轮换）、项目清理服务钩子 `cleanup_project(mode="archive"|"delete")`、周期任务 `retention_gc`（每小时 `17 * * * *`）；结构化日志 `retention_gc_completed` / `gc_item_failed`，清理后 `storage_usage` 与 CAP-10a 配额自动下降（详见 [`limits.md`](limits.md) §10）。
 
-**尚未实现**：版本回收站恢复/置顶的 API 与 UI、项目/应用删除/归档接口与 UI（#125，服务层钩子已就绪）、L4 休眠/唤醒、L3/L4 运行时配额（CPU-秒/内存/执行时长）、L4 运行实例的周期收敛与独立 `/metrics` 导出。
+**尚未实现**：版本回收站恢复/置顶的 API 与 UI、项目/应用删除/归档接口与 UI（#125，服务层钩子已就绪）、真实 L3 平台动作（#165）与 L4 托管后端（#166）运行时及 HTTP 路由（CAP-10c 已交付服务层状态机/适配契约/watchdog/清理钩子，HTTP 503 错误映射与项目归档状态门禁随 #166）、L3/L4 内存上限与 cgroup 计量、独立 `/metrics` 导出。
 
 ## 2. 应用档位与运行时生命周期
 
@@ -28,29 +28,33 @@
 |---|---|---|---|
 | L0 / L1 / L2 | `static` | 共享静态托管（app host 直接返回 `dist`） | **无常驻进程**；不受空闲休眠约束，只受存储配额、版本保留与预览 TTL 约束 |
 | L3 | `function` | 平台受控动作（atomsdb / 定时 / Webhook / 连接器 / LLM），请求触发 | **请求级执行**：无请求即无资源占用；单次调用有超时、内存、CPU 与并发配额；不保存进程内状态 |
-| L4 | `container` | 每应用独立运行时（平台固定镜像），持久数据放数据库/持久卷 | **`sleeping -> waking -> running -> sleeping`**：空闲超时自动停止，首个请求触发唤醒；默认每应用最多 1 副本 |
+| L4 | `container` | 每应用独立运行时（平台固定镜像），持久数据放数据库/持久卷 | **`sleeping -> waking -> running -> stopping -> sleeping`**（CAP-10c 服务层已实现；真实容器待 #166）：空闲/最大运行时长自动停止，首个请求触发唤醒；默认每应用最多 1 副本 |
 
-L4 运行时状态机（计划）：
+L4 运行时状态机（CAP-10c 服务层已实现；`app/domain/runtime.py:ALLOWED_TRANSITIONS`）：
 
 ```mermaid
 stateDiagram-v2
-  [*] --> sleeping: 应用创建/部署完成
-  sleeping --> waking: 首个请求到达（唤醒）
-  waking --> running: 健康检查通过
-  waking --> sleeping: 唤醒超时/失败（返回可重试错误）
-  running --> sleeping: 空闲超过 idle_timeout（10–15 分钟）
-  running --> running: 请求处理（更新 last_active_at）
-  running --> sleeping: 删除/归档项目或应用（强制停止）
+  [*] --> sleeping: 创建 runtime_instances 行 / 停止完成
+  sleeping --> waking: 首个请求到达（wake_attempts+1）
+  waking --> running: adapter.wake/status 成功
+  waking --> wake_failed: 唤醒超时/失败（可重试）
+  waking --> stopping: 清理钩子停止
+  running --> stopping: 空闲超时/最大运行时长/清理钩子
+  running --> failed: invoke 失败（可重试）
+  stopping --> sleeping: adapter.stop 成功
+  stopping --> failed: 状态机保留边（当前无自动路径）
+  failed --> waking: 下一请求重试
+  wake_failed --> waking: 下一请求重试
 ```
 
 | 规则 | 约定 |
 |---|---|
-| 唤醒入口 | 入口路由发现目标实例 `sleeping` 时触发唤醒，请求返回加载态或短暂等待；超过唤醒超时返回可重试错误（如 503 + `Retry-After`），不静默挂起 |
-| 唤醒失败 | `waking` 失败或超时回到 `sleeping`，记录原因与次数；连续失败进入告警，不循环拉起 |
-| 空闲判定 | `last_active_at` 取最后一次请求完成时间；`idle_timeout` 默认 10–15 分钟（可配置，建议初始 15 分钟） |
-| 状态持久化 | 运行状态、`last_active_at`、`idle_deadline`、实例标识与配额使用写数据库；进程重启不丢状态，孤儿实例由 watchdog 收敛 |
+| 唤醒入口 | 服务层 `ensure_runtime_ready` / `execute_runtime_request`：发现目标实例 `sleeping`（或 `failed`/`wake_failed`）在短事务内置 `waking` 并锁外调用 `adapter.wake`；`waking` 时返回加载态（`ready=false`、`retryable=true`、`retry_after_seconds=1`），后续请求用 `status` 推进并锁外 `invoke`；HTTP 路由、503 `runtime_waking`/`runtime_unavailable` 与 `Retry-After` 映射随 #166 接入 |
+| 唤醒失败 | `waking` 超时（`wake_started_at + RUNTIME_WAKE_TIMEOUT_SECONDS + 5s` 宽限）或 adapter 失败转 `wake_failed`（记录 `failure_reason` 与 `wake_attempts`），下一次请求可重试；`wake_attempts` 代次栅栏忽略旧 attempt 结果，真实 adapter 须按 `runtime_id` 幂等/单飞（详见 `limits.md` §11） |
+| 空闲判定 | `last_active_at` 为最后一次成功请求/激活时间；`RUNTIME_IDLE_TIMEOUT_SECONDS=900`、`QUOTA_RUNTIME_MAX_RUN_SECONDS=1800` 到期由请求路径或 `runtime_watchdog`（每分钟 cron）经 `running → stopping → adapter.stop → sleeping` 停止 |
+| 状态持久化 | 运行状态、`last_active_at`、`idle_deadline`、`wake_started_at/wake_attempts`、`max_run_seconds`、`cpu_seconds_used/usage_day` 与配额使用写 `runtime_instances`（迁移 0010）；进程重启不丢状态，孤儿/超时实例由 watchdog 收敛 |
 | 数据持久 | 持久数据在数据库或持久卷，不依赖进程内存；实例重启/休眠不丢数据 |
-| 副本与并发 | 每应用默认 1 副本；不提供横向扩容 |
+| 副本与并发 | 每应用默认 1 副本（`uq_runtime_instances_project_id` 兜底）；不提供横向扩容；adapter 调用全部在短事务/锁外，`_session_factory` 调用方 session 不得带未提交写/行锁 |
 
 ## 3. 配额（CAP-10a #191/#192 已实现；实际默认/配置见 [`limits.md`](limits.md) §9）
 
@@ -69,9 +73,9 @@ stateDiagram-v2
 | 构建 | 同时进行的构建数 | owner | 2 | 429 `build_quota_exceeded`（`scope=active_builds`，`retryable=true`） |
 | 构建 | 排队草稿 | owner | 20 | 429 `build_quota_exceeded`（`scope=queue_full`，`retryable=true`；API 按将新增草稿的 `used+1` 判定） |
 | 构建 | 并发构建总数 | 全局 | 沿用沙箱并发 2（`SANDBOX_MAX_CONCURRENCY`） | 503 `overloaded`（现状）；构建超时/资产加载失败不消耗每日额度 |
-| 运行时 | 每日 CPU-秒 | owner | 建议 600 CPU-秒/日（L3/L4） | 未实现（#188）；超限返回 429 `runtime_quota_exceeded` |
-| 运行时 | 内存上限 | 应用 | 建议 L3 256MB / L4 512MB | 未实现（#188）；超限终止并记录 |
-| 运行时 | 单次执行时长 | 应用 | 建议 L3 10s；L4 请求 30s | 未实现（#188）；超时终止并返回错误 |
+| 运行时 | 每日 CPU-秒 | owner | `QUOTA_RUNTIME_CPU_SECONDS_PER_OWNER=600`（0 关闭；UTC 日） | 服务层已实现（CAP-10c）：超限 429 `runtime_quota_exceeded`（`scope=owner_daily_cpu_seconds`、`limit/used/reset_at/retry_after_seconds`、`Retry-After`），写 `quota_rejected` 日志；HTTP 路由待 #166；在途并发可超发为已知局限（见 `limits.md` §11） |
+| 运行时 | 内存上限 | 应用 | 建议 L3 256MB / L4 512MB | 未实现（#166）；超限终止并记录 |
+| 运行时 | 单次执行时长 | 应用 | `QUOTA_RUNTIME_MAX_RUN_SECONDS=1800`、`RUNTIME_REQUEST_TIMEOUT_SECONDS=30` | 服务层已实现（CAP-10c）：请求 timeout 与 `max_run_seconds` 到点经 `stopping → adapter.stop` 停止；真实执行超时终止待 #166 |
 | 复用 | LLM token 预算 / API 限流 | owner / 全局 | 沿用 [`limits.md`](limits.md) 现有值 | 429（已实现） |
 
 > 单版本产物 `max_dist_bytes=10MiB`、沙箱 `/tmp` 2Gi 与默认值已在 #191/#192 校准；构建前预检按 `max_dist_bytes` 预留产物空间，Phase 3 写入 artifact 前按实际新增字节串行复查存储配额，详细口径见 [`limits.md`](limits.md) §9。
@@ -123,13 +127,13 @@ stateDiagram-v2
 
 删除或归档项目时在同一清理流程中：撤销预览链接（`preview_enabled=false`/清 slug）、下线发布路由、停止运行实例（L3/L4）、释放源文件与版本、解除资产引用（无引用的进入 GC，被其他项目引用的不动）、清理构建产物与日志；删除可进入 7 天回收站，归档保留只读数据但停止实例与预览。
 
-**现状**：已提供可复用服务层钩子 `app.domain.retention.cleanup_project(session, project, mode="archive" | "delete")`（供 #125 项目删除/归档接口调用，不新增 UI/API）：`archive` 撤销全部版本预览并 unpublish、保留只读数据；`delete` 额外删除版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、资产文件与行，释放存储并保持幂等；状态变化时写 `preview.updated`、`publish.updated`、`asset.updated` 与 `project.updated` 域事件（重复调用无变化不写事件）。**项目删除/归档 API 与 UI（以及版本回收站 API/UI）仍未实现**（#125）。
+**现状**：已提供可复用服务层钩子 `app.domain.retention.cleanup_project(session, project, mode="archive" | "delete")`（供 #125 项目删除/归档接口调用，不新增 UI/API）：`archive` 撤销全部版本预览并 unpublish、保留只读数据；`delete` 额外删除版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、资产文件与行，释放存储并保持幂等；状态变化时写 `preview.updated`、`publish.updated`、`asset.updated` 与 `project.updated` 域事件（重复调用无变化不写事件）。CAP-10c（#204）起两种模式都会先经独立短事务停止该应用的 runtime（`runtime_stopped`；stop 失败保留 `stopping`/`failure_reason` 可重试并记 `runtime_stop` failure），`run_retention_gc` 物理清理命中 runtime 版本的回收站版本时也在项目事务提交后停止 runtime（`runtimes_stopped`）；详见 `limits.md` §10/§11。**项目删除/归档 API 与 UI（以及版本回收站 API/UI）仍未实现**（#125）。
 
 ## 6. 观测与错误码
 
-### 6.1 错误响应（稳定错误码；CAP-10a/CAP-10b 已实现，runtime 仍为草案）
+### 6.1 错误响应（稳定错误码；CAP-10a/CAP-10b 与 CAP-10c 服务层已实现，HTTP 503 映射待 #166）
 
-超限不静默失败：返回稳定 HTTP 状态与错误码，带可操作的中文提示，并在日志记录原因与作用域。错误码最终以 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md) 为准；下表 CAP-10a 配额与 `preview_expired` 行已实现，runtime 行仍为草案（#188 等）。
+超限不静默失败：返回稳定 HTTP 格式错误（服务层抛 `AppError` 时含状态/错误码/details/headers）与中文可操作提示，并在日志记录原因与作用域。错误码最终以 [`../api/12-errors-enums-schemas.md`](../api/12-errors-enums-schemas.md) 为准；下表 CAP-10a 配额、CAP-10c `runtime_quota_exceeded` 与 `preview_expired` 已实现；`runtime_waking`/`runtime_unavailable` 为 #166 HTTP 路由计划映射（当前服务层返回 `RuntimeRequestResult(state, ready, retryable, retry_after_seconds)`）。
 
 | HTTP / 落点 | 错误码 | 触发 | details |
 |---|---|---|---|
@@ -137,8 +141,8 @@ stateDiagram-v2
 | `builds.error`（非 HTTP API 413） | `source_limits_exceeded` | worker 构建前预检：文件数/单文件/源码总大小超限（不调用沙箱、不计每日额度） | `scope=build_preflight`、`phase=source`、`field`、`limit`、`actual`（单文件含 `path`）、`retryable=false` |
 | 429 | `build_quota_exceeded` | 每日构建次数/同时构建数/排队草稿超限 | `scope`（daily_builds/active_builds/queue_full）、`limit`、`used`、`retryable`、`retry_after_seconds`（daily 另有 `reset_at`） |
 | 429 | `count_quota_exceeded` | 项目/已发布应用/版本/资产数量超限 | `scope`、`limit`、`used`、`retry_hint` |
-| 429（草案） | `runtime_quota_exceeded` | L3/L4 CPU-秒、调用次数或并发超限 | `scope`、`limit`、`reset_at` |
-| 503（草案） | `runtime_waking` / `runtime_unavailable` | L4 唤醒中（可带 `Retry-After`）或唤醒失败 | `app_id`、`state`、`retryable` |
+| 429（服务层已实现；HTTP #166） | `runtime_quota_exceeded` | 运行时 owner 每日 UTC CPU-秒配额耗尽（`QUOTA_RUNTIME_CPU_SECONDS_PER_OWNER`） | `scope=owner_daily_cpu_seconds`、`limit`、`used`、`reset_at`、`retryable=true`、`retry_after_seconds`；响应头 `Retry-After`；写 `quota_rejected` warning |
+| 503（#166 计划） | `runtime_waking` / `runtime_unavailable` | L4 唤醒中（可带 `Retry-After`）或唤醒失败 | `app_id`、`state`、`retryable`；当前服务层以 `RuntimeRequestResult` 返回等价字段 |
 | 410 | `preview_expired` | 预览链接超过 TTL（`pv-*` 静态/`/sdk.js`/`/api/apps/pv-*`；已发布 `<slug>` 不受影响） | `expired_at`、`hint=regenerate_preview_link_or_republish`；message 提示重新生成或重新发布 |
 
 ### 6.2 用量与日志
@@ -150,7 +154,7 @@ stateDiagram-v2
 ### 6.3 周期收敛（watchdog + retention_gc）
 
 - 已实现 `retention_gc`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）：版本软删/回收站到期物理清理、草稿/失败 TTL、无引用资产 GC（published/pinned 引用只归档）、构建日志 TTL、孤儿资产文件与 `DATA_DIR/drafts` 临时目录扫描；每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory）且**逐项目独立事务提交**（项目行锁不跨项目持有；孤儿/临时目录各自独立事务），单项目每阶段受 `RETENTION_BATCH_LIMIT=500` 限制（回收站与资产候选在 SQL 先过滤受保护/已归档行再 LIMIT），资产文件在 DB 删除提交后 unlink，重复执行幂等，失败写 `gc_item_failed` 日志并下周期重试（详见 [`limits.md`](limits.md) §10）。
-- 已实现既有 `watchdog_tick`（每 5 分钟）与 `recover_stalled_jobs`；L4 空闲实例停止/孤儿运行实例回收/过期 `waking` 复位仍随 #188 后续实现。
+- 已实现 `runtime_watchdog`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="* * * * *", periodic_id="runtime_watchdog")`；CAP-10c）：逐行短事务 `SKIP LOCKED` 收敛超空闲/超最大运行时长的 `running` → `stopping → adapter.stop → sleeping`、超时 `waking` → `wake_failed`（含 5s 宽限）、stale `stopping` 重试 stop；`RUNTIME_WATCHDOG_INTERVAL_SECONDS=60` 仅作 stale stopping 宽限/建议周期（cron 固定每分钟），`RUNTIME_WATCHDOG_BATCH_LIMIT=200` 限批；幂等、owner 作用域可选、结构化日志与 DB 字段可观测。已实现既有 `watchdog_tick`（每 5 分钟）与 `recover_stalled_jobs`。
 - 预览 TTL 由请求路径 `HostRoutingMiddleware` 实时判定（过期返回 410 `preview_expired`，不删除版本 artifact）；版本软删/物理清理与项目清理钩子会撤销预览链接。
 - 所有周期任务幂等；清理顺序：先撤销预览/下线发布，再软删，最后物理删除；被引用或被保护资源跳过并计入观测统计。
 
@@ -165,7 +169,7 @@ stateDiagram-v2
 | 5 | 版本保留/回收站、资产 GC、预览 TTL、项目级级联清理 | 4 | #168（本文）；已实现 #187（项目钩子待 #125 接口接入） |
 | 6 | L2 PWA | 3 | #164 |
 | 7 | L3 平台服务端动作（函数配额、调用计量） | 4（运行时配额） | #165 |
-| 8 | L4 托管后端评估；若落地，先完成休眠/唤醒与持久卷生命周期 | 4、5（配额 + 生命周期 + GC） | #166 |
+| 8 | L4 托管后端评估；若落地，先完成休眠/唤醒与持久卷生命周期 | 4、5（配额 + 生命周期 + GC） | #166（CAP-10c 服务层/适配契约/watchdog/清理钩子已完成 #188/#202/#204） |
 | 9 | 能力路由与档位边界 Eval | 2、3 | #167 |
 
 > L3/L4 的前置是配额与生命周期（步骤 4、5）：没有配额与休眠/唤醒，常驻/计算型运行时不能开放。步骤 4、5 与 L0/Vue 可以并行推进，但都不得绕过 profile 契约。

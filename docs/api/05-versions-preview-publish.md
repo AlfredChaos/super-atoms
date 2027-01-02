@@ -252,7 +252,7 @@
 
 - 每个项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 `verified` 版本，以及 `projects.published_version_id`、`projects.head_version_id`、`conversations.current_version_id`、`versions.pinned=true` 的版本；其余旧 `verified` 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7 天；跳过 `builds(pending/running)`/活跃 Ticket）的 `draft`/`failed` 版本由周期任务 `retention_gc` 软删入回收站（`deleted_at=now`、关预览、清 `preview_expires_at`、删除 `DATA_DIR/drafts/<version_id>`），并移除其 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`）；软删后版本列表/树/详情/文件/差异默认 parent/恢复/发布/画布快照均视为不存在。
 - 回收站版本保留 `RETENTION_TRASH_DAYS`（默认 7 天）后物理删除：删除版本行并级联 `artifacts`、`builds`、`version_assets`，删除 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`），释放源文件与构建产物存储；`projects.published_version_id`/`head_version_id`/`conversations.current_version_id`/`pinned` 版本永不物理删除。
-- 回收站期间可调用服务函数 `restore_deleted_version` 恢复，或用 `set_version_pinned` 置顶保护（当前无 API/UI，软件层供后续回收站界面使用）；恢复 `verified` 版本时会重建 version/preview 画布节点（`canvas_revision` +1、`canvas.updated` reason `version_restored`），恢复 `draft`/`failed` 版本不自动投影节点。API 列表/详情/文件/差异/恢复/发布均不返回或接受已软删版本（404 `version_not_found`）。
+- 回收站期间可调用服务函数 `restore_deleted_version` 恢复，或用 `set_version_pinned` 置顶保护（当前无 API/UI，软件层供后续回收站界面使用）；恢复 `verified` 版本时会重建缺失的 `version` 画布节点，`preview` 节点仅在不存在、或恢复版本即项目 `head`（或 `head_version_id` 为空）时创建/改指（恢复旧的非 head 版本不改变已有 `preview` 指向），有变化时 `canvas_revision` +1、`canvas.updated` reason `version_restored`；恢复 `draft`/`failed` 版本不自动投影节点。API 列表/详情/文件/差异/恢复/发布均不返回或接受已软删版本（404 `version_not_found`）。
 - 周期任务与配置详见 [`../engineering/limits.md`](../engineering/limits.md) §10；本轮未新增版本删除或回收站 API。
 
 ## 5. 发布

@@ -17,7 +17,11 @@ conversation -> version -> project order, then project children
 (upload/generate/use_asset/delete/retry/cancel and message attachment
 enqueue/edit) take the project advisory before asset/message row locks, FK
 checks and events; GC runs one short transaction per project and
-set_default_project locks its two projects rows by Project.id ASC. See
+set_default_project locks its two projects rows by Project.id ASC. Home
+message resolution reads an existing main conversation without taking the
+project advisory; only main-conversation creation takes the project advisory,
+and a creation race rolls back the read-only advisory (or raises for the
+route to retry) before enqueue acquires conversation -> project. See
 docs/engineering/limits.md §9.
 """
 

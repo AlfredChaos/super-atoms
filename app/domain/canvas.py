@@ -1060,8 +1060,15 @@ def ensure_version_nodes(
     version: Version,
     *,
     reason: str = "version_verified",
+    update_preview: bool = True,
 ) -> list[CanvasItem]:
-    """Project a verified version node and point the single preview node to it."""
+    """Project a verified version node.
+
+    The project's single ``preview`` node is created if missing; it is moved
+    to ``version`` only when ``update_preview`` is true (verification, manual
+    edit, head restore). Restoring an older non-head version must pass false
+    so it does not hijack the preview node from the current head.
+    """
     locked = _lock_project(session, project.id)
     changed_nodes: list[str] = []
     version_node = _ensure_item(
@@ -1099,7 +1106,7 @@ def ensure_version_nodes(
         )
         if preview_node is not None:
             changed_nodes.append(str(preview_node.id))
-    elif preview_node.ref_id != version.id:
+    elif update_preview and preview_node.ref_id != version.id:
         preview_node.ref_id = version.id
         preview_node.updated_at = _now()
         session.flush()

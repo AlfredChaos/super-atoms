@@ -26,6 +26,7 @@ from s1_06_helpers import (
 from sqlalchemy.orm import Session
 from support import execute, query
 
+from app.api import home as home_api
 from app.core.config import get_settings, reset_settings_cache
 from app.core.db import get_session_factory, session_scope
 from app.core.errors import AppError
@@ -36,6 +37,8 @@ from app.domain import publishing as publishing_domain
 from app.domain import retention as retention_domain
 from app.domain.assets import asset_dict, get_asset_store
 from app.domain.canvas import canvas_snapshot
+from app.domain.home_router import HomeRouteDecision
+from app.domain.idempotency import IdempotencyRequest, request_fingerprint
 from app.domain.models import (
     Artifact,
     Asset,
@@ -2540,6 +2543,53 @@ def test_project_cleanup_delete_vs_canvas_patch_node_no_deadlock(
     assert str(node_id) not in {node["id"] for node in snapshot["nodes"]}
 
 
+def _insert_main_conversation(project_id: uuid.UUID) -> uuid.UUID:
+    with session_scope() as session:
+        conversation = Conversation(
+            project_id=project_id,
+            title="主聊天",
+            thread_key=f"main-{uuid.uuid4().hex[:12]}",
+        )
+        session.add(conversation)
+        session.flush()
+        return conversation.id
+
+
+def _insert_queued_message(
+    project_id: uuid.UUID, conversation_id: uuid.UUID, *, content: str
+) -> uuid.UUID:
+    with session_scope() as session:
+        message = Message(
+            project_id=project_id,
+            conversation_id=conversation_id,
+            role="user",
+            status="queued",
+            queue_order=1,
+            content=content,
+        )
+        session.add(message)
+        session.flush()
+        return message.id
+
+
+def _home_route_stub(project_id: uuid.UUID):
+    def _route(
+        session: Session,
+        *,
+        owner_token_hash: str,
+        default_project: Any,
+        projects: list[Any],
+        content: str,
+    ) -> HomeRouteDecision:
+        return HomeRouteDecision(
+            target="existing_project",
+            project_id=str(project_id),
+            reason="并发回归测试路由",
+        )
+
+    return _route
+
+
 def _create_conversation_message(project_id: uuid.UUID) -> tuple[uuid.UUID, uuid.UUID]:
     with session_scope() as session:
         conversation = Conversation(
@@ -3016,6 +3066,477 @@ def test_restore_deleted_version_rebuilds_canvas_nodes_and_revision(
             (project_id, v1),
         )
     )
+
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        idempotent = restore_deleted_version(
+            session, project=project, version_id=v1, now=now
+        )
+        assert idempotent.deleted_at is None
+    assert _canvas_revision(project_id) == restored_revision
+
+
+def test_home_resolve_vs_chat_enqueue_no_advisory_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Home no-conversation path must not hold project advisory before
+    enqueue_message locks conversation -> project."""
+    owner = "owner_home_chat_advisory_race"
+    project_id = _new_project(owner, "home 与普通聊天并发")
+    conversation_id = _insert_main_conversation(project_id)
+    monkeypatch.setattr(
+        home_api, "_route_home_message", _home_route_stub(project_id)
+    )
+    factory = get_session_factory()
+    home_resolved = threading.Event()
+    chat_locking_project = threading.Event()
+    release_home = threading.Event()
+    refs: dict[str, threading.Thread | None] = {"home": None, "chat": None}
+    state = {"chat_wrapped": False}
+    errors: list[Exception] = []
+    results: dict[str, Any] = {}
+    real_lock_project = messages_domain.lock_project
+
+    def wrapped_lock_project(session: Session, project_id_arg: uuid.UUID) -> None:
+        if threading.current_thread() is refs["chat"] and not state["chat_wrapped"]:
+            state["chat_wrapped"] = True
+            chat_locking_project.set()
+        real_lock_project(session, project_id_arg)
+
+    monkeypatch.setattr(messages_domain, "lock_project", wrapped_lock_project)
+
+    def home_worker() -> None:
+        session = factory()
+        try:
+            project, conversation = home_api._resolve_home_target(
+                session, owner_token_hash=owner, content="home 并发消息"
+            )
+            results["home_project"] = str(project.id)
+            results["home_conversation"] = str(conversation.id)
+            home_resolved.set()
+            if not release_home.wait(15):
+                raise AssertionError("test did not release home")
+            outcome = messages_domain.enqueue_message(
+                session,
+                conversation,
+                content_raw="home 并发消息",
+                attachment_ids=[],
+                source="home",
+                response_builder=lambda _message, message_payload: message_payload,
+            )
+            session.commit()
+            results["home_message"] = str(outcome.message.id) if outcome.message else None
+            results["home_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            home_resolved.set()
+            session.close()
+
+    def chat_worker() -> None:
+        session = factory()
+        try:
+            conversation = session.get(Conversation, conversation_id)
+            assert conversation is not None
+            outcome = messages_domain.enqueue_message(
+                session,
+                conversation,
+                content_raw="chat 并发消息",
+                attachment_ids=[],
+                source="chat",
+                response_builder=lambda _message, message_payload: message_payload,
+            )
+            session.commit()
+            results["chat_message"] = str(outcome.message.id) if outcome.message else None
+            results["chat_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    home_thread = threading.Thread(target=home_worker)
+    chat_thread = threading.Thread(target=chat_worker)
+    refs["home"], refs["chat"] = home_thread, chat_thread
+    try:
+        home_thread.start()
+        assert home_resolved.wait(10)
+        assert results.get("home_project") == str(project_id)
+        assert results.get("home_conversation") == str(conversation_id)
+        chat_thread.start()
+        assert chat_locking_project.wait(10)
+        # Old head: home held project advisory from _resolve_home_target, chat
+        # holds conversation advisory and waits project; home then waits chat's
+        # conversation advisory -> DeadlockDetected.
+        release_home.set()
+        home_thread.join(20)
+        chat_thread.join(20)
+    finally:
+        release_home.set()
+        for thread in (home_thread, chat_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not home_thread.is_alive() and not chat_thread.is_alive()
+    assert errors == []
+    assert results.get("home_done") is True
+    assert results.get("chat_done") is True
+    contents = [
+        row[0]
+        for row in query(
+            provider_configured,
+            "SELECT content FROM messages WHERE conversation_id = %s ORDER BY queue_order",
+            (conversation_id,),
+        )
+    ]
+    assert sorted(contents) == sorted(["home 并发消息", "chat 并发消息"])
+
+
+def test_home_resolve_vs_update_message_no_advisory_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = "owner_home_update_advisory_race"
+    project_id = _new_project(owner, "home 与消息编辑并发")
+    conversation_id = _insert_main_conversation(project_id)
+    message_id = _insert_queued_message(
+        project_id, conversation_id, content="原消息"
+    )
+    monkeypatch.setattr(
+        home_api, "_route_home_message", _home_route_stub(project_id)
+    )
+    factory = get_session_factory()
+    home_resolved = threading.Event()
+    update_holding_conversation = threading.Event()
+    release_home = threading.Event()
+    refs: dict[str, threading.Thread | None] = {"home": None, "update": None}
+    state = {"update_wrapped": False}
+    errors: list[Exception] = []
+    results: dict[str, Any] = {}
+    real_lock_project = messages_domain.lock_project
+
+    def wrapped_lock_project(session: Session, project_id_arg: uuid.UUID) -> None:
+        if (
+            threading.current_thread() is refs["update"]
+            and not state["update_wrapped"]
+        ):
+            state["update_wrapped"] = True
+            update_holding_conversation.set()
+        real_lock_project(session, project_id_arg)
+
+    monkeypatch.setattr(messages_domain, "lock_project", wrapped_lock_project)
+
+    def home_worker() -> None:
+        session = factory()
+        try:
+            _project, conversation = home_api._resolve_home_target(
+                session, owner_token_hash=owner, content="home 与编辑并发"
+            )
+            results["home_conversation"] = str(conversation.id)
+            home_resolved.set()
+            if not release_home.wait(15):
+                raise AssertionError("test did not release home")
+            outcome = messages_domain.enqueue_message(
+                session,
+                conversation,
+                content_raw="home 与编辑并发",
+                attachment_ids=[],
+                source="home",
+                response_builder=lambda _message, message_payload: message_payload,
+            )
+            session.commit()
+            results["home_message"] = str(outcome.message.id) if outcome.message else None
+            results["home_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            home_resolved.set()
+            session.close()
+
+    def update_worker() -> None:
+        session = factory()
+        try:
+            messages_domain.update_message(
+                session,
+                message_id,
+                content_set=True,
+                content_raw="更新后的消息",
+                attachments_set=False,
+                attachment_ids=None,
+            )
+            session.commit()
+            results["update_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    home_thread = threading.Thread(target=home_worker)
+    update_thread = threading.Thread(target=update_worker)
+    refs["home"], refs["update"] = home_thread, update_thread
+    try:
+        home_thread.start()
+        assert home_resolved.wait(10)
+        assert results.get("home_conversation") == str(conversation_id)
+        update_thread.start()
+        assert update_holding_conversation.wait(10)
+        release_home.set()
+        home_thread.join(20)
+        update_thread.join(20)
+    finally:
+        release_home.set()
+        for thread in (home_thread, update_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not home_thread.is_alive() and not update_thread.is_alive()
+    assert errors == []
+    assert results.get("home_done") is True
+    assert results.get("update_done") is True
+    assert query(
+        provider_configured,
+        "SELECT content FROM messages WHERE id = %s",
+        (message_id,),
+    ) == [("更新后的消息",)]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM messages WHERE conversation_id = %s",
+        (conversation_id,),
+    ) == [(2,)]
+
+
+def test_home_same_idempotency_key_concurrent_replay_no_advisory_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = "owner_home_idempotency_advisory_race"
+    project_id = _new_project(owner, "home 幂等并发")
+    conversation_id = _insert_main_conversation(project_id)
+    monkeypatch.setattr(
+        home_api, "_route_home_message", _home_route_stub(project_id)
+    )
+    raw_content = "幂等并发消息"
+    idempotency = IdempotencyRequest(
+        owner_token_hash=owner,
+        route=home_api._HOME_ROUTE,
+        key="home-concurrent-idem-key",
+        request_hash=request_fingerprint(
+            {"content": raw_content, "attachment_ids": []}
+        ),
+    )
+
+    def response_builder(_message: Any, message_payload: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "project_id": str(project_id),
+            "conversation_id": str(conversation_id),
+            "message": message_payload,
+        }
+
+    factory = get_session_factory()
+    a_resolved = threading.Event()
+    b_locking_project = threading.Event()
+    release_a = threading.Event()
+    refs: dict[str, threading.Thread | None] = {"a": None, "b": None}
+    state = {"b_wrapped": False}
+    errors: list[Exception] = []
+    results: dict[str, Any] = {}
+    real_lock_project = messages_domain.lock_project
+
+    def wrapped_lock_project(session: Session, project_id_arg: uuid.UUID) -> None:
+        if threading.current_thread() is refs["b"] and not state["b_wrapped"]:
+            state["b_wrapped"] = True
+            b_locking_project.set()
+        real_lock_project(session, project_id_arg)
+
+    monkeypatch.setattr(messages_domain, "lock_project", wrapped_lock_project)
+
+    def home_without_conversation() -> None:
+        session = factory()
+        try:
+            _project, conversation = home_api._resolve_home_target(
+                session, owner_token_hash=owner, content=raw_content
+            )
+            results["a_conversation"] = str(conversation.id)
+            a_resolved.set()
+            if not release_a.wait(15):
+                raise AssertionError("test did not release home worker")
+            outcome = messages_domain.enqueue_message(
+                session,
+                conversation,
+                content_raw=raw_content,
+                attachment_ids=[],
+                source="home",
+                response_builder=response_builder,
+                idempotency=idempotency,
+            )
+            session.commit()
+            results["a_replayed"] = outcome.replayed
+            results["a_message_created"] = outcome.message is not None
+            results["a_body"] = outcome.response_body
+            results["a_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            a_resolved.set()
+            session.close()
+
+    def home_with_conversation_id() -> None:
+        session = factory()
+        try:
+            conversation = session.get(Conversation, conversation_id)
+            assert conversation is not None
+            outcome = messages_domain.enqueue_message(
+                session,
+                conversation,
+                content_raw=raw_content,
+                attachment_ids=[],
+                source="home",
+                response_builder=response_builder,
+                idempotency=idempotency,
+            )
+            session.commit()
+            results["b_replayed"] = outcome.replayed
+            results["b_message_created"] = outcome.message is not None
+            results["b_body"] = outcome.response_body
+            results["b_done"] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    a_thread = threading.Thread(target=home_without_conversation)
+    b_thread = threading.Thread(target=home_with_conversation_id)
+    refs["a"], refs["b"] = a_thread, b_thread
+    try:
+        a_thread.start()
+        assert a_resolved.wait(10)
+        assert results.get("a_conversation") == str(conversation_id)
+        b_thread.start()
+        assert b_locking_project.wait(10)
+        release_a.set()
+        a_thread.join(20)
+        b_thread.join(20)
+    finally:
+        release_a.set()
+        for thread in (a_thread, b_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not a_thread.is_alive() and not b_thread.is_alive()
+    assert errors == []
+    assert results.get("a_done") is True
+    assert results.get("b_done") is True
+    assert sorted([results["a_replayed"], results["b_replayed"]]) == [False, True]
+    assert results["a_body"] == results["b_body"]
+    assert sorted(
+        [results["a_message_created"], results["b_message_created"]]
+    ) == [False, True]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM messages WHERE project_id = %s",
+        (project_id,),
+    ) == [(1,)]
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM idempotency_keys WHERE owner_token_hash = %s "
+        "AND route = %s AND key = %s",
+        (owner, home_api._HOME_ROUTE, idempotency.key),
+    ) == [(1,)]
+
+
+def test_restore_deleted_version_keeps_preview_on_current_head(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_restore_keep_preview"
+    project_id = _new_project(owner, "恢复不抢占预览节点")
+    now = _now()
+    v1 = _insert_version(
+        project_id,
+        number=1,
+        created_at=now - timedelta(days=5),
+        preview_enabled=True,
+        preview_slug="keepheadpreview12345",
+        preview_expires_at=now + timedelta(days=1),
+    )
+    v2 = _insert_version(
+        project_id, number=2, created_at=now - timedelta(days=2)
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (v2, project_id),
+    )
+    v1_node = _insert_canvas_node(project_id, item_type="version", ref_id=v1)
+    preview_node = _insert_canvas_node(project_id, item_type="preview", ref_id=v2)
+    initial_revision = _canvas_revision(project_id)
+
+    first = _run_gc(owner, now=now)
+    assert first["versions_soft_deleted"] == 1
+    assert first["canvas_nodes_deleted"] == 1
+    assert first["failed"] == 0
+    soft_deleted_revision = _canvas_revision(project_id)
+    assert soft_deleted_revision == initial_revision + 1
+    assert query(
+        provider_configured,
+        "SELECT id FROM canvas_items WHERE ref_id = %s",
+        (v1_node,),
+    ) == []
+    assert query(
+        provider_configured,
+        "SELECT ref_id FROM canvas_items WHERE id = %s",
+        (preview_node,),
+    ) == [(v2,)]
+
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        assert project is not None
+        restored = restore_deleted_version(
+            session, project=project, version_id=v1, now=now
+        )
+        assert restored.deleted_at is None
+    restored_revision = _canvas_revision(project_id)
+    assert restored_revision == soft_deleted_revision + 1
+    assert query(
+        provider_configured,
+        "SELECT id, ref_id FROM canvas_items WHERE id = %s",
+        (preview_node,),
+    ) == [(preview_node, v2)]
+    rebuilt_version_nodes = query(
+        provider_configured,
+        "SELECT id FROM canvas_items WHERE project_id = %s AND item_type = 'version' "
+        "AND ref_id = %s",
+        (project_id, v1),
+    )
+    assert len(rebuilt_version_nodes) == 1
+    rebuilt_version_node = rebuilt_version_nodes[0][0]
+
+    canvas_events = events_of(provider_configured, project_id, "canvas.updated")
+    assert len(canvas_events) == 2
+    restore_event = canvas_events[-1]
+    assert restore_event["payload"]["revision"] == restored_revision
+    assert restore_event["payload"]["changed"] == {
+        "node_ids": [str(rebuilt_version_node)],
+        "group_ids": [],
+        "change": "auto_nodes",
+        "reason": "version_restored",
+    }
+    assert query(
+        provider_configured,
+        "SELECT item_type, ref_id FROM canvas_items WHERE project_id = %s "
+        "AND item_type = 'preview' ORDER BY id",
+        (project_id,),
+    ) == [("preview", v2)]
 
     with session_scope() as session:
         project = session.get(Project, project_id)

@@ -98,7 +98,7 @@ stateDiagram-v2
 | 规则 | 约定 | 状态 |
 |---|---|---|
 | 保留集合 | 每个项目保留：最近 N 个 verified 版本（默认 N=20，`RETENTION_VERSION_KEEP_COUNT`）+ 当前已发布版本 + pinned 版本（`versions.pinned`）+ `head_version_id`/`conversations.current_version_id` | 已实现（`app/domain/retention.py`；迁移 `0009_retention_gc`） |
-| 软删/回收站 | 超出保留集合的版本先软删（`versions.deleted_at=now`、关预览、移除 version/preview 画布节点并 `canvas_revision`+1/`canvas.updated`），进入回收站 `RETENTION_TRASH_DAYS=7` 天；期间 `restore_deleted_version` 可恢复（verified 版本重建画布节点、`canvas.updated` reason `version_restored`）；默认 diff 对软删父版本按空基线 | 已实现（服务层恢复；无 API/UI） |
+| 软删/回收站 | 超出保留集合的版本先软删（`versions.deleted_at=now`、关预览、移除 version/preview 画布节点并 `canvas_revision`+1/`canvas.updated`），进入回收站 `RETENTION_TRASH_DAYS=7` 天；期间 `restore_deleted_version` 可恢复（verified 版本重建缺失 version 节点；preview 仅不存在或恢复版本即 head 时更新，`canvas.updated` reason `version_restored`）；默认 diff 对软删父版本按空基线 | 已实现（服务层恢复；无 API/UI） |
 | 物理清理 | 回收站到期后物理删除版本行并级联 artifacts/builds/version_assets；删除版本/预览画布节点（revision+1、`canvas.updated`）与 `DATA_DIR/drafts/<version_id>`；先 `versions` 行后 `projects` 行锁；存储自动释放 | 已实现 |
 | 保护 | 草稿（`draft`/`failed`）超过 `RETENTION_DRAFT_TTL_DAYS=7` 软删（跳过构建中/活跃 Ticket）；pinned、已发布、head/current 不在清理范围 | 已实现 |
 

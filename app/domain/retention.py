@@ -877,9 +877,21 @@ def restore_deleted_version(
         version.updated_at = _normalize_now(now)
         session.flush()
         if version.status == "verified":
-            # Soft-delete removed the projected canvas nodes; rebuild them
-            # after the version row update (row order versions -> projects).
-            ensure_version_nodes(session, project, version, reason="version_restored")
+            # Soft-delete removed the projected canvas nodes; rebuild the
+            # missing version node after the version row update (row order
+            # versions -> projects). Only move preview when the restored
+            # version is the current head; restoring an older version must
+            # not hijack preview from head.
+            ensure_version_nodes(
+                session,
+                project,
+                version,
+                reason="version_restored",
+                update_preview=(
+                    project.head_version_id is None
+                    or project.head_version_id == version.id
+                ),
+            )
     return version
 
 

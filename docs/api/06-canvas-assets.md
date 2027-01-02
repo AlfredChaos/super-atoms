@@ -65,10 +65,10 @@
 
 **自动节点规则（领域事件自动创建/维护，幂等 `(project_id,item_type,ref_id)` 唯一）**
 
-> 节点存在性：版本软删/物理清理、资产 GC 删除、项目 `cleanup_project(mode="delete")` 删除领域对象时，会先锁 `projects` 行，再删除对应 `version`/`preview`/`asset` 节点，`canvas_revision` +1 并写 `canvas.updated`（`changed.change="node_deleted"`，`changed.reason ∈ {version_deleted, version_purged, asset_deleted, project_cleanup}`）；`restore_deleted_version` 恢复 verified 版本时重建节点并写 `canvas.updated`（`changed.change="auto_nodes"`，`reason="version_restored"`）；`canvas_snapshot` 额外过滤指向已软删/不存在版本的 `version`/`preview` 节点（防御历史残留），不会返回悬空节点。
+> 节点存在性：版本软删/物理清理、资产 GC 删除、项目 `cleanup_project(mode="delete")` 删除领域对象时，会先锁 `projects` 行，再删除对应 `version`/`preview`/`asset` 节点，`canvas_revision` +1 并写 `canvas.updated`（`changed.change="node_deleted"`，`changed.reason ∈ {version_deleted, version_purged, asset_deleted, project_cleanup}`）；`restore_deleted_version` 恢复 verified 版本时重建缺失的 `version` 节点，`preview` 仅在不存在或恢复版本即项目 head（或 head 为空）时创建/改指（恢复旧版本不抢占现有 preview），有变化时写 `canvas.updated`（`changed.change="auto_nodes"`，`reason="version_restored"`）；`canvas_snapshot` 额外过滤指向已软删/不存在版本的 `version`/`preview` 节点（防御历史残留），不会返回悬空节点。
 
 - `asset`：上传完成或 AIGC 成功且 `place_on_canvas=true` 时创建（默认归入「素材」分组；若分组不存在则服务端按需创建 `label="素材"`）。
-- `version`：verified 时创建；`preview`：项目的当前预览节点指向最新 verified/预览版本（每项目最多一个 `preview` 节点，更新 ref_id）。
+- `version`：verified 时创建；`preview`：项目的当前预览节点指向最新 verified/预览版本（每项目最多一个 `preview` 节点，更新 ref_id；`restore_deleted_version` 恢复旧版本时只重建其 `version` 节点，不移动已有 `preview`）。
 - `card`：待处理/需要展示的卡片创建（`preview`/`approval`/`system_problem` 等按卡片协议自动投影）；`bot`：项目创建时为 Milo/Nova/Pip/Scout 创建四个节点。
 - `signal` 节点 P1；P0 不生成。删除画布节点只删摆放，不删领域对象；下次领域事件可能重新创建对应节点（若已删除版本/资产节点，可由用户通过 POST nodes 重新放置）。
 

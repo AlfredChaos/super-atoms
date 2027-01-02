@@ -704,7 +704,7 @@ def list_versions(
 def version_tree(
     session: Session, project: Project, *, branch: str | None
 ) -> dict[str, Any]:
-    """Logical version tree (nodes by number ASC; parent edges for returned nodes)."""
+    """Logical version tree (nodes by number ASC; parent edges to live parents)."""
     query = select(Version).where(
         Version.project_id == project.id, Version.deleted_at.is_(None)
     )
@@ -713,6 +713,24 @@ def version_tree(
     versions = list(
         session.scalars(query.order_by(Version.number.asc(), Version.id.asc())).all()
     )
+    parent_ids = {
+        version.parent_version_id
+        for version in versions
+        if version.parent_version_id is not None
+    }
+    live_parent_ids: set[uuid.UUID] = set()
+    if parent_ids:
+        # Branch filters keep edges to live parents outside the selected branch
+        # (existing API contract), but soft-deleted parents never produce edges.
+        live_parent_ids = set(
+            session.scalars(
+                select(Version.id).where(
+                    Version.project_id == project.id,
+                    Version.deleted_at.is_(None),
+                    Version.id.in_(parent_ids),
+                )
+            ).all()
+        )
     nodes = [
         {
             "id": str(version.id),
@@ -737,6 +755,7 @@ def version_tree(
         }
         for version in versions
         if version.parent_version_id is not None
+        and version.parent_version_id in live_parent_ids
     ]
     return {"nodes": nodes, "edges": edges}
 

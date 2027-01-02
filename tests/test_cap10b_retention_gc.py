@@ -14,11 +14,18 @@ import pytest
 from api_helpers import bootstrap_cookie, owner_headers
 from fastapi.testclient import TestClient
 from PIL import Image
-from s1_06_helpers import APP_DOMAIN, bootstrap_project, insert_artifact, insert_version
+from s1_06_helpers import (
+    APP_DOMAIN,
+    bootstrap_project,
+    events_of,
+    insert_artifact,
+    insert_version,
+)
 from support import execute, query
 
 from app.core.config import get_settings, reset_settings_cache
 from app.core.db import session_scope
+from app.core.errors import AppError
 from app.domain.assets import get_asset_store
 from app.domain.models import (
     Artifact,
@@ -76,6 +83,7 @@ def _insert_version(
     preview_enabled: bool = False,
     preview_slug: str | None = None,
     preview_expires_at: datetime | None = None,
+    parent_version_id: uuid.UUID | None = None,
     files: dict[str, Any] | None = None,
 ) -> uuid.UUID:
     created = created_at or _now()
@@ -95,6 +103,7 @@ def _insert_version(
             preview_expires_at=preview_expires_at,
             pinned=pinned,
             deleted_at=deleted_at,
+            parent_version_id=parent_version_id,
             verified_at=created if status == "verified" else None,
             created_at=created,
             updated_at=created,
@@ -102,6 +111,85 @@ def _insert_version(
         session.add(version)
         session.flush()
         return version.id
+
+
+def _bulk_insert_versions(
+    project_id: uuid.UUID, specs: list[dict[str, Any]]
+) -> list[uuid.UUID]:
+    with session_scope() as session:
+        versions = []
+        for spec in specs:
+            created = spec.get("created_at") or _now()
+            status = spec.get("status", "verified")
+            versions.append(
+                Version(
+                    project_id=project_id,
+                    number=spec["number"],
+                    status=status,
+                    branch="main",
+                    source_type="chat",
+                    summary=f"V{spec['number']}",
+                    files={"index.html": "x" * 32},
+                    entry_file="index.html",
+                    pages=[{"path": "/"}],
+                    preview_enabled=False,
+                    pinned=bool(spec.get("pinned", False)),
+                    deleted_at=spec.get("deleted_at"),
+                    verified_at=created if status == "verified" else None,
+                    created_at=created,
+                    updated_at=created,
+                )
+            )
+        session.add_all(versions)
+        session.flush()
+        return [version.id for version in versions]
+
+
+def _bulk_insert_referenced_assets(
+    project_id: uuid.UUID,
+    version_id: uuid.UUID,
+    *,
+    count: int,
+    created_at: datetime,
+    status: str = "archived",
+) -> list[uuid.UUID]:
+    with session_scope() as session:
+        assets = []
+        for index in range(count):
+            asset_id = uuid.uuid4()
+            assets.append(
+                Asset(
+                    id=asset_id,
+                    project_id=project_id,
+                    kind="image",
+                    source="upload",
+                    status=status,
+                    original_filename=f"bulk-{index}.png",
+                    storage_key=f"assets/{project_id}/{asset_id}/upload.png",
+                    mime="image/png",
+                    bytes=10,
+                    sha256="b" * 64,
+                    meta={},
+                    created_by="owner",
+                    created_at=created_at,
+                    updated_at=created_at,
+                )
+            )
+        session.add_all(assets)
+        session.flush()
+        session.add_all(
+            [
+                VersionAsset(
+                    version_id=version_id,
+                    asset_id=asset.id,
+                    path=f"public/assets/bulk-{index}.png",
+                    sha256="c" * 64,
+                )
+                for index, asset in enumerate(assets)
+            ]
+        )
+        session.flush()
+        return [asset.id for asset in assets]
 
 
 def _insert_artifact(
@@ -710,6 +798,11 @@ def test_preview_link_ttl_expiry_refresh_rotate_and_published_unaffected(
         assert published.status_code == 200, published.text
         publish_host = f"preview-ttl-app.{APP_DOMAIN}"
         assert client.get("/", headers={"Host": publish_host}).status_code == 200
+        assert query(
+            provider_configured,
+            "SELECT preview_expires_at > %s FROM versions WHERE id = %s",
+            (expires_at, version_id),
+        ) == [(True,)]
 
         execute(
             provider_configured,
@@ -740,6 +833,37 @@ def test_preview_link_ttl_expiry_refresh_rotate_and_published_unaffected(
         assert expired_summary["preview_enabled"] is True
         assert expired_summary["preview_expires_at"] is not None
 
+        republished = client.post(
+            f"/api/projects/{project_id}/publish",
+            headers=headers,
+            json={"version_id": version_id, "slug": "preview-ttl-app"},
+        )
+        assert republished.status_code == 200, republished.text
+        assert query(
+            provider_configured,
+            "SELECT preview_expires_at > now() FROM versions WHERE id = %s",
+            (version_id,),
+        ) == [(True,)]
+        assert client.get("/", headers={"Host": preview_host}).status_code == 200
+        assert client.get("/", headers={"Host": publish_host}).status_code == 200
+        refreshed_list = client.get(
+            f"/api/projects/{project_id}/versions", headers=headers
+        ).json()["items"]
+        republished_summary = next(
+            item for item in refreshed_list if item["id"] == version_id
+        )
+        assert republished_summary["preview_url"] == f"https://{preview_host}"
+        preview_events = events_of(provider_configured, project_id, "preview.updated")
+        assert preview_events[-1]["payload"]["preview_enabled"] is True
+        assert preview_events[-1]["payload"]["preview_expires_at"] is not None
+
+        execute(
+            provider_configured,
+            "UPDATE versions SET preview_expires_at = now() - interval '1 minute' "
+            "WHERE id = %s",
+            (version_id,),
+        )
+        assert client.get("/", headers={"Host": preview_host}).status_code == 410
         refreshed = client.post(
             f"/api/projects/{project_id}/versions/{version_id}/preview-link",
             headers=headers,
@@ -937,7 +1061,7 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
     execute(
         provider_configured,
         "UPDATE projects SET head_version_id = %s, published_version_id = %s, slug = %s, "
-        "published_entry_route = '/' WHERE id = %s",
+        "published_entry_route = '/', published_at = now() WHERE id = %s",
         (version, version, "cleanup-hook-app", project_id),
     )
     other_version = _insert_version(other_project, number=1, created_at=now)
@@ -986,6 +1110,29 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         ) == [("ready",)]
         assert _asset_dir_exists(project_id, asset_id)
         assert _storage(project_id) == before
+        preview_events = events_of(provider_configured, project_id, "preview.updated")
+        assert len(preview_events) == 1
+        assert preview_events[0]["payload"] == {
+            "version_id": str(version),
+            "preview_slug": None,
+            "preview_url": None,
+            "preview_enabled": False,
+            "preview_expires_at": None,
+        }
+        publish_events = events_of(provider_configured, project_id, "publish.updated")
+        assert len(publish_events) == 1
+        assert publish_events[0]["payload"]["project_id"] == str(project_id)
+        assert publish_events[0]["payload"]["published_version_id"] is None
+        assert publish_events[0]["payload"]["published_url"] is None
+        assert publish_events[0]["payload"]["published_entry_route"] == "/"
+        assert publish_events[0]["payload"]["published_at"] is not None
+        assert publish_events[0]["payload"]["slug"] == "cleanup-hook-app"
+        project_events = events_of(provider_configured, project_id, "project.updated")
+        assert len(project_events) == 1
+        assert project_events[0]["payload"]["summary"] == "Project archived"
+        assert project_events[0]["payload"]["head_version_id"] == str(version)
+        assert project_events[0]["payload"]["published_version_id"] is None
+        assert events_of(provider_configured, project_id, "asset.updated") == []
         assert (
             client.get(
                 "/", headers={"Host": f"pv-cleanuppreview12345.{APP_DOMAIN}"}
@@ -1003,6 +1150,9 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         assert archived_again["unpublished"] == 0
         assert archived_again["failed"] == 0
         assert archived_again["bytes_freed"] == 0
+        assert len(events_of(provider_configured, project_id, "preview.updated")) == 1
+        assert len(events_of(provider_configured, project_id, "publish.updated")) == 1
+        assert len(events_of(provider_configured, project_id, "project.updated")) == 1
 
         with session_scope() as session:
             project = session.get(Project, project_id)
@@ -1030,6 +1180,21 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
             provider_configured, "SELECT id FROM versions WHERE id = %s", (other_version,)
         ) == [(other_version,)]
         assert _asset_dir_exists(other_project, other_asset)
+        asset_events = events_of(provider_configured, project_id, "asset.updated")
+        assert len(asset_events) == 1
+        assert asset_events[0]["payload"] == {
+            "asset_id": str(asset_id),
+            "project_id": str(project_id),
+            "status": "deleted",
+            "deleted": True,
+        }
+        project_events = events_of(provider_configured, project_id, "project.updated")
+        assert len(project_events) == 2
+        assert project_events[-1]["payload"]["summary"] == "Project deleted"
+        assert project_events[-1]["payload"]["head_version_id"] is None
+        assert project_events[-1]["payload"]["published_version_id"] is None
+        assert len(events_of(provider_configured, project_id, "preview.updated")) == 1
+        assert len(events_of(provider_configured, project_id, "publish.updated")) == 1
 
         with session_scope() as session:
             project = session.get(Project, project_id)
@@ -1043,6 +1208,10 @@ def test_project_cleanup_hook_archive_delete_and_idempotency(
         assert deleted_again["bytes_freed"] == 0
         assert deleted_again["previews_revoked"] == 0
         assert deleted_again["unpublished"] == 0
+        assert len(events_of(provider_configured, project_id, "preview.updated")) == 1
+        assert len(events_of(provider_configured, project_id, "publish.updated")) == 1
+        assert len(events_of(provider_configured, project_id, "project.updated")) == 2
+        assert len(events_of(provider_configured, project_id, "asset.updated")) == 1
 
 
 def test_gc_failures_are_observable_and_retryable(
@@ -1148,3 +1317,305 @@ def test_retention_gc_periodic_task_registered_and_runs(
     assert outcome["projects_scanned"] == 1
     assert outcome["versions_soft_deleted"] == 1
     assert outcome["failed"] == 0
+
+
+def test_asset_gc_batch_limit_not_starved_by_protected_assets(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_ASSET_TTL_DAYS=7,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+        RETENTION_BATCH_LIMIT=500,
+    )
+    owner = "owner_gc_asset_batch"
+    project_id = _new_project(owner, "资产批处理")
+    now = _now()
+    published_version = _insert_version(
+        project_id, number=1, created_at=now - timedelta(days=40)
+    )
+    _bulk_insert_referenced_assets(
+        project_id,
+        published_version,
+        count=501,
+        created_at=now - timedelta(days=30),
+        status="archived",
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET published_version_id = %s WHERE id = %s",
+        (published_version, project_id),
+    )
+    ready_published_id, _, _ = _create_asset(
+        project_id, bytes_len=55, created_at=now - timedelta(days=20)
+    )
+    _ref_version(published_version, ready_published_id)
+    unreferenced_id, _, unreferenced_bytes = _create_asset(
+        project_id, bytes_len=77, created_at=now - timedelta(days=10)
+    )
+
+    result = _run_gc(owner, now=now)
+    assert result["failed"] == 0
+    assert result["assets_deleted"] == 1
+    assert result["assets_archived"] == 1
+    assert result["assets_protected"] == 501
+    assert result["bytes_freed"] == unreferenced_bytes
+    assert query(
+        provider_configured, "SELECT status FROM assets WHERE id = %s", (ready_published_id,)
+    ) == [("archived",)]
+    assert query(
+        provider_configured, "SELECT id FROM assets WHERE id = %s", (unreferenced_id,)
+    ) == []
+    assert not _asset_dir_exists(project_id, unreferenced_id)
+    assert query(
+        provider_configured,
+        "SELECT COUNT(*) FROM assets WHERE project_id = %s",
+        (project_id,),
+    ) == [(502,)]
+
+
+def test_trash_purge_batch_limit_not_starved_by_pinned_or_protected_versions(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+        RETENTION_BATCH_LIMIT=500,
+    )
+    owner = "owner_gc_purge_batch"
+    project_id = _new_project(owner, "回收站批处理")
+    now = _now()
+    old = now - timedelta(days=10)
+    protected_head = _insert_version(
+        project_id,
+        number=501,
+        created_at=old,
+        deleted_at=old - timedelta(minutes=1),
+    )
+    pinned_ids = _bulk_insert_versions(
+        project_id,
+        [
+            {"number": number, "deleted_at": old, "pinned": True}
+            for number in range(1, 501)
+        ],
+    )
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s WHERE id = %s",
+        (protected_head, project_id),
+    )
+    clean_id = _insert_version(
+        project_id,
+        number=502,
+        created_at=old,
+        deleted_at=now - timedelta(days=8),
+    )
+
+    result = _run_gc(owner, now=now)
+    assert result["failed"] == 0
+    assert result["versions_purged"] == 1
+    assert query(
+        provider_configured, "SELECT id FROM versions WHERE id = %s", (clean_id,)
+    ) == []
+    remaining = {
+        row[0]
+        for row in query(
+            provider_configured,
+            "SELECT id FROM versions WHERE project_id = %s",
+            (project_id,),
+        )
+    }
+    assert len(remaining) == 501
+    assert protected_head in remaining
+    assert set(pinned_ids).issubset(remaining)
+
+
+def test_version_tree_omits_edge_to_soft_deleted_parent(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=1,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    now = _now()
+    with TestClient(create_app()) as client:
+        project, headers, _ = bootstrap_project(client, name="版本树软删父节点")
+        project_id = uuid.UUID(project["id"])
+        owner_hash = query(
+            provider_configured,
+            "SELECT owner_token_hash FROM projects WHERE id = %s",
+            (project["id"],),
+        )[0][0]
+        v1 = _insert_version(
+            project_id, number=1, created_at=now - timedelta(days=5)
+        )
+        v2 = _insert_version(
+            project_id,
+            number=2,
+            created_at=now - timedelta(days=1),
+            parent_version_id=v1,
+        )
+
+        result = _run_gc(owner_hash, now=now)
+        assert result["versions_soft_deleted"] == 1
+        assert query(
+            provider_configured,
+            "SELECT deleted_at IS NOT NULL FROM versions WHERE id = %s",
+            (v1,),
+        ) == [(True,)]
+        tree = client.get(
+            f"/api/projects/{project['id']}/versions/tree", headers=headers
+        )
+        assert tree.status_code == 200, tree.text
+        body = tree.json()
+        assert [node["id"] for node in body["nodes"]] == [str(v2)]
+        assert body["edges"] == []
+
+
+def test_restore_checks_version_quota_and_pin_rejects_soft_deleted(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=7,
+        RETENTION_TRASH_DAYS=7,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+        QUOTA_MAX_VERSIONS_PER_PROJECT=2,
+    )
+    owner = "owner_gc_restore_quota"
+    project_id = _new_project(owner, "恢复配额")
+    now = _now()
+    _insert_version(project_id, number=1, created_at=now - timedelta(days=3))
+    _insert_version(project_id, number=2, created_at=now - timedelta(days=2))
+    trashed = _insert_version(
+        project_id,
+        number=3,
+        status="draft",
+        created_at=now - timedelta(days=10),
+    )
+    result = _run_gc(owner, now=now)
+    assert result["versions_soft_deleted"] == 1
+
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        version = session.get(Version, trashed)
+        assert project is not None and version is not None
+        with pytest.raises(AppError) as pin_err:
+            set_version_pinned(
+                session, project=project, version=version, pinned=True, now=now
+            )
+        assert pin_err.value.code == "version_not_found"
+        assert pin_err.value.status_code == 404
+        with pytest.raises(AppError) as restore_err:
+            restore_deleted_version(
+                session, project=project, version_id=trashed, now=now
+            )
+        assert restore_err.value.code == "count_quota_exceeded"
+        assert restore_err.value.status_code == 429
+        assert restore_err.value.details == {
+            "scope": "versions",
+            "limit": 2,
+            "used": 2,
+            "retry_hint": "请联系管理员调高 QUOTA_MAX_VERSIONS_PER_PROJECT 后再试。",
+        }
+        session.rollback()
+    assert query(
+        provider_configured,
+        "SELECT deleted_at IS NOT NULL, pinned FROM versions WHERE id = %s",
+        (trashed,),
+    ) == [(True, False)]
+
+    execute(
+        provider_configured,
+        "UPDATE versions SET deleted_at = now() WHERE project_id = %s AND number = 2",
+        (project_id,),
+    )
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        restored = restore_deleted_version(
+            session, project=project, version_id=trashed, now=now
+        )
+        assert restored.deleted_at is None
+        idempotent = restore_deleted_version(
+            session, project=project, version_id=trashed, now=now
+        )
+        assert idempotent.deleted_at is None
+        pinned = set_version_pinned(
+            session, project=project, version=restored, pinned=True, now=now
+        )
+        assert pinned.pinned is True
+
+
+def test_cleanup_project_direct_delete_emits_preview_publish_and_project_events(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(
+        monkeypatch,
+        RETENTION_VERSION_KEEP_COUNT=0,
+        RETENTION_DRAFT_TTL_DAYS=0,
+        RETENTION_ASSET_TTL_DAYS=0,
+        RETENTION_BUILD_LOG_TTL_DAYS=0,
+        RETENTION_ORPHAN_FILE_TTL_DAYS=0,
+        RETENTION_TEMP_TTL_DAYS=0,
+    )
+    owner = "owner_gc_cleanup_direct"
+    project_id = _new_project(owner, "直接删除")
+    now = _now()
+    version = _insert_version(
+        project_id,
+        number=1,
+        created_at=now,
+        preview_enabled=True,
+        preview_slug="directpreview123456",
+        preview_expires_at=now + timedelta(days=1),
+    )
+    asset_id, _, _ = _create_asset(project_id, bytes_len=50, created_at=now)
+    execute(
+        provider_configured,
+        "UPDATE projects SET head_version_id = %s, published_version_id = %s, "
+        "slug = %s, published_entry_route = '/' WHERE id = %s",
+        (version, version, "direct-delete-app", project_id),
+    )
+    with session_scope() as session:
+        project = session.get(Project, project_id)
+        result = cleanup_project(session, project, mode="delete", now=now)
+    assert result["previews_revoked"] == 1
+    assert result["unpublished"] == 1
+    assert result["versions_deleted"] == 1
+    assert result["assets_deleted"] == 1
+    assert result["failed"] == 0
+    preview_events = events_of(provider_configured, project_id, "preview.updated")
+    assert len(preview_events) == 1
+    assert preview_events[0]["payload"]["version_id"] == str(version)
+    assert preview_events[0]["payload"]["preview_slug"] is None
+    publish_events = events_of(provider_configured, project_id, "publish.updated")
+    assert len(publish_events) == 1
+    assert publish_events[0]["payload"]["published_version_id"] is None
+    assert publish_events[0]["payload"]["slug"] == "direct-delete-app"
+    asset_events = events_of(provider_configured, project_id, "asset.updated")
+    assert len(asset_events) == 1
+    assert asset_events[0]["payload"]["asset_id"] == str(asset_id)
+    project_events = events_of(provider_configured, project_id, "project.updated")
+    assert len(project_events) == 1
+    assert project_events[0]["payload"]["summary"] == "Project deleted"
+    assert project_events[0]["payload"]["head_version_id"] is None
+    assert project_events[0]["payload"]["published_version_id"] is None

@@ -337,9 +337,9 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 - 保护集合：`projects.published_version_id`（当前已发布）、`projects.head_version_id`、所有 `conversations.current_version_id`、`versions.pinned=true`。它们永不因数量清理/回收站到期被物理删除。
 - 软删：超出最近 N 个 `verified`（`deleted_at IS NULL` 集合排序）且不在保护集合的版本，或超过 `RETENTION_DRAFT_TTL_DAYS` 的 `draft`/`failed` 版本，置 `deleted_at=now`、`preview_enabled=false`、`preview_expires_at=NULL`（保留 `preview_slug` 供恢复后重新启用），并删除 `DATA_DIR/drafts/<version_id>` 临时目录。软删版本从版本列表/树/详情/文件/差异/发布/恢复/画布派生边/概览/命名/评测目标等读取路径排除；软删阶段数据仍在，不减少 `storage_usage`。
-- 物理清理：`deleted_at <= now - RETENTION_TRASH_DAYS` 且不在保护集合、非 pinned 的版本 → 删除关联 `version`/`preview` 画布节点，删除版本行（PostgreSQL 级联 `builds`、`artifacts`、`version_assets`），删除草稿临时目录。释放源文件 + artifacts + builds/log 存储；`storage_usage` 自动下降。
-- 服务层恢复/置顶：`restore_deleted_version(session, project=..., version_id=...)` 清空 `deleted_at`（回收站到期前有效，幂等）；`set_version_pinned(session, project=..., version=..., pinned=True)` 置顶保护。两者目前仅服务层函数，无 API/UI。
-- 幂等：重复执行同一时间点 GC 计数为 0、`bytes_freed=0`、无报错；每阶段失败记录后继续其它资源，下次 GC 重试。
+- 物理清理：`deleted_at <= now - RETENTION_TRASH_DAYS` 且不在保护集合、非 pinned 的版本（SQL 先按 `pinned=false` 且 `id NOT IN (protected)` 过滤再 `LIMIT RETENTION_BATCH_LIMIT`，受保护回收站行不占批）→ 删除关联 `version`/`preview` 画布节点，删除版本行（PostgreSQL 级联 `builds`、`artifacts`、`version_assets`），删除草稿临时目录。释放源文件 + artifacts + builds/log 存储；`storage_usage` 自动下降。
+- 服务层恢复/置顶：`restore_deleted_version(session, project=..., version_id=...)` 清空 `deleted_at`（回收站到期前有效，幂等）；恢复软删版本前调用 `ensure_version_quota`，恢复后活跃版本数会超过 `QUOTA_MAX_VERSIONS_PER_PROJECT` 时返回 429 `count_quota_exceeded` 并保持软删；已恢复版本再次调用幂等返回不重复校验配额。`set_version_pinned(session, project=..., version=..., pinned=True)` 置顶保护；对已软删版本（`deleted_at IS NOT NULL`）返回 404 `version_not_found`，须先恢复再置顶。两者目前仅服务层函数，无 API/UI。
+- 幂等：重复执行同一时间点 GC 的可清理项计数为 0、`bytes_freed=0`、无报错（`assets_protected`/`assets_skipped` 为当前过期资产快照计数）；每阶段失败记录后继续其它资源，下次 GC 重试。
 
 **资产 GC**：
 
@@ -349,6 +349,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
   - 被 `published_version_id` 或 `pinned=true` 版本引用 → **永不物理删除**；首次到期置 `status='archived'`、`archived_at=now`、写 `asset.updated`；之后 GC 保持 archived 并计入 `assets_protected`。
   - 被其它版本（草稿/回收站）、消息附件或画布节点引用 → 跳过并计入 `assets_protected`。
   - 有 `queued/running` `asset_jobs` → 跳过并计入 `assets_skipped`。
+- 批处理与防饥饿：候选按 SQL 分类后再应用 `RETENTION_BATCH_LIMIT`——先取「可删候选」（超 TTL、无引用、无 `queued/running` job），再在剩余额度内取「可归档候选」（超 TTL、published/pinned 引用、未 archived、无活跃 job）；受保护或已归档行不占批，避免 500 条旧保护/已归档资产饿死后面的可删资产。`assets_skipped`/`assets_protected` 为当前过期资产的分类计数，实际删除/归档数分别为 `assets_deleted`/`assets_archived`。
 - 文件删除失败（`OSError`/`AssetStoreError`）不删数据库行，记 `gc_item_failed` / `asset_file_delete` failure，下个周期重试；文件已不存在视为成功并清理行。
 
 **构建日志 / 产物 / 预览快照 / 孤儿文件与临时目录**：
@@ -362,6 +363,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 **预览链接 TTL**：
 
 - `versions.preview_expires_at` 由 `POST .../preview-link` 在首次生成、`rotate=true`、从禁用重新启用、或已过期后重新调用时设为 `now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL 永不过期）；已启用、未过期且未 rotate 时幂等返回同一响应且不刷新 TTL。`DELETE .../preview-link` 置 `preview_enabled=false`、`preview_expires_at=NULL`，保留 `preview_slug`。迁移前已存在且未重新调用 `preview-link` 的旧预览链接 `preview_expires_at=NULL`，按永不过期兼容处理直到下次生成/轮换/关闭。
+- `publish_project` 发布版本时，若该版本 `preview_enabled=true` 且 `preview_slug` 非空，同时刷新 `preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS`（`0` = NULL）并写 `preview.updated`/`version.updated`，因此重新发布可恢复/续期 `pv-*`；已禁用预览或未生成预览链接的版本发布不会自动开启预览。
 - 过期预览访问（`pv-<slug>` 静态路径、`/sdk.js`、`/api/apps/pv-<slug>/*`）返回 **410 `preview_expired`**，`details={expired_at, hint:"regenerate_preview_link_or_republish"}`，message 提示重新生成预览链接或重新发布；已发布 `<slug>` 不受预览 TTL 影响。
 - `preview_url`（VersionSummary/版本事件/preview 卡片）在过期、禁用、非 verified 或已软删时为 `null`；`preview_expires_at` 仍返回以便客户端提示续期。`preview.updated` 事件 payload 增加 `preview_expires_at`；VersionSummary 增加 `pinned`、`preview_expires_at`。
 
@@ -371,6 +373,7 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 
 - `archive`：所有版本撤销预览（`preview_enabled=false`、`preview_slug=NULL`、`preview_expires_at=NULL`）并下线发布（`published_version_id=NULL`；保留 slug/published_at 作为审计）；保留版本/artifacts/builds/assets 只读数据。L3/L4 运行实例停止随 #188 实现。
 - `delete`：在 `archive` 基础上删除全部版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、`conversations.current_version_id` 与 `projects.head_version_id` 置空，并删除资产文件与 `assets` 行（级联 `asset_jobs`/`message_attachments`）；不删除 `projects` 行本身（由调用方/未来删除接口负责）。重复调用幂等（第二次计数 0）。
+- 域事件：撤销预览时逐版本写 `preview.updated`（`preview_slug/preview_url/preview_expires_at` 均 `null`、`preview_enabled=false`）；下线发布时写 `publish.updated`（payload 同 `unpublish_project`，`published_version_id/published_url=null`）；`delete` 每个成功删除的资产写 `asset.updated`（`status=deleted, deleted=true`）；任一模式发生状态变化时在最后写 `project.updated`（`summary="Project archived"` / `"Project deleted"`，含最新 `head_version_id`/`published_version_id`）。重复调用无变化时不写任何事件。
 - 返回 `{mode, project_id, previews_revoked, unpublished, versions_deleted, artifacts_deleted, builds_deleted, assets_deleted, canvas_items_deleted, temp_dirs_deleted, bytes_freed, failed, failures}`；写 `action=project_cleanup_completed` 日志。
 
 **锁序与事务**：
@@ -394,4 +397,4 @@ worker 内部拒绝（Milo/Nova/Pip/命名）不会返回 HTTP，但会把错误
 - builder-sandbox 崩溃残留 `/tmp/build/build-*` 依赖其容器/节点临时目录回收；worker 周期任务不跨 Pod 清理沙箱本地文件系统。
 - 大量历史数据按 `RETENTION_BATCH_LIMIT` 分批，可能需要多个周期清理完；无 `/metrics` 导出，观测依赖结构化日志与返回值。
 
-**测试覆盖**：`tests/test_cap10b_retention_gc.py`（版本保留 N±1 边界、published/head/pinned 保护、软删隐藏与回收站 7 天物理清理及 artifact/build 级联释放、草稿/失败 TTL 与构建中保护、`restore_deleted_version`/`set_version_pinned`、资产无引用超 TTL 删除、published/pinned 引用只归档不物理删除、草稿/画布引用保护、活跃 job 跳过、owner 隔离、CAP-10a 存储配额释放、预览 TTL 到期 410 `preview_expired`/刷新/轮换/发布链接不受影响、构建日志 TTL、孤儿文件与草稿临时目录清理、项目清理钩子 `archive`/`delete` 与幂等、失败 `gc_item_failed` 可观测与重试、`retention_gc` 周期任务注册与执行）。
+**测试覆盖**：`tests/test_cap10b_retention_gc.py`（版本保留 N±1 边界、published/head/pinned 保护、软删隐藏与回收站 7 天物理清理及 artifact/build 级联释放、草稿/失败 TTL 与构建中保护、`restore_deleted_version`（含配额 429）/`set_version_pinned`（拒绝软删版本 404）、`version_tree` 不返回指向软删父节点的悬空边、资产无引用超 TTL 删除、published/pinned 引用只归档不物理删除、草稿/画布引用保护、活跃 job 跳过、501 保护/已归档资产下可删/可归档候选批处理不饥饿、501 pinned/受保护回收站版本下可清理版本批处理不饥饿、owner 隔离、CAP-10a 存储配额释放、预览 TTL 到期 410 `preview_expired`/刷新/轮换/重新发布恢复/发布链接不受影响、构建日志 TTL、孤儿文件与草稿临时目录清理、项目清理钩子 `archive`/`delete` 与幂等及 `preview.updated`/`publish.updated`/`asset.updated`/`project.updated` 事件、失败 `gc_item_failed` 可观测与重试、`retention_gc` 周期任务注册与执行）。

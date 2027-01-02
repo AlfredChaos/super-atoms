@@ -1,12 +1,15 @@
 # ruff: noqa: RUF001 - Chinese cleanup summaries keep their native punctuation.
 """Retention and garbage collection (CAP-10b; docs/engineering/limits.md §10).
 
-All writes follow the global advisory order: project advisory -> owner advisory
-before any row lock/child write. GC is idempotent: soft-deleted versions stay
-in trash for ``RETENTION_TRASH_DAYS`` before their rows/artifacts/builds are
-physically deleted; unreferenced old assets are deleted only when no version,
-message attachment or canvas node references them, while assets referenced by
-a published or pinned version are archived and never physically removed.
+Single-project services (``cleanup_project``/``restore_deleted_version``/
+``set_version_pinned``) take the project advisory then owner advisory before
+any row lock or child write. ``run_retention_gc`` is deletion-only and takes
+only the project advisory per project before row writes. GC is idempotent:
+soft-deleted versions stay in trash for ``RETENTION_TRASH_DAYS`` before their
+rows/artifacts/builds are physically deleted; unreferenced old assets are
+deleted only when no version, message attachment or canvas node references
+them, while assets referenced by a published or pinned version are archived
+and never physically removed.
 """
 
 from __future__ import annotations
@@ -19,7 +22,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, not_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
@@ -45,7 +48,8 @@ from app.domain.models import (
     Version,
     VersionAsset,
 )
-from app.domain.quotas import storage_usage
+from app.domain.quotas import ensure_version_quota, storage_usage
+from app.domain.serialize import iso
 from app.domain.tickets import TERMINAL_TICKET_STAGES
 
 logger = logging.getLogger("super_atoms.retention")
@@ -248,21 +252,27 @@ def _purge_trashed_versions(
 ) -> None:
     cutoff = now - timedelta(days=max(0, int(settings.retention_trash_days)))
     batch = max(1, int(settings.retention_batch_limit))
+    protected = _protected_version_ids(session, project)
+    # Filter pinned/protected rows in SQL before LIMIT so protected trash can
+    # never occupy the whole batch and starve eligible purge candidates.
+    conditions = [
+        Version.project_id == project.id,
+        Version.deleted_at.is_not(None),
+        Version.deleted_at <= cutoff,
+        Version.pinned.is_(False),
+    ]
+    if protected:
+        conditions.append(Version.id.notin_(protected))
     trashed = list(
         session.scalars(
             select(Version)
-            .where(
-                Version.project_id == project.id,
-                Version.deleted_at.is_not(None),
-                Version.deleted_at <= cutoff,
-            )
+            .where(*conditions)
             .order_by(Version.deleted_at.asc(), Version.id.asc())
             .limit(batch)
         ).all()
     )
     if not trashed:
         return
-    protected = _protected_version_ids(session, project)
     for version in trashed:
         if version.pinned or version.id in protected:
             continue
@@ -349,134 +359,167 @@ def _gc_assets(
         return
     cutoff = now - timedelta(days=days)
     batch = max(1, int(settings.retention_batch_limit))
-    assets = list(
+    base_conditions = [Asset.project_id == project.id, Asset.created_at <= cutoff]
+    active_job = (
+        select(AssetJob.id)
+        .where(
+            AssetJob.asset_id == Asset.id,
+            AssetJob.status.in_(("queued", "running")),
+        )
+        .exists()
+    )
+    version_ref = (
+        select(VersionAsset.version_id).where(VersionAsset.asset_id == Asset.id).exists()
+    )
+    message_ref = (
+        select(MessageAttachment.asset_id)
+        .where(MessageAttachment.asset_id == Asset.id)
+        .exists()
+    )
+    canvas_ref = (
+        select(CanvasItem.id)
+        .where(
+            CanvasItem.project_id == project.id,
+            CanvasItem.item_type == "asset",
+            CanvasItem.ref_id == Asset.id,
+        )
+        .exists()
+    )
+    published_or_pinned = (
+        select(Version.id)
+        .join(VersionAsset, VersionAsset.version_id == Version.id)
+        .where(
+            Version.project_id == project.id,
+            VersionAsset.asset_id == Asset.id,
+            or_(
+                Version.id == project.published_version_id,
+                Version.pinned.is_(True),
+            ),
+        )
+        .exists()
+    )
+
+    # Classify in SQL before LIMIT. Protected/archived rows must never consume
+    # the batch budget and starve unreferenced assets waiting for deletion.
+    counts["assets_skipped"] += int(
+        session.scalar(
+            select(func.count()).select_from(Asset).where(*base_conditions, active_job)
+        )
+        or 0
+    )
+    counts["assets_protected"] += int(
+        session.scalar(
+            select(func.count())
+            .select_from(Asset)
+            .where(
+                *base_conditions,
+                not_(active_job),
+                or_(version_ref, message_ref, canvas_ref),
+                not_(and_(published_or_pinned, Asset.status != "archived")),
+            )
+        )
+        or 0
+    )
+    delete_candidates = list(
         session.scalars(
             select(Asset)
-            .where(Asset.project_id == project.id, Asset.created_at <= cutoff)
+            .where(
+                *base_conditions,
+                not_(active_job),
+                not_(version_ref),
+                not_(message_ref),
+                not_(canvas_ref),
+            )
             .order_by(Asset.created_at.asc(), Asset.id.asc())
             .limit(batch)
         ).all()
     )
+    remaining = max(0, batch - len(delete_candidates))
+    archive_candidates: list[Asset] = []
+    if remaining > 0:
+        archive_candidates = list(
+            session.scalars(
+                select(Asset)
+                .where(
+                    *base_conditions,
+                    not_(active_job),
+                    published_or_pinned,
+                    Asset.status != "archived",
+                )
+                .order_by(Asset.created_at.asc(), Asset.id.asc())
+                .limit(remaining)
+            ).all()
+        )
+
     store = get_asset_store(settings)
-    for asset in assets:
+    for asset in delete_candidates:
         asset_id = asset.id
-        active_job = session.scalar(
-            select(AssetJob.id)
-            .where(
-                AssetJob.asset_id == asset_id,
-                AssetJob.status.in_(("queued", "running")),
+        try:
+            store.delete_asset(str(project.id), str(asset_id))
+        except (AssetStoreError, OSError) as exc:
+            _record_failure(
+                failures,
+                "asset_file_delete",
+                exc,
+                project_id=project.id,
+                asset_id=asset_id,
             )
-            .limit(1)
-        )
-        if active_job is not None:
-            counts["assets_skipped"] += 1
             continue
-        version_ref = session.scalar(
-            select(VersionAsset.version_id)
-            .where(VersionAsset.asset_id == asset_id)
-            .limit(1)
-        )
-        message_ref = session.scalar(
-            select(MessageAttachment.asset_id)
-            .where(MessageAttachment.asset_id == asset_id)
-            .limit(1)
-        )
-        canvas_ref = session.scalar(
-            select(CanvasItem.id)
-            .where(
-                CanvasItem.project_id == project.id,
-                CanvasItem.item_type == "asset",
-                CanvasItem.ref_id == asset_id,
+        try:
+            with session.begin_nested():
+                session.execute(
+                    delete(CanvasItem).where(
+                        CanvasItem.project_id == project.id,
+                        CanvasItem.item_type == "asset",
+                        CanvasItem.ref_id == asset_id,
+                    )
+                )
+                append_event(
+                    session,
+                    project.id,
+                    "asset.updated",
+                    data={
+                        "asset_id": str(asset_id),
+                        "project_id": str(project.id),
+                        "status": "deleted",
+                        "deleted": True,
+                    },
+                )
+                session.delete(asset)
+                session.flush()
+        except Exception as exc:
+            _record_failure(
+                failures,
+                "asset_gc_delete",
+                exc,
+                project_id=project.id,
+                asset_id=asset_id,
             )
-            .limit(1)
-        )
-        referenced = (
-            version_ref is not None or message_ref is not None or canvas_ref is not None
-        )
-        published_or_pinned = session.scalar(
-            select(Version.id)
-            .join(VersionAsset, VersionAsset.version_id == Version.id)
-            .where(
-                VersionAsset.asset_id == asset_id,
-                or_(
-                    Version.id == project.published_version_id,
-                    Version.pinned.is_(True),
-                ),
+            continue
+        counts["assets_deleted"] += 1
+    for asset in archive_candidates:
+        asset_id = asset.id
+        try:
+            with session.begin_nested():
+                asset.status = "archived"
+                asset.archived_at = now
+                asset.updated_at = now
+                emit_asset_updated(
+                    session,
+                    asset,
+                    summary="资产被已发布或固定版本引用，仅归档",
+                )
+                session.flush()
+        except Exception as exc:
+            _record_failure(
+                failures,
+                "asset_gc_archive",
+                exc,
+                project_id=project.id,
+                asset_id=asset_id,
             )
-            .limit(1)
-        )
-        if not referenced:
-            try:
-                store.delete_asset(str(project.id), str(asset_id))
-            except (AssetStoreError, OSError) as exc:
-                _record_failure(
-                    failures,
-                    "asset_file_delete",
-                    exc,
-                    project_id=project.id,
-                    asset_id=asset_id,
-                )
-                continue
-            try:
-                with session.begin_nested():
-                    session.execute(
-                        delete(CanvasItem).where(
-                            CanvasItem.project_id == project.id,
-                            CanvasItem.item_type == "asset",
-                            CanvasItem.ref_id == asset_id,
-                        )
-                    )
-                    append_event(
-                        session,
-                        project.id,
-                        "asset.updated",
-                        data={
-                            "asset_id": str(asset_id),
-                            "project_id": str(project.id),
-                            "status": "deleted",
-                            "deleted": True,
-                        },
-                    )
-                    session.delete(asset)
-                    session.flush()
-            except Exception as exc:
-                _record_failure(
-                    failures,
-                    "asset_gc_delete",
-                    exc,
-                    project_id=project.id,
-                    asset_id=asset_id,
-                )
-                continue
-            counts["assets_deleted"] += 1
             continue
-        if published_or_pinned is not None:
-            if asset.status == "archived":
-                counts["assets_protected"] += 1
-                continue
-            try:
-                with session.begin_nested():
-                    asset.status = "archived"
-                    asset.archived_at = now
-                    asset.updated_at = now
-                    emit_asset_updated(
-                        session,
-                        asset,
-                        summary="资产被已发布或固定版本引用，仅归档",
-                    )
-                    session.flush()
-            except Exception as exc:
-                _record_failure(
-                    failures,
-                    "asset_gc_archive",
-                    exc,
-                    project_id=project.id,
-                    asset_id=asset_id,
-                )
-                continue
-            counts["assets_archived"] += 1
-            continue
-        counts["assets_protected"] += 1
+        counts["assets_archived"] += 1
 
 
 def _cleanup_orphan_files(
@@ -720,7 +763,7 @@ def set_version_pinned(
         .with_for_update()
         .execution_options(populate_existing=True)
     ).scalar_one_or_none()
-    if version is None:
+    if version is None or version.deleted_at is not None:
         raise AppError("version_not_found", "Version not found", status_code=404)
     version.pinned = bool(pinned)
     version.updated_at = _normalize_now(now)
@@ -751,10 +794,69 @@ def restore_deleted_version(
     if version is None:
         raise AppError("version_not_found", "Version not found", status_code=404)
     if version.deleted_at is not None:
+        # Restoring must not push active versions past the project quota.
+        ensure_version_quota(session, project)
         version.deleted_at = None
         version.updated_at = _normalize_now(now)
         session.flush()
     return version
+
+
+def _emit_preview_revoked_event(session: Session, version: Version) -> None:
+    append_event(
+        session,
+        version.project_id,
+        "preview.updated",
+        conversation_id=version.conversation_id,
+        ticket_id=version.ticket_id,
+        data={
+            "version_id": str(version.id),
+            "preview_slug": None,
+            "preview_url": None,
+            "preview_enabled": False,
+            "preview_expires_at": None,
+        },
+    )
+
+
+def _emit_publish_unpublished_event(session: Session, project: Project) -> None:
+    append_event(
+        session,
+        project.id,
+        "publish.updated",
+        data={
+            "project_id": str(project.id),
+            "published_version_id": None,
+            "published_url": None,
+            "published_entry_route": project.published_entry_route,
+            "published_at": iso(project.published_at),
+            "slug": project.slug,
+        },
+    )
+
+
+def _emit_project_updated_event(session: Session, project: Project, summary: str) -> None:
+    append_event(
+        session,
+        project.id,
+        "project.updated",
+        data={
+            "project_id": str(project.id),
+            "name": project.name,
+            "status": project.status,
+            "priority": project.priority,
+            "slug": project.slug,
+            "head_version_id": (
+                str(project.head_version_id) if project.head_version_id else None
+            ),
+            "published_version_id": (
+                str(project.published_version_id)
+                if project.published_version_id
+                else None
+            ),
+            "summary": summary,
+        },
+    )
 
 
 def cleanup_project(
@@ -823,7 +925,7 @@ def cleanup_project(
         # Row-lock order: conversations -> versions -> projects.
         if conversations:
             session.flush()
-    preview_changed = False
+    preview_versions: list[Version] = []
     for version in versions:
         if (
             version.preview_enabled
@@ -834,11 +936,13 @@ def cleanup_project(
             version.preview_slug = None
             version.preview_expires_at = None
             version.updated_at = current
-            preview_changed = True
+            preview_versions.append(version)
             result["previews_revoked"] += 1
             changed = True
-    if preview_changed:
+    if preview_versions:
         session.flush()
+        for version in preview_versions:
+            _emit_preview_revoked_event(session, version)
 
     if mode == "archive":
         if unpublished:
@@ -849,6 +953,10 @@ def cleanup_project(
             project.updated_at = current
             project.last_activity_at = current
         session.flush()
+        if unpublished:
+            _emit_publish_unpublished_event(session, project)
+        if changed:
+            _emit_project_updated_event(session, project, "Project archived")
     else:
         if unpublished:
             result["unpublished"] = 1
@@ -906,6 +1014,8 @@ def cleanup_project(
             project.updated_at = current
             project.last_activity_at = current
         session.flush()
+        if unpublished:
+            _emit_publish_unpublished_event(session, project)
         if assets:
             store = get_asset_store(active)
             deleted_asset_ids: list[uuid.UUID] = []
@@ -922,6 +1032,17 @@ def cleanup_project(
                     )
                     continue
                 deleted_asset_ids.append(asset.id)
+                append_event(
+                    session,
+                    project.id,
+                    "asset.updated",
+                    data={
+                        "asset_id": str(asset.id),
+                        "project_id": str(project.id),
+                        "status": "deleted",
+                        "deleted": True,
+                    },
+                )
                 session.delete(asset)
             if deleted_asset_ids:
                 asset_canvas = session.execute(
@@ -939,6 +1060,7 @@ def cleanup_project(
             project.updated_at = current
             project.last_activity_at = current
             session.flush()
+            _emit_project_updated_event(session, project, "Project deleted")
     after = storage_usage(session, project_id=project.id)["total_bytes"]
     result["bytes_freed"] = max(0, before - after)
     result["failed"] = len(failures)

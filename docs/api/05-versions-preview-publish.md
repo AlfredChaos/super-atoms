@@ -81,7 +81,7 @@
 }
 ```
 
-> 逻辑树不是真实 git：没有 merge/冲突/分支提交对象；`parent_version_id` 指向谱系父版本；`branch` 是标签。
+> 逻辑树不是真实 git：没有 merge/冲突/分支提交对象；`parent_version_id` 指向谱系父版本；`branch` 是标签。已软删版本不作为节点返回；`edges` 只输出父版本仍存活（同项目且未软删）的 parent 边（`branch` 过滤时保留指向其他分支存活父版本的边），不会出现指向软删父节点的悬空边。
 
 ### `GET /api/versions/{version_id}`
 
@@ -237,7 +237,7 @@
 - 首次调用：生成随机不可枚举 `preview_slug`（≥16 字符），保存 `versions.preview_slug`、`preview_enabled=true`、`preview_expires_at=now+RETENTION_PREVIEW_TTL_DAYS`（默认 7 天；`RETENTION_PREVIEW_TTL_DAYS=0` 时为 `null` 永不过期）。
 - `rotate=true`：生成新 slug，旧 `pv-*` 立即 404；`preview_enabled` 置 true 并刷新 `preview_expires_at`。
 - 同一版本在 `preview_enabled=true`、未过期且未 rotate 时幂等返回同一响应（不刷新 TTL、不产生新事件）；已过期时重新调用会刷新 `preview_expires_at` 并重新发出 `preview.updated`；禁用后重新启用（`rotate=false`）复用原 slug 并设置新到期时间。
-- 预览链接到期后访问 `pv-*`（静态路径、`/sdk.js`、`/api/apps/pv-*`）返回 **410 `preview_expired`**（`details.expired_at`、`details.hint=regenerate_preview_link_or_republish`，message 提示重新生成或重新发布）；已发布 `<slug>` 不受影响。重新调用本端点或重新发布即可恢复。迁移前已存在且未重新调用本端点的旧预览链接 `preview_expires_at` 为 `null`（按永不过期兼容处理）。
+- 预览链接到期后访问 `pv-*`（静态路径、`/sdk.js`、`/api/apps/pv-*`）返回 **410 `preview_expired`**（`details.expired_at`、`details.hint=regenerate_preview_link_or_republish`，message 提示重新生成或重新发布）；已发布 `<slug>` 不受影响。重新调用本端点或重新发布均可恢复/续期：发布 `POST /api/projects/{project_id}/publish` 时若该版本 `preview_enabled=true` 且有 `preview_slug`，会同时刷新 `preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS` 并写 `preview.updated`/`version.updated`（`RETENTION_PREVIEW_TTL_DAYS=0` 时置 `null` 永不过期）；已禁用预览或没有预览链接的版本发布不会自动开启预览。迁移前已存在且未重新调用本端点的旧预览链接 `preview_expires_at` 为 `null`（按永不过期兼容处理）。
 - `versions.status != verified` → 409 `version_not_verified`；**不改变** `published_version_id` 或线上链接。
 - 预览分享就是复制 `preview_url`；无独立 share 实体；预览页无 `sa_owner` Cookie，可被任何拿到链接的人访问。
 - **自动生成（前端）**：预览 tab 内嵌 iframe 打开 `verified` 版本时，若该版本尚无 `preview_url`，前端会自动调用一次 `POST .../preview-link`（`rotate=false`，幂等）；失败时显示错误与「重试」按钮。API 本身不隐式创建预览链接，仍由此显式调用产生。
@@ -300,8 +300,8 @@
 | `entry_route` | string | 否 | 默认 `/`；必须出现在该版本 `pages[].path` 中 |
 | `slug` | string | 首次发布可选/后续不可改 | 缺省时服务端生成合法 slug（如 `app-<短随机>`）；必须符合规则且未被占用；首次发布后传不同值 → 409 `slug_locked` |
 
-**行为**：校验 → 设置 `projects.published_version_id = version_id`、`published_entry_route`、`published_at=now()`、首次发布若项目 `slug` 为空则保存生成的 slug；写 `project_events`（`publish.updated`）；Host `<slug>` 立即路由到新版本 dist。**不修改版本文件/历史**。
-**200**：发布状态对象（`update_available:false` 或按最新计算）。首次发布成功事件顺序：`publish.updated`。
+**行为**：校验 → 设置 `projects.published_version_id = version_id`、`published_entry_route`、`published_at=now()`、首次发布若项目 `slug` 为空则保存生成的 slug；若该版本 `preview_enabled=true` 且有 `preview_slug`，同时刷新 `version.preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS`（并写 `preview.updated`、`version.updated`）；写 `project_events`（`publish.updated`、`project.updated`）；Host `<slug>` 立即路由到新版本 dist。**不修改版本文件/历史**。
+**200**：发布状态对象（`update_available:false` 或按最新计算）。若触发预览续期，先写 `preview.updated`、`version.updated`；发布事件顺序：`publish.updated` → `project.updated`。
 **错误**：404 `project_not_found`/`version_not_found`；409 `version_not_verified`、`entry_route_not_found`、`slug_locked`、`slug_taken`；422 `invalid_slug`、`slug_reserved`。
 
 ### `POST /api/projects/{project_id}/unpublish`

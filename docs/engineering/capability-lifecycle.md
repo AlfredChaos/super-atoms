@@ -117,13 +117,13 @@ stateDiagram-v2
 |---|---|---|
 | 预览 TTL | 预览链接默认 TTL 7 天（`RETENTION_PREVIEW_TTL_DAYS`，0=永不过期，`versions.preview_expires_at`）；到期后访问 `pv-*` 返回 410 `preview_expired`（details 含 `expired_at`、`hint=regenerate_preview_link_or_republish`）并提示重新生成或重新发布 | 已实现 |
 | 发布链接 | 已发布 `<slug>` 不受预览 TTL 影响，只随 unpublish 或项目删除失效 | 已实现 |
-| 续期 | `POST .../preview-link` 首次生成、`rotate=true`、重新启用或已过期重新调用时刷新到期时间；未过期且未 rotate 幂等返回不刷新；`DELETE .../preview-link` 关闭并清空到期时间 | 已实现 |
+| 续期 | `POST .../preview-link` 首次生成、`rotate=true`、重新启用或已过期重新调用时刷新到期时间；未过期且未 rotate 幂等返回不刷新；`DELETE .../preview-link` 关闭并清空到期时间；重新发布启用了预览的版本也会刷新其 `preview_expires_at`（不自动开启已禁用预览） | 已实现 |
 
 ### 5.4 删除/归档项目或应用
 
 删除或归档项目时在同一清理流程中：撤销预览链接（`preview_enabled=false`/清 slug）、下线发布路由、停止运行实例（L3/L4）、释放源文件与版本、解除资产引用（无引用的进入 GC，被其他项目引用的不动）、清理构建产物与日志；删除可进入 7 天回收站，归档保留只读数据但停止实例与预览。
 
-**现状**：已提供可复用服务层钩子 `app.domain.retention.cleanup_project(session, project, mode="archive" | "delete")`（供 #125 项目删除/归档接口调用，不新增 UI/API）：`archive` 撤销全部版本预览并 unpublish、保留只读数据；`delete` 额外删除版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、资产文件与行，释放存储并保持幂等。**项目删除/归档 API 与 UI（以及版本回收站 API/UI）仍未实现**（#125）。
+**现状**：已提供可复用服务层钩子 `app.domain.retention.cleanup_project(session, project, mode="archive" | "delete")`（供 #125 项目删除/归档接口调用，不新增 UI/API）：`archive` 撤销全部版本预览并 unpublish、保留只读数据；`delete` 额外删除版本（级联 artifacts/builds/version_assets）、版本/预览/资产画布节点、资产文件与行，释放存储并保持幂等；状态变化时写 `preview.updated`、`publish.updated`、`asset.updated` 与 `project.updated` 域事件（重复调用无变化不写事件）。**项目删除/归档 API 与 UI（以及版本回收站 API/UI）仍未实现**（#125）。
 
 ## 6. 观测与错误码
 
@@ -149,7 +149,7 @@ stateDiagram-v2
 
 ### 6.3 周期收敛（watchdog + retention_gc）
 
-- 已实现 `retention_gc`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）：版本软删/回收站到期物理清理、草稿/失败 TTL、无引用资产 GC（published/pinned 引用只归档）、构建日志 TTL、孤儿资产文件与 `DATA_DIR/drafts` 临时目录扫描；按项目 advisory → owner advisory 串行，单项目每阶段受 `RETENTION_BATCH_LIMIT=500` 限制，重复执行幂等，失败写 `gc_item_failed` 日志并下周期重试（详见 [`limits.md`](limits.md) §10）。
+- 已实现 `retention_gc`（`app/worker/always_on.py`，Procrastinate `@app.periodic(cron="17 * * * *", periodic_id="retention_gc")`）：版本软删/回收站到期物理清理、草稿/失败 TTL、无引用资产 GC（published/pinned 引用只归档）、构建日志 TTL、孤儿资产文件与 `DATA_DIR/drafts` 临时目录扫描；每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory），单项目每阶段受 `RETENTION_BATCH_LIMIT=500` 限制（回收站与资产候选在 SQL 先过滤受保护/已归档行再 LIMIT），重复执行幂等，失败写 `gc_item_failed` 日志并下周期重试（详见 [`limits.md`](limits.md) §10）。
 - 已实现既有 `watchdog_tick`（每 5 分钟）与 `recover_stalled_jobs`；L4 空闲实例停止/孤儿运行实例回收/过期 `waking` 复位仍随 #188 后续实现。
 - 预览 TTL 由请求路径 `HostRoutingMiddleware` 实时判定（过期返回 410 `preview_expired`，不删除版本 artifact）；版本软删/物理清理与项目清理钩子会撤销预览链接。
 - 所有周期任务幂等；清理顺序：先撤销预览/下线发布，再软删，最后物理删除；被引用或被保护资源跳过并计入观测统计。

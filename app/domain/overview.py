@@ -252,6 +252,7 @@ def build_project_overview(
         }
         for version in versions
     ]
+    node_ids = {version.id for version in versions}
     edges = [
         {
             "from": str(version.parent_version_id),
@@ -260,6 +261,7 @@ def build_project_overview(
         }
         for version in versions
         if version.parent_version_id is not None
+        and version.parent_version_id in node_ids
     ]
 
     pending_requests = list(

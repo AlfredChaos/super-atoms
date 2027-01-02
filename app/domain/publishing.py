@@ -391,6 +391,13 @@ def publish_project(
         )
     resolved_slug = _resolve_publish_slug(session, project, slug)
     now = datetime.now(UTC)
+    preview_refreshed = False
+    if version.preview_enabled and version.preview_slug:
+        expires_at = _preview_expiry(settings, now)
+        if version.preview_expires_at != expires_at:
+            version.preview_expires_at = expires_at
+            version.updated_at = now
+            preview_refreshed = True
     project.published_version_id = version.id
     project.published_entry_route = route
     project.published_at = now
@@ -398,6 +405,8 @@ def publish_project(
     project.updated_at = now
     project.last_activity_at = now
     session.flush()
+    if preview_refreshed:
+        _emit_preview_events(session, version, settings)
     status = publish_status(session, project, settings)
     append_event(
         session,

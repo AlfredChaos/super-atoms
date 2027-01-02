@@ -19,7 +19,7 @@ Super Atoms 把「一句话生成应用 → 预览 → 迭代 → 发布」做�
 
 | 能力 | 说明 |
 |---|---|
-| **Build** | 一句话生成多文件 Vite + React + TypeScript 应用；在隔离沙箱中离线构建、用无头浏览器做页面验证；版本化预览并发布到独立子域，应用数据通过 `atomsdb` SDK 持久化。 |
+| **Build** | 一句话生成多文件静态应用（React/Vue 3、纯静态 HTML/CSS/JS、可安装 PWA）；在隔离沙箱中离线构建、用无头浏览器做页面验证（PWA 额外校验 manifest/图标/SW/离线壳）；版本化预览并发布到独立子域，应用数据通过 `atomsdb` SDK 持久化。 |
 | **Alive** | 浏览器关闭后仍可由定时任务、Webhook 或 Inbox 事件唤醒；策略（observe/auto）、四文件记忆、Outbox 通知与 Ticket 全程可审计。 |
 | **Team** | Milo（接待/路由）、Nova（构建）、Pip（验证）、Scout（调研）四个 Agent 模板 + 动态头像；按项目为 Agent 授予连接器权限。 |
 | **Trust** | Eval 2.0：产物评测与 Agent 评测，带门禁、报告、分歧记录和人工反馈；未运行的检查显示 `unknown`，不伪造通过。 |
@@ -47,7 +47,7 @@ builder-sandbox（Node 无状态 HTTP：离线 Vite 构建 + Playwright Chromium
 - **身份边界**：首访 `POST /api/session/bootstrap` 创建匿名 owner 并下发 host-only `HttpOnly; Secure; SameSite=Lax` Cookie；连接器、定时器与设置按 owner 隔离。
 - **生成主链**：`bootstrap → 首页消息 → Inbox → Milo 准入 → Ticket/Assignment → Nova 文件工具 → builder-sandbox 构建 + Playwright 验证 → Pip 检查 → Version → 预览 → 发布 → atomsdb 持久化`。
 
-架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。应用能力档位（L0–L4，当前已实现 L0 纯静态、L1 React 与 L1 Vue 3）见 [ADR-0021](docs/adr/0021-capability-profiles.md)，配额与资源生命周期见 [capability-lifecycle.md](docs/engineering/capability-lifecycle.md)。
+架构图与详细说明见 [`docs/architecture/`](docs/architecture/README.md)（含 [C4 L1](docs/architecture/assets/c4-l1-system-context.svg)、[C4 L2](docs/architecture/assets/c4-l2-container.svg)、[K8s 部署图](docs/architecture/assets/deployment-kubernetes.svg)），API 契约见 [`docs/api/`](docs/api/README.md)，关键取舍见 [`docs/adr/`](docs/adr/README.md)。应用能力档位（L0–L4，当前已实现 L0 纯静态、L1 React、L1 Vue 3 与 L2 PWA）见 [ADR-0021](docs/adr/0021-capability-profiles.md)，PWA 安装与缓存策略见 [pwa.md](docs/engineering/pwa.md)，配额与资源生命周期见 [capability-lifecycle.md](docs/engineering/capability-lifecycle.md)。
 
 ## 技术栈
 
@@ -202,6 +202,7 @@ CI 见 [`.github/workflows/ci.yml`](.github/workflows/ci.yml)：后端（ruff + 
 - **AIGC 媒体为 mock adapter**：图片/视频占位并标记 `is_mock=true`，真实厂商适配与内容安全未接入。
 - **已有进程内限流与每日 token 预算**：HTTP / 发消息 / Webhook 入站 / SSE 并发 / Agent run 并发限流与 owner/全站每日 token 预算已实现（代码默认 owner 5,000,000、全站 50,000,000；生产 ConfigMap 40,000,000 / 60,000,000）；**无账号级配额与网关/边缘限流**，限流状态为进程内实现，多副本需共享存储；详见 [`docs/engineering/limits.md`](docs/engineering/limits.md)。
 - **部分外部副作用未验证**：真实 GitHub 技能安装、外部消息发送等受网络与 API 限制，未在真实环境完整验证。
+- **PWA 仅支持纯静态 HTML/CSS/JS**：可安装到主屏并具备离线应用壳；不支持框架 + PWA、原生打包/商店上架、推送或 API 数据离线缓存；真实 Android/iOS 设备安装为人工验收（见 [docs/engineering/pwa.md](docs/engineering/pwa.md)）。
 
 后续方向：真实连接器与 OAuth 端到端、更多 Eval 套件（build / concierge / connector）、自定义 Agent 最小形态、记忆编辑与 Watchdog 恢复、AIGC 媒体接入与对象存储、SSE 全流程回归与性能优化。
 

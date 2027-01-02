@@ -268,8 +268,20 @@ def _looks_like_file(path: str) -> bool:
 def _cache_control_for(relative: str) -> str:
     if relative == "index.html":
         return "no-store"
+    name = relative.rsplit("/", 1)[-1].lower()
+    # PWA manifests and service workers are fixed-name entry points: browsers
+    # must revalidate them so deployments and SW updates are picked up.
+    if name.endswith(".webmanifest") or name in {
+        "sw.js",
+        "sw.mjs",
+        "service-worker.js",
+        "serviceworker.js",
+    }:
+        return "no-cache"
     if relative.startswith("assets/"):
         return "public, max-age=31536000, immutable"
+    # PWA icons under icons/* keep fixed names regenerated from profile colors,
+    # so they share the short cache of other non-hashed static files.
     return "public, max-age=300"
 
 

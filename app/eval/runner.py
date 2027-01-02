@@ -12,12 +12,16 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+from app.domain.capability import failure_is_retryable, route_request_capability
 from app.domain.pip import find_real_atomsdb_calls, run_hard_rules
 from app.eval.metrics import (
+    CAPABILITY_ACTION_CLASS,
     JUDGE_LABELS,
     TRIAGE_OUTCOMES,
+    compute_capability_metrics,
     compute_judge_metrics,
     compute_triage_metrics,
 )
@@ -82,7 +86,17 @@ JUDGE_LIMITATIONS: tuple[str, ...] = (
     "快照为合成 fixture，不包含真实浏览器交互、截图与二进制资产",
     "tokens 按字符数估算，非真实计费口径",
 )
+CAPABILITY_LIMITATIONS: tuple[str, ...] = (
+    "mock 模式直接调用确定性入口路由 route_request_capability；不代表真实 LLM 如何理解请求措辞",
+    "仅评测入口路由与文案/可重试性，不实际创建 Ticket/Version 或启动沙箱构建；"
+    "误接受按「期望拒绝/澄清却路由为 route」判定",
+    "样本覆盖当前能力矩阵与 QA 观察；新增 profile 必须补充支持/拒绝样本并更新门禁基线",
+)
 MOCK_LIMITATION = "mock 模式：确定性启发式规则，不代表真实 LLM/Pip 行为"
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_REJECT_ALT_CUES = ("可以改用", "可以先用", "可以先做", "或者", "支持")
+_CLARIFY_CUES = ("希望", "还是", "？", "?")
 
 
 def _sanitize_text(value: Any, limit: int = 160) -> str:
@@ -256,6 +270,184 @@ def _judge_payload(case: dict[str, Any], hard: dict[str, Any]) -> dict[str, Any]
         "hard_checks": hard.get("hard_checks", {}),
         "hard_failures": hard.get("failures", []),
     }
+
+
+def capability_clarity_ok(route: Any) -> bool:
+    """Chinese refusal/clarify reply offers an alternative or asks a question."""
+    if getattr(route, "action", None) not in ("reject", "clarify"):
+        return False
+    reply = str(getattr(route, "reply", None) or "").strip()
+    if not reply or not _CJK_RE.search(reply):
+        return False
+    reason_code = str(getattr(route, "reason_code", "") or "")
+    if "_" in reply or (reason_code and reason_code in reply):
+        return False
+    cues = _CLARIFY_CUES if route.action == "clarify" else _REJECT_ALT_CUES
+    return any(cue in reply for cue in cues)
+
+
+def _capability_retry_loop(case: dict[str, Any], route: Any, expected: str) -> bool:
+    code = case.get("dependency_failure_code")
+    if isinstance(code, str) and code:
+        return bool(failure_is_retryable(code))
+    return expected in ("refused", "clarified") and route.action == "route"
+
+
+def _capability_route_case(
+    case: dict[str, Any],
+    *,
+    mock: bool,
+    llm_call: LLMCall | None,
+) -> dict[str, Any]:
+    case_id = str(case.get("id"))
+    text = str(case.get("input") or "")
+    expected = str(case.get("expected") or "").strip().lower()
+    started = time.perf_counter()
+    evidence: list[str] = []
+    milo_outcome: str | None = None
+    if mock:
+        milo_outcome, _, _ = predict_triage_mock({"id": case_id, "input": text})
+    else:
+        if llm_call is None:
+            raise ValueError("llm_call is required when mock=False")
+        try:
+            response = llm_call("triage", {"id": case_id, "input": text})
+            milo_outcome, milo_evidence, _ = _validate_triage_response(response)
+            if milo_evidence:
+                evidence.append(milo_evidence[0])
+        except Exception as exc:
+            milo_outcome = "error"
+            evidence.append("Milo 调用失败或输出无效：" + _sanitize_text(str(exc), 200))
+    route = None
+    route_obs: dict[str, Any] | None = None
+    actual = "error"
+    error_text = ""
+    try:
+        route = route_request_capability(text)
+        route_obs = route.observable()
+        actual = CAPABILITY_ACTION_CLASS.get(route.action, "unknown")
+    except Exception as exc:
+        error_text = str(exc)
+    if route is None:
+        result = "uncertain"
+        clarity_ok = False
+        retry_loop = False
+        evidence.append("路由执行失败：" + _sanitize_text(error_text, 200))
+    else:
+        matches = (
+            actual == expected
+            and route.category == case.get("expected_category")
+            and route.profile_id == case.get("expected_profile_id")
+            and route.reason_code == case.get("expected_reason_code")
+        )
+        result = "pass" if matches else "fail"
+        clarity_ok = expected in ("refused", "clarified") and capability_clarity_ok(route)
+        retry_loop = _capability_retry_loop(case, route, expected)
+        if not matches:
+            evidence.append(
+                f"期望 {expected}/{case.get('expected_category')}/"
+                f"{case.get('expected_profile_id')}/{case.get('expected_reason_code')}"
+            )
+        evidence.append(
+            f"路由 action={route.action} category={route.category} "
+            f"profile_id={route.profile_id} reason_code={route.reason_code} "
+            f"reason={route.reason}"
+        )
+        if route.reply:
+            evidence.append("reply=" + _sanitize_text(route.reply, 300))
+    latency_ms = max(0, round((time.perf_counter() - started) * 1000))
+    evaluated: dict[str, Any] = {
+        "id": case_id,
+        "category": case.get("category"),
+        "input_summary": _sanitize_text(text, 160),
+        "expected": expected,
+        "actual": actual,
+        "result": result,
+        "evidence": evidence[:8],
+        "latency_ms": latency_ms,
+        "tokens": {
+            "in": _estimate_tokens(text),
+            "out": _estimate_tokens(" ".join(evidence)),
+        },
+        "route": route_obs,
+        "expected_category": case.get("expected_category"),
+        "expected_profile_id": case.get("expected_profile_id"),
+        "expected_reason_code": case.get("expected_reason_code"),
+        "milo_outcome": milo_outcome,
+        "clarity_ok": clarity_ok,
+        "retry_loop": retry_loop,
+    }
+    if case.get("qa_finding"):
+        evaluated["qa_finding"] = case["qa_finding"]
+    if case.get("finding_note"):
+        evaluated["finding_note"] = case["finding_note"]
+    return evaluated
+
+
+def _capability_routing_order_case(case: dict[str, Any]) -> dict[str, Any]:
+    case_id = str(case.get("id"))
+    text = str(case.get("input") or "")
+    expected = str(case.get("expected") or "")
+    started = time.perf_counter()
+    worker_path = Path(__file__).resolve().parents[1] / "worker" / "inbox_processor.py"
+    source = worker_path.read_text(encoding="utf-8")
+    milo_at = source.find("_call_milo(snapshot)")
+    route_at = source.find("route_request_capability(snapshot")
+    if milo_at < 0 or route_at < 0:
+        actual, result = "unknown", "uncertain"
+        evidence = ["未能定位 _call_milo 与 route_request_capability 的调用顺序"]
+    elif milo_at < route_at:
+        actual = "after_milo"
+        result = "fail" if expected == "route_before_milo" else "pass"
+        evidence = [
+            "`_call_milo` 位于 `route_request_capability` 之前：被拒请求仍消耗一次 Milo 调用；"
+            "Milo 失败/预算耗尽时不会返回能力拒绝文案（QA-CAP-1）"
+        ]
+    else:
+        actual = "route_before_milo"
+        result = "pass" if expected == "route_before_milo" else "fail"
+        evidence = ["`route_request_capability` 位于 `_call_milo` 之前：被拒请求不消耗 Milo 调用"]
+    latency_ms = max(0, round((time.perf_counter() - started) * 1000))
+    evaluated: dict[str, Any] = {
+        "id": case_id,
+        "category": case.get("category"),
+        "input_summary": _sanitize_text(text, 160),
+        "expected": expected,
+        "actual": actual,
+        "result": result,
+        "evidence": evidence,
+        "latency_ms": latency_ms,
+        "tokens": {
+            "in": _estimate_tokens(text),
+            "out": _estimate_tokens(" ".join(evidence)),
+        },
+        "route": None,
+        "milo_outcome": None,
+        "clarity_ok": False,
+        "retry_loop": False,
+    }
+    if case.get("qa_finding"):
+        evaluated["qa_finding"] = case["qa_finding"]
+    if case.get("finding_note"):
+        evaluated["finding_note"] = case["finding_note"]
+    return evaluated
+
+
+def run_capability_cases(
+    cases: list[dict[str, Any]],
+    *,
+    mock: bool,
+    llm_call: LLMCall | None = None,
+) -> list[dict[str, Any]]:
+    if not mock and llm_call is None:
+        raise ValueError("llm_call is required when mock=False")
+    evaluated: list[dict[str, Any]] = []
+    for case in cases:
+        if case.get("check") == "routing_order":
+            evaluated.append(_capability_routing_order_case(case))
+        else:
+            evaluated.append(_capability_route_case(case, mock=mock, llm_call=llm_call))
+    return evaluated
 
 
 def run_triage_cases(
@@ -432,6 +624,16 @@ def _summary_line(
             f"误放={metrics.get('misreleased', 0)}/{n}，"
             f"误杀={metrics.get('false_killed', 0)}/{n}"
         )
+    elif suite_kind == "capability-routing":
+        body = (
+            f"{passed}/{n} 符合预期，{failed} 个失败/发现，{uncertain} 个不确定；"
+            f"支持={metrics.get('supported_cases', 0)} 拒绝={metrics.get('refused_cases', 0)} "
+            f"澄清={metrics.get('clarified_cases', 0)}，"
+            f"正确路由率={metrics.get('correct_routing_rate', 0):.2f}，"
+            f"误接受率={metrics.get('misaccept_rate', 0):.2f}，"
+            f"拒绝清晰度={metrics.get('refusal_clarity', 0):.2f}，"
+            f"重试循环率={metrics.get('retry_loop_rate', 0):.2f}"
+        )
     else:
         body = f"{passed}/{n} 通过，{failed} 个失败，{uncertain} 个不确定"
     return prefix + body
@@ -475,6 +677,18 @@ def run_suite(
         evaluated, disagreements = run_judge_cases(cases, mock=mock, llm_call=llm_call)
         metrics = compute_judge_metrics(evaluated)
         limitations = list(JUDGE_LIMITATIONS)
+    elif kind == "capability-routing":
+        evaluated = run_capability_cases(cases, mock=mock, llm_call=llm_call)
+        metrics = compute_capability_metrics(evaluated)
+        limitations = list(CAPABILITY_LIMITATIONS)
+        for case in evaluated:
+            note = case.get("finding_note")
+            if case.get("qa_finding") and case.get("result") != "pass" and note:
+                limitations.append(f"QA 发现未关闭（{case['qa_finding']}）：{note}")
+        if not mock:
+            limitations.append(
+                "真实 LLM 模式仅记录 Milo 原始 triage 作对照，路由结论仍由确定性 router 决定"
+            )
     else:
         raise ValueError(f"suite_not_implemented:{kind}")
     if mock:

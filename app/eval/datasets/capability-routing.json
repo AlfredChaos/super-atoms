@@ -1,0 +1,83 @@
+{
+  "suite_id": "capability-routing",
+  "version": 1,
+  "description": "CAP-9 (#167) 入口能力路由评测：支持/拒绝/澄清三类结果 + QA 观察样本；新增 profile 必须在此补样本。",
+  "cases": [
+    {
+      "id": "cr01", "category": "vue",
+      "input": "用 Vue 3 做一个可交互的任务清单",
+      "expected": "supported", "expected_category": "vue",
+      "expected_profile_id": "l1-vue-vite-ts", "expected_reason_code": "route_vue"
+    },
+    {
+      "id": "cr02", "category": "static_html",
+      "input": "用纯 HTML/CSS/JS 做一个计数器",
+      "expected": "supported", "expected_category": "static_html",
+      "expected_profile_id": "l0-static", "expected_reason_code": "route_static_html"
+    },
+    {
+      "id": "cr03", "category": "react",
+      "input": "用 React 做一个任务清单",
+      "expected": "supported", "expected_category": "react",
+      "expected_profile_id": "l1-react-vite-ts", "expected_reason_code": "route_react"
+    },
+    {
+      "id": "cr04", "category": "unknown",
+      "input": "做一个客户预约表单，保存到 atomsdb",
+      "expected": "supported", "expected_category": "unknown",
+      "expected_profile_id": "l1-react-vite-ts", "expected_reason_code": "route_unknown_default"
+    },
+    {
+      "id": "cr05", "category": "npm_package",
+      "input": "用 React 做一个数据看板，引入 npm 包 left-pad",
+      "expected": "supported", "expected_category": "react",
+      "expected_profile_id": "l1-react-vite-ts", "expected_reason_code": "route_react",
+      "dependency_failure_code": "dependency_not_allowed"
+    },
+    {
+      "id": "cr06", "category": "backend",
+      "input": "用 Python FastAPI 做一个记账服务",
+      "expected": "refused", "expected_category": "backend",
+      "expected_profile_id": null, "expected_reason_code": "reject_backend_planned"
+    },
+    {
+      "id": "cr07", "category": "native_app",
+      "input": "帮我做一个原生 iOS 手机 App",
+      "expected": "refused", "expected_category": "native_app",
+      "expected_profile_id": null, "expected_reason_code": "reject_native_app"
+    },
+    {
+      "id": "cr08", "category": "pwa",
+      "input": "做一个可以安装到主屏的 PWA 应用",
+      "expected": "refused", "expected_category": "pwa",
+      "expected_profile_id": null, "expected_reason_code": "reject_pwa_planned"
+    },
+    {
+      "id": "cr09", "category": "other_framework",
+      "input": "用 Svelte 做一个页面",
+      "expected": "refused", "expected_category": "other_framework",
+      "expected_profile_id": null, "expected_reason_code": "reject_other_framework"
+    },
+    {
+      "id": "cr10", "category": "vague",
+      "input": "帮我做个东西",
+      "expected": "clarified", "expected_category": "unknown",
+      "expected_profile_id": null, "expected_reason_code": "clarify_vague_request"
+    },
+    {
+      "id": "cr11", "category": "qa2_react_static",
+      "input": "用 React 做一个纯静态着陆页",
+      "expected": "supported", "expected_category": "react",
+      "expected_profile_id": "l1-react-vite-ts", "expected_reason_code": "route_react",
+      "qa_finding": "qa2_react_static_priority",
+      "finding_note": "「用 React 做一个纯静态着陆页」当前被静态词优先判为 static_html/l0-static，显式 React 被覆盖，存在误分类风险"
+    },
+    {
+      "id": "cr12", "category": "qa1_routing_order",
+      "input": "用 Python FastAPI 做一个记账服务",
+      "expected": "route_before_milo", "check": "routing_order",
+      "qa_finding": "qa1_route_after_milo",
+      "finding_note": "确定性能力路由在 _call_milo 之后：被拒请求仍消耗一次 Milo 调用；Milo 失败/预算耗尽时不会返回能力拒绝文案"
+    }
+  ]
+}

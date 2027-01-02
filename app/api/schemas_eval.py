@@ -42,6 +42,7 @@ class EvalCaseOut(BaseModel):
     latency_ms: int | None = None
     tokens: dict[str, int] | None = None
     category: str | None = None
+    route: dict[str, Any] | None = None
 
 
 class EvalRunOut(BaseModel):

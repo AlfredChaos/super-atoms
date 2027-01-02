@@ -99,3 +99,10 @@
 | 模糊请求 | `unknown` | `clarify` + 澄清问题 | 不创建 |
 
 对应测试：`tests/test_cap2_entry_routing.py`（路由分类、文案、可观测字段、chat/home 与项目会话、活跃工单追问、Vue 路由成功、SSR 拒绝与否定不误拒、否定 Vue 不选 Vue starter 且 `ensure_draft_version` 的 `pipeline.profile_id` 保持 React、不建版本/不进入修复、可重试性、`Ticket.mandate.error.retryable`、`POST /api/tickets/{id}/retry` 409 与 `retry_card_action`、`_record_route_profile` 回写、活跃工单追问切换 profile/跨 profile baseline 替换、不支持栈不改工单）与 `tests/test_cap_vue_profile.py`（Vue profile/starter/Pip/提示词、否定 Vue 不选 Vue starter）以及 `frontend/src/test/chat.test.tsx` / `frontend/src/test/console-eval-helpers.test.ts`（能力不匹配失败不显示重试、错误码只显示一次、工单重试读 `mandate.error.retryable`）。
+
+## 5. 能力路由 Eval（CAP-9 / #167）
+
+- 套件：`capability-routing`（`app/eval/datasets/capability-routing.json`），mock 可运行：`uv run python -m app.eval --suites capability-routing --mock`；基线记录见 [`../eval-report.md`](../eval-report.md) §9。
+- 输出字段对齐 CAP-2 `route_request_capability` 的 `action` / `category` / `profile_id` / `reason_code` / `reason`（`cases[].route` 可观测）；报告区分 `supported` / `refused` / `clarified` 三类结果；门禁为 `correct_routing_rate`、`misaccept_rate`（必须为 0）、`refusal_clarity`、`retry_loop_rate`。
+- 2027-01-02 基线记录两项未关闭 QA 发现（未改业务路由逻辑）：React+纯静态被归类为 `static_html`（`cr11`）；确定性路由位于 `_call_milo` 之后（`cr12`）。修复后对应用例应转 pass，并收紧 `correct_routing_rate` 阈值至 1.0。
+- **新增 profile 时必须补样本**：在 `app/eval/datasets/capability-routing.json` 增加支持样本（期望 profile/原因码）及必要拒绝/澄清样本，重跑套件并更新基线。

@@ -35,12 +35,12 @@
 
 ```bash
 cd builder_sandbox
-npm test                                       # 一条命令验收（约 70–140s，92 项用例）：缺依赖/缓存时自动准备，测试本身离线
+npm test                                       # 一条命令验收（约 70–140s，96 项用例）：缺依赖/缓存时自动准备，测试本身离线
 npm run start                                  # 启动服务，默认 0.0.0.0:8080
 curl -s http://127.0.0.1:8080/healthz
 ```
 
-`npm test` 先跑 `scripts/ensure-test-env.mjs`：`node_modules` 缺失时执行 `npm ci`；`.cache/npm-cache` 缺失或 `.warm-manifest.json` 与当前 profiles 不一致时自动运行 `warm-cache.mjs`（首次联网，约 54s / 302 MB；也可用 `SANDBOX_NPM_CACHE_SEED=<已预热缓存目录>` 离线复制）。缓存已存在时直接跑离线验收；测试阶段只使用 `npm install --offline`，不访问外网。原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。`npm run warm-cache` 仍可单独刷新缓存与 `fixtures/warm/<profile-id>/package-lock.json`。
+`npm test` 先跑 `scripts/ensure-test-env.mjs`：`node_modules` 缺失时执行 `npm ci`；`.cache/npm-cache` 缺失或 `.warm-manifest.json` 与当前 profiles 不一致时自动运行 `warm-cache.mjs`（首次联网，约 54s / 302 MB；也可用 `SANDBOX_NPM_CACHE_SEED=<已预热缓存目录>` 离线复制）。缓存已存在时直接跑离线验收；测试阶段只使用 `npm install --offline`，不访问外网。测试运行在 `SANDBOX_TMP_ROOT` 下创建独立的 `run-*` 临时根并在结束时删除，`cleanup_temp_dirs` 只检查本次运行目录，不会扫描或删除其他 worktree/进程的 `build-*`/`warm-*`（#177）。原始结果写到 `.tmp/test-results.json`（gitignored），失败时退出码非 0。`npm run warm-cache` 仍可单独刷新缓存与 `fixtures/warm/<profile-id>/package-lock.json`。
 
 ## Profile 配置（ADR-0021，CAP-3 / CAP-4 / CAP-5）
 

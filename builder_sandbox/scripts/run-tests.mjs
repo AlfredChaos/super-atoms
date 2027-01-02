@@ -35,6 +35,7 @@ import {
 } from '../lib/profile.js';
 
 const config = resolveConfig();
+const baseTmpRoot = config.tmpRoot;
 const EVIDENCE_DIR = path.join(SERVICE_ROOT, '.tmp');
 const EXACT_SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 
@@ -95,6 +96,14 @@ function dirSize(dir) {
     }
   }
   return total;
+}
+
+function listTempDirs(tmpRoot) {
+  return fs.readdirSync(tmpRoot).filter((name) => name.startsWith('build-') || name.startsWith('warm-'));
+}
+
+async function removeTempRoot(tmpRoot) {
+  await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }
 
 function loadStarterFiles() {
@@ -345,6 +354,7 @@ function assertStructuredError(res, { httpStatus, code, requestId }) {
 function assertNoPathLeak(body, label) {
   const serialized = JSON.stringify(body);
   assert(!serialized.includes(config.tmpRoot), `${label}: response leaks sandbox tmp path`);
+  assert(!serialized.includes(baseTmpRoot), `${label}: response leaks sandbox tmp root path`);
   assert(!serialized.includes(config.npmCacheDir), `${label}: response leaks npm cache path`);
   assert(!serialized.includes(SERVICE_ROOT), `${label}: response leaks service root path`);
   assert(!serialized.includes('npm_config_'), `${label}: response leaks environment variable names`);
@@ -681,10 +691,25 @@ async function main() {
   if (!fs.existsSync(path.join(config.npmCacheDir, '_cacache'))) {
     throw new Error(`offline npm cache missing at ${config.npmCacheDir}; run "npm run warm-cache" once with network access`);
   }
-  await fsp.mkdir(config.tmpRoot, { recursive: true, mode: 0o700 });
+  await fsp.mkdir(baseTmpRoot, { recursive: true, mode: 0o700 });
+  // Isolate each test run from sibling worktrees/processes (e.g. warm-cache):
+  // build-*/warm-* dirs created by this run live under its own run-* root, so
+  // leftover scans never observe or delete foreign temp dirs (#177).
+  const runTmpRoot = await fsp.mkdtemp(path.join(baseTmpRoot, 'run-'));
+  config.tmpRoot = runTmpRoot;
+  const foreignTmpDirs = [];
+  try {
+    await runSuite(foreignTmpDirs);
+  } finally {
+    await removeTempRoot(runTmpRoot);
+    for (const dir of foreignTmpDirs) await removeTempRoot(dir);
+  }
+}
+
+async function runSuite(foreignTmpDirs) {
   await fsp.mkdir(EVIDENCE_DIR, { recursive: true });
 
-  const server = createSandboxServer();
+  const server = createSandboxServer(config);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
@@ -1926,7 +1951,7 @@ export default defineConfig({
     });
 
     await runCase('limits_exceeded_request_body', async () => {
-      const smallServer = createSandboxServer({ maxBodyBytes: 1024 * 1024 });
+      const smallServer = createSandboxServer({ ...config, maxBodyBytes: 1024 * 1024 });
       await new Promise((resolve, reject) => {
         smallServer.once('error', reject);
         smallServer.listen(0, '127.0.0.1', resolve);
@@ -2280,7 +2305,7 @@ export default defineConfig({ plugins: [react(), slowBuild] })
     });
 
     await runCase('concurrency_limit_returns_503', async () => {
-      const limited = createSandboxServer({ maxConcurrency: 1 });
+      const limited = createSandboxServer({ ...config, maxConcurrency: 1 });
       await new Promise((resolve, reject) => {
         limited.once('error', reject);
         limited.listen(0, '127.0.0.1', resolve);
@@ -2389,12 +2414,52 @@ export default defineConfig({ plugins: [react(), slow] })
     await new Promise((resolve) => server.close(resolve));
   }
 
-  const leftover = fs
-    .readdirSync(config.tmpRoot)
-    .filter((name) => name.startsWith('build-') || name.startsWith('warm-'));
+  await runCase('concurrent_worktree_tmp_dirs_isolated', async () => {
+    // #177: another worktree/process (e.g. a concurrent warm-cache) can own
+    // warm-*/build-* dirs directly in SANDBOX_TMP_ROOT. This run must neither
+    // list them as its leftovers nor delete them when cleaning its own root.
+    const foreignWarm = await fsp.mkdtemp(path.join(baseTmpRoot, 'warm-'));
+    foreignTmpDirs.push(foreignWarm);
+    const foreignBuild = await fsp.mkdtemp(path.join(baseTmpRoot, 'build-'));
+    foreignTmpDirs.push(foreignBuild);
+    await fsp.writeFile(path.join(foreignWarm, 'in-use.txt'), 'warm-cache from another worktree');
+    await fsp.writeFile(path.join(foreignBuild, 'in-use.txt'), 'build from another process');
+    assert(config.tmpRoot !== baseTmpRoot, 'test run tmp root must be isolated from SANDBOX_TMP_ROOT', {
+      runTmpRoot: config.tmpRoot,
+      baseTmpRoot,
+    });
+    const ownDirs = listTempDirs(config.tmpRoot);
+    const foreignNames = new Set(foreignTmpDirs.map((dir) => path.basename(dir)));
+    assert(
+      ownDirs.every((name) => !foreignNames.has(name)),
+      'foreign tmp dirs must not be listed in this run tmp root',
+      ownDirs,
+    );
+    const probeRunRoot = await fsp.mkdtemp(path.join(baseTmpRoot, 'run-'));
+    try {
+      await fsp.mkdir(path.join(probeRunRoot, 'build-probe'));
+      await removeTempRoot(probeRunRoot);
+      assert(!fs.existsSync(probeRunRoot), 'cleaning an isolated run root must remove that root');
+    } finally {
+      await removeTempRoot(probeRunRoot);
+    }
+    for (const dir of foreignTmpDirs) {
+      assert(fs.existsSync(path.join(dir, 'in-use.txt')), 'foreign tmp dir must be preserved', dir);
+    }
+    return {
+      summary: `isolated ${path.basename(config.tmpRoot)}; ${foreignTmpDirs.length} foreign dirs ignored and preserved`,
+    };
+  });
+
+  const leftover = listTempDirs(config.tmpRoot);
   await runCase('cleanup_temp_dirs', async () => {
     assert(leftover.length === 0, 'temp dirs not cleaned up', leftover);
-    return { summary: `no build-*/warm-* dirs left in ${config.tmpRoot}` };
+    for (const dir of foreignTmpDirs) {
+      assert(fs.existsSync(path.join(dir, 'in-use.txt')), 'cleanup must not delete foreign tmp dir', dir);
+    }
+    return {
+      summary: `no build-*/warm-* dirs left in ${config.tmpRoot}; ${foreignTmpDirs.length} foreign dirs preserved`,
+    };
   });
 
   const envInfo = {

@@ -54,6 +54,7 @@ from app.domain.profile import (
     dependency_policies,
     get_profile,
 )
+from app.domain.quotas import lock_owner_quota
 from app.domain.serialize import message_dict
 from app.domain.tickets import (
     TERMINAL_TICKET_STAGES,
@@ -180,11 +181,28 @@ def _set_active_run(
     session.flush()
 
 
+def _lock_project_and_owner(session: Session, project_id: uuid.UUID) -> None:
+    """Global order: project advisory -> owner quota advisory, before any rows."""
+    lock_project(session, project_id)
+    with session.no_autoflush:
+        owner_hash = session.scalar(
+            select(Project.owner_token_hash).where(Project.id == project_id)
+        )
+    if owner_hash is not None:
+        lock_owner_quota(session, owner_hash)
+
+
 def _lock_scope(session: Session, ticket: Ticket) -> None:
+    """Global order: conversation -> project -> owner advisory, before row locks.
+
+    Attempt/drain transactions write project_events (FK KEY SHARE on projects)
+    and later call ensure_draft_version/publish which take the project and
+    owner advisory locks; acquire them up front so no row lock/FK is held
+    before the advisory locks.
+    """
     if ticket.conversation_id is not None:
         lock_conversation(session, ticket.conversation_id)
-    else:
-        lock_project(session, ticket.project_id)
+    _lock_project_and_owner(session, ticket.project_id)
 
 
 def _enqueue_auto_name(project_id: Any, conversation_id: Any) -> None:
@@ -1434,8 +1452,7 @@ def resume_requirement(request_id_str: str) -> str:
         if pre_ticket is not None:
             if pre_ticket.conversation_id is not None:
                 lock_conversation(session, pre_ticket.conversation_id)
-            else:
-                lock_project(session, pre_ticket.project_id)
+            _lock_project_and_owner(session, pre_ticket.project_id)
         request = session.scalar(
             select(Request)
             .where(Request.id == request_uuid)

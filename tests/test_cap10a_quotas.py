@@ -486,14 +486,15 @@ def test_set_default_project_vs_upload_no_deadlock(
     owner_locked, project_locked = threading.Event(), threading.Event()
     errors: list[Exception] = []
     refs: dict[str, threading.Thread | None] = {"setter": None, "uploader": None}
-    real_lock_owner = workspace.lock_owner
+    real_lock_owner_quota = workspace.lock_owner_quota
 
-    def wrapped_lock_owner(session, token_hash: str):
-        owner = real_lock_owner(session, token_hash)
+    def wrapped_lock_owner_quota(session, token_hash: str):
         if threading.current_thread() is refs["setter"]:
+            real_lock_owner_quota(session, token_hash)
             owner_locked.set()
             assert project_locked.wait(5)
-        return owner
+            return
+        real_lock_owner_quota(session, token_hash)
 
     real_lock_project_quota = quotas.lock_project_quota
 
@@ -532,7 +533,7 @@ def test_set_default_project_vs_upload_no_deadlock(
         finally:
             session.close()
 
-    monkeypatch.setattr(workspace, "lock_owner", wrapped_lock_owner)
+    monkeypatch.setattr(workspace, "lock_owner_quota", wrapped_lock_owner_quota)
     monkeypatch.setattr(quotas, "lock_project_quota", wrapped_lock_project_quota)
     setter_thread = threading.Thread(target=setter)
     uploader_thread = threading.Thread(target=uploader)
@@ -1190,3 +1191,289 @@ def test_set_default_publish_restore_three_way_no_deadlock(
         "SELECT published_version_id::text FROM projects WHERE id = %s",
         (p3,),
     )[0][0] == v3
+
+
+@pytest.mark.parametrize("action", ["restore", "manual_edit"])
+@pytest.mark.parametrize("target", ["set_default", "create_project"])
+def test_idempotent_version_write_vs_owner_write_no_deadlock(
+    provider_configured: str,
+    monkeypatch: pytest.MonkeyPatch,
+    no_enqueue: None,
+    action: str,
+    target: str,
+) -> None:
+    """New Idempotency-Key inserts after owner advisory; target must not lock owners row first."""
+    import time
+
+    from app.api import versions as versions_api
+    from app.api.schemas import EditVersionFileRequest, RestoreVersionRequest
+    from app.core.db import get_session_factory
+    from app.domain import workspace
+    from app.domain.models import Project
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        pid = setup["project_id"]
+        cid = setup["conversation_id"]
+        source_id = setup["source_id"]
+    owner_hash = str(
+        query(
+            provider_configured,
+            "SELECT owner_token_hash FROM projects WHERE id = %s",
+            (pid,),
+        )[0][0]
+    )
+    monkeypatch.setattr(versions_api, "_enqueue_manual_edit_version", lambda *_, **__: None)
+
+    holding_owner_advisory = threading.Event()
+    target_started = threading.Event()
+    errors: list[Exception] = []
+    completed: dict[str, object] = {}
+    real_save = versions_api.save_idempotent_response
+
+    def wrapped_save(session, idempotency, **kwargs):
+        # Restore/manual-edit now hold project -> owner advisory in this
+        # transaction. Start the competing owner write while paused here; the
+        # target reaches its blocking point before the idempotency FK insert.
+        holding_owner_advisory.set()
+        assert target_started.wait(10)
+        time.sleep(0.5)
+        return real_save(session, idempotency, **kwargs)
+
+    monkeypatch.setattr(versions_api, "save_idempotent_response", wrapped_save)
+
+    def action_worker() -> None:
+        session = get_session_factory()()
+        try:
+            key = f"idem-{action}-{target}-{uuid.uuid4().hex}"
+            if action == "restore":
+                completed[action] = versions_api.restore_version_endpoint(
+                    pid,
+                    source_id,
+                    RestoreVersionRequest(conversation_id=cid),
+                    owner_token_hash=owner_hash,
+                    session=session,
+                    idempotency_key=key,
+                )
+            else:
+                completed[action] = versions_api.put_version_file(
+                    source_id,
+                    "src/App.tsx",
+                    EditVersionFileRequest(content=EDITED_APP_TSX),
+                    owner_token_hash=owner_hash,
+                    session=session,
+                    idempotency_key=key,
+                )
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    def target_worker() -> None:
+        session = get_session_factory()()
+        try:
+            target_started.set()
+            if target == "set_default":
+                project = session.get(Project, uuid.UUID(pid))
+                workspace.set_default_project(session, owner_hash, project)
+            else:
+                workspace.create_project(
+                    session,
+                    owner_hash,
+                    name=f"并发新项目-{uuid.uuid4().hex[:6]}",
+                    description="",
+                    priority="P1",
+                    tags=[],
+                )
+            session.commit()
+            completed[target] = True
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    action_thread = threading.Thread(target=action_worker)
+    target_thread = threading.Thread(target=target_worker)
+    try:
+        action_thread.start()
+        assert holding_owner_advisory.wait(15)
+        target_thread.start()
+        action_thread.join(25)
+        target_thread.join(25)
+    finally:
+        for thread in (action_thread, target_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not action_thread.is_alive() and not target_thread.is_alive()
+    assert errors == []
+    assert {action, target} <= set(completed)
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM versions WHERE project_id = %s",
+        (pid,),
+    )[0][0] == 2
+    assert query(
+        provider_configured,
+        "SELECT count(*) FROM idempotency_keys WHERE owner_token_hash = %s",
+        (owner_hash,),
+    )[0][0] == 1
+    if target == "set_default":
+        assert query(
+            provider_configured,
+            "SELECT id::text FROM projects WHERE id = %s AND is_default",
+            (pid,),
+        )[0][0] == pid
+
+
+def test_followup_drain_vs_publish_no_deadlock(
+    provider_configured: str, monkeypatch: pytest.MonkeyPatch, no_enqueue: None
+) -> None:
+    """Follow-up drain must take project/owner advisory before project_events FK write."""
+    import time
+
+    from app.core.config import get_settings
+    from app.core.db import get_session_factory
+    from app.core.errors import AppError
+    from app.domain import publishing as publishing_domain
+    from app.domain.models import Assignment, Message, Project, Ticket
+    from app.worker import attempt
+
+    with TestClient(create_app()) as client:
+        setup = _setup_project(client, provider_configured)
+        pid = setup["project_id"]
+        cid = setup["conversation_id"]
+        source_id = setup["source_id"]
+    execute(
+        provider_configured,
+        "UPDATE projects SET published_version_id = NULL, slug = NULL WHERE id = %s",
+        (pid,),
+    )
+    session = get_session_factory()()
+    try:
+        follow_message = Message(
+            id=uuid.uuid4(),
+            project_id=uuid.UUID(pid),
+            conversation_id=uuid.UUID(cid),
+            role="user",
+            status="queued",
+            queue_order=1,
+            content="补充一个页脚",
+        )
+        ticket = Ticket(
+            id=uuid.uuid4(),
+            project_id=uuid.UUID(pid),
+            source_type="chat",
+            conversation_id=uuid.UUID(cid),
+            title="追问并发 ticket",
+            stage="working",
+            mandate={
+                "goal": "做一个页面",
+                "message_id": str(follow_message.id),
+                "runtime": {"session_id": "sess_followup"},
+                "follow_ups": [
+                    {
+                        "message_id": str(follow_message.id),
+                        "queue_order": 1,
+                        "status": "queued",
+                        "content": "补充一个页脚",
+                        "created_at": "2027-01-01T00:00:00+00:00",
+                    }
+                ],
+            },
+        )
+        session.add_all([follow_message, ticket])
+        session.flush()
+        assignment = Assignment(
+            id=uuid.uuid4(),
+            project_id=uuid.UUID(pid),
+            ticket_id=ticket.id,
+            worker="nova",
+            status="running",
+            attempt=1,
+            run_id="run_followup_race",
+            session_id="sess_followup",
+        )
+        session.add(assignment)
+        session.commit()
+        ticket_uuid = ticket.id
+        assignment_uuid = assignment.id
+    finally:
+        session.close()
+
+    followup_at_draft = threading.Event()
+    release_followup = threading.Event()
+    publish_started = threading.Event()
+    errors: list[Exception] = []
+    completed: dict[str, object] = {}
+    real_ensure_draft = attempt.ensure_draft_version
+
+    def wrapped_ensure_draft(session, **kwargs):
+        followup_at_draft.set()
+        assert release_followup.wait(10)
+        # On the fixed head this runs after publish released the advisories;
+        # abort right after the real draft creation so no runtime is needed.
+        real_ensure_draft(session, **kwargs)
+        raise AppError("test_stop", "stop after draft", status_code=409)
+
+    monkeypatch.setattr(attempt, "ensure_draft_version", wrapped_ensure_draft)
+
+    def followup_worker() -> None:
+        try:
+            completed["followup"] = attempt._drain_followups_and_finalize(
+                None, ticket_id=ticket_uuid, assignment_id=assignment_uuid
+            )
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            errors.append(exc)
+
+    def publish_worker() -> None:
+        session = get_session_factory()()
+        try:
+            publish_started.set()
+            project = session.get(Project, uuid.UUID(pid))
+            completed["publish"] = publishing_domain.publish_project(
+                session,
+                project,
+                version_id=source_id,
+                entry_route="/",
+                slug=None,
+                settings=get_settings(),
+            )
+            session.commit()
+        except Exception as exc:  # pragma: no cover - deadlock failure path
+            session.rollback()
+            errors.append(exc)
+        finally:
+            session.close()
+
+    followup_thread = threading.Thread(target=followup_worker)
+    publish_thread = threading.Thread(target=publish_worker)
+    try:
+        followup_thread.start()
+        assert followup_at_draft.wait(15)
+        publish_thread.start()
+        assert publish_started.wait(10)
+        # Old head: follow-up already inserted project_events (FK KEY SHARE on
+        # projects) and paused before ensure_draft_version; publish acquires
+        # project advisory and blocks on projects FOR UPDATE. New head:
+        # follow-up holds project + owner advisory, publish blocks on the
+        # advisory before touching any row.
+        time.sleep(0.5)
+        release_followup.set()
+        followup_thread.join(25)
+        publish_thread.join(25)
+    finally:
+        release_followup.set()
+        for thread in (followup_thread, publish_thread):
+            if thread.is_alive():
+                thread.join(5)
+    assert not followup_thread.is_alive() and not publish_thread.is_alive()
+    assert errors == []
+    assert completed.get("followup") == "failed"
+    assert "publish" in completed
+    assert query(
+        provider_configured,
+        "SELECT published_version_id::text FROM projects WHERE id = %s",
+        (pid,),
+    )[0][0] == source_id

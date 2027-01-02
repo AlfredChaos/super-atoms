@@ -52,6 +52,8 @@ def demo_shared_owner_token_hash(settings: Settings) -> str:
 
 
 def lock_owner(session: Session, owner_token_hash: str) -> Owner | None:
+    """Lock the owners row after the owner quota advisory (global order)."""
+    lock_owner_quota(session, owner_token_hash)
     return session.scalar(
         select(Owner).where(Owner.token_hash == owner_token_hash).with_for_update()
     )
@@ -247,7 +249,10 @@ def create_project(
     priority: str,
     tags: list[str],
 ) -> Project:
-    lock_owner(session, owner_token_hash)
+    # Owner advisory first: no owners row lock here (parent-row KEY SHARE from
+    # restore/manual-edit idempotency inserts must not block or cycle). The
+    # advisory serializes project count/key allocation and all owner quota writes.
+    lock_owner_quota(session, owner_token_hash)
     ensure_project_quota(session, owner_token_hash)
     project_name = (name or "").strip()
     if not project_name:
@@ -297,12 +302,13 @@ def get_project_for_owner(session: Session, owner_token_hash: str, project_id: s
 
 
 def set_default_project(session: Session, owner_token_hash: str, project: Project) -> Project:
-    lock_owner(session, owner_token_hash)
+    # Global order: owner advisory before multi-row projects updates. Do not
+    # lock the owners row here: restore/manual-edit hold the same advisory and
+    # insert idempotency_keys (FK => KEY SHARE on owners), which must not wait
+    # behind a transaction that is itself waiting for this advisory.
+    lock_owner_quota(session, owner_token_hash)
     if project.is_default:
         return project
-    # Global quota lock order: owner advisory before multi-row project updates;
-    # prevents cycles with publish/restore/manual-edit which hold it before rows.
-    lock_owner_quota(session, owner_token_hash)
     session.execute(
         update(Project)
         .where(

@@ -71,8 +71,9 @@ def lock_owner_quota(session: Session, owner_token_hash: str) -> None:
     """Serialize owner quota writes across projects (advisory, never ``owners`` row).
 
     Lock order: after the project advisory lock (when used) and before any
-    ``projects`` row lock or project-child write/FK check. Write paths that
-    will call ``check_storage_quota``/``ensure_*_quota`` must take this lock
+    ``owners``/``projects`` row lock, owner-FK child write/FK check
+    (idempotency_keys/projects/tickets), or project-child write. Write paths
+    that call ``check_storage_quota``/``ensure_*_quota`` must take this lock
     before row locks so no transaction holds a row while waiting for it.
     """
     lock_quota_owner(session, owner_token_hash)

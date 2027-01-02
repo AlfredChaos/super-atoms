@@ -7,10 +7,12 @@ Lock keys are namespaced 61-bit values:
 - quota owner serialization (CAP-10a): namespace ``0`` (namespace ``4`` stays reserved)
 
 Global advisory order (never invert): idempotency -> conversation -> project ->
-quota owner. On quota write paths the owner advisory lock must be acquired
-before any ``projects`` row lock or project-child write/FK check; row locks
-(conversation -> version -> project) happen only after the needed advisory
-locks are held. See docs/engineering/limits.md §9.
+quota owner. On paths that wait for the owner advisory, no row lock and no
+owner-FK child write/FK check (projects, idempotency_keys, tickets, ...) may
+happen first; ``owners`` row locks also take the owner advisory before
+``owners FOR UPDATE`` (create_project/set_default_project use the advisory
+without locking the ``owners`` row). Row locks then follow the consistent
+conversation -> version -> project order. See docs/engineering/limits.md §9.
 """
 
 from __future__ import annotations
@@ -74,7 +76,7 @@ def lock_quota_owner(session: Session, owner_token_hash: str) -> None:
     """Serialize owner-scoped quota writes across projects.
 
     Must be acquired after the project advisory lock (when used) and before
-    any ``projects`` row lock or project-child write/FK check; never take it
-    after locking rows.
+    any ``owners``/``projects`` row lock or owner-FK/project-child write/FK
+    check; never take it after locking rows.
     """
     _acquire(session, quota_owner_lock_key(owner_token_hash))

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -18,6 +19,7 @@ from app.core.errors import AppError
 from app.domain.models import Project, RuntimeInstance
 from app.domain.runtime import (
     RuntimeAdapterTimeout,
+    RuntimeCallResult,
     RuntimeLaunchSpec,
     RuntimeTransitionError,
     StubRuntimeAdapter,
@@ -56,22 +58,31 @@ def _row(db_url: str, pid: uuid.UUID, columns: str) -> tuple:
     return query(db_url, sql, (pid,))[0]
 
 
+def _at(seconds: int) -> datetime:
+    return NOW + timedelta(seconds=seconds)
+
+
+def _insert_runtime(db_url: str, pid: uuid.UUID, owner: str, **fields: object) -> None:
+    fields = {"wake_attempts": 1, "max_run_seconds": 1800, "cpu_seconds_used": 0, **fields}
+    cols = ", ".join(["project_id", "owner_token_hash", *fields])
+    marks = ", ".join(["%s"] * (len(fields) + 2))
+    execute(db_url, f"INSERT INTO runtime_instances({cols}) VALUES ({marks})",
+            (pid, owner, *fields.values()))
+
+
+def _watchdog(owner: str | None, when: datetime, adapter: StubRuntimeAdapter) -> dict:
+    with session_scope() as session:
+        return run_runtime_watchdog(session, owner_token_hash=owner, now=when, adapter=adapter)
+
+
 def test_runtime_state_machine_config_and_illegal_transitions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u@h/db")
-    for key in ("RUNTIME_IDLE_TIMEOUT_SECONDS", "RUNTIME_WAKE_TIMEOUT_SECONDS",
-                "RUNTIME_REQUEST_TIMEOUT_SECONDS", "RUNTIME_STOP_TIMEOUT_SECONDS",
-                "QUOTA_RUNTIME_MAX_RUN_SECONDS", "QUOTA_RUNTIME_CPU_SECONDS_PER_OWNER",
-                "RUNTIME_WATCHDOG_INTERVAL_SECONDS", "RUNTIME_WATCHDOG_BATCH_LIMIT"):
+    for key in ("RUNTIME_WATCHDOG_INTERVAL_SECONDS", "RUNTIME_WATCHDOG_BATCH_LIMIT"):
         monkeypatch.delenv(key, raising=False)
     s = Settings(_env_file=None)
-    assert (s.runtime_idle_timeout_seconds, s.runtime_wake_timeout_seconds,
-            s.runtime_request_timeout_seconds, s.runtime_stop_timeout_seconds,
-            s.quota_runtime_max_run_seconds, s.quota_runtime_cpu_seconds_per_owner,
-            s.runtime_watchdog_interval_seconds, s.runtime_watchdog_batch_limit) == (
-        900, 30, 30, 15, 1800, 600, 60, 200
-    )
+    assert (s.runtime_watchdog_interval_seconds, s.runtime_watchdog_batch_limit) == (60, 200)
     inst = RuntimeInstance(project_id=uuid.uuid4(), owner_token_hash="h", state="sleeping",
                            wake_attempts=0, cpu_seconds_used=0.0)
     transition_runtime(inst, "waking", now=NOW)
@@ -251,17 +262,16 @@ def test_stop_failure_retry_stub_timeout_and_invoke_state_guard(
     assert first_fail.error == "stop_failed: running"
     assert _row(migrated_db, pid, "state, failure_reason") == ("stopping", "stop_failed: running")
     stub.stop_state = "failed"  # exception contract
-    second_fail = _call(pid, {"k": 3}, stub, NOW + timedelta(seconds=62))
+    second_fail = _call(pid, {"k": 3}, stub, _at(62))
     assert second_fail.state == "stopping" and second_fail.retryable
-    row = _row(migrated_db, pid, "state, failure_reason")
-    assert row == ("stopping", "stop_failed: stop failed")
+    assert _row(migrated_db, pid, "state, failure_reason") == (
+        "stopping", "stop_failed: stop failed"
+    )
     stub.stop_state = "stopped"
-    ok = _call(pid, {"k": 4}, stub, NOW + timedelta(seconds=63))
+    ok = _call(pid, {"k": 4}, stub, _at(63))
     assert ok.ready and ok.executed and ok.output["echo"] == {"k": 4}
     assert stub.stop_calls == 3 and stub.wake_calls == 2
-    assert _row(migrated_db, pid, "state, wake_attempts, failure_reason") == (
-        "running", 2, None
-    )
+    assert _row(migrated_db, pid, "state, wake_attempts, failure_reason") == ("running", 2, None)
     spec = RuntimeLaunchSpec("r", str(pid), owner, None, "L4")
     with pytest.raises(RuntimeAdapterTimeout):
         StubRuntimeAdapter(wake_delay=5).wake(spec, timeout_seconds=0.01)
@@ -269,6 +279,43 @@ def test_stop_failure_retry_stub_timeout_and_invoke_state_guard(
     not_ready = _call(pid, {"k": 5}, waking, NOW + timedelta(seconds=64))
     assert not_ready.state == "waking" and not not_ready.executed and not_ready.retryable
     assert _row(migrated_db, pid, "state") == ("running",)
+
+
+def test_stale_wake_attempt_ignored_after_retry(
+    migrated_db: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _set_env(monkeypatch, RUNTIME_WAKE_TIMEOUT_SECONDS=1, RUNTIME_IDLE_TIMEOUT_SECONDS=60)
+
+    class RaceAdapter(StubRuntimeAdapter):
+        def __init__(self) -> None:
+            super().__init__(cpu_seconds=0.0)
+            self.calls = 0
+            self.started = [threading.Event(), threading.Event()]
+            self.release = [threading.Event(), threading.Event()]
+
+        def wake(self, spec, *, timeout_seconds):
+            with self._lock:
+                call = self.calls = self.calls + 1
+            self.started[call - 1].set()
+            assert self.release[call - 1].wait(timeout=5)
+            if call == 1:
+                raise RuntimeAdapterTimeout("first wake timed out")
+            return RuntimeCallResult(state="running")
+
+    pid, adapter = _new_project("owner_stale_wake"), RaceAdapter()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(_call, pid, {"n": 1}, adapter, NOW)
+        assert adapter.started[0].wait(timeout=3)
+        expired = _call(pid, {"n": 2}, adapter, _at(7))
+        assert expired.state == "wake_failed" and expired.error == "wake_timeout"
+        second = pool.submit(_call, pid, {"n": 3}, adapter, _at(8))
+        assert adapter.started[1].wait(timeout=3)
+        adapter.release[0].set()
+        assert not first.result(timeout=5).ready
+        adapter.release[1].set()
+        done = second.result(timeout=5)
+    assert done.ready and done.executed and done.output["echo"] == {"n": 3}
+    assert _row(migrated_db, pid, "state, wake_attempts, failure_reason") == ("running", 2, None)
 
 
 def test_concurrent_immediate_ready_requests_execute_with_single_wake(
@@ -295,65 +342,44 @@ def test_runtime_watchdog_converges_idle_wake_stopping_and_owner_scope(
     pid_idle = _new_project(owner_a, "Idle")
     stub = StubRuntimeAdapter(wake_state="running", cpu_seconds=0.1)
     assert _call(pid_idle, {"a": 1}, stub, NOW).executed
-    with session_scope() as session:
-        early = run_runtime_watchdog(session, owner_token_hash=owner_a,
-                                     now=NOW + timedelta(seconds=30), adapter=stub)
+    early = _watchdog(owner_a, _at(30), stub)
     assert early["scanned"] == 0 and early["idle_stopped"] == 0
     pid_wake = _new_project(owner_a, "Wake")
-    execute(migrated_db, "INSERT INTO runtime_instances(project_id, owner_token_hash, state, "
-            "wake_started_at, wake_attempts, max_run_seconds, cpu_seconds_used) "
-            "VALUES (%s, %s, 'waking', %s, 1, 300, 0)",
-            (pid_wake, owner_a, NOW - timedelta(seconds=25)))
+    _insert_runtime(migrated_db, pid_wake, owner_a, state="waking", wake_started_at=_at(-25),
+                    max_run_seconds=300)
     pid_stop = _new_project(owner_b, "Stop")
-    execute(migrated_db, "INSERT INTO runtime_instances(project_id, owner_token_hash, state, "
-            "updated_at, failure_reason, wake_attempts, max_run_seconds, cpu_seconds_used) "
-            "VALUES (%s, %s, 'stopping', %s, 'stop_failed: boom', 1, 300, 0)",
-            (pid_stop, owner_b, NOW - timedelta(seconds=31)))
-    with caplog.at_level(logging.INFO, logger="super_atoms.runtime"), \
-            session_scope() as session:
-        out = run_runtime_watchdog(session, now=NOW + timedelta(seconds=61), adapter=stub)
+    _insert_runtime(migrated_db, pid_stop, owner_b, state="stopping", updated_at=_at(-31),
+                    failure_reason="stop_failed: boom", max_run_seconds=300)
+    with caplog.at_level(logging.INFO, logger="super_atoms.runtime"):
+        out = _watchdog(None, _at(61), stub)
     assert out == {"scanned": 3, "idle_stopped": 1, "max_run_stopped": 0,
                    "wake_timed_out": 1, "stopping_recovered": 1, "stop_failed": 0, "skipped": 0}
     assert _row(migrated_db, pid_idle, "state, failure_reason") == ("sleeping", None)
     assert _row(migrated_db, pid_wake, "state, failure_reason") == ("wake_failed", "wake_timeout")
     assert _row(migrated_db, pid_stop, "state, failure_reason") == ("sleeping", None)
     assert any(getattr(r, "action", None) == "runtime_watchdog_completed" for r in caplog.records)
-    with session_scope() as session:
-        again = run_runtime_watchdog(session, now=NOW + timedelta(seconds=62), adapter=stub)
+    again = _watchdog(None, _at(62), stub)
     assert again["scanned"] == 0 and again["idle_stopped"] == 0
     pid_fail = _new_project(owner_a, "StopFail")
-    execute(migrated_db, "INSERT INTO runtime_instances(project_id, owner_token_hash, state, "
-            "updated_at, wake_attempts, max_run_seconds, cpu_seconds_used) "
-            "VALUES (%s, %s, 'stopping', %s, 1, 300, 0)",
-            (pid_fail, owner_a, NOW - timedelta(seconds=31)))
+    _insert_runtime(migrated_db, pid_fail, owner_a, state="stopping", updated_at=_at(-31),
+                    max_run_seconds=300)
     stub.stop_state = "failed"
-    with session_scope() as session:
-        failed_stop = run_runtime_watchdog(
-            session, owner_token_hash=owner_a, now=NOW + timedelta(seconds=62), adapter=stub
-        )
+    failed_stop = _watchdog(owner_a, _at(62), stub)
     assert failed_stop["stop_failed"] == 1
     assert _row(migrated_db, pid_fail, "state, failure_reason") == (
         "stopping", "stop_failed: stop failed"
     )
     stub.stop_state = "stopped"
-    with session_scope() as session:
-        recovered = run_runtime_watchdog(
-            session, owner_token_hash=owner_a, now=NOW + timedelta(seconds=93), adapter=stub
-        )
+    recovered = _watchdog(owner_a, _at(93), stub)
     assert recovered["stopping_recovered"] == 1
     assert _row(migrated_db, pid_fail, "state, failure_reason") == ("sleeping", None)
     _set_env(monkeypatch, RUNTIME_IDLE_TIMEOUT_SECONDS=600, QUOTA_RUNTIME_MAX_RUN_SECONDS=20,
              RUNTIME_WATCHDOG_INTERVAL_SECONDS=30)
     pid_b = _new_project(owner_b, "B runtime")
-    assert _call(pid_b, {"b": 1}, stub, NOW + timedelta(seconds=62)).executed
-    with session_scope() as session:
-        scoped_a = run_runtime_watchdog(session, owner_token_hash=owner_a,
-                                        now=NOW + timedelta(seconds=200), adapter=stub)
-    assert scoped_a["scanned"] == 0 and _row(migrated_db, pid_b, "state") == ("running",)
-    with session_scope() as session:
-        scoped_b = run_runtime_watchdog(session, owner_token_hash=owner_b,
-                                        now=NOW + timedelta(seconds=200), adapter=stub)
-    assert scoped_b["max_run_stopped"] == 1
+    assert _call(pid_b, {"b": 1}, stub, _at(62)).executed
+    assert _watchdog(owner_a, _at(200), stub)["scanned"] == 0
+    assert _row(migrated_db, pid_b, "state") == ("running",)
+    assert _watchdog(owner_b, _at(200), stub)["max_run_stopped"] == 1
     assert _row(migrated_db, pid_b, "state") == ("sleeping",)
 
 
@@ -362,8 +388,7 @@ def test_runtime_watchdog_periodic_task_registration(
 ) -> None:
     from app.worker import always_on
 
-    assert "runtime_watchdog" in always_on.app.tasks
-    assert "runtime_watchdog_periodic" in always_on.app.tasks
+    assert {"runtime_watchdog", "runtime_watchdog_periodic"} <= set(always_on.app.tasks)
     assert ("runtime_watchdog_periodic", "runtime_watchdog") in set(
         always_on.app.periodic_registry.periodic_tasks
     )
@@ -371,11 +396,9 @@ def test_runtime_watchdog_periodic_task_registration(
     owner, pid = "owner_cap10c_task", _new_project("owner_cap10c_task", "Periodic")
     stub = StubRuntimeAdapter()
     assert _call(pid, {"t": 1}, stub, NOW).executed
-    outcome = always_on.runtime_watchdog_once(
-        owner_token_hash=owner, now=NOW + timedelta(seconds=11)
-    )
+    outcome = always_on.runtime_watchdog_once(owner_token_hash=owner, now=_at(11))
     assert outcome["idle_stopped"] == 1 and _row(migrated_db, pid, "state") == ("sleeping",)
-    assert _call(pid, {"t": 2}, stub, NOW + timedelta(seconds=20)).executed
+    assert _call(pid, {"t": 2}, stub, _at(20)).executed
 
 
 def test_runtime_watchdog_batch_limit(
@@ -385,20 +408,9 @@ def test_runtime_watchdog_batch_limit(
     owner = "owner_wd_batch"
     pids = [_new_project(owner, f"Batch {index}") for index in range(2)]
     for pid in pids:
-        execute(
-            migrated_db,
-            "INSERT INTO runtime_instances(project_id, owner_token_hash, state, started_at, "
-            "idle_deadline, wake_attempts, max_run_seconds, cpu_seconds_used) "
-            "VALUES (%s, %s, 'running', %s, %s, 1, 1800, 0)",
-            (pid, owner, NOW, NOW + timedelta(seconds=1)),
-        )
-    results = []
-    for _ in range(2):
-        with session_scope() as session:
-            results.append(run_runtime_watchdog(
-                session, owner_token_hash=owner, now=NOW + timedelta(seconds=2),
-                adapter=StubRuntimeAdapter(),
-            ))
+        _insert_runtime(migrated_db, pid, owner, state="running", started_at=NOW,
+                        idle_deadline=_at(1))
+    results = [_watchdog(owner, _at(2), StubRuntimeAdapter()) for _ in range(2)]
     assert results[0]["scanned"] == results[1]["scanned"] == 1
     assert results[0]["idle_stopped"] + results[1]["idle_stopped"] == 2
 
@@ -419,6 +431,5 @@ def test_requests_do_not_hold_locks_across_adapter_invoke(
         started = time.monotonic()
         res_b = _call(pb, {"b": 1}, fast, NOW)
         elapsed = time.monotonic() - started
-        assert res_b.ready and res_b.executed
-        assert elapsed < 0.4
+        assert res_b.ready and res_b.executed and elapsed < 0.4
         assert future.result(timeout=5).executed

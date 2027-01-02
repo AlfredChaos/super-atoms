@@ -24,14 +24,12 @@ from app.domain.serialize import normalize_utc
 logger = logging.getLogger("super_atoms.runtime")
 
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
-    "sleeping": frozenset({"waking"}),
-    "waking": frozenset({"running", "wake_failed", "stopping"}),
-    "running": frozenset({"stopping", "failed"}),
-    "stopping": frozenset({"sleeping", "failed"}),
-    "failed": frozenset({"waking"}),
-    "wake_failed": frozenset({"waking"}),
+    "sleeping": frozenset({"waking"}), "waking": frozenset({"running", "wake_failed", "stopping"}),
+    "running": frozenset({"stopping", "failed"}), "stopping": frozenset({"sleeping", "failed"}),
+    "failed": frozenset({"waking"}), "wake_failed": frozenset({"waking"}),
 }
 WAKE_RETRY_SECONDS = 1
+WAKE_TIMEOUT_GRACE_SECONDS = 5  # wake_started_at commits before adapter.wake starts
 
 
 class RuntimeTransitionError(ValueError):
@@ -174,6 +172,7 @@ class RuntimeRequestResult:
 
 
 def _session_factory(session: Session) -> sessionmaker[Session]:
+    # Independent short transactions; caller session must hold no uncommitted writes/row locks.
     bind = session.get_bind()
     engine = bind if isinstance(bind, Engine) else bind.engine
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
@@ -348,9 +347,16 @@ def _is_expired(instance: RuntimeInstance, current: datetime, settings: Settings
     return None
 
 
+def _wake_expired(instance: RuntimeInstance, current: datetime, settings: Settings) -> bool:
+    started = instance.wake_started_at or instance.updated_at
+    timeout = int(settings.runtime_wake_timeout_seconds) + WAKE_TIMEOUT_GRACE_SECONDS
+    return started + timedelta(seconds=timeout) <= current
+
+
 def _finalize_wake(factory: sessionmaker[Session], snapshot: RuntimeInstance, settings: Settings,
                    current: datetime, outcome_state: str, cpu_seconds: float = 0.0,
                    error: str | None = None) -> RuntimeRequestResult:
+    # wake_attempts fences stale outcomes; real adapters must be idempotent per runtime_id.
     with factory() as tx:
         lock_project(tx, snapshot.project_id)
         if outcome_state == "running":
@@ -360,21 +366,24 @@ def _finalize_wake(factory: sessionmaker[Session], snapshot: RuntimeInstance, se
             tx.commit()
             result = _pending(snapshot, "wake_failed" if error else "waking", error)
             return result
-        if instance.state == "waking":
-            if outcome_state == "running":
-                transition_runtime(instance, "running", now=current, reason="wake_ready")
-                _record_cpu(instance, cpu_seconds, current)
-                _mark_active(instance, current, settings)
-                tx.flush()
-                result = _ready(instance)
-            elif error is not None:
-                transition_runtime(instance, "wake_failed", now=current, reason=error)
-                tx.flush()
-                result = _pending(instance, "wake_failed", error)
-            else:
-                result = _pending(instance, "waking")
-        else:
+        attempt = int(snapshot.wake_attempts or 0)
+        if instance.state != "waking" or (instance.wake_attempts or 0) != attempt:
+            logger.info("stale wake ignored", extra={
+                "action": "runtime_wake_stale_ignored", "runtime_id": str(instance.id),
+                "attempt": attempt, "wake_attempts": instance.wake_attempts})
             result = _result_from_state(instance)
+        elif outcome_state == "running":
+            transition_runtime(instance, "running", now=current, reason="wake_ready")
+            _record_cpu(instance, cpu_seconds, current)
+            _mark_active(instance, current, settings)
+            tx.flush()
+            result = _ready(instance)
+        elif error is not None:
+            transition_runtime(instance, "wake_failed", now=current, reason=error)
+            tx.flush()
+            result = _pending(instance, "wake_failed", error)
+        else:
+            result = _pending(instance, "waking")
         tx.commit()
         return result
 
@@ -450,9 +459,7 @@ def ensure_runtime_ready(
             elif instance.state == "stopping":
                 stop_target, stop_reason = instance, "retry_stop"
             elif instance.state == "waking":
-                wake_started = instance.wake_started_at or instance.updated_at
-                wait = timedelta(seconds=int(active.runtime_wake_timeout_seconds))
-                if wake_started + wait <= current:
+                if _wake_expired(instance, current, active):
                     transition_runtime(instance, "wake_failed", now=current, reason="wake_timeout")
                     tx.flush()
                     result = _pending(instance, "wake_failed", "wake_timeout")
@@ -550,14 +557,16 @@ def run_runtime_watchdog(session: Session, *, owner_token_hash: str | None = Non
                          adapter: RuntimeAdapter | None = None) -> dict[str, Any]:
     """Idempotent convergence pass over idle/max-run, stale waking and stale stopping rows."""
     active = settings or get_settings()
-    current = normalize_utc(now)
+    fixed_now = normalize_utc(now) if now is not None else None
     factory = _session_factory(session)
     counts = {"scanned": 0, "idle_stopped": 0, "max_run_stopped": 0, "wake_timed_out": 0,
               "stopping_recovered": 0, "stop_failed": 0, "skipped": 0}
-    wake_cutoff = current - timedelta(seconds=int(active.runtime_wake_timeout_seconds))
-    stop_cutoff = current - timedelta(seconds=int(active.runtime_watchdog_interval_seconds))
+    wake_grace = timedelta(seconds=int(active.runtime_wake_timeout_seconds)
+                           + WAKE_TIMEOUT_GRACE_SECONDS)
+    stop_grace = timedelta(seconds=int(active.runtime_watchdog_interval_seconds))
     idle = func.make_interval(0, 0, 0, 0, 0, 0, active.runtime_idle_timeout_seconds)
     run_limit = func.make_interval(0, 0, 0, 0, 0, 0, RuntimeInstance.max_run_seconds)
+    scan_now = fixed_now or datetime.now(UTC)
     stmt = (
         select(RuntimeInstance.id, RuntimeInstance.project_id)
         .where(
@@ -565,16 +574,16 @@ def run_runtime_watchdog(session: Session, *, owner_token_hash: str | None = Non
             or_(
                 and_(RuntimeInstance.state == "waking",
                      func.coalesce(RuntimeInstance.wake_started_at, RuntimeInstance.updated_at)
-                     <= wake_cutoff),
+                     <= scan_now - wake_grace),
                 and_(RuntimeInstance.state == "stopping",
-                     RuntimeInstance.updated_at <= stop_cutoff),
+                     RuntimeInstance.updated_at <= scan_now - stop_grace),
                 and_(
                     RuntimeInstance.state == "running",
                     or_(
                         func.coalesce(RuntimeInstance.idle_deadline,
-                                      RuntimeInstance.updated_at + idle) <= current,
+                                      RuntimeInstance.updated_at + idle) <= scan_now,
                         func.coalesce(RuntimeInstance.started_at, RuntimeInstance.updated_at)
-                        + run_limit <= current,
+                        + run_limit <= scan_now,
                     ),
                 ),
             ),
@@ -589,21 +598,20 @@ def run_runtime_watchdog(session: Session, *, owner_token_hash: str | None = Non
     counts["scanned"] = len(candidates)
     for runtime_id, project_id in candidates:
         snapshot = reason = category = None
+        current = fixed_now or datetime.now(UTC)  # per row: adapter.stop can take stop_timeout
         with factory() as tx:
             lock_project(tx, project_id)
             instance = _lock_instance(tx, runtime_id, skip_locked=True)
             if instance is None:
                 counts["skipped"] += 1
             elif instance.state == "waking":
-                wake_started = instance.wake_started_at or instance.updated_at
-                limit = timedelta(seconds=int(active.runtime_wake_timeout_seconds))
-                if wake_started + limit <= current:
+                if _wake_expired(instance, current, active):
                     transition_runtime(instance, "wake_failed", now=current, reason="wake_timeout")
                     counts["wake_timed_out"] += 1
                 else:
                     counts["skipped"] += 1
             elif instance.state == "stopping":
-                if instance.updated_at <= stop_cutoff:
+                if instance.updated_at <= current - stop_grace:
                     snapshot = instance
                     reason, category = "watchdog_retry_stop", "stopping_recovered"
                 else:
@@ -624,7 +632,9 @@ def run_runtime_watchdog(session: Session, *, owner_token_hash: str | None = Non
         if snapshot is None:
             continue
         chosen = adapter or get_runtime_adapter(snapshot.tier)
-        stopped = _stop_instance(factory, snapshot, active, current, chosen, reason or "")
+        stopped = _stop_instance(
+            factory, snapshot, active, fixed_now or datetime.now(UTC), chosen, reason or ""
+        )
         if stopped is not None and stopped.state == "sleeping":
             counts[category or "stopping_recovered"] += 1
         else:

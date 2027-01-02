@@ -220,9 +220,7 @@ def retention_gc_once(
 
 
 def runtime_watchdog_once(
-    *,
-    owner_token_hash: str | None = None,
-    now: datetime | None = None,
+    *, owner_token_hash: str | None = None, now: datetime | None = None
 ) -> dict[str, Any]:
     """Converge expired runtime rows (CAP-10c, docs/engineering/limits.md §11)."""
     from app.core.db import session_scope

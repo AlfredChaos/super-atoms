@@ -49,8 +49,8 @@
     {
       "id": "cr08", "category": "pwa",
       "input": "做一个可以安装到主屏的 PWA 应用",
-      "expected": "refused", "expected_category": "pwa",
-      "expected_profile_id": null, "expected_reason_code": "reject_pwa_planned"
+      "expected": "supported", "expected_category": "pwa",
+      "expected_profile_id": "l2-pwa", "expected_reason_code": "route_pwa"
     },
     {
       "id": "cr09", "category": "other_framework",

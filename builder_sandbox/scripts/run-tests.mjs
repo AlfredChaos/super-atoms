@@ -1236,11 +1236,14 @@ async function runSuite(foreignTmpDirs) {
       assert(res.httpStatus === 200 && body.status === 'failed' && body.build.status === 'passed', 'bad manifest should fail verify', body?.build?.error || body?.error);
       assert(body.error?.code === 'verify_failed' && body.error.message.includes('PWA') && body.verify.pwa?.manifest_ok === false && body.verify.pwa.ok === false, 'bad manifest PWA report mismatch', body);
       const badSw = makePwaRequest({ request_id: 'bvr_test_pwa_no_sw_register' });
-      badSw.files['app.js'] = badSw.files['app.js'].replace(/serviceWorker\.register\([^\n]+/, 'void 0');
+      badSw.files['app.js'] = badSw.files['app.js'].replace("register('./sw.js')", "register('./missing-sw.js')");
       res = await postJson(baseUrl, { request: badSw });
       body = res.body;
-      assert(res.httpStatus === 200 && body.status === 'failed' && body.error?.code === 'verify_failed', 'missing SW registration should fail verify', body?.build?.error || body?.error);
-      assert(body.error.message.includes('PWA') && body.verify.pwa?.service_worker_registered === false, 'missing SW registration report mismatch', body);
+      assert(res.httpStatus === 200 && body.status === 'failed' && body.build.status === 'passed', 'missing SW registration should fail verify after build pass', body?.build?.error || body?.error);
+      assert(body.error?.code === 'verify_failed' && body.error.message.includes('PWA'), 'missing SW registration verify error', body.error);
+      assert(body.verify.pwa?.ok === false && body.verify.pwa?.service_worker_registered === false, 'missing SW registration report mismatch', body.verify.pwa);
+      assert(body.verify.page_errors.length === 0, 'missing SW path must not produce a JS syntax page error', body.verify.page_errors);
+      assert(Array.isArray(body.verify.pwa?.errors) && body.verify.pwa.errors.some((item) => /service worker not registered/i.test(String(item))), 'missing SW registration detail missing', body.verify.pwa?.errors);
       const noOffline = makePwaRequest({ request_id: 'bvr_test_pwa_no_offline_shell' });
       noOffline.files['sw.js'] = "self.addEventListener('install', () => { self.skipWaiting() })\nself.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()) })\n";
       res = await postJson(baseUrl, { request: noOffline });

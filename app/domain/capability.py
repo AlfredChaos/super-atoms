@@ -25,6 +25,7 @@ from app.domain.profile import (
     PROFILES,
     PWA_PROFILE_ID,
     PWA_REQUEST_SIGNALS,
+    has_explicit_frontend_framework,
     profile_for_request_text,
     strip_negated_unsupported,
 )
@@ -54,6 +55,11 @@ NON_RETRYABLE_FAILURE_CODES = frozenset({"dependency_not_allowed"})
 COPY_OTHER_FRAMEWORK = (
     "目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
     "可以改用 React、Vue 3 或纯静态 HTML/CSS/JS 实现。"
+)
+COPY_PWA_FRAMEWORK_PLANNED = (
+    "目前 PWA 档位只支持用纯静态 HTML/CSS/JS 制作可安装到主屏、支持离线的 PWA，"
+    "暂不支持 React 或 Vue 3 等前端框架搭配 PWA（框架 + PWA 档位尚未开放）。"
+    "可以改用纯静态 HTML/CSS/JS 做 PWA，或者先用 React、Vue 3 做普通网页应用。"
 )
 COPY_NATIVE_APP = (
     "目前不支持打包原生手机 App（iOS/Android）。"
@@ -392,7 +398,21 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             "请求需要独立后端服务，后端档位尚未开放（计划中的 L3/L4）。",
             COPY_BACKEND_PLANNED,
         )
+    if _is_other_framework(lower, compact):
+        return _reject(
+            "other_framework",
+            "reject_other_framework",
+            "请求要求使用当前未支持的前端框架。",
+            COPY_OTHER_FRAMEWORK,
+        )
     if _is_pwa(lower, compact):
+        if has_explicit_frontend_framework(lower, compact):
+            return _reject(
+                "pwa",
+                "reject_pwa_framework_planned",
+                "请求要求用前端框架实现 PWA；框架 + PWA 档位尚未实现。",
+                COPY_PWA_FRAMEWORK_PLANNED,
+            )
         return _route(
             "pwa",
             PROFILE_L2_PWA,
@@ -405,13 +425,6 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             PROFILE_L1_VUE,
             "route_vue",
             "请求明确要求使用 Vue 3，路由到 L1 Vue 档位。",
-        )
-    if _is_other_framework(lower, compact):
-        return _reject(
-            "other_framework",
-            "reject_other_framework",
-            "请求要求使用当前未支持的前端框架。",
-            COPY_OTHER_FRAMEWORK,
         )
     if _is_vague(compact):
         return _clarify(

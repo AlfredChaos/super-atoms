@@ -67,8 +67,19 @@ async function checkPwa({ page, context, baseUrl, pwa, remaining }) {
       }
     }
     report.icons_ok = iconsOk;
-    report.manifest_linked = await page.evaluate(() => Boolean(document.querySelector('link[rel="manifest"]')));
-    if (!report.manifest_linked) errors.push('missing <link rel="manifest">');
+    report.manifest_linked = await page.evaluate((expectedPath) => {
+      const link = document.querySelector('link[rel="manifest"]');
+      if (!link) return false;
+      const href = link.getAttribute('href') || '';
+      if (!href) return false;
+      try {
+        const resolved = new URL(href, location.href).pathname.replace(/^\/+/, '');
+        return resolved === expectedPath;
+      } catch {
+        return false;
+      }
+    }, normalizeWebPath(pwa.manifest));
+    if (!report.manifest_linked) errors.push(`missing <link rel="manifest" href="./${normalizeWebPath(pwa.manifest)}">`);
     report.manifest_ok = manifestOk && report.manifest_linked;
     const sw = await page.evaluate(async () => {
       const out = { secure_context: window.isSecureContext, supported: 'serviceWorker' in navigator, registered: false, active: false };

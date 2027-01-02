@@ -198,6 +198,27 @@ def test_build_payload_derives_and_overrides_profile_id() -> None:
     assert l0_payload["profile_id"] == "l0-static"
     assert l0_payload["entry_file"] == "index.html"
 
+    # manifest.webmanifest/sw.js alone must not switch L0/L1 fallback detection to L2.
+    FakeVersion.files = {
+        "index.html": "<html>",
+        "styles.css": "body{}",
+        "app.js": "localStorage.setItem('k','v')",
+        "manifest.webmanifest": "{}",
+        "sw.js": "// noop\n",
+    }
+    l0_with_pwa_files = build_payload(version=FakeVersion(), build_id="b_1")
+    assert l0_with_pwa_files["profile_id"] == "l0-static"
+
+    FakeVersion.files = {
+        "index.html": "<html>",
+        "package.json": "{}",
+        "src/App.tsx": "export default () => null",
+        "public/sw.js": "self.addEventListener('fetch', () => {})",
+        "public/manifest.webmanifest": "{}",
+    }
+    l1_with_sw = build_payload(version=FakeVersion(), build_id="b_1")
+    assert l1_with_sw["profile_id"] == "l1-react-vite-ts"
+
     explicit = build_payload(
         version=FakeVersion(), build_id="b_1", profile_id="l1-react-vite-ts"
     )
@@ -367,6 +388,16 @@ def test_structured_verify_failed_keeps_build_passed_and_dist() -> None:
         "page_errors": [],
         "failed_requests": [],
         "dom": {"title": "待办清单", "text_excerpt": "内容"},
+        "pwa": {
+            "ok": False,
+            "secure_context": True,
+            "manifest_linked": True,
+            "manifest_ok": False,
+            "icons_ok": True,
+            "service_worker_registered": False,
+            "offline_shell_ok": False,
+            "errors": ["manifest.display must be standalone", "service worker not ready"],
+        },
     }
     body = {
         "request_id": "bvr_1",
@@ -390,6 +421,13 @@ def test_structured_verify_failed_keeps_build_passed_and_dist() -> None:
     assert outcome.error["code"] == "verify_failed"
     assert outcome.dist is not None
     assert outcome.verify["console_errors"][0]["text"] == "Uncaught boom"
+    assert outcome.verify["pwa"]["ok"] is False
+    assert outcome.verify["pwa"]["manifest_ok"] is False
+    assert outcome.verify["pwa"]["service_worker_registered"] is False
+    assert outcome.verify["pwa"]["errors"] == [
+        "manifest.display must be standalone",
+        "service worker not ready",
+    ]
     assert outcome.duration_ms == 88
 
 

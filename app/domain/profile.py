@@ -69,6 +69,35 @@ PWA_REQUEST_SIGNALS = (
     "pwa", "渐进式web", "渐进式应用", "serviceworker", "service worker", "离线壳",
     "可安装到主屏", "安装到主屏", "添加到主屏", "添加到主屏幕", "添加到桌面", "manifest.json",
 )
+_EXPLICIT_FRAMEWORK_TOKENS = (
+    "react",
+    "reactjs",
+    "react-dom",
+    "vue",
+    "svelte",
+    "sveltekit",
+    "angular",
+    "solidjs",
+    "solid.js",
+    "qwik",
+    "ember",
+    "astro",
+    "backbone",
+    "preact",
+)
+_MANIFEST_LINK_RE = re.compile(
+    r"""<link\b[^>]*\brel\s*=\s*["']manifest["']""", re.IGNORECASE
+)
+_SW_REGISTER_RE = re.compile(
+    r"""serviceWorker\s*\.\s*register\s*\(\s*['"]([^'"]+)['"]""", re.IGNORECASE
+)
+
+
+def has_explicit_frontend_framework(lower: str, compact: str) -> bool:
+    """Whether request text explicitly names a known frontend framework."""
+    return any(token in lower or token in compact for token in _EXPLICIT_FRAMEWORK_TOKENS)
+
+
 _LIMIT_KEYS = (
     "max_body_bytes",
     "max_files",
@@ -577,13 +606,65 @@ def _looks_like_vite_project_path(path: str) -> bool:
     )
 
 
+def _looks_like_pwa_tree(files: Mapping[str, Any]) -> bool:
+    """Combined PWA features; manifest/sw names alone must not imply L2 PWA."""
+    pwa = PROFILES.get(PWA_PROFILE_ID, {}).get("pwa")
+    if not isinstance(pwa, Mapping):
+        return False
+    manifest_path = str(pwa.get("manifest") or "")
+    sw_path = str(pwa.get("service_worker") or "")
+    manifest_raw = files.get(manifest_path)
+    sw_raw = files.get(sw_path)
+    index_raw = files.get("index.html")
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in (manifest_raw, sw_raw, index_raw)
+    ):
+        return False
+    try:
+        manifest = json.loads(str(manifest_raw))
+    except ValueError:
+        return False
+    if not isinstance(manifest, Mapping):
+        return False
+    if any(
+        not str(manifest.get(field) or "").strip()
+        for field in ("name", "short_name", "start_url")
+    ):
+        return False
+    icons = manifest.get("icons")
+    if not isinstance(icons, list) or not icons:
+        return False
+    if not _MANIFEST_LINK_RE.search(str(index_raw)):
+        return False
+    sw_name = PurePosixPath(sw_path).name
+    registered = False
+    for path, content in files.items():
+        if not isinstance(path, str) or not isinstance(content, str):
+            continue
+        if not path.lower().endswith((".js", ".mjs", ".html", ".htm")):
+            continue
+        for match in _SW_REGISTER_RE.finditer(content):
+            target = match.group(1).strip().lstrip("/").removeprefix("./")
+            if PurePosixPath(target).name == sw_name:
+                registered = True
+                break
+        if registered:
+            break
+    if not registered:
+        return False
+    return "caches." in str(sw_raw)
+
+
 def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     """Pick the profile for a version from its file tree.
 
     ``.vue`` files or a ``package.json`` naming Vue/Vite-Vue tooling mean L1
-    Vue; other package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure
-    HTML/CSS/JS (no package.json or build markers) means L0 static. Empty maps
-    keep the L1 default so legacy missing-manifest errors stay unchanged.
+    Vue; other package.json or TS/JSX/Vite/tsconfig files mean L1 React; a pure
+    static tree with combined PWA features (valid manifest + linked manifest +
+    registered service worker with cache shell) means L2 PWA; other pure
+    HTML/CSS/JS means L0 static. Empty maps keep the L1 default so legacy
+    missing-manifest errors stay unchanged.
 
     Only for trees that already passed verification under some profile (a parent
     version) or whose profile is known by construction (starter files). The worker
@@ -594,15 +675,14 @@ def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     paths = [str(key).replace("\\", "/") for key in (files or {}) if isinstance(key, str)]
     if not paths:
         return get_profile(DEFAULT_PROFILE_ID)
-    pwa_markers = {"manifest.webmanifest", "sw.js"}
-    if any(PurePosixPath(path.lower()).name in pwa_markers for path in paths):
-        return get_profile(PWA_PROFILE_ID)
     if any(path.lower().endswith(".vue") for path in paths) or (
         "package.json" in (files or {}) and _package_json_mentions_vue(files or {})
     ):
         return get_profile(VUE_PROFILE_ID)
     if any(_looks_like_vite_project_path(path) for path in paths):
         return get_profile("l1-react-vite-ts")
+    if _looks_like_pwa_tree(files or {}):
+        return get_profile(PWA_PROFILE_ID)
     return get_profile("l0-static")
 
 
@@ -674,7 +754,9 @@ def profile_for_request_text(text: Any) -> dict[str, Any]:
     if isinstance(text, str) and text.strip():
         lowered = strip_negated_unsupported(text.strip().lower())
         compact = re.sub(r"\s+", "", lowered)
-        if any(signal in lowered or signal in compact for signal in PWA_REQUEST_SIGNALS):
+        if any(
+            signal in lowered or signal in compact for signal in PWA_REQUEST_SIGNALS
+        ) and not has_explicit_frontend_framework(lowered, compact):
             return get_profile(PWA_PROFILE_ID)
         if "vue" in lowered or "vue" in compact:
             return get_profile(VUE_PROFILE_ID)

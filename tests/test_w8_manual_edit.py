@@ -945,6 +945,37 @@ def test_manual_edit_of_failed_l1_parent_is_not_downgraded_to_l0(
     assert requests[0]["profile_id"] == "l1-react-vite-ts"
 
 
+def test_profile_id_for_version_tree_ignores_stray_manifest_or_sw_on_l0_l1(
+    failed_parent_env,
+) -> None:
+    from app.agent_runtime.starter import starter_files as make_starter
+
+    l0_files = {
+        **make_starter("l0-static"),
+        "manifest.webmanifest": "{}",
+        "sw.js": "// noop\n",
+    }
+    l0_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=l0_files, status="verified"
+    )
+    assert _profile_for_version_tree(l0_source["source_id"]) == "l0-static"
+
+    l1_files = {
+        **valid_files(),
+        "public/sw.js": "self.addEventListener('fetch', () => {})",
+        "public/manifest.webmanifest": "{}",
+    }
+    l1_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=l1_files, status="verified"
+    )
+    assert _profile_for_version_tree(l1_source["source_id"]) == "l1-react-vite-ts"
+
+    pwa_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=make_starter("l2-pwa"), status="verified"
+    )
+    assert _profile_for_version_tree(pwa_source["source_id"]) == "l2-pwa"
+
+
 def test_unverified_parent_without_ticket_keeps_l1_default(failed_parent_env) -> None:
     """No ticket in the chain and no verified node: unverified files are never sniffed."""
     failed_source = failed_parent_env["make_source"](

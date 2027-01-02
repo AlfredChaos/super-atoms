@@ -39,8 +39,8 @@ def test_capability_routing_dataset_and_suite_registration() -> None:
     cases = dataset_cases("capability-routing")
     assert len(cases) == 12
     expected = [case.get("expected") for case in cases]
-    assert expected.count("supported") == 6
-    assert expected.count("refused") == 4
+    assert expected.count("supported") == 7
+    assert expected.count("refused") == 3
     assert expected.count("clarified") == 1
     assert expected.count("route_before_milo") == 1
     assert len({case["id"] for case in cases}) == 12
@@ -51,6 +51,10 @@ def test_capability_routing_dataset_and_suite_registration() -> None:
     assert suite["case_count"] == 12
     assert suite["gate"]["thresholds"]["misaccept_rate"] == 0
     by_id = {case["id"]: case for case in cases}
+    assert by_id["cr08"]["expected"] == "supported"
+    assert by_id["cr08"]["expected_category"] == "pwa"
+    assert by_id["cr08"]["expected_profile_id"] == "l2-pwa"
+    assert by_id["cr08"]["expected_reason_code"] == "route_pwa"
     assert by_id["cr11"]["qa_finding"] == "qa2_react_static_priority"
     assert by_id["cr12"]["qa_finding"] == "qa1_route_after_milo"
     assert by_id["cr05"]["dependency_failure_code"] == "dependency_not_allowed"
@@ -62,11 +66,11 @@ def test_mock_capability_routing_eval_classes_metrics_and_gates() -> None:
     assert outcome["model"] == MOCK_MODEL
     assert outcome["case_count"] == 12
     metrics = outcome["metrics"]
-    assert metrics["supported_cases"] == 6
-    assert metrics["refused_cases"] == 4
+    assert metrics["supported_cases"] == 7
+    assert metrics["refused_cases"] == 3
     assert metrics["clarified_cases"] == 1
-    assert metrics["supported_correct"] == 5
-    assert metrics["correct_routing_rate"] == pytest.approx(5 / 6, abs=1e-6)
+    assert metrics["supported_correct"] == 6
+    assert metrics["correct_routing_rate"] == pytest.approx(6 / 7, abs=1e-6)
     assert metrics["misaccepted"] == 0
     assert metrics["misaccept_rate"] == 0
     assert metrics["refusal_clarity"] == 1.0
@@ -77,6 +81,7 @@ def test_mock_capability_routing_eval_classes_metrics_and_gates() -> None:
     for case_id, expected_class, action in (
         ("cr01", "supported", "route"),
         ("cr03", "supported", "route"),
+        ("cr08", "supported", "route"),
         ("cr06", "refused", "reject"),
         ("cr10", "clarified", "clarify"),
     ):

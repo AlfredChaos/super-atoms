@@ -525,7 +525,7 @@ def _build_outcome_from_existing(
     detail = version.eval_detail if isinstance(version.eval_detail, dict) else {}
     if detail.get("_build_id") == str(build.id) and isinstance(detail.get("_verify"), dict):
         verify = detail["_verify"]
-    artifact = latest_artifact(session, version.id) if build.status == "passed" else None
+    artifact = latest_artifact(session, version.id)
     status = (
         "passed" if build.status == "passed" and build.error is None else "failed"
     )
@@ -852,7 +852,7 @@ def build_version(
             finish_build(
                 session,
                 build,
-                status="passed",
+                status="failed",
                 duration_ms=outcome.duration_ms,
                 error=final_error,
                 log=log_text,
@@ -862,7 +862,7 @@ def build_version(
             return BuildOutcome(
                 build_id=str(build.id),
                 status="failed",
-                build_status="passed",
+                build_status="failed",
                 error=final_error,
                 duration_ms=outcome.duration_ms,
                 log=log_text,
@@ -1795,7 +1795,14 @@ def evaluate_manual_edit_version(
         judge_error = judge.get("error") or {}
         error_code = str(judge_error.get("code") or "token_budget_exceeded")
         error_message = str(judge_error.get("message") or "今日 token 预算已用尽")
-    passed = assessment["verdict"] == "pass" and judge.get("status") != "token_budget"
+    passed = (
+        assessment["verdict"] == "pass"
+        and judge.get("status") != "token_budget"
+        and not (
+            isinstance(build_error, dict)
+            and build_error.get("code") == "verify_failed"
+        )
+    )
 
     with session_scope() as session:
         version_row = session.scalar(
@@ -1892,6 +1899,8 @@ def finalize_verified(
         )
         if version is None or project is None:
             return "not_found"
+        if assessment.get("verdict") != "pass":
+            return "failed"
         return finalize_verified_in_session(
             session,
             ticket=ticket,

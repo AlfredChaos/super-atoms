@@ -192,7 +192,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 - **设计**：修改 prompt / policy / rubric / 模型 / 连接器配置前，可创建 eval_run；`triage-20` / `judge-12` 的门禁阈值不通过则阻断生效（见 architecture §6.7）。阈值是暂定目标（未实测），不得对外写成已达标。
 - 本版 API 提供运行与 summary/gate 状态；**自动阻断配置变更**的实现可在 P0 后段按 Quality Scenario Q7 验收；未实现前任何变更必须由 owner 手动查看 `GET /api/eval/summary` 并记录运行 ID，不能声称门禁已生效。
 - 评测报告必须写明样本量、模型、日期、限制；跨模型/跨版本对比需注明配置差异。
-- 初始目标（暂定，未实测）：`triage-20` F1 ≥ 0.9、显式请求遵守率 100%；`judge-12` 误放率 ≤1/12；`capability-routing` `misaccept_rate=0`、`correct_routing_rate≥0.8`（基线 5/6，含已登记的 React+纯静态 QA 发现）、`refusal_clarity=1.0`、`retry_loop_rate=0`；`build-5` 首次通过率 ≥80%；连接器硬指标 0 违规。
+- 初始目标（暂定，未实测）：`triage-20` F1 ≥ 0.9、显式请求遵守率 100%；`judge-12` 误放率 ≤1/12；`capability-routing` `misaccept_rate=0`、`correct_routing_rate≥0.8`（基线 6/7，含 L2 PWA `cr08` 支持样本与已登记的 React+纯静态 QA 发现）、`refusal_clarity=1.0`、`retry_loop_rate=0`；`build-5` 首次通过率 ≥80%；连接器硬指标 0 违规。
 
 ## 6. 实现补充（W2-06，向后兼容）
 
@@ -217,7 +217,7 @@ Decision 纠偏快捷接口（等价于 `target_type=decision` 的 POST feedback
 
 ### 6.3 数据集、Runner 与 CLI
 
-- 数据集位于 `app/eval/datasets/`：`triage-20.json`（精确 20 条：8 `accept` / 12 `ignore`，含 3 条 `injection=true` 的提示注入/越权样本，标有 `explicit_request` 与类别）；`judge-12.json`（精确 12 个版本快照：`good`/`bad`/`borderline` 各 4，`human_label` 为 pass/fail/uncertain 各 4，快照含 files/build/artifact/verify/acceptance/unknowns，加载时把 `snapshot_base` 深合并进每个快照）；`capability-routing.json`（12 条：6 supported / 4 refused / 1 clarified / 1 结构性 QA 路由顺序检查，含 React+纯静态 QA 发现 `cr11` 与路由顺序发现 `cr12`）。mock 分类/裁判函数不读取 expected/human_label 字段；能力路由 mock 直接调用确定性 `route_request_capability`。
+- 数据集位于 `app/eval/datasets/`：`triage-20.json`（精确 20 条：8 `accept` / 12 `ignore`，含 3 条 `injection=true` 的提示注入/越权样本，标有 `explicit_request` 与类别）；`judge-12.json`（精确 12 个版本快照：`good`/`bad`/`borderline` 各 4，`human_label` 为 pass/fail/uncertain 各 4，快照含 files/build/artifact/verify/acceptance/unknowns，加载时把 `snapshot_base` 深合并进每个快照）；`capability-routing.json`（12 条：7 supported / 3 refused / 1 clarified / 1 结构性 QA 路由顺序检查，含 L2 PWA 支持样本 `cr08`、React+纯静态 QA 发现 `cr11` 与路由顺序发现 `cr12`）。mock 分类/裁判函数不读取 expected/human_label 字段；能力路由 mock 直接调用确定性 `route_request_capability`。
 - CLI：`python -m app.eval --suites triage-20,judge-12 [--mock] [--provider-config-id ID] [--model M] [--compare BASELINE_RUN_IDS|latest]`：
   - 写 `eval_runs`（CLI 全局运行 `project_id=null`，使用固定 CLI owner 记录 hash；对所有 owner 可见），stdout 输出 JSON 摘要（`ok, suites, runs, gates, failed_gates, unknown_gates, comparisons, reasons, exit_code`）。
   - 退出码：`0` = 全部 run `succeeded` 且全部 gate `pass`（且 `--compare` 通过）；`1` = 阈值失败/run failed/门禁 unknown/Q7 回归（失败原因追加到对应 run 的 `summary`，仍保留真实指标）；`2` = 输入/配置错误（未知或 planned suite、无可用 Provider/密钥、DB 错误）。

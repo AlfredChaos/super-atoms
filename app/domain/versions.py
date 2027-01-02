@@ -39,6 +39,7 @@ from app.domain.models import (
     Version,
 )
 from app.domain.pagination import decode_cursor, encode_cursor
+from app.domain.quotas import check_storage_quota, ensure_version_quota
 from app.domain.serialize import (
     card_dict,
     conversation_dict,
@@ -1049,6 +1050,20 @@ def restore_version(
             status_code=409,
         )
 
+    ensure_version_quota(session, project)
+    source_files = version.files if isinstance(version.files, dict) else {}
+    source_bytes = sum(
+        len(value.encode("utf-8"))
+        for value in source_files.values()
+        if isinstance(value, str)
+    )
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=source_bytes + int(source_artifact.total_bytes or 0),
+        phase="version_restore",
+    )
+
     now = datetime.now(UTC)
     branch = (conversation.current_branch or "").strip() or project.default_branch
     parent_version_id = conversation.current_version_id
@@ -1061,7 +1076,6 @@ def restore_version(
         if version.summary
         else f"恢复自 V{version.number}"
     )
-    source_files = version.files if isinstance(version.files, dict) else {}
 
     restored = Version(
         project_id=project.id,
@@ -1295,6 +1309,13 @@ def create_manual_edit_version(
         )
     validate_manual_edit_path(source, path)
     validate_manual_edit_content(content)
+    ensure_version_quota(session, project)
+    check_storage_quota(
+        session,
+        project=project,
+        additional_bytes=len(content.encode("utf-8")),
+        phase="version_manual_edit",
+    )
     conversation = _resolve_edit_conversation(session, project, source)
     max_number = session.scalar(
         select(func.max(Version.number)).where(Version.project_id == project.id)

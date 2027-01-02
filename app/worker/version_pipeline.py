@@ -67,6 +67,7 @@ from app.domain.profile import (
     profile_for_files,
     profile_for_request_text,
 )
+from app.domain.quotas import ensure_version_quota
 from app.domain.tickets import TERMINAL_TICKET_STAGES, mandate_of, stop_ticket
 from app.domain.token_usage import token_budget_error_for_project
 from app.domain.versions import (
@@ -445,6 +446,7 @@ def ensure_draft_version(
 
     # New draft version: project-scoped advisory lock keeps numbering stable.
     lock_project(session, ticket.project_id)
+    ensure_version_quota(session, project)
     max_number = session.scalar(
         select(func.max(Version.number)).where(Version.project_id == ticket.project_id)
     )

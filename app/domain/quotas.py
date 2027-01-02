@@ -1,0 +1,226 @@
+# ruff: noqa: RUF001 - Chinese quota messages keep their native punctuation.
+"""Storage and count quotas (CAP-10a PR1 / #191).
+
+Limits live on Settings (QUOTA_* env; 0 disables that check). Usage is derived
+from existing rows (assets/artifacts/versions/builds) so no counter table or
+migration is needed; owner queries always filter owner_token_hash.
+Build preflight/concurrency limits live in PR2 (#192); see docs/engineering/limits.md §9.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
+from app.domain.models import Asset, Owner, Project, Version
+
+logger = logging.getLogger("super_atoms.quotas")
+
+_MIB = 1024 * 1024
+_USAGE_SQL = (
+    "SELECT "
+    "COALESCE((SELECT SUM(a.bytes) FROM assets a JOIN projects p ON p.id = a.project_id "
+    "WHERE {where}), 0), "
+    "COALESCE((SELECT SUM(ar.total_bytes) FROM artifacts ar "
+    "JOIN projects p ON p.id = ar.project_id WHERE {where}), 0), "
+    "COALESCE((SELECT SUM(octet_length(f.value)) FROM versions v "
+    "JOIN projects p ON p.id = v.project_id CROSS JOIN LATERAL jsonb_each_text("
+    "CASE WHEN jsonb_typeof(v.files) = 'object' THEN v.files ELSE '{{}}'::jsonb END"
+    ") AS f(key, value) WHERE {where}), 0), "
+    "COALESCE((SELECT SUM(octet_length(b.log)) FROM builds b "
+    "JOIN projects p ON p.id = b.project_id WHERE {where}), 0)"
+)
+
+
+def _fmt_bytes(value: int) -> str:
+    if value >= _MIB:
+        return f"{value / _MIB:.1f} MiB"
+    return f"{value / 1024:.1f} KiB" if value >= 1024 else f"{value} B"
+
+
+def _reject(
+    code: str,
+    message: str,
+    details: dict[str, Any],
+    *,
+    status: int,
+    project_id: Any = None,
+    headers: dict[str, str] | None = None,
+) -> AppError:
+    logger.warning(
+        "quota rejected",
+        extra={
+            "action": "quota_rejected",
+            "error_code": code,
+            "quota_scope": details.get("scope"),
+            "limit": details.get("limit", details.get("limit_bytes")),
+            "used": details.get("used", details.get("used_bytes")),
+            "project_id": str(project_id) if project_id is not None else None,
+        },
+    )
+    return AppError(code, message, status_code=status, details=details, headers=headers)
+
+
+def lock_owner_quota(session: Session, owner_token_hash: str) -> None:
+    """Serialize quota checks and writes for one owner in the current transaction."""
+    session.execute(
+        select(Owner.token_hash).where(Owner.token_hash == owner_token_hash).with_for_update()
+    )
+
+
+def storage_usage(
+    session: Session, *, owner_hash: str | None = None, project_id: Any = None
+) -> dict[str, int]:
+    """Sum stored bytes: assets + artifacts + version source + build logs."""
+    if project_id is not None:
+        where, params = "p.id = :project_id", {"project_id": project_id}
+    elif owner_hash is not None:
+        where, params = "p.owner_token_hash = :owner_hash", {"owner_hash": owner_hash}
+    else:  # pragma: no cover - internal misuse
+        raise ValueError("owner_hash or project_id is required")
+    row = session.execute(text(_USAGE_SQL.format(where=where)), params).one()
+    assets, artifacts, source, logs = (int(value or 0) for value in row)
+    return {
+        "assets_bytes": assets,
+        "artifacts_bytes": artifacts,
+        "source_bytes": source,
+        "logs_bytes": logs,
+        "total_bytes": assets + artifacts + source + logs,
+    }
+
+
+def _storage_scope_error(
+    session: Session, project: Project, *, scope: str, limit: int,
+    extra: int, phase: str, hint: str,
+) -> None:
+    used = storage_usage(
+        session,
+        owner_hash=project.owner_token_hash if scope == "owner" else None,
+        project_id=project.id if scope == "app" else None,
+    )["total_bytes"]
+    if used + extra <= limit:
+        return
+    details = {
+        "scope": scope, "phase": phase, "limit_bytes": limit,
+        "used_bytes": used, "requested_bytes": extra, "retry_hint": hint,
+    }
+    label = "owner" if scope == "owner" else "应用"
+    message = (
+        f"{label} 存储配额不足：已用 {_fmt_bytes(used)} / 上限 {_fmt_bytes(limit)}，"
+        f"本次还需 {_fmt_bytes(extra)}。{hint}"
+    )
+    raise _reject(
+        "storage_quota_exceeded", message, details, status=413, project_id=project.id
+    )
+
+
+def check_storage_quota(
+    session: Session, *, project: Project, additional_bytes: int = 0,
+    phase: str = "write", settings: Settings | None = None,
+) -> None:
+    """Reject (413 storage_quota_exceeded) when owner/app storage would overflow."""
+    active = settings or get_settings()
+    extra = max(0, int(additional_bytes))
+    lock_owner_quota(session, project.owner_token_hash)
+    scopes = (
+        ("owner", int(active.quota_owner_storage_bytes),
+         "请删除或归档无引用资产、清理旧版本后重试，或调高 QUOTA_OWNER_STORAGE_BYTES。"),
+        ("app", int(active.quota_app_storage_bytes),
+         "请删除旧版本或无引用资产后重试，或调高 QUOTA_APP_STORAGE_BYTES。"),
+    )
+    for scope, limit, hint in scopes:
+        if limit > 0:
+            _storage_scope_error(
+                session, project, scope=scope, limit=limit, extra=extra, phase=phase, hint=hint
+            )
+
+
+def _count(session: Session, stmt: Any) -> int:
+    return int(session.scalar(stmt) or 0)
+
+
+def _require_count(
+    session: Session, *, scope: str, used: int, limit: int, message: str,
+    project_id: Any = None,
+) -> None:
+    if used < limit:
+        return
+    details = {
+        "scope": scope, "limit": limit, "used": used,
+        "retry_hint": f"请清理不再使用的资源后重试，或调高对应的 QUOTA_* 配置（上限 {limit}）。",
+    }
+    raise _reject("count_quota_exceeded", message, details, status=429, project_id=project_id)
+
+
+def ensure_project_quota(session: Session, owner_token_hash: str) -> None:
+    limit = max(0, int(get_settings().quota_max_projects_per_owner))
+    if limit <= 0:
+        return
+    used = _count(
+        session,
+        select(func.count()).select_from(Project).where(
+            Project.owner_token_hash == owner_token_hash
+        ),
+    )
+    _require_count(
+        session, scope="projects", used=used, limit=limit,
+        message=f"项目数量已达上限（{limit} 个/owner），请删除不用的项目或联系管理员调高 "
+        "QUOTA_MAX_PROJECTS_PER_OWNER 后再试。",
+    )
+
+
+def ensure_published_app_quota(session: Session, project: Project) -> None:
+    limit = max(0, int(get_settings().quota_max_published_apps_per_owner))
+    if limit <= 0 or project.published_version_id is not None:
+        return
+    lock_owner_quota(session, project.owner_token_hash)
+    used = _count(
+        session,
+        select(func.count()).select_from(Project).where(
+            Project.owner_token_hash == project.owner_token_hash,
+            Project.published_version_id.is_not(None),
+            Project.id != project.id,
+        ),
+    )
+    _require_count(
+        session, scope="apps", used=used, limit=limit, project_id=project.id,
+        message=f"已发布应用数量已达上限（{limit} 个/owner），请先下线不用的应用（unpublish）"
+        "或调高 QUOTA_MAX_PUBLISHED_APPS_PER_OWNER 后再试。",
+    )
+
+
+def ensure_version_quota(session: Session, project: Project) -> None:
+    limit = max(0, int(get_settings().quota_max_versions_per_project))
+    if limit <= 0:
+        return
+    used = _count(
+        session,
+        select(func.count()).select_from(Version).where(Version.project_id == project.id),
+    )
+    _require_count(
+        session, scope="versions", used=used, limit=limit, project_id=project.id,
+        message=f"项目版本数已达上限（{limit} 个/项目），请基于现有版本继续修改，或联系管理员"
+        "调高 QUOTA_MAX_VERSIONS_PER_PROJECT 后再试。",
+    )
+
+
+def ensure_asset_quota(session: Session, project: Project) -> None:
+    limit = max(0, int(get_settings().quota_max_assets_per_project))
+    if limit <= 0:
+        return
+    used = _count(
+        session,
+        select(func.count()).select_from(Asset).where(
+            Asset.project_id == project.id, Asset.archived_at.is_(None)
+        ),
+    )
+    _require_count(
+        session, scope="assets", used=used, limit=limit, project_id=project.id,
+        message=f"项目资产数量已达上限（{limit} 个），请删除或归档不再使用的资产，或调高 "
+        "QUOTA_MAX_ASSETS_PER_PROJECT 后再试。",
+    )

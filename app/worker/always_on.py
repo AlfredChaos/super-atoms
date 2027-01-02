@@ -219,6 +219,17 @@ def retention_gc_once(
         return run_retention_gc(session, owner_token_hash=owner_token_hash, now=now)
 
 
+def runtime_watchdog_once(
+    *, owner_token_hash: str | None = None, now: datetime | None = None
+) -> dict[str, Any]:
+    """Converge expired runtime rows (CAP-10c, docs/engineering/limits.md §11)."""
+    from app.core.db import session_scope
+    from app.domain.runtime import run_runtime_watchdog
+
+    with session_scope() as session:
+        return run_runtime_watchdog(session, owner_token_hash=owner_token_hash, now=now)
+
+
 def look_around_project(project_id: str) -> dict[str, Any]:
     from app.core.db import session_scope
     from app.domain.ids import parse_uuid
@@ -355,6 +366,16 @@ def retention_gc(context: JobContext) -> dict[str, Any]:
     return outcome
 
 
+@app.task(name="runtime_watchdog", pass_context=True)
+def runtime_watchdog(context: JobContext) -> dict[str, Any]:
+    outcome = runtime_watchdog_once()
+    logger.info(
+        "runtime_watchdog completed",
+        extra=_log_extra("runtime_watchdog_completed", context, outcome),
+    )
+    return outcome
+
+
 @app.task(name="look_around", pass_context=True)
 def look_around_task(context: JobContext, project_id: str) -> dict[str, Any]:
     outcome = look_around_project(project_id)
@@ -400,6 +421,13 @@ def retention_gc_periodic(context: JobContext, timestamp: int) -> dict[str, Any]
     return retention_gc(context)
 
 
+@app.periodic(cron="* * * * *", periodic_id="runtime_watchdog")
+@app.task(name="runtime_watchdog_periodic", pass_context=True)
+def runtime_watchdog_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
+    del timestamp
+    return runtime_watchdog(context)
+
+
 @app.periodic(cron="0 9 * * *", periodic_id="look_around_scan")
 @app.task(name="look_around_scan_periodic", pass_context=True)
 def look_around_scan_periodic(context: JobContext, timestamp: int) -> dict[str, Any]:
@@ -436,6 +464,12 @@ def enqueue_retention_gc() -> int | None:
     return _defer(retention_gc, "retention_gc")
 
 
+def enqueue_runtime_watchdog() -> int | None:
+    from app.worker.tasks import _defer
+
+    return _defer(runtime_watchdog, "runtime_watchdog")
+
+
 def enqueue_look_around(project_id: str) -> int | None:
     from app.worker.tasks import _defer
 
@@ -449,6 +483,7 @@ __all__ = [
     "enqueue_dispatch_outbox",
     "enqueue_look_around",
     "enqueue_retention_gc",
+    "enqueue_runtime_watchdog",
     "enqueue_schedule_scan",
     "enqueue_watchdog_tick",
     "look_around_all",
@@ -461,6 +496,9 @@ __all__ = [
     "retention_gc",
     "retention_gc_once",
     "retention_gc_periodic",
+    "runtime_watchdog",
+    "runtime_watchdog_once",
+    "runtime_watchdog_periodic",
     "schedule_scan",
     "schedule_scan_once",
     "watchdog_tick",

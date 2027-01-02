@@ -224,6 +224,10 @@ class Settings(BaseSettings):
     runtime_stop_timeout_seconds: int = Field(default=15, ge=1)
     quota_runtime_max_run_seconds: int = Field(default=1800, ge=1)
     quota_runtime_cpu_seconds_per_owner: int = Field(default=600, ge=0)
+    # Watchdog periodic convergence (#202): stale-stopping grace / recommended
+    # cadence in seconds, and maximum candidate rows handled per pass.
+    runtime_watchdog_interval_seconds: int = Field(default=60, ge=1)
+    runtime_watchdog_batch_limit: int = Field(default=200, ge=1)
 
     @field_validator("database_url")
     @classmethod

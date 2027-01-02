@@ -38,6 +38,7 @@ from app.domain.host import (
     app_domain,
     classify_host,
     dashboard_origin,
+    preview_is_expired,
     resolve_app_version,
     resolve_app_version_with_artifact,
 )
@@ -338,12 +339,14 @@ async def _send_error(
     status: int,
     code: str,
     message: str,
+    details: dict[str, Any] | None = None,
     extra_headers: dict[str, str] | None = None,
     cache_control: str = "no-store",
 ) -> None:
     request_id = _request_id_of(scope)
     body = json.dumps(
-        error_envelope(code, message, request_id=request_id), ensure_ascii=False
+        error_envelope(code, message, details=details, request_id=request_id),
+        ensure_ascii=False,
     ).encode("utf-8")
     headers: dict[str, str] = {
         "content-type": "application/json",
@@ -403,6 +406,18 @@ def _wrapped_send(
     return wrapped
 
 
+def _preview_expired_message() -> str:
+    return "Preview link has expired; regenerate the preview link or republish."
+
+
+def _preview_expired_details(version: Version) -> dict[str, Any]:
+    expires_at = version.preview_expires_at
+    return {
+        "expired_at": expires_at.isoformat() if expires_at is not None else None,
+        "hint": "regenerate_preview_link_or_republish",
+    }
+
+
 class HostRoutingMiddleware:
     """Classify Host and serve app subdomains ahead of dashboard routing."""
 
@@ -415,7 +430,12 @@ class HostRoutingMiddleware:
                 version = resolve_app_version(session, route)
                 if version is not None:
                     # Touch attributes needed after the session closes.
-                    _ = (version.id, version.updated_at, version.project_id)
+                    _ = (
+                        version.id,
+                        version.updated_at,
+                        version.project_id,
+                        version.preview_expires_at,
+                    )
                 return version
         except Exception:
             logger.exception("failed to resolve app host version")
@@ -470,6 +490,30 @@ class HostRoutingMiddleware:
         # App host.
         security = app_security_headers(settings) if settings is not None else {}
         if is_apps_api:
+            if route.app_kind == "preview":
+                try:
+                    apps_version = await self._visible_version(route)
+                except Exception:
+                    await _send_error(
+                        scope,
+                        send,
+                        status=503,
+                        code="service_unavailable",
+                        message="Service unavailable",
+                        extra_headers=security,
+                    )
+                    return
+                if apps_version is not None and preview_is_expired(apps_version):
+                    await _send_error(
+                        scope,
+                        send,
+                        status=410,
+                        code="preview_expired",
+                        message=_preview_expired_message(),
+                        details=_preview_expired_details(apps_version),
+                        extra_headers=security,
+                    )
+                    return
             wrapped = _wrapped_send(
                 send,
                 security_headers=security,
@@ -513,6 +557,17 @@ class HostRoutingMiddleware:
                     extra_headers=security,
                 )
                 return
+            if route.app_kind == "preview" and preview_is_expired(version):
+                await _send_error(
+                    scope,
+                    send,
+                    status=410,
+                    code="preview_expired",
+                    message=_preview_expired_message(),
+                    details=_preview_expired_details(version),
+                    extra_headers=security,
+                )
+                return
             await _send_error(
                 scope,
                 send,
@@ -528,10 +583,17 @@ class HostRoutingMiddleware:
         version: Version | None = None
         dist: dict[str, bytes] | None = None
         dist_cache_key: tuple[Any, ...] | None = None
+        expired_details: dict[str, Any] | None = None
         try:
             with session_scope() as session:
                 version, artifact_meta = resolve_app_version_with_artifact(session, route)
-                if version is not None and needs_dist:
+                if (
+                    version is not None
+                    and route.app_kind == "preview"
+                    and preview_is_expired(version)
+                ):
+                    expired_details = _preview_expired_details(version)
+                if version is not None and needs_dist and expired_details is None:
                     dist, dist_cache_key = load_app_dist_entry(
                         session, version, artifact_meta
                     )
@@ -554,6 +616,18 @@ class HostRoutingMiddleware:
                 status=404,
                 code="app_not_found",
                 message="App not found",
+                extra_headers=security,
+            )
+            return
+
+        if expired_details is not None:
+            await _send_error(
+                scope,
+                send,
+                status=410,
+                code="preview_expired",
+                message=_preview_expired_message(),
+                details=expired_details,
                 extra_headers=security,
             )
             return

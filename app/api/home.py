@@ -19,7 +19,7 @@ from app.api.schemas import (
 )
 from app.core.db import get_db
 from app.core.errors import AppError
-from app.domain.conversations import ensure_main_conversation
+from app.domain.conversations import MainConversationRace, ensure_main_conversation
 from app.domain.events import append_event
 from app.domain.home_router import (
     HOME_ROUTE_PROJECT_DESCRIPTION_CHARS,
@@ -389,18 +389,26 @@ def post_home_message(
 
     content = validate_content(payload.content)
 
-    if payload.conversation_id:
-        conversation, project = _resolve_conversation_target(
-            session,
-            owner_token_hash=owner_token_hash,
-            conversation_id=payload.conversation_id,
-        )
-    else:
-        project, conversation = _resolve_home_target(
-            session,
-            owner_token_hash=owner_token_hash,
-            content=content,
-        )
+    resolution_attempts = 3
+    for attempt in range(resolution_attempts):
+        try:
+            if payload.conversation_id:
+                conversation, project = _resolve_conversation_target(
+                    session,
+                    owner_token_hash=owner_token_hash,
+                    conversation_id=payload.conversation_id,
+                )
+            else:
+                project, conversation = _resolve_home_target(
+                    session,
+                    owner_token_hash=owner_token_hash,
+                    content=content,
+                )
+            break
+        except MainConversationRace:
+            session.rollback()
+            if attempt == resolution_attempts - 1:
+                raise
 
     try:
         check_token_budget(

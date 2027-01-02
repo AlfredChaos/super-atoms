@@ -92,7 +92,7 @@ def test_upgrade_from_existing_0000_baseline_is_incremental(db_url: str) -> None
     upgrade = run_cmd([PYTHON, "-m", "alembic", "upgrade", "head"])
     assert upgrade.returncode == 0, upgrade.stdout + upgrade.stderr
     assert query(db_url, "SELECT version_num FROM alembic_version") == [
-        ("0008_decision_capability_route",)
+        ("0009_retention_gc",)
     ]
 
     check = run_cmd([PYTHON, "-m", "alembic", "check"])

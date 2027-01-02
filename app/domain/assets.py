@@ -20,18 +20,20 @@ import shutil
 import tempfile
 import unicodedata
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.domain.canvas import ensure_asset_node, remove_asset_node, validate_canvas_group
 from app.domain.events import append_event
+from app.domain.locks import lock_project
 from app.domain.models import (
     Asset,
     AssetJob,
@@ -46,6 +48,57 @@ from app.domain.quotas import check_storage_quota, ensure_asset_quota
 from app.domain.serialize import iso
 
 logger = logging.getLogger("super_atoms.assets")
+
+_POST_COMMIT_ASSET_FILE_DELETIONS = "_super_atoms_asset_file_deletions"
+
+
+def schedule_asset_file_deletion(
+    session: Session,
+    *,
+    store: Any,
+    project_id: Any,
+    asset_id: Any,
+    on_error: Callable[[Exception], None] | None = None,
+) -> None:
+    """Delete asset files only after the owning transaction commits.
+
+    DB rows are removed first; a rollback (deadlock, constraint error, etc.)
+    discards the callback so a surviving asset row never loses its bytes. If
+    the unlink fails after commit the row is already gone and the leftover
+    directory is reclaimed by the retention orphan-file scan.
+    """
+    project_key = str(project_id)
+    asset_key = str(asset_id)
+
+    def _delete() -> None:
+        try:
+            store.delete_asset(project_key, asset_key)
+        except (AssetStoreError, OSError) as exc:
+            if on_error is not None:
+                on_error(exc)
+            else:
+                logger.warning(
+                    "failed to delete asset files for %s", asset_key, exc_info=True
+                )
+
+    session.info.setdefault(_POST_COMMIT_ASSET_FILE_DELETIONS, []).append(_delete)
+
+
+@event.listens_for(Session, "after_commit")
+def _run_post_commit_asset_file_deletions(session: Session) -> None:
+    callbacks = session.info.pop(_POST_COMMIT_ASSET_FILE_DELETIONS, None)
+    if not callbacks:
+        return
+    for callback in callbacks:
+        try:
+            callback()
+        except Exception:
+            logger.warning("post-commit asset file deletion failed", exc_info=True)
+
+
+@event.listens_for(Session, "after_rollback")
+def _discard_post_commit_asset_file_deletions(session: Session) -> None:
+    session.info.pop(_POST_COMMIT_ASSET_FILE_DELETIONS, None)
 
 DEFAULT_MAX_BYTES = 25 * 1024 * 1024
 TEXT_SNAPSHOT_LIMIT = 256 * 1024
@@ -767,7 +820,10 @@ def asset_dict(session: Session, asset: Asset) -> dict[str, Any]:
     references = session.execute(
         select(VersionAsset, Version)
         .join(Version, Version.id == VersionAsset.version_id)
-        .where(VersionAsset.asset_id == asset.id)
+        .where(
+            VersionAsset.asset_id == asset.id,
+            Version.deleted_at.is_(None),
+        )
         .order_by(Version.number.asc(), VersionAsset.path.asc())
     ).all()
     thumbnail_url = (
@@ -1142,6 +1198,9 @@ def create_uploaded_asset(
     group_id: str | None = None,
     purpose: str = "canvas",
 ) -> tuple[Asset, AssetJob]:
+    # Serialize with asset GC/cleanup and quota checks before any asset/job row
+    # or project_events FK write.
+    lock_project(session, project.id)
     if purpose not in ("canvas", "message"):
         raise AppError(
             "validation_error",
@@ -1218,6 +1277,8 @@ def create_generation(
     ticket_id: uuid.UUID | None = None,
     run_id: str | None = None,
 ) -> tuple[Asset, AssetJob]:
+    # Global order: project advisory before owner advisory/row/event writes.
+    lock_project(session, project.id)
     if kind not in ("image", "video"):
         raise AppError(
             "validation_error",
@@ -1328,7 +1389,11 @@ def _new_job_from(
 
 
 def retry_job(session: Session, job: AssetJob) -> tuple[AssetJob, Asset]:
-    asset = session.get(Asset, job.asset_id)
+    lock_project(session, job.project_id)
+    job = session.get(AssetJob, job.id, populate_existing=True)
+    if job is None:
+        raise AppError("asset_not_found", "Asset job not found", status_code=404)
+    asset = session.get(Asset, job.asset_id, populate_existing=True)
     if asset is None:
         raise AppError("asset_not_found", "Asset not found", status_code=404)
     if job.status not in ("failed", "cancelled") or asset.status in ("ready", "archived"):
@@ -1343,6 +1408,10 @@ def retry_job(session: Session, job: AssetJob) -> tuple[AssetJob, Asset]:
 
 
 def retry_asset(session: Session, asset: Asset) -> tuple[Asset, AssetJob]:
+    lock_project(session, asset.project_id)
+    asset = session.get(Asset, asset.id, populate_existing=True)
+    if asset is None:
+        raise AppError("asset_not_found", "Asset not found", status_code=404)
     latest = session.scalar(
         select(AssetJob)
         .where(AssetJob.asset_id == asset.id)
@@ -1381,7 +1450,11 @@ def _cancel_job(session: Session, job: AssetJob, asset: Asset) -> AssetJob:
 
 
 def cancel_job(session: Session, job: AssetJob) -> AssetJob:
-    asset = session.get(Asset, job.asset_id)
+    lock_project(session, job.project_id)
+    job = session.get(AssetJob, job.id, populate_existing=True)
+    if job is None:
+        raise AppError("asset_not_found", "Asset job not found", status_code=404)
+    asset = session.get(Asset, job.asset_id, populate_existing=True)
     if asset is None:
         raise AppError("asset_not_found", "Asset not found", status_code=404)
     if job.status == "cancelled":
@@ -1397,6 +1470,10 @@ def cancel_job(session: Session, job: AssetJob) -> AssetJob:
 
 
 def cancel_active_asset_jobs(session: Session, asset: Asset) -> AssetJob | None:
+    lock_project(session, asset.project_id)
+    asset = session.get(Asset, asset.id, populate_existing=True)
+    if asset is None:
+        raise AppError("asset_not_found", "Asset not found", status_code=404)
     active = list(
         session.scalars(
             select(AssetJob)
@@ -1416,6 +1493,10 @@ def delete_asset(
     session: Session, project: Project, asset: Asset
 ) -> str:
     """Archive referenced assets; physically delete unreferenced ones."""
+    lock_project(session, project.id)
+    asset = session.get(Asset, asset.id, populate_existing=True)
+    if asset is None:
+        raise AppError("asset_not_found", "Asset not found", status_code=404)
     reference_count = int(
         session.scalar(
             select(func.count())
@@ -1436,10 +1517,6 @@ def delete_asset(
 
     asset_id = asset.id
     store = get_asset_store()
-    try:
-        store.delete_asset(str(project.id), str(asset_id))
-    except (AssetStoreError, OSError):
-        logger.warning("failed to delete asset files for %s", asset_id, exc_info=True)
     remove_asset_node(session, project, asset_id)
     append_event(
         session,
@@ -1454,6 +1531,9 @@ def delete_asset(
     )
     session.delete(asset)
     session.flush()
+    schedule_asset_file_deletion(
+        session, store=store, project_id=project.id, asset_id=asset_id
+    )
     return "deleted"
 
 
@@ -1563,10 +1643,16 @@ def use_asset_in_version(
     target_path: str | None = None,
     ticket_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    # Serialize with asset GC/cleanup before VersionAsset FK checks and events.
+    lock_project(session, project_id)
     if version_id is None:
         raise AppError("version_not_found", "No active draft version for this run", status_code=404)
     version = session.scalar(
-        select(Version).where(Version.id == version_id, Version.project_id == project_id)
+        select(Version).where(
+            Version.id == version_id,
+            Version.project_id == project_id,
+            Version.deleted_at.is_(None),
+        )
     )
     if version is None:
         raise AppError("version_not_found", "Version not found", status_code=404)

@@ -8,7 +8,7 @@ from copy import deepcopy
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
@@ -307,18 +307,39 @@ def set_default_project(session: Session, owner_token_hash: str, project: Projec
     # insert idempotency_keys (FK => KEY SHARE on owners), which must not wait
     # behind a transaction that is itself waiting for this advisory.
     lock_owner_quota(session, owner_token_hash)
-    if project.is_default:
-        return project
-    session.execute(
-        update(Project)
-        .where(
-            Project.owner_token_hash == owner_token_hash,
-            Project.is_default.is_(True),
-            Project.id != project.id,
-        )
-        .values(is_default=False, updated_at=func.now())
+    # Deterministic row-lock order: lock the current default and the target in
+    # Project.id ASC order (never "old default then target" by arbitrary id),
+    # so concurrent single-row writers (e.g. per-project GC transactions)
+    # cannot form a projects row-lock cycle.
+    rows = list(
+        session.scalars(
+            select(Project)
+            .where(
+                Project.owner_token_hash == owner_token_hash,
+                or_(Project.is_default.is_(True), Project.id == project.id),
+            )
+            .order_by(Project.id.asc())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).all()
     )
-    project.is_default = True
-    project.updated_at = datetime.now(UTC)
+    target = next((row for row in rows if row.id == project.id), None)
+    if target is None:
+        raise AppError("project_not_found", "Project not found", status_code=404)
+    if target.is_default:
+        return target
+    now = datetime.now(UTC)
+    previous_defaults = [
+        row for row in rows if row.id != target.id and row.is_default
+    ]
+    for row in previous_defaults:
+        row.is_default = False
+        row.updated_at = now
+    if previous_defaults:
+        # Clear the old default before setting the new one: the partial unique
+        # index uq_projects_owner_default only allows one default per owner.
+        session.flush()
+    target.is_default = True
+    target.updated_at = now
     session.flush()
-    return project
+    return target

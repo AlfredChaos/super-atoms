@@ -162,7 +162,7 @@ stateDiagram-v2
 
 ## 5. Version / Build
 
-`versions.status ∈ {draft, verified, failed}`；`source_type ∈ {chat, issue, restore, system, manual_edit}`；`builds.status ∈ {pending, running, passed, failed}`。**没有 `building` 版本状态**——“构建中”由 `builds(pending/running)` 与前端活动卡表达。
+`versions.status ∈ {draft, verified, failed}`；`source_type ∈ {chat, issue, restore, system, manual_edit}`；`builds.status ∈ {pending, running, passed, failed}`。**没有 `building` 版本状态**——“构建中”由 `builds(pending/running)` 与前端活动卡表达。CAP-10b 新增 `versions.pinned`（置顶保护）、`versions.deleted_at`（软删/回收站，不在 `status` 枚举内）与 `versions.preview_expires_at`（预览 TTL，过期由 Host 返回 410 `preview_expired`）。
 
 ```mermaid
 stateDiagram-v2
@@ -181,7 +181,8 @@ stateDiagram-v2
 | 恢复 | `restore_version(target)`：只允许 `verified` 且 artifact 存在；新建 `verified` 版本（`source_type=restore`、`restored_from_version_id=target`、复制 files/artifact/eval），更新会话 current 与默认分支 head；**不覆盖历史、不自动发布** |
 | 手动编辑 | `source_type=manual_edit`：`create_manual_edit_version` 从源版本复制文件树创建新 `draft` → `evaluate_manual_edit_version` 构建 + 硬规则 + Pip → `verified` / `failed`；同项目已有进行中 manual_edit draft 返回 `409 edit_in_progress`；源版本正在构建返回 `409 version_building` |
 | 编号 | 项目级 advisory lock（`version_pipeline.py` 创建草稿）+ `unique(project_id, number)`；恢复也取 `max(number)+1` |
-| 预览 / 发布 | 只有 `verified` 可生成预览链接（`POST .../preview-link`，幂等/可轮换）或发布（`POST /api/projects/{pid}/publish`）；`slug` 首次发布后锁定；详见 [架构 §6.6](../architecture/04-runtime-views.md) |
+| 预览 / 发布 | 只有 `verified` 可生成预览链接（`POST .../preview-link`，幂等/可轮换，写 `preview_expires_at=now+RETENTION_PREVIEW_TTL_DAYS`）或发布（`POST /api/projects/{pid}/publish`）；`slug` 首次发布后锁定；预览过期 Host 返回 410 `preview_expired`，重新调用 preview-link 续期/轮换，重新发布启用了预览的版本也会刷新 `preview_expires_at`（不自动开启已禁用预览），已发布 `<slug>` 不受影响；详见 [架构 §6.6](../architecture/04-runtime-views.md) |
+| 版本保留 / 回收站（CAP-10b） | 每项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 verified + `published_version_id` + `pinned` + `head_version_id`/`conversations.current_version_id`；超出集合的 verified 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7）的 draft/failed（跳过构建中/活跃 Ticket）软删：`deleted_at=now`、关预览、删 `DATA_DIR/drafts/<id>`，移除 version/preview 画布节点（`canvas_revision`+1、`canvas.updated`），读取路径排除已软删版本（默认 diff 对软删父版本按空基线，资产 `referenced_by_versions`/`restored_from` 隐藏软删版本）；`restore_deleted_version` 可在回收站期恢复（verified 版本重建缺失 version 节点，preview 仅不存在或恢复版本即 head 时更新，写 `version_restored`）；`deleted_at` 超过 `RETENTION_TRASH_DAYS`（默认 7）后物理删除版本行并级联 artifacts/builds/version_assets，删除 version/preview 画布节点（revision+1、`canvas.updated`）；published/head/current/pinned 再次检查后不删；GC/清理行锁顺序 `versions → projects → canvas_items` |
 
 ---
 
@@ -229,6 +230,7 @@ stateDiagram-v2
 |---|---|---|---|
 | `schedule_scan`（`app/worker/always_on.py`） | 每分钟 `* * * * *` | 取到期 `schedules`，写 `inbox_events(source=schedule)`，推进 `next_run_at` | `dedupe_key = schedule:tick:{schedule.id}:{instant}`，唯一约束 `(project_id, dedupe_key)`；扫描对 due 行加锁；`schedule:manual` 用随机 UUID（每次手动运行都新建） |
 | `watchdog_tick` | 每 5 分钟 `*/5 * * * *` | ① 过期 pending requests → `expired`；② 运行超时 assignment（默认 `WATCHDOG_RUN_TIMEOUT_SECONDS=1800`，跳过 `awaiting_answer/awaiting_review`，并按 `resumed_at` 刷新基准）→ ticket `failed` + `system_problem` 卡；③ 排队超时（默认 `WATCHDOG_QUEUE_TIMEOUT_SECONDS=900`）→ 若已有 `cancel_requested_at` 先走 `stop_ticket`（`done+stopped`，不清除 STOP 标记），否则 ticket `blocked` + 可重试卡；④ `working` 但无 running assignment、以及 `awaiting_answer` 且无 pending request 超时 → 清理/失败；⑤ 超时 `processing` 的 Bot Milo 消息与 Inbox 事件 → `failed`（事件附可重试卡）；⑥ 超过 `ASSET_JOB_STALE_SECONDS`（默认 900s）仍 `running` 的 `asset_jobs` → 重新入队 `asset_job` | 全部幂等；终态/blocked 跳过；使用 `SELECT ... FOR UPDATE SKIP LOCKED`；**不是 LLM 判断跑偏**，只检查时间窗与状态一致性 |
+| `retention_gc`（CAP-10b） | 每小时第 17 分钟 `17 * * * *` | `app/domain/retention.py:run_retention_gc`：版本软删与回收站到期物理清理、草稿/失败 TTL、无引用资产超 TTL 物理删除（published/pinned 引用只归档，不物理删除）、`builds.log` TTL 置 NULL、`DATA_DIR/assets` 孤儿文件与 `DATA_DIR/drafts` 临时目录扫描 | 每个项目只取项目 advisory 串行（纯删除路径，不取 owner advisory）且逐项目独立事务提交（孤儿/临时目录各自独立事务）；单项目每阶段 `RETENTION_BATCH_LIMIT`（回收站与资产候选先 SQL 过滤受保护/已归档行再 LIMIT）；资产文件在 DB 删除提交后 unlink；重复执行幂等；savepoint 隔离单条失败并写 `gc_item_failed`，下周期重试 |
 | `recover_stalled_jobs` | 每分钟 `* * * * *` | 扫描 Procrastinate `doing` job：worker 缺失或心跳超过 `WORKER_STALLED_JOB_TIMEOUT_SECONDS`（默认 60s）→ 重置为 `todo` 并 `attempts+1` 重新入队；达到 `WORKER_STALLED_JOB_MAX_ATTEMPTS`（默认 3）→ 标记 `failed` | 不依赖 `get_stalled_jobs`（3.12 为 async manager API）；同一 `queueing_lock` 已有 `todo` job 时跳过；在 `procrastinate_jobs` 行锁 `SKIP LOCKED` 内执行 |
 | `dispatch_outbox` | 每分钟 | `ui` 通道消息写入即 `sent` 并广播 `system.notice`；`email` / `composio` 保持 `pending` 占位（不调外部服务） | 只处理 pending；每次最多 100 条 |
 | `look_around` | 每天 09:00（另有项目级按需） | 确定性只读巡检：读当前版本/Issue/工单/卡片/定时摘要，出 `suggestion_chips` 卡；不改业务状态、不调 LLM | 结果幂等由卡片/事件路径保证 |

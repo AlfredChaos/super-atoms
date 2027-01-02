@@ -6,7 +6,7 @@ import re
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -30,6 +30,17 @@ from app.domain.serialize import (
 from app.domain.workspace import clone_project_agents
 
 BRANCH_RE = re.compile(r"^[a-z0-9][a-z0-9._/-]{0,63}$")
+
+
+class MainConversationRace(RuntimeError):
+    """A concurrent creator won while this transaction held the project advisory.
+
+    Callers must roll back (releasing the project advisory) and resolve the
+    existing conversation again rather than enqueue while holding the project
+    advisory in the conversation advisory -> project order.
+    """
+
+
 ACTIVE_TICKET_STAGES: tuple[str, ...] = (
     "queued",
     "working",
@@ -152,34 +163,71 @@ def create_conversation(
     return conversation
 
 
+def _find_main_conversation(
+    session: Session, project_id: uuid.UUID
+) -> Conversation | None:
+    conversation = session.scalar(
+        select(Conversation)
+        .where(Conversation.project_id == project_id, Conversation.title == "主聊天")
+        .order_by(Conversation.created_at.asc())
+        .limit(1)
+    )
+    if conversation is not None:
+        return conversation
+    # Auto-naming renames the original 主聊天 once it has real content; reuse
+    # the project's earliest conversation instead of creating a duplicate.
+    return session.scalar(
+        select(Conversation)
+        .where(Conversation.project_id == project_id)
+        .order_by(Conversation.created_at.asc())
+        .limit(1)
+    )
+
+
+def _transaction_has_no_writes(session: Session) -> bool:
+    # PostgreSQL assigns an xid lazily only when a transaction first writes.
+    # Advisory locks (including the idempotency lock held by home POST) do not
+    # assign one, so this distinguishes an uncommitted new project (which the
+    # creator must create its conversation against in the same transaction)
+    # from a committed project whose read-only caller can roll back a wasted
+    # project advisory safely.
+    assigned = session.execute(
+        text("SELECT pg_current_xact_id_if_assigned()")
+    ).scalar_one_or_none()
+    return assigned is None
+
+
 def ensure_main_conversation(
     session: Session, project: Project
 ) -> tuple[Conversation, bool]:
-    lock_project(session, project.id)
-    conversation = session.scalar(
-        select(Conversation)
-        .where(Conversation.project_id == project.id, Conversation.title == "主聊天")
-        .order_by(Conversation.created_at.asc())
-        .limit(1)
-    )
+    project_id = project.id
+    # Fast path: an existing main conversation needs no advisory at all; the
+    # caller (home message enqueue) will acquire conversation -> project in
+    # the global order. Taking the project advisory here would invert it.
+    conversation = _find_main_conversation(session, project_id)
     if conversation is not None:
         return conversation, False
-    # Auto-naming renames the original 主聊天 once it has real content; reuse
-    # the project's earliest conversation instead of creating a duplicate.
-    conversation = session.scalar(
-        select(Conversation)
-        .where(Conversation.project_id == project.id)
-        .order_by(Conversation.created_at.asc())
-        .limit(1)
-    )
+    lock_project(session, project_id)
+    conversation = _find_main_conversation(session, project_id)
     if conversation is not None:
-        return conversation, False
-    agents = project_agents(session, project.id)
+        # A concurrent request created the conversation while we waited for
+        # the project advisory. Never return it while holding that advisory:
+        # enqueue would then lock conversation while still holding project and
+        # deadlock against ordinary chat/update paths. A read-only transaction
+        # can roll back here; callers with pending writes must retry after
+        # their outer rollback.
+        if _transaction_has_no_writes(session):
+            session.rollback()
+            conversation = _find_main_conversation(session, project_id)
+            if conversation is not None:
+                return conversation, False
+        raise MainConversationRace()
+    agents = project_agents(session, project_id)
     conversation_id = uuid.uuid4()
     now = _now()
     conversation = Conversation(
         id=conversation_id,
-        project_id=project.id,
+        project_id=project_id,
         title="主聊天",
         thread_key=str(conversation_id),
         status="active",
@@ -200,7 +248,7 @@ def ensure_main_conversation(
     session.flush()
     append_event(
         session,
-        project.id,
+        project_id,
         "conversation.created",
         conversation_id=conversation.id,
         data={
@@ -282,6 +330,7 @@ def patch_conversation(
                     select(Version).where(
                         Version.id == parsed,
                         Version.project_id == conversation.project_id,
+                        Version.deleted_at.is_(None),
                     )
                 )
             else:

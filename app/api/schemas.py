@@ -475,6 +475,7 @@ class PreviewLinkOut(BaseModel):
     preview_slug: str
     preview_url: str
     preview_enabled: bool
+    preview_expires_at: str | None = None
 
 
 class PreviewLinkDisabledOut(BaseModel):
@@ -554,6 +555,8 @@ class VersionSummaryOut(BaseModel):
     preview_slug: str | None = None
     preview_url: str | None = None
     preview_enabled: bool = False
+    preview_expires_at: str | None = None
+    pinned: bool = False
     created_at: str | None = None
     verified_at: str | None = None
 

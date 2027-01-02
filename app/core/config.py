@@ -203,6 +203,19 @@ class Settings(BaseSettings):
     quota_build_stale_seconds: int = Field(default=300, ge=1)
     quota_build_timeout_ms: int = Field(default=120_000, ge=1)
 
+    # Retention and GC (CAP-10b; docs/engineering/limits.md §10). Durations are
+    # in days; 0 disables that cleanup unless noted (trash 0 = purge on next GC,
+    # preview TTL 0 = links never expire).
+    retention_version_keep_count: int = Field(default=20, ge=0)
+    retention_trash_days: int = Field(default=7, ge=0)
+    retention_draft_ttl_days: int = Field(default=7, ge=0)
+    retention_asset_ttl_days: int = Field(default=7, ge=0)
+    retention_build_log_ttl_days: int = Field(default=30, ge=0)
+    retention_preview_ttl_days: int = Field(default=7, ge=0)
+    retention_orphan_file_ttl_days: int = Field(default=7, ge=0)
+    retention_temp_ttl_days: int = Field(default=1, ge=0)
+    retention_batch_limit: int = Field(default=500, ge=1)
+
     @field_validator("database_url")
     @classmethod
     def _strip_database_url(cls, value: str) -> str:

@@ -19,7 +19,7 @@ from app.domain.idempotency import (
     is_fresh,
 )
 from app.domain.ids import parse_uuid
-from app.domain.locks import lock_conversation, lock_idempotency
+from app.domain.locks import lock_conversation, lock_idempotency, lock_project
 from app.domain.models import (
     Asset,
     Card,
@@ -184,6 +184,9 @@ def enqueue_message(
             )
 
     lock_conversation(session, conversation.id)
+    # Global order: conversation -> project; MessageAttachment FK checks and
+    # message.created events must serialize with GC/cleanup project row locks.
+    lock_project(session, conversation.project_id)
 
     content = validate_content(content_raw)
     assets = resolve_attachments(session, conversation.project_id, attachment_ids)
@@ -363,6 +366,9 @@ def update_message(
     if existing is None:
         raise AppError("message_not_found", "Message not found", status_code=404)
     lock_conversation(session, existing.conversation_id)
+    # Global order: conversation -> project, before locking the message row or
+    # replacing MessageAttachment rows (asset FK checks + message.updated).
+    lock_project(session, existing.project_id)
     message = session.scalar(
         select(Message)
         .where(Message.id == message_id)
@@ -602,7 +608,11 @@ def stop_conversation(
 
     draft_version = session.scalar(
         select(Version)
-        .where(Version.ticket_id == ticket.id, Version.status == "draft")
+        .where(
+            Version.ticket_id == ticket.id,
+            Version.status == "draft",
+            Version.deleted_at.is_(None),
+        )
         .order_by(Version.created_at.desc(), Version.number.desc())
         .limit(1)
     )

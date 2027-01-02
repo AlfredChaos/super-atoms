@@ -25,12 +25,14 @@
   "eval_score": "4/4",
   "preview_url": "https://pv-a1b2c3d4.example.com",
   "preview_enabled": true,
+  "preview_expires_at": "2027-01-09T04:12:00Z",
+  "pinned": false,
   "created_at": "2026-12-28T04:12:00Z",
   "verified_at": "2026-12-28T04:13:00Z"
 }
 ```
 
-- `status ∈ {draft, verified, failed}`；`number` 项目内递增，展示为 V1/V2…；`branch` 逻辑标签（ADR-0015；非真实 git 分支）；`source_type ∈ {chat, issue, restore, system, manual_edit}`；`restored_from_version_id` 仅恢复产生；`pages` 为构建发现的路由（P0 至少 `[{"path":"/"}]`）；`preview_url` 仅 `verified` 且 `preview_enabled=true` 时非空。
+- `status ∈ {draft, verified, failed}`；`number` 项目内递增，展示为 V1/V2…；`branch` 逻辑标签（ADR-0015；非真实 git 分支）；`source_type ∈ {chat, issue, restore, system, manual_edit}`；`restored_from_version_id` 仅恢复产生；`pages` 为构建发现的路由（P0 至少 `[{"path":"/"}]`）；`preview_url` 仅 `verified`、未软删、`preview_enabled=true`、`preview_slug` 非空且未过期时非空（过期后为 `null`）；`preview_expires_at` 为预览 TTL 到期时间（`null` 表示未设置/永不过期/已关闭）；`pinned` 表示置顶保护（保留/回收站/资产 GC 均不删除 pinned 版本及其引用资产）。
 
 ### VersionDetail（在 Summary 基础上增加）
 
@@ -54,7 +56,7 @@
 }
 ```
 
-`eval_detail` 为最近一次 Pip 验收摘要（可为 null）；完整评测记录见 Eval API。
+`eval_detail` 为最近一次 Pip 验收摘要（可为 null）；完整评测记录见 Eval API。`restored_from` 仅在来源版本（`restored_from_version_id`）仍存活（同项目且未软删）时返回摘要，否则为 `null`（`restored_from_version_id` 字段仍保留 id）。
 
 ### Page
 
@@ -64,7 +66,7 @@
 
 ### `GET /api/projects/{project_id}/versions`
 
-查询：`status`（draft/verified/failed）、`branch`、`limit`（默认 50 最大 200）、`cursor`。返回 `{items: VersionSummary[], next_cursor}`，按 `number DESC`。只返回项目内版本。
+查询：`status`（draft/verified/failed）、`branch`、`limit`（默认 50 最大 200）、`cursor`。返回 `{items: VersionSummary[], next_cursor}`，按 `number DESC`。只返回项目内版本；已软删入回收站（`versions.deleted_at` 非空）的版本不返回（详情、文件、差异、恢复、发布、画布引用同样视为不存在，返回 404 `version_not_found`）。
 
 ### `GET /api/projects/{project_id}/versions/tree`
 
@@ -79,7 +81,7 @@
 }
 ```
 
-> 逻辑树不是真实 git：没有 merge/冲突/分支提交对象；`parent_version_id` 指向谱系父版本；`branch` 是标签。
+> 逻辑树不是真实 git：没有 merge/冲突/分支提交对象；`parent_version_id` 指向谱系父版本；`branch` 是标签。已软删版本不作为节点返回；`edges` 只输出父版本仍存活（同项目且未软删）的 parent 边（`branch` 过滤时保留指向其他分支存活父版本的边），不会出现指向软删父节点的悬空边。
 
 ### `GET /api/versions/{version_id}`
 
@@ -186,7 +188,7 @@
 ```
 
 - `status ∈ {added, modified, deleted, renamed?}`（P0 不追踪 rename，按 added/deleted）；`patch` 为 unified diff 文本；总 patch 超过 256KB 时截断并 `truncated:true`（仍返回文件列表/计数）。
-- `against` 必须同项目版本；否则 404/422。
+- `against` 必须同项目版本；否则 404/422。缺省 `against` 且 `parent_version_id` 对应版本已软删（或不存在）时，按无 parent 的空基线返回（`against_version_id=null`，所有文件为 `added`），不会读取回收站父版本文件。
 
 ## 3. 恢复（Restore）
 
@@ -227,22 +229,31 @@
   "version_id": "v_...",
   "preview_slug": "a1b2c3d4e5f6g7h8",
   "preview_url": "https://pv-a1b2c3d4e5f6g7h8.example.com",
-  "preview_enabled": true
+  "preview_enabled": true,
+  "preview_expires_at": "2027-01-09T04:30:00Z"
 }
 ```
 
-- 首次调用：生成随机不可枚举 `preview_slug`（≥16 字符），保存 `versions.preview_slug`、`preview_enabled=true`。
-- `rotate=true`：生成新 slug，旧 `pv-*` 立即 404；`preview_enabled` 置 true。
-- 同一版本在 `preview_enabled=true` 且未 rotate 时幂等返回同一 URL。
+- 首次调用：生成随机不可枚举 `preview_slug`（≥16 字符），保存 `versions.preview_slug`、`preview_enabled=true`、`preview_expires_at=now+RETENTION_PREVIEW_TTL_DAYS`（默认 7 天；`RETENTION_PREVIEW_TTL_DAYS=0` 时为 `null` 永不过期）。
+- `rotate=true`：生成新 slug，旧 `pv-*` 立即 404；`preview_enabled` 置 true 并刷新 `preview_expires_at`。
+- 同一版本在 `preview_enabled=true`、未过期且未 rotate 时幂等返回同一响应（不刷新 TTL、不产生新事件）；已过期时重新调用会刷新 `preview_expires_at` 并重新发出 `preview.updated`；禁用后重新启用（`rotate=false`）复用原 slug 并设置新到期时间。
+- 预览链接到期后访问 `pv-*`（静态路径、`/sdk.js`、`/api/apps/pv-*`）返回 **410 `preview_expired`**（`details.expired_at`、`details.hint=regenerate_preview_link_or_republish`，message 提示重新生成或重新发布）；已发布 `<slug>` 不受影响。重新调用本端点或重新发布均可恢复/续期：发布 `POST /api/projects/{project_id}/publish` 时若该版本 `preview_enabled=true` 且有 `preview_slug`，会同时刷新 `preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS` 并写 `preview.updated`/`version.updated`（`RETENTION_PREVIEW_TTL_DAYS=0` 时置 `null` 永不过期）；已禁用预览或没有预览链接的版本发布不会自动开启预览。迁移前已存在且未重新调用本端点的旧预览链接 `preview_expires_at` 为 `null`（按永不过期兼容处理）。
 - `versions.status != verified` → 409 `version_not_verified`；**不改变** `published_version_id` 或线上链接。
 - 预览分享就是复制 `preview_url`；无独立 share 实体；预览页无 `sa_owner` Cookie，可被任何拿到链接的人访问。
 - **自动生成（前端）**：预览 tab 内嵌 iframe 打开 `verified` 版本时，若该版本尚无 `preview_url`，前端会自动调用一次 `POST .../preview-link`（`rotate=false`，幂等）；失败时显示错误与「重试」按钮。API 本身不隐式创建预览链接，仍由此显式调用产生。
 
 ### `DELETE /api/projects/{project_id}/versions/{version_id}/preview-link`
 
-关闭该版本的预览（`preview_enabled=false`）；**200** `{version_id, preview_enabled:false}`；`pv-*` 立即 404；幂等；不影响已发布 `<slug>`。
+关闭该版本的预览（`preview_enabled=false`、`preview_expires_at=null`，保留 `preview_slug`）；**200** `{version_id, preview_enabled:false}`；`pv-*` 立即 404；幂等；不影响已发布 `<slug>`。
 
-> 预览 Host 行为：`GET /`（及静态路径）返回该版本 dist；`index.html` `Cache-Control: no-store`，`manifest.webmanifest` 与 `sw.js` 为 `no-cache`，`assets/*` 长缓存，其余非哈希静态资源 `public, max-age=300`（与发布 Host 相同，详见 [09-apps-runtime.md](09-apps-runtime.md) 与 [`../engineering/pwa.md`](../engineering/pwa.md)）；`/api/apps/pv-<preview_slug>/state` 使用独立命名空间（见 [09-apps-runtime.md](09-apps-runtime.md)）。
+> 预览 Host 行为：`GET /`（及静态路径）返回该版本 dist；`index.html` `Cache-Control: no-store`，`manifest.webmanifest` 与 `sw.js` 为 `no-cache`，`assets/*` 长缓存，其余非哈希静态资源 `public, max-age=300`（与发布 Host 相同，详见 [09-apps-runtime.md](09-apps-runtime.md) 与 [`../engineering/pwa.md`](../engineering/pwa.md)）；`/api/apps/pv-<preview_slug>/state` 使用独立命名空间（见 [09-apps-runtime.md](09-apps-runtime.md)）。预览链接超过 `preview_expires_at` 后上述访问返回 410 `preview_expired`（`Cache-Control: no-store`，包含 `expired_at` 与重新生成/重新发布提示）。
+
+### 版本保留与回收站（CAP-10b）
+
+- 每个项目保留最近 `RETENTION_VERSION_KEEP_COUNT`（默认 20）个 `verified` 版本，以及 `projects.published_version_id`、`projects.head_version_id`、`conversations.current_version_id`、`versions.pinned=true` 的版本；其余旧 `verified` 与超过 `RETENTION_DRAFT_TTL_DAYS`（默认 7 天；跳过 `builds(pending/running)`/活跃 Ticket）的 `draft`/`failed` 版本由周期任务 `retention_gc` 软删入回收站（`deleted_at=now`、关预览、清 `preview_expires_at`、删除 `DATA_DIR/drafts/<version_id>`），并移除其 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`）；软删后版本列表/树/详情/文件/差异默认 parent/恢复/发布/画布快照均视为不存在。
+- 回收站版本保留 `RETENTION_TRASH_DAYS`（默认 7 天）后物理删除：删除版本行并级联 `artifacts`、`builds`、`version_assets`，删除 version/preview 画布节点（`canvas_revision` +1、`canvas.updated`），释放源文件与构建产物存储；`projects.published_version_id`/`head_version_id`/`conversations.current_version_id`/`pinned` 版本永不物理删除。
+- 回收站期间可调用服务函数 `restore_deleted_version` 恢复，或用 `set_version_pinned` 置顶保护（当前无 API/UI，软件层供后续回收站界面使用）；恢复 `verified` 版本时会重建缺失的 `version` 画布节点，`preview` 节点仅在不存在、或恢复版本即项目 `head`（或 `head_version_id` 为空）时创建/改指（恢复旧的非 head 版本不改变已有 `preview` 指向），有变化时 `canvas_revision` +1、`canvas.updated` reason `version_restored`；恢复 `draft`/`failed` 版本不自动投影节点。API 列表/详情/文件/差异/恢复/发布均不返回或接受已软删版本（404 `version_not_found`）。
+- 周期任务与配置详见 [`../engineering/limits.md`](../engineering/limits.md) §10；本轮未新增版本删除或回收站 API。
 
 ## 5. 发布
 
@@ -285,12 +296,12 @@
 
 | 字段 | 类型 | 必填 | 说明 |
 |---|---|---|---|
-| `version_id` | string | 否 | 缺省取 `projects.head_version_id`；若为空则取 `latest_verified_version_id`；必须属于项目且 `verified` |
+| `version_id` | string | 否 | 缺省取 `projects.head_version_id`；若为空则取 `latest_verified_version_id`；必须属于项目、未软删且 `verified` |
 | `entry_route` | string | 否 | 默认 `/`；必须出现在该版本 `pages[].path` 中 |
 | `slug` | string | 首次发布可选/后续不可改 | 缺省时服务端生成合法 slug（如 `app-<短随机>`）；必须符合规则且未被占用；首次发布后传不同值 → 409 `slug_locked` |
 
-**行为**：校验 → 设置 `projects.published_version_id = version_id`、`published_entry_route`、`published_at=now()`、首次发布若项目 `slug` 为空则保存生成的 slug；写 `project_events`（`publish.updated`）；Host `<slug>` 立即路由到新版本 dist。**不修改版本文件/历史**。
-**200**：发布状态对象（`update_available:false` 或按最新计算）。首次发布成功事件顺序：`publish.updated`。
+**行为**：校验 → 设置 `projects.published_version_id = version_id`、`published_entry_route`、`published_at=now()`、首次发布若项目 `slug` 为空则保存生成的 slug；若该版本 `preview_enabled=true` 且有 `preview_slug`，同时刷新 `version.preview_expires_at = now + RETENTION_PREVIEW_TTL_DAYS`（并写 `preview.updated`、`version.updated`）；写 `project_events`（`publish.updated`、`project.updated`）；Host `<slug>` 立即路由到新版本 dist。**不修改版本文件/历史**。
+**200**：发布状态对象（`update_available:false` 或按最新计算）。若触发预览续期，先写 `preview.updated`、`version.updated`；发布事件顺序：`publish.updated` → `project.updated`。
 **错误**：404 `project_not_found`/`version_not_found`；409 `version_not_verified`、`entry_route_not_found`、`slug_locked`、`slug_taken`；422 `invalid_slug`、`slug_reserved`。
 
 ### `POST /api/projects/{project_id}/unpublish`

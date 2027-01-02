@@ -25,7 +25,7 @@ MAX_LOOK_AROUND_SUGGESTIONS = 4
 def build_look_around_payload(session: Session, project: Project) -> dict[str, Any]:
     latest_version = session.scalar(
         select(Version)
-        .where(Version.project_id == project.id)
+        .where(Version.project_id == project.id, Version.deleted_at.is_(None))
         .order_by(Version.number.desc())
         .limit(1)
     )

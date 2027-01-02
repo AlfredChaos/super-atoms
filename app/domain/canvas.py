@@ -208,7 +208,11 @@ def derived_edges(session: Session, project_id: uuid.UUID) -> list[dict[str, Any
     edges: list[dict[str, Any]] = []
 
     versions = list(
-        session.scalars(select(Version).where(Version.project_id == project_id)).all()
+        session.scalars(
+            select(Version).where(
+                Version.project_id == project_id, Version.deleted_at.is_(None)
+            )
+        ).all()
     )
     version_ids = {version.id for version in versions}
     for version in versions:
@@ -247,7 +251,7 @@ def derived_edges(session: Session, project_id: uuid.UUID) -> list[dict[str, Any
     usage_rows = session.execute(
         select(VersionAsset, Version)
         .join(Version, Version.id == VersionAsset.version_id)
-        .where(Version.project_id == project_id)
+        .where(Version.project_id == project_id, Version.deleted_at.is_(None))
         .order_by(VersionAsset.asset_id.asc(), Version.number.asc(), VersionAsset.path.asc())
     ).all()
     seen_usage: set[tuple[uuid.UUID, uuid.UUID]] = set()
@@ -323,13 +327,25 @@ def canvas_snapshot(session: Session, project: Project) -> dict[str, Any]:
             .order_by(CanvasGroup.z_index.asc(), CanvasGroup.created_at.asc(), CanvasGroup.id.asc())
         ).all()
     )
-    nodes = list(
+    raw_nodes = list(
         session.scalars(
             select(CanvasItem)
             .where(CanvasItem.project_id == project.id)
             .order_by(CanvasItem.z_index.asc(), CanvasItem.created_at.asc(), CanvasItem.id.asc())
         ).all()
     )
+    live_version_ids = set(
+        session.scalars(
+            select(Version.id).where(
+                Version.project_id == project.id, Version.deleted_at.is_(None)
+            )
+        ).all()
+    )
+    nodes = [
+        node
+        for node in raw_nodes
+        if node.item_type not in ("version", "preview") or node.ref_id in live_version_ids
+    ]
     return {
         "project_id": str(project.id),
         "revision": int(project.canvas_revision),
@@ -390,6 +406,88 @@ def _bump_and_emit(
             data={"revision": int(project.canvas_revision), "changed": changed},
         )
     return int(project.canvas_revision)
+
+
+def _delete_projected_nodes_locked(
+    session: Session,
+    locked: Project,
+    nodes: list[CanvasItem],
+    *,
+    reason: str,
+) -> list[str]:
+    if not nodes:
+        return []
+    node_ids = [str(node.id) for node in nodes]
+    session.execute(delete(CanvasItem).where(CanvasItem.id.in_([node.id for node in nodes])))
+    session.flush()
+    _bump_and_emit(
+        session,
+        locked,
+        {
+            "node_ids": node_ids,
+            "group_ids": [],
+            "change": "node_deleted",
+            "reason": reason,
+        },
+    )
+    return node_ids
+
+
+def remove_projected_nodes(
+    session: Session,
+    project: Project,
+    *,
+    item_types: tuple[str, ...],
+    ref_ids: set[uuid.UUID],
+    reason: str,
+) -> list[str]:
+    """Delete canvas nodes for refs removed by retention/cleanup.
+
+    Locks the ``projects`` row BEFORE touching ``canvas_items`` so the global
+    order stays ``versions -> projects -> canvas_items``; callers invoke this
+    only after their version-row writes. When nodes are removed, bumps
+    ``canvas_revision`` and emits ``canvas.updated`` in the same transaction.
+    """
+    locked = _lock_project(session, project.id)
+    if not ref_ids:
+        return []
+    nodes = list(
+        session.scalars(
+            select(CanvasItem)
+            .where(
+                CanvasItem.project_id == locked.id,
+                CanvasItem.item_type.in_(item_types),
+                CanvasItem.ref_id.in_(ref_ids),
+            )
+            .order_by(CanvasItem.id.asc())
+        ).all()
+    )
+    return _delete_projected_nodes_locked(session, locked, nodes, reason=reason)
+
+
+def remove_deleted_version_nodes(
+    session: Session,
+    project: Project,
+    *,
+    reason: str = "version_deleted",
+) -> list[str]:
+    """Remove version/preview nodes whose version is soft-deleted or gone."""
+    locked = _lock_project(session, project.id)
+    live_ids = select(Version.id).where(
+        Version.project_id == locked.id, Version.deleted_at.is_(None)
+    )
+    nodes = list(
+        session.scalars(
+            select(CanvasItem)
+            .where(
+                CanvasItem.project_id == locked.id,
+                CanvasItem.item_type.in_(("version", "preview")),
+                CanvasItem.ref_id.notin_(live_ids),
+            )
+            .order_by(CanvasItem.id.asc())
+        ).all()
+    )
+    return _delete_projected_nodes_locked(session, locked, nodes, reason=reason)
 
 
 # --------------------------------------------------------------------------- #
@@ -455,7 +553,11 @@ def _validate_ref(
         raise AppError(code, f"{item_type} not found", status_code=404)
     if item_type in ("version", "preview"):
         version = session.scalar(
-            select(Version).where(Version.id == parsed, Version.project_id == project.id)
+            select(Version).where(
+                Version.id == parsed,
+                Version.project_id == project.id,
+                Version.deleted_at.is_(None),
+            )
         )
         if version is None:
             raise AppError("version_not_found", "Version not found", status_code=404)
@@ -953,9 +1055,20 @@ def ensure_bot_nodes(
 
 
 def ensure_version_nodes(
-    session: Session, project: Project, version: Version
+    session: Session,
+    project: Project,
+    version: Version,
+    *,
+    reason: str = "version_verified",
+    update_preview: bool = True,
 ) -> list[CanvasItem]:
-    """Project a verified version node and point the single preview node to it."""
+    """Project a verified version node.
+
+    The project's single ``preview`` node is created if missing; it is moved
+    to ``version`` only when ``update_preview`` is true (verification, manual
+    edit, head restore). Restoring an older non-head version must pass false
+    so it does not hijack the preview node from the current head.
+    """
     locked = _lock_project(session, project.id)
     changed_nodes: list[str] = []
     version_node = _ensure_item(
@@ -993,7 +1106,7 @@ def ensure_version_nodes(
         )
         if preview_node is not None:
             changed_nodes.append(str(preview_node.id))
-    elif preview_node.ref_id != version.id:
+    elif update_preview and preview_node.ref_id != version.id:
         preview_node.ref_id = version.id
         preview_node.updated_at = _now()
         session.flush()
@@ -1006,7 +1119,7 @@ def ensure_version_nodes(
                 "node_ids": changed_nodes,
                 "group_ids": [],
                 "change": "auto_nodes",
-                "reason": "version_verified",
+                "reason": reason,
             },
         )
     return []

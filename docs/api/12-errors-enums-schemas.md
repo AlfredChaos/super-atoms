@@ -85,6 +85,7 @@
 | 409 | `eval_run_not_cancellable` | 对终态 Eval run 取消 |
 | 409 | `disagreement_already_resolved` | 分歧已裁决为不同值 |
 | 410 | `request_expired` | 请求已过期 |
+| 410 | `preview_expired` | 预览链接超过 `RETENTION_PREVIEW_TTL_DAYS`（默认 7 天）：`pv-*` 静态路径、`/sdk.js`、`/api/apps/pv-*` 均返回；已发布 `<slug>` 不受影响。`details={expired_at, hint:"regenerate_preview_link_or_republish"}`，`message` 提示重新生成预览链接或重新发布；重新调用 `preview-link` 续期/轮换即可恢复 |
 | 413 | `payload_too_large` / `file_too_large` / `skill_too_large` / `app_state_quota_exceeded` | 请求/文件/技能/应用状态超限 |
 | 413 | `storage_quota_exceeded` | owner/应用存储配额超限（CAP-10a）；同步请求（上传/生成、手动编辑、恢复、Nova 草稿、构建预检）返回本错误；资产任务完成时同步检查并写入 `asset_jobs.error`（`{code, message, details}`）且资产置 `failed`。`details` 含 `scope`（`owner`/`app`）、`phase`、`limit_bytes`、`used_bytes`、`requested_bytes`、`retry_hint`；中文可操作提示 |
 | `builds.error`（仅 worker 拒因，非 HTTP API 响应） | `source_limits_exceeded` | 构建前预检源码超限（文件数/单文件/总大小）；写入 `builds.error`（不调用沙箱、不消耗每日额度），不作为 API HTTP 413 错误信封返回；`details` 含 `scope=build_preflight`、`phase=source`、`field`、`limit`、`actual`（单文件超限带 `path`）、`retryable=false`；`failure_is_retryable` 视为不可原样重试 |

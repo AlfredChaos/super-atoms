@@ -22,6 +22,7 @@ from app.domain.models import (
     Policy,
     Project,
 )
+from app.domain.quotas import ensure_project_quota
 from app.domain.skills import install_builtin_skills
 from app.domain.templates import (
     AGENT_TEMPLATES,
@@ -247,6 +248,7 @@ def create_project(
     tags: list[str],
 ) -> Project:
     lock_owner(session, owner_token_hash)
+    ensure_project_quota(session, owner_token_hash)
     project_name = (name or "").strip()
     if not project_name:
         count = session.scalar(

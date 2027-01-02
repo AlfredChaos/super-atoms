@@ -28,6 +28,7 @@ from app.agent_runtime.hitl import (
 from app.agent_runtime.prompts import build_nova_instruction_prompt
 from app.agent_runtime.types import RunResult
 from app.core.db import get_session_factory, session_scope
+from app.core.errors import AppError
 from app.core.ratelimit import (
     RUN_GLOBAL_KEY,
     ConcurrencyLimiter,
@@ -955,14 +956,25 @@ def _drain_followups_and_finalize(
                     if ticket.conversation_id is not None
                     else None
                 )
-                draft = ensure_draft_version(
-                    session,
-                    ticket=ticket,
-                    project=project,
-                    conversation=conversation,
-                    message=follow_message,
-                    message_id=entry_message_id,
-                )
+                try:
+                    draft = ensure_draft_version(
+                        session,
+                        ticket=ticket,
+                        project=project,
+                        conversation=conversation,
+                        message=follow_message,
+                        message_id=entry_message_id,
+                    )
+                except AppError as exc:
+                    fail_attempt(
+                        session,
+                        ticket=ticket,
+                        assignment=assignment,
+                        message=follow_message,
+                        error_code=exc.code,
+                        error_message=exc.message,
+                    )
+                    return "failed"
                 root = draft.root
                 previous_session = runtime_meta.get("session_id")
                 run_id = str(uuid.uuid4())
@@ -1270,13 +1282,24 @@ def _run_ticket_attempt(ticket_id_str: str, assignment_id_str: str | None = None
                     if ticket.conversation_id is not None
                     else None
                 )
-                draft = ensure_draft_version(
-                    session,
-                    ticket=ticket,
-                    project=project,
-                    conversation=conversation,
-                    message=primary_message,
-                )
+                try:
+                    draft = ensure_draft_version(
+                        session,
+                        ticket=ticket,
+                        project=project,
+                        conversation=conversation,
+                        message=primary_message,
+                    )
+                except AppError as exc:
+                    fail_attempt(
+                        session,
+                        ticket=ticket,
+                        assignment=assignment,
+                        message=primary_message,
+                        error_code=exc.code,
+                        error_message=exc.message,
+                    )
+                    return "failed"
                 run_id = str(uuid.uuid4())
                 session_id = runtime_meta.get("session_id") or f"sess_{uuid.uuid4().hex[:16]}"
                 root = draft.root

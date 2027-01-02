@@ -17,6 +17,7 @@ from app.domain.events import append_event
 from app.domain.host import app_url, preview_url_for_version
 from app.domain.ids import parse_uuid
 from app.domain.models import Project, Version
+from app.domain.quotas import ensure_published_app_quota
 from app.domain.serialize import iso
 from app.domain.versions import version_summary
 
@@ -338,6 +339,7 @@ def publish_project(
 ) -> dict[str, Any]:
     """Publish a verified version; pointer change and events share one transaction."""
     project = _lock_project(session, project)
+    ensure_published_app_quota(session, project)
     version = _select_publish_version(session, project, version_id)
     route = entry_route if entry_route is not None else "/"
     if not isinstance(route, str) or not route or route not in _page_paths(version):

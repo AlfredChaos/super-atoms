@@ -336,6 +336,104 @@ def verify_failed_outcome(
     )
 
 
+_PWA_TINY_PNG_B64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
+
+
+def _pwa_verify(
+    *,
+    ok: bool = True,
+    errors: list[str] | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "ok": ok,
+        "secure_context": ok,
+        "manifest_linked": ok,
+        "manifest_ok": ok,
+        "icons_ok": ok,
+        "service_worker_registered": ok,
+        "offline_shell_ok": ok,
+        "errors": list(errors or []),
+    }
+    report.update(overrides)
+    return {
+        "console_errors": [],
+        "page_errors": [],
+        "failed_requests": [],
+        "dom": {"title": "PWA 待办", "text_excerpt": "PWA 待办 离线应用壳"},
+        "pwa": report,
+    }
+
+
+def _pwa_dist(payload: dict[str, Any]) -> dict[str, Any]:
+    from app.agent_runtime.starter import starter_files
+
+    source = starter_files("l2-pwa")
+    source.update(
+        {
+            str(key): str(value)
+            for key, value in (payload.get("files") or {}).items()
+            if isinstance(value, str)
+        }
+    )
+    dist_files: list[dict[str, str]] = [
+        {"path": path, "encoding": "utf8", "content": source.get(path, "")}
+        for path in ("index.html", "styles.css", "app.js", "manifest.webmanifest", "sw.js")
+    ]
+    from app.domain.profile import get_profile
+
+    for icon in get_profile("l2-pwa")["pwa"]["icons"]:
+        dist_files.append(
+            {"path": icon["src"], "encoding": "base64", "content": _PWA_TINY_PNG_B64}
+        )
+    return {
+        "files": dist_files,
+        "file_count": len(dist_files),
+        "total_bytes": _dist_bytes(dist_files),
+    }
+
+
+def pwa_passed_outcome(payload: dict[str, Any]) -> SandboxOutcome:
+    return SandboxOutcome(
+        status="passed",
+        build_status="passed",
+        duration_ms=12,
+        log="static build ok",
+        dist=_pwa_dist(payload),
+        verify=_pwa_verify(),
+    )
+
+
+def pwa_verify_failed_outcome(payload: dict[str, Any]) -> SandboxOutcome:
+    errors = [
+        "service worker not registered/active: service worker not ready",
+        "offline shell is empty after reload",
+    ]
+    return SandboxOutcome(
+        status="failed",
+        build_status="passed",
+        error={
+            "code": "verify_failed",
+            "message": "页面验证失败：PWA 检查未通过：" + "；".join(errors) + "。修复后重试。",
+        },
+        duration_ms=12,
+        log="static build ok",
+        dist=_pwa_dist(payload),
+        verify=_pwa_verify(
+            ok=False,
+            errors=errors,
+            secure_context=True,
+            manifest_linked=True,
+            manifest_ok=True,
+            icons_ok=True,
+            service_worker_registered=False,
+            offline_shell_ok=False,
+        ),
+    )
+
+
 class ScriptedSandbox:
     def __init__(self) -> None:
         self.requests: list[dict[str, Any]] = []
@@ -876,8 +974,9 @@ def test_repair_exhausted_fails_version_and_side_effects_are_idempotent(env) -> 
     assert version["eval_detail"]["verdict"] == "fail"
     assert version["eval_detail"]["hard_checks"]["console_errors"] == 1
     assert version["eval_detail"]["hard_checks"]["page_ok"] is False
+    assert version["eval_detail"]["hard_checks"]["build_passed"] is False
     assert version["eval_detail"]["judge"]["verdict"] == "pass"
-    assert version["eval_score"] == "8/9"
+    assert version["eval_score"] == "7/9"
 
     assert (
         _scalar(
@@ -933,7 +1032,7 @@ def test_repair_exhausted_fails_version_and_side_effects_are_idempotent(env) -> 
         "SELECT status, error->>'code' FROM builds WHERE version_id = %s ORDER BY created_at ASC",
         (version["id"],),
     )
-    assert builds == [("passed", "verify_failed")] * 3
+    assert builds == [("failed", "verify_failed")] * 3
     assert _scalar("SELECT count(*) FROM artifacts WHERE version_id = %s", (version["id"],)) == 1
 
     # Duplicate delivery / retry is idempotent: no new rows/cards/events.
@@ -1858,7 +1957,7 @@ def test_build_version_error_persistence_redaction_and_dist_limits(env) -> None:
     assert "abc.def" not in row[2] and "[redacted]" in row[2]
     assert _scalar("SELECT count(*) FROM artifacts WHERE version_id = %s", (version_id,)) == 0
 
-    # verify_failed: Build row passed + artifact saved, error recorded, verify retained.
+    # verify_failed: Build row failed + artifact saved, error recorded, verify retained.
     payload_files = starter_files()
     verified_outcome = verify_failed_outcome({"files": payload_files})
     verify_failed = vp.build_version(
@@ -1867,12 +1966,12 @@ def test_build_version_error_persistence_redaction_and_dist_limits(env) -> None:
         client=_Client(verified_outcome),
     )
     assert verify_failed.status == "failed"
-    assert verify_failed.build_status == "passed"
+    assert verify_failed.build_status == "failed"
     assert verify_failed.error["code"] == "verify_failed"
     row = _rows(
         "SELECT status, error->>'code' FROM builds WHERE id = %s", (verify_failed.build_id,)
     )[0]
-    assert row == ("passed", "verify_failed")
+    assert row == ("failed", "verify_failed")
     assert _scalar("SELECT count(*) FROM artifacts WHERE version_id = %s", (version_id,)) == 1
     detail = _scalar("SELECT eval_detail FROM versions WHERE id = %s", (version_id,))
     assert detail["_verify"]["console_errors"][0]["text"] == "Uncaught boom"
@@ -1929,7 +2028,8 @@ def test_build_version_error_persistence_redaction_and_dist_limits(env) -> None:
         payload["status"] for typ, payload, _ in _events(project_id) if typ == "build.updated"
     ]
     assert statuses[0] == "pending" and statuses[1] == "running"
-    assert "failed" in statuses and "passed" in statuses
+    assert "failed" in statuses and statuses[-1] == "failed"
+    assert "passed" not in statuses
 
 
 def test_build_version_task_entry_registered(env) -> None:
@@ -1999,6 +2099,107 @@ def test_l0_static_todo_uses_l0_starter_and_profile_end_to_end(env) -> None:
     assert any(
         check["item"].startswith("static：") for check in detail["checks"]
     )
+
+
+def test_pwa_offline_verify_failure_enters_repair_before_verified(env) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    sandbox: ScriptedSandbox = env["sandbox"]
+    runtime.nova_writer = lambda root: None
+    sandbox.script = [pwa_verify_failed_outcome, pwa_passed_outcome]
+
+    ids = _start_ticket(env, "做一个可以安装到主屏的 PWA 应用")
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "completed"
+
+    assert len(runtime.nova_calls) == 2
+    assert len(sandbox.requests) == 2
+    assert len(runtime.pip_calls) == 2
+    first_payload = sandbox.requests[0]
+    assert first_payload["profile_id"] == "l2-pwa"
+    assert "manifest.webmanifest" in first_payload["files"]
+    assert "sw.js" in first_payload["files"]
+    repair_prompt = runtime.nova_calls[1]["prompt"]
+    assert "PWA 检查未通过" in repair_prompt
+    assert "service worker" in repair_prompt or "offline shell" in repair_prompt
+
+    version = _latest_version(project_id)
+    assert version["status"] == "verified"
+    assert version["verified_at"] is not None
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "pass"
+    assert detail["hard_checks"]["all_passed"] is True
+    assert detail["hard_checks"]["verify_pwa_ok"] is True
+    assert detail["hard_checks"]["pwa_ok"] is True
+    first_pip_prompt = runtime.pip_calls[0]["prompt"]
+    assert "PWA" in first_pip_prompt and "l2-pwa" in first_pip_prompt
+
+    builds = _rows(
+        "SELECT status, error->>'code' FROM builds WHERE version_id = %s ORDER BY created_at ASC",
+        (version["id"],),
+    )
+    assert builds == [("failed", "verify_failed"), ("passed", None)]
+    pipeline = _scalar("SELECT mandate->'pipeline' FROM tickets WHERE id = %s", (ids["ticket_id"],))
+    assert pipeline["repair_round"] == 1
+    assert pipeline["phase"] == "verified"
+
+
+def test_pwa_offline_verify_failure_exhausts_repairs_without_verified(env) -> None:
+    from app.worker import tasks
+
+    project_id = env["project_id"]
+    runtime: ScriptedRuntime = env["runtime"]
+    sandbox: ScriptedSandbox = env["sandbox"]
+    runtime.nova_writer = lambda root: None
+    sandbox.default = pwa_verify_failed_outcome
+
+    ids = _start_ticket(env, "做一个可以安装到主屏的 PWA 应用")
+    out = tasks.run_ticket_attempt(None, ids["ticket_id"], ids["assignment_id"])
+    assert _out(out) == "failed"
+
+    assert len(runtime.nova_calls) == 3
+    assert len(sandbox.requests) == 3
+    assert len(runtime.pip_calls) == 3
+    assert all(payload["profile_id"] == "l2-pwa" for payload in sandbox.requests)
+
+    version = _latest_version(project_id)
+    assert version["status"] == "failed"
+    assert version["verified_at"] is None
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "fail"
+    assert detail["hard_checks"]["build_passed"] is False
+    assert detail["hard_checks"]["verify_pwa_ok"] is False
+    assert detail["hard_checks"]["pwa_ok"] is False
+    assert detail["judge"]["verdict"] == "pass"
+    failed_evidence = " ".join(
+        str(item.get("evidence")) for item in detail["checks"] if item["result"] == "fail"
+    )
+    assert "service worker" in failed_evidence or "offline shell" in failed_evidence
+    pipeline = _scalar("SELECT mandate->'pipeline' FROM tickets WHERE id = %s", (ids["ticket_id"],))
+    assert pipeline["verify"]["pwa"]["ok"] is False
+    assert pipeline["verify"]["pwa"]["service_worker_registered"] is False
+    builds = _rows(
+        "SELECT status, error->>'code' FROM builds WHERE version_id = %s ORDER BY created_at ASC",
+        (version["id"],),
+    )
+    assert builds == [("failed", "verify_failed")] * 3
+    assert (
+        _scalar(
+            "SELECT current_version_id::text FROM conversations WHERE id = %s",
+            (ids["conversation_id"],),
+        )
+        is None
+    )
+    assert (
+        _scalar("SELECT head_version_id::text FROM projects WHERE id = %s", (project_id,)) is None
+    )
+    message_row = _rows(
+        "SELECT status, error->>'code' FROM messages WHERE id = %s",
+        (ids["message_id"],),
+    )
+    assert message_row == [("failed", "verify_failed")]
 
 
 def test_l0_nova_writes_package_json_stays_l0_and_fails_chinese(env) -> None:

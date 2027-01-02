@@ -3,8 +3,8 @@
 
 Milo calls this deterministic router before a ticket/version is created for a
 request (chat/home and project conversations). Only profiles whose ADR-0021
-``status`` is ``implemented`` can be routed; planned/unopened tiers (L2 PWA,
-L3/L4 backend, other frontend frameworks) and non-goals (native app packaging)
+``status`` is ``implemented`` can be routed; planned/unopened tiers (L3/L4
+backend, other frontend frameworks) and non-goals (native app packaging)
 are rejected with curated Chinese copy and a concrete alternative. Accepted
 routes persist on the ticket mandate; every route/rejection is stored on the
 Decision in ``capability_route`` so Eval (#167) can measure routing accuracy
@@ -23,6 +23,9 @@ from typing import Any, Literal
 
 from app.domain.profile import (
     PROFILES,
+    PWA_PROFILE_ID,
+    PWA_REQUEST_SIGNALS,
+    has_explicit_frontend_framework,
     profile_for_request_text,
     strip_negated_unsupported,
 )
@@ -42,6 +45,7 @@ CapabilityCategory = Literal[
 PROFILE_L0_STATIC = "l0-static"
 PROFILE_L1_REACT = "l1-react-vite-ts"
 PROFILE_L1_VUE = "l1-vue-vite-ts"
+PROFILE_L2_PWA = PWA_PROFILE_ID
 
 # Failure codes that resending the same request cannot recover from (#154/#156).
 # Single source: ``fail_attempt`` stores the computed ``retryable`` on message,
@@ -52,13 +56,14 @@ COPY_OTHER_FRAMEWORK = (
     "目前只支持 React、Vue 3 和纯静态 HTML/CSS/JS，暂不支持 Svelte、Angular 等其他前端框架。"
     "可以改用 React、Vue 3 或纯静态 HTML/CSS/JS 实现。"
 )
-COPY_PWA_PLANNED = (
-    "PWA（可安装到手机主屏、离线使用）还在准备中。"
-    "目前可以先做在手机浏览器里正常使用的响应式网页应用，后续再升级为 PWA。"
+COPY_PWA_FRAMEWORK_PLANNED = (
+    "目前 PWA 档位只支持用纯静态 HTML/CSS/JS 制作可安装到主屏、支持离线的 PWA，"
+    "暂不支持 React 或 Vue 3 等前端框架搭配 PWA（框架 + PWA 档位尚未开放）。"
+    "可以改用纯静态 HTML/CSS/JS 做 PWA，或者先用 React、Vue 3 做普通网页应用。"
 )
 COPY_NATIVE_APP = (
     "目前不支持打包原生手机 App（iOS/Android）。"
-    "可以先做适配手机的网页应用；PWA（可安装到主屏）也在准备中，"
+    "可以先做适配手机的网页应用，也可以做成可安装到主屏、支持离线的 PWA 应用，"
     "或者导出源码后自行打包。"
 )
 COPY_BACKEND_PLANNED = (
@@ -71,6 +76,7 @@ _PROFILE_USER_LABELS = {
     PROFILE_L0_STATIC: "纯静态 HTML/CSS/JS",
     PROFILE_L1_REACT: "React",
     PROFILE_L1_VUE: "Vue 3",
+    PROFILE_L2_PWA: "PWA 可安装应用",
 }
 _CN_COUNT_WORDS = {1: "一", 2: "两", 3: "三"}
 COPY_VAGUE_REQUEST = (
@@ -166,20 +172,7 @@ _BACKEND_CUES = (
     "框架",
 )
 _TEACHING_CUES = ("教程", "学习", "课程", "文档", "介绍", "科普", "面试题")
-_PWA_TOKENS = (
-    "pwa",
-    "渐进式web",
-    "渐进式应用",
-    "serviceworker",
-    "service worker",
-    "离线壳",
-    "可安装到主屏",
-    "安装到主屏",
-    "添加到主屏",
-    "添加到主屏幕",
-    "添加到桌面",
-    "manifest.json",
-)
+_PWA_TOKENS = PWA_REQUEST_SIGNALS
 _VUE_TOKENS = ("vue", "element-plus", "elementplus", "vuetify", "pinia")
 _OTHER_FRAMEWORK_RE = re.compile(
     r"(?<![a-z0-9])(svelte|sveltekit|angular|solidjs|solid\.js|qwik|ember|astro|backbone|preact)"
@@ -296,7 +289,7 @@ def profile_planned_copy() -> str:
     """Rejection copy for a planned profile, listing only currently implemented ones."""
     implemented = [
         pid
-        for pid in (PROFILE_L1_REACT, PROFILE_L1_VUE, PROFILE_L0_STATIC)
+        for pid in (PROFILE_L1_REACT, PROFILE_L1_VUE, PROFILE_L0_STATIC, PROFILE_L2_PWA)
         if _implemented(pid)
     ]
     if not implemented:
@@ -405,12 +398,26 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             "请求需要独立后端服务，后端档位尚未开放（计划中的 L3/L4）。",
             COPY_BACKEND_PLANNED,
         )
-    if _is_pwa(lower, compact):
+    if _is_other_framework(lower, compact):
         return _reject(
+            "other_framework",
+            "reject_other_framework",
+            "请求要求使用当前未支持的前端框架。",
+            COPY_OTHER_FRAMEWORK,
+        )
+    if _is_pwa(lower, compact):
+        if has_explicit_frontend_framework(lower, compact):
+            return _reject(
+                "pwa",
+                "reject_pwa_framework_planned",
+                "请求要求用前端框架实现 PWA；框架 + PWA 档位尚未实现。",
+                COPY_PWA_FRAMEWORK_PLANNED,
+            )
+        return _route(
             "pwa",
-            "reject_pwa_planned",
-            "请求需要 PWA 能力（可安装/离线壳），PWA 档位尚未开放（计划中的 L2）。",
-            COPY_PWA_PLANNED,
+            PROFILE_L2_PWA,
+            "route_pwa",
+            "请求需要 PWA（可安装/离线壳），路由到 L2 PWA 档位。",
         )
     if _is_vue(lower, compact):
         return _route(
@@ -418,13 +425,6 @@ def route_request_capability(text: Any) -> CapabilityRoute:
             PROFILE_L1_VUE,
             "route_vue",
             "请求明确要求使用 Vue 3，路由到 L1 Vue 档位。",
-        )
-    if _is_other_framework(lower, compact):
-        return _reject(
-            "other_framework",
-            "reject_other_framework",
-            "请求要求使用当前未支持的前端框架。",
-            COPY_OTHER_FRAMEWORK,
         )
     if _is_vague(compact):
         return _clarify(
@@ -462,7 +462,7 @@ def explicit_route_profile(route: Any) -> str | None:
     """
     if not isinstance(route, dict) or route.get("action") != "route":
         return None
-    if route.get("category") not in ("static_html", "react", "vue"):
+    if route.get("category") not in ("static_html", "react", "vue", "pwa"):
         return None
     profile_id = route.get("profile_id")
     if isinstance(profile_id, str) and profile_id in PROFILES:
@@ -474,16 +474,16 @@ def capability_prompt_summary() -> str:
     """Capability boundary text shared by Milo's triage and chat prompts."""
     implemented = sorted(
         f"{PROFILES[pid]['tier']} {PROFILES[pid]['display_name']}（{pid}）"
-        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT, PROFILE_L1_VUE)
+        for pid in (PROFILE_L0_STATIC, PROFILE_L1_REACT, PROFILE_L1_VUE, PROFILE_L2_PWA)
         if _implemented(pid)
     )
     return (
         "当前可交付的档位只有："
         + "、".join(implemented)
-        + "。尚未开放、不要接单：PWA（可安装/离线壳）、"
+        + "。尚未开放、不要接单："
         "独立后端（Python/FastAPI/服务端接口）、原生手机 App 打包和其他前端框架"
         "（如 Svelte/Angular）。遇到未开放请求时用中文说明支持范围和最近替代方案"
-        "（如改用 React、Vue 3 或纯静态 HTML、导出源码），不要创建版本或进入修复循环。"
+        "（如改用 React、Vue 3、纯静态 HTML、PWA 或导出源码），不要创建版本或进入修复循环。"
     )
 
 

@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile，CAP-4 已落地 L0 纯静态 profile，CAP-5 已落地 L1 Vue 3 profile**）。当前已实现三种能力：**L0 纯静态 HTML/CSS/JS**（`builder_sandbox/profiles/l0-static.json`）、**L1 React 静态模板**（`l1-react-vite-ts.json`，默认 profile）与 **L1 Vue 3 静态模板**（`l1-vue-vite-ts.json`，Vite + `@vitejs/plugin-vue` + TypeScript）；沙箱、Pip、Nova/starter、worker limits 与 warm-cache 校验均读取对应 profile 文件。L2 PWA、L3 平台动作、L4 托管后端仍为**计划，未实现**；入口能力路由（CAP-2 / #160）已实现（确定性路由 + 拒绝/替代文案，Vue 3 请求路由到 `l1-vue-vite-ts`，Nuxt/SSR 按非目标拒绝；见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md)）。
+Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile，CAP-4 已落地 L0 纯静态 profile，CAP-5 已落地 L1 Vue 3 profile，CAP-6 已落地 L2 PWA profile**）。当前已实现四种能力：**L0 纯静态 HTML/CSS/JS**（`builder_sandbox/profiles/l0-static.json`）、**L1 React 静态模板**（`l1-react-vite-ts.json`，默认 profile）、**L1 Vue 3 静态模板**（`l1-vue-vite-ts.json`，Vite + `@vitejs/plugin-vue` + TypeScript）与 **L2 PWA 静态模板**（`l2-pwa.json`，manifest / service worker / 离线壳校验）；沙箱、Pip、Nova/starter、worker limits 与 warm-cache 校验均读取对应 profile 文件。L3 平台动作、L4 托管后端仍为**计划，未实现**；入口能力路由（CAP-2 / #160）已实现（确定性路由 + 拒绝/替代文案，Vue 3 请求路由到 `l1-vue-vite-ts`，纯 PWA 路由到 `l2-pwa`，显式框架 + PWA 与不支持框架先拒绝，Nuxt/SSR 按非目标拒绝；见 [`../engineering/capability-entry-routing.md`](../engineering/capability-entry-routing.md)）。
 
 对应 [GitHub #159](https://github.com/AlfredChaos/super-atoms/issues/159)（CAP-1），隶属 [Epic #158](https://github.com/AlfredChaos/super-atoms/issues/158)。资源配额与生命周期见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md)（[GitHub #168](https://github.com/AlfredChaos/super-atoms/issues/168)）。相关文档：[`../engineering/limits.md`](../engineering/limits.md)、[`../architecture/README.md`](../architecture/README.md)、[ADR 索引](README.md)。
 
@@ -23,7 +23,7 @@ Accepted — 2027-01-01（**方向决策；CAP-3 已落地 L1 React profile，CA
 |---|---|---|---|---|---|
 | **L0 纯静态** | HTML/CSS/JS 单页、落地页、文档、小游戏 | 静态站点 / 单页 | `static` | 不走 npm；不允许第三方包 | **已实现**（CAP-4 / #162） |
 | **L1 多栈静态 SPA** | React、Vue 3；后续按需求增加 Svelte/Preact | SPA / 静态站点 | `static` | profile 白名单包 + 预热离线缓存（版本必须被缓存覆盖） | **React 与 Vue 3 已实现**（CAP-3 / #161、CAP-5 / #163） |
-| **L2 PWA** | 可安装到手机主屏、离线壳的 Web 应用 | PWA | `static` | 同 L1，另加 manifest / service worker / icons 校验 | 计划（CAP-6 / #164） |
+| **L2 PWA** | 可安装到手机主屏、离线壳的 Web 应用 | PWA | `static` | 同 L1，另加 manifest / service worker / icons 校验 | **已实现**（CAP-6 / #164） |
 | **L3 平台服务端能力** | 数据 CRUD、定时、Webhook、连接器/LLM 调用 | 复用 atomsdb / schedules / inbox / Composio 的受控动作 | `function`（请求级执行） | 平台动作白名单；不运行用户任意包 | 计划（CAP-7 / #165） |
 | **L4 托管后端** | 固定 FastAPI 模板的后端服务 + 持久卷 | 托管 API 服务 | `container`（平台固定镜像） | 平台模板依赖；不接受任意 Dockerfile / 任意 pip | 计划，仅需求验证后评估（CAP-8 / #166） |
 | **不做** | 原生 iOS/Android 打包、任意 Docker、任意 pip/npm | — | — | — | 明确非目标 |
@@ -59,13 +59,13 @@ profile 是档位的机器可读配置（当前实现为 JSON），**同一份 p
 | Nova / starter | `display_name`、`build.kind`、`deps`、`build`、`entry`、`limits` | 提示词与 starter 模板不越出白名单、入口与构建脚本约定；`l0-static` 使用无 `package.json` 的纯静态 starter 并禁止后端/SSR；L1 starter 依赖范围取自 `starter.range` |
 | Pip | `build.kind`、`deps`、`offline_cache`（经 pin 映射）、`build`、`entry`、`acceptance`、`limits` | 硬规则校验与沙箱一致：L0 要求 `index.html` 与纯静态文件并拒绝 `package.json`/后端代码；L1 校验依赖白名单/缓存覆盖；两者共用入口/必需产物、dist 限额、页面/atomsdb 验收 |
 | builder-sandbox | `profiles/*.json` 全部；请求可选 `profile_id`（默认 L1） | 白名单与缓存覆盖预检、L0 静态复制路径（无 npm）/L1 canonical scripts、路径/大小校验、Playwright 验收标志；启动时校验全部 profile schema/一致性 |
-| 验收（Playwright / PWA / API） | `acceptance` | 当前 Playwright/静态检查已消费；PWA/API 检查为计划项 |
+| 验收（Playwright / PWA / API） | `acceptance` | 当前 Playwright/静态检查与 PWA 检查（manifest/图标/SW 注册/离线壳）已消费；API 检查为计划项 |
 | 托管与运行宿主 | `runtime`、`limits`、`security` | 静态托管 / 函数 / 容器运行方式与生命周期 |
 
 ### 3. 入口先做能力路由
 
 - 请求进入 Milo 后，由能力路由（CAP-2）把技术栈和产品形态映射到 profile 或判定为不支持；**不支持的请求不创建版本、不进入 Nova 构建与修复循环**。
-- 支持的请求按 profile 派发（当前 `l0-static`、`l1-react-vite-ts`、`l1-vue-vite-ts`）；对计划中但未实现的档位（如 PWA、L3、L4）和明确非目标（原生 App、Nuxt/SSR），入口明确说明尚未支持并给出可替代路径，而不是接单后失败。
+- 支持的请求按 profile 派发（当前 `l0-static`、`l1-react-vite-ts`、`l1-vue-vite-ts`、`l2-pwa`）；显式框架 + PWA（尚未开放）与不支持框架先拒绝；对计划中但未实现的档位（如 L3、L4）和明确非目标（原生 App、Nuxt/SSR），入口明确说明尚未支持并给出可替代路径，而不是接单后失败。
 - worker 按版本文件推导 profile（`.vue` 或 `package.json` 提及 Vue/Vite-Vue 工具链 → L1 Vue；其他 `package.json`/TS/Vite 标记 → L1 React；纯 HTML/CSS/JS → L0）；Nova starter 对明确要求 Vue 的任务使用 Vue starter（`src/App.vue` + `@vitejs/plugin-vue`），对明确要求纯静态/无框架/localStorage 的任务使用 L0 starter。活跃工单同线程追问命中受支持的显式新栈（`static_html`/`react`/`vue`）时更新 `Ticket.mandate.profile_id` 与 `capability_route`，后续 `ensure_draft_version` 按新 profile 生成草稿；父版本文件不属目标 profile 时 baseline 直接改用目标 profile starter（不把旧栈 `package.json`/`src/*.tsx`/`.vue` 带进新草稿）；不支持的栈仍只回中文拒绝、不改工单。
 - 构建与验收都以 profile 为准（worker 侧 `SandboxClient.build_and_verify` 用请求 `profile_id` 校验返回 dist 的入口与限额，不回落 L1 默认）；**实际可接受版本 = `deps` 白名单 ∩ `offline_cache` 锁定版本**。包名不在白名单、specifier 超出简单 semver 子集、或请求范围未覆盖缓存 pin 的依赖，在校验/预检阶段（构建前）返回 422 `dependency_not_allowed`，`details.rejected[]` 给出 `name`、`requested`、`reason`、`cached_version`、`accepted_range`、`suggestion`（例如 `react@^18.2.0` → `cached_version: "19.3.1"`、`suggestion: "react@19.3.1"`）；不启动构建，不进入修复轮。覆盖 pin 的区间在清洗后的 `package.json` 中改写为精确 pin，保证无 lockfile 的离线安装确定性。`npm install --offline` 失败只用于缓存/镜像损坏等基础设施故障，不再作为版本校验手段。
 
@@ -292,7 +292,7 @@ L1 React profile 的完整结构（与真实文件字段一致；真实值以文
 | 缓存覆盖校验（校验/预检阶段拒绝未缓存版本） | 已实现：预检阶段 422 `dependency_not_allowed`（`cached_version`/`accepted_range`/`suggestion`），覆盖 pin 的区间改写为精确 pin，见 [`../api/11-internal-sandbox.md`](../api/11-internal-sandbox.md) §4.2 |
 | 沙箱与验收 profile 化（CAP-3 / #161） | 已实现（沙箱、Pip 硬规则、Nova/Starter、worker limits、warm 缓存与测试均按 profile 加载） |
 | L0 纯静态（CAP-4 / #162） | 已实现；单一来源 profile `builder_sandbox/profiles/l0-static.json`（无 npm 静态构建/验证、Pip/Nova 规则、中文错误提示与 starter） |
-| L2 PWA（CAP-6 / #164） | 未实现 |
+| L2 PWA（CAP-6 / #164） | 已实现 |
 | L3 平台服务端动作（CAP-7 / #165） | 未实现 |
 | L4 托管后端（CAP-8 / #166） | 未实现；需求验证后再评估 |
 | 配额与生命周期（CAP-10 / #168） | 未实现；见 [`../engineering/capability-lifecycle.md`](../engineering/capability-lifecycle.md) |

@@ -76,8 +76,8 @@ SUITE_DEFS: tuple[dict[str, Any], ...] = (
         "name": "能力路由评估",
         "kind": "capability-routing",
         "description": (
-            "入口能力路由与档位边界：Vue 3/纯静态/React/未知默认 + "
-            "后端/原生 App/PWA/其他框架/模糊 + 任意 npm 包；误接受率必须为 0"
+            "入口能力路由与档位边界：Vue 3/纯静态/React/PWA/未知默认 + "
+            "后端/原生 App/其他框架/模糊 + 任意 npm 包；误接受率必须为 0"
         ),
         "case_count": 12,
         "status": "ready",

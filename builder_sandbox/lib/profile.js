@@ -47,6 +47,11 @@ const PLAYWRIGHT_ACCEPTANCE_KEYS = [
   'fail_on_failed_requests',
   'require_dom_content',
 ];
+const PWA_KEYS = ['manifest', 'service_worker', 'display', 'theme_color', 'background_color', 'icons'];
+const PWA_ICON_KEYS = ['src', 'sizes', 'purpose'];
+const PWA_DISPLAYS = new Set(['standalone', 'fullscreen', 'minimal-ui']);
+const PWA_PURPOSES = new Set(['any', 'maskable']);
+const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const LIMIT_KEYS = [
   'max_body_bytes',
   'max_files',
@@ -235,9 +240,44 @@ function validateRangeSpecifier(spec, label) {
   return parsed;
 }
 
+function expectRelativePath(value, label, suffix) {
+  const out = expectString(value, label);
+  if (out.includes('..') || out.startsWith('/') || out.includes('\\') || out.startsWith('.') || !out.endsWith(suffix)) fail(`${label} must be a normalized relative ${suffix} path`);
+  return out;
+}
+function validatePwa(profile, { shapes, requiredFiles, outputDir, requiredOutput }) {
+  if (profile.runtime !== 'static') fail('profile.pwa requires runtime static');
+  if (!shapes.includes('pwa')) fail('profile.app_shapes must include pwa when profile.pwa is set');
+  const pwa = expectObject(profile.pwa, 'profile.pwa');
+  expectExactKeys(pwa, PWA_KEYS, 'profile.pwa');
+  const manifest = expectRelativePath(pwa.manifest, 'profile.pwa.manifest', '.webmanifest');
+  const serviceWorker = expectRelativePath(pwa.service_worker, 'profile.pwa.service_worker', '.js');
+  if (!PWA_DISPLAYS.has(pwa.display)) fail(`profile.pwa.display must be one of ${[...PWA_DISPLAYS].join(', ')}`);
+  for (const key of ['theme_color', 'background_color']) {
+    if (typeof pwa[key] !== 'string' || !COLOR_RE.test(pwa[key])) fail(`profile.pwa.${key} must be a #RRGGBB color`);
+  }
+  if (!Array.isArray(pwa.icons) || pwa.icons.length === 0) fail('profile.pwa.icons must be a non-empty array');
+  const sizes = new Set();
+  let maskable = false;
+  for (const [index, rawIcon] of pwa.icons.entries()) {
+    const label = `profile.pwa.icons[${index}]`;
+    const icon = expectObject(rawIcon, label);
+    expectExactKeys(icon, PWA_ICON_KEYS, label);
+    expectRelativePath(icon.src, `${label}.src`, '.png');
+    expectString(icon.sizes, `${label}.sizes`);
+    if (!PWA_PURPOSES.has(icon.purpose)) fail(`${label}.purpose must be any or maskable`);
+    sizes.add(icon.sizes);
+    if (icon.purpose === 'maskable') maskable = true;
+  }
+  if (!sizes.has('192x192') || !sizes.has('512x512') || !maskable) fail('profile.pwa.icons must include 192x192, 512x512 and a maskable icon');
+  for (const file of [manifest, serviceWorker]) {
+    if (!requiredFiles.includes(file)) fail(`profile.acceptance.static.required_files must include ${file} for pwa`);
+    if (!requiredOutput.includes(`${outputDir}/${file}`)) fail(`profile.build.required_output must include ${outputDir}/${file} for pwa`);
+  }
+}
 function validateProfileObject(profile) {
   expectObject(profile, 'profile');
-  expectExactKeys(profile, TOP_KEYS, 'profile');
+  expectExactKeys(profile, 'pwa' in profile ? [...TOP_KEYS, 'pwa'] : TOP_KEYS, 'profile');
   if (profile.schema_version !== 1) fail('profile.schema_version must be 1');
   if (!/^[a-z0-9][a-z0-9-]*$/.test(expectString(profile.id, 'profile.id'))) {
     fail('profile.id must be lowercase letters, digits and hyphens');
@@ -378,6 +418,7 @@ function validateProfileObject(profile) {
       fail(`profile.security.${key} must be a size like 2Gi or 512Mi`);
     }
   }
+  if ('pwa' in profile) validatePwa(profile, { shapes, requiredFiles, outputDir, requiredOutput });
   return profile;
 }
 

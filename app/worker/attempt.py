@@ -673,6 +673,14 @@ def _handle_nova_outcome(
     )
 
 
+def _verify_failed_outcome(outcome: Any) -> bool:
+    build = getattr(outcome, "build", None)
+    error = getattr(build, "error", None) if build is not None else None
+    return getattr(outcome, "error_code", None) == "verify_failed" or (
+        isinstance(error, dict) and error.get("code") == "verify_failed"
+    )
+
+
 def _run_generation_pipeline(
     runtime: Any,
     *,
@@ -732,6 +740,21 @@ def _run_generation_pipeline(
             )
             return "stopped" if action == "stopped" else "failed"
 
+        if outcome.verdict == "pass" and _verify_failed_outcome(outcome):
+            # Defensive: a verify_failed build must never reach finalize_verified,
+            # even if a caller supplied a pass judge assessment.
+            outcome.verdict = "fail"
+            assessment = dict(outcome.assessment)
+            assessment["verdict"] = "fail"
+            failures = list(assessment.get("failures") or [])
+            if not failures:
+                failures.append("页面验证失败（verify_failed），需要修复后再验收")
+            assessment["failures"] = failures
+            outcome.assessment = assessment
+            if not outcome.error_code:
+                outcome.error_code = "verify_failed"
+            if not outcome.error_message:
+                outcome.error_message = "页面验证失败，需要修复"
         if outcome.verdict == "pass":
             action = finalize_verified(
                 ticket_id=ticket_id,

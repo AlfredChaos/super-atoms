@@ -19,6 +19,7 @@ from test_pipeline_s1_05 import (
     ScriptedSandbox,
     failed_build_outcome,
     passed_outcome,
+    verify_failed_outcome,
 )
 
 from app.agent_runtime.prompts import PipCheck, PipVerdict
@@ -707,6 +708,36 @@ def test_manual_edit_pipeline_build_failure_marks_failed_without_pointer_change(
     assert "draft" in statuses and "failed" in statuses
 
 
+def test_manual_edit_pipeline_verify_failed_never_verified(pipeline_env) -> None:
+    from app.worker import tasks
+
+    pipeline_env["sandbox"].default = verify_failed_outcome
+    new_id = _create_edit(pipeline_env)
+    out = tasks.build_version(None, new_id)
+    assert out == f"build_version:{new_id}:manual_edit:failed"
+
+    version = _version_row(pipeline_env["db_url"], new_id)
+    assert version["status"] == "failed"
+    assert version["verified_at"] is None
+    detail = version["eval_detail"]
+    assert detail["verdict"] == "fail"
+    assert detail["judge"]["verdict"] == "pass"
+    assert detail["hard_checks"]["build_passed"] is False
+    assert detail["hard_checks"]["page_ok"] is False
+    assert detail["hard_checks"]["all_passed"] is False
+    assert detail["error"]["code"] == "verify_failed"
+
+    builds = query(
+        pipeline_env["db_url"],
+        "SELECT status, error->>'code' FROM builds WHERE version_id = %s",
+        (new_id,),
+    )
+    assert builds == [("failed", "verify_failed")]
+    conversation, project = _pointer_state(pipeline_env)
+    assert conversation == (pipeline_env["source_id"], "main")
+    assert project == (pipeline_env["source_id"], pipeline_env["source_id"])
+
+
 def test_manual_edit_pipeline_judge_failure_marks_failed(pipeline_env) -> None:
     from app.worker import tasks
 
@@ -943,6 +974,37 @@ def test_manual_edit_of_failed_l1_parent_is_not_downgraded_to_l0(
     requests = failed_parent_env["sandbox"].requests
     assert len(requests) == 1
     assert requests[0]["profile_id"] == "l1-react-vite-ts"
+
+
+def test_profile_id_for_version_tree_ignores_stray_manifest_or_sw_on_l0_l1(
+    failed_parent_env,
+) -> None:
+    from app.agent_runtime.starter import starter_files as make_starter
+
+    l0_files = {
+        **make_starter("l0-static"),
+        "manifest.webmanifest": "{}",
+        "sw.js": "// noop\n",
+    }
+    l0_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=l0_files, status="verified"
+    )
+    assert _profile_for_version_tree(l0_source["source_id"]) == "l0-static"
+
+    l1_files = {
+        **valid_files(),
+        "public/sw.js": "self.addEventListener('fetch', () => {})",
+        "public/manifest.webmanifest": "{}",
+    }
+    l1_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=l1_files, status="verified"
+    )
+    assert _profile_for_version_tree(l1_source["source_id"]) == "l1-react-vite-ts"
+
+    pwa_source = failed_parent_env["make_source"](
+        pipeline_profile_id=None, files=make_starter("l2-pwa"), status="verified"
+    )
+    assert _profile_for_version_tree(pwa_source["source_id"]) == "l2-pwa"
 
 
 def test_unverified_parent_without_ticket_keeps_l1_default(failed_parent_env) -> None:

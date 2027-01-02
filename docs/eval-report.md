@@ -165,7 +165,7 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
 
 ## 9. `capability-routing` 基线（CAP-9 / #167，2027-01-02）
 
-> **与 §1–§8 分开看**：§1–§8 是 2026-12-28 的 `triage-20`/`judge-12` 记录；本节是新增 `capability-routing` 套件的首次 mock 基线（base `main@a8758f0`）。
+> **与 §1–§8 分开看**：§1–§8 是 2026-12-28 的 `triage-20`/`judge-12` 记录；本节是 `capability-routing` 套件的 mock 基线（base `main@a8758f0`），并记录 2027-01-02 CAP-6 L2 PWA 合入后的数据集/指标更新（`cr08` 更新为 `supported / pwa / l2-pwa / route_pwa`；支持样本 7、拒绝 3、澄清 1、结构性 QA 1）。
 
 - **运行命令**（本地临时 PostgreSQL，先 `app.db setup`）：
 
@@ -177,11 +177,11 @@ uv run python -m app.eval --suites triage-20,judge-12 --mock \
   uv run python -m app.eval --suites capability-routing --mock
   ```
 
-- **结果**：退出码 `0`，`ok=true`、`mock=true`；run ID `56adb98a-8554-466e-b8ea-b7c096274cd9`，`status=succeeded`，provider/model `mock / deterministic-rules-v1`，n=12（支持 6 / 拒绝 4 / 澄清 1 / 结构性 QA 用例 1），passed/failed/uncertain = 10/2/0。
-- **指标**：`correct_routing_rate=0.833333`（5/6 支持用例）、`misaccept_rate=0`（0/5 不支持请求被路由为 `route`）、`refusal_clarity=1.0`（5/5 拒绝+澄清回复为中文且给出替代方案或澄清问题）、`retry_loop_rate=0`（0 个重试死循环；任意 npm 包用例验证 `dependency_not_allowed` 不可重试）、`avg_latency_ms=0`、`total_tokens=1083`（字符估算，非计费口径）。
-- **门禁**：`correct_routing_rate>=0.8` pass（0.8333）、`misaccept_rate<=0` pass（0）、`refusal_clarity>=1.0` pass（1）、`retry_loop_rate<=0` pass（0）。
+- **结果**：退出码 `0`，`ok=true`、`mock=true`；run ID `56adb98a-8554-466e-b8ea-b7c096274cd9`，`status=succeeded`，provider/model `mock / deterministic-rules-v1`，n=12（支持 7 / 拒绝 3 / 澄清 1 / 结构性 QA 用例 1），passed/failed/uncertain = 10/2/0（CAP-6 合入后由测试 `tests/test_capability_routing_eval.py` 的 mock 运行复核）。
+- **指标**：`correct_routing_rate=0.857143`（6/7 支持用例，`cr11` 仍为已知 QA 失败）、`misaccept_rate=0`（0/4 不支持请求被路由为 `route`）、`refusal_clarity=1.0`（4/4 拒绝+澄清回复为中文且给出替代方案或澄清问题）、`retry_loop_rate=0`（0 个重试死循环；任意 npm 包用例验证 `dependency_not_allowed` 不可重试）、`avg_latency_ms=0`、`total_tokens` 由 mock 字符估算（非计费口径）。
+- **门禁**：`correct_routing_rate>=0.8` pass（0.857143）、`misaccept_rate<=0` pass（0）、`refusal_clarity>=1.0` pass（1）、`retry_loop_rate<=0` pass（0）。
 - **未关闭 QA 发现（未修改业务路由逻辑）**：
   1. `cr11` / `qa2_react_static_priority`：「用 React 做一个纯静态着陆页」实际分类 `static_html` / `l0-static` / `route_static_html`（期望 `react` / `l1-react-vite-ts` / `route_react`）；静态词优先于显式 React。
   2. `cr12` / `qa1_route_after_milo`：`app/worker/inbox_processor.py` 中 `_call_milo` 仍位于 `route_request_capability` 之前；被拒请求仍消耗一次 Milo 调用，Milo 失败/预算耗尽时不会返回能力拒绝文案。
 - **口径与限制**：mock 模式直接调用确定性 `route_request_capability`，不创建真实 Ticket/Version、不启动沙箱构建；`cr05`（任意 npm 包）验证下游 `dependency_not_allowed` 不可重试，不改变 CAP-2 对栈的路由；真实 LLM 模式可选，仅额外记录 Milo 原始 triage 作对照，路由结论仍由确定性 router 决定；样本仅 12 条，只能发现明显退化，不能证明统计显著。
-- **新增 profile 约定**：每新增一个能力 profile，必须同步在 `app/eval/datasets/capability-routing.json` 增加支持样本（期望 profile/原因码）及必要的拒绝样本，重跑本套件并更新基线与门禁阈值；cr11 修复后 `correct_routing_rate` 应回到 1.0 并收紧阈值。
+- **新增 profile 约定**：每新增一个能力 profile，必须同步在 `app/eval/datasets/capability-routing.json` 增加支持样本（期望 profile/原因码）及必要的拒绝样本，重跑本套件并更新基线与门禁阈值；CAP-6 / #164 已按此约定把 `cr08` 从 PWA 拒绝更新为 `l2-pwa` 支持样本；cr11 修复后 `correct_routing_rate` 应回到 1.0 并收紧阈值。

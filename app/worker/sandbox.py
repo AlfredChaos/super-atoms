@@ -164,6 +164,30 @@ def normalize_error(
     return error
 
 
+def _normalize_verify_pwa(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    report: dict[str, Any] = {
+        key: bool(raw.get(key))
+        for key in (
+            "ok",
+            "secure_context",
+            "manifest_linked",
+            "manifest_ok",
+            "icons_ok",
+            "service_worker_registered",
+            "offline_shell_ok",
+        )
+    }
+    raw_errors = raw.get("errors")
+    report["errors"] = (
+        [str(item)[:500] for item in raw_errors[:20]]
+        if isinstance(raw_errors, list)
+        else []
+    )
+    return report
+
+
 def _normalize_verify(raw: Any) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
@@ -186,7 +210,7 @@ def _normalize_verify(raw: Any) -> dict[str, Any] | None:
         return out
 
     dom_raw = raw.get("dom") if isinstance(raw.get("dom"), dict) else {}
-    return {
+    normalized: dict[str, Any] = {
         "console_errors": _entries(
             "console_errors", (("type", 50), ("text", 500), ("location", 300))
         ),
@@ -205,6 +229,10 @@ def _normalize_verify(raw: Any) -> dict[str, Any] | None:
             "text_excerpt": str(dom_raw.get("text_excerpt") or "")[:500],
         },
     }
+    pwa = _normalize_verify_pwa(raw.get("pwa"))
+    if pwa is not None:
+        normalized["pwa"] = pwa
+    return normalized
 
 
 def validate_dist(

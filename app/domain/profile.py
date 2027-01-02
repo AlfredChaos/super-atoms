@@ -16,6 +16,7 @@ from typing import Any
 
 DEFAULT_PROFILE_ID = "l1-react-vite-ts"
 VUE_PROFILE_ID = "l1-vue-vite-ts"
+PWA_PROFILE_ID = "l2-pwa"
 PROFILE_ID = DEFAULT_PROFILE_ID
 PROFILES_DIR = Path(__file__).resolve().parents[2] / "builder_sandbox" / "profiles"
 PROFILE_PATH = PROFILES_DIR / f"{PROFILE_ID}.json"
@@ -59,6 +60,44 @@ _PLAYWRIGHT_ACCEPTANCE_KEYS = (
     "fail_on_failed_requests",
     "require_dom_content",
 )
+_PWA_KEYS = ("manifest", "service_worker", "display", "theme_color", "background_color", "icons")
+_PWA_ICON_KEYS = ("src", "sizes", "purpose")
+_PWA_DISPLAYS = frozenset({"standalone", "fullscreen", "minimal-ui"})
+_PWA_PURPOSES = frozenset({"any", "maskable"})
+_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+PWA_REQUEST_SIGNALS = (
+    "pwa", "渐进式web", "渐进式应用", "serviceworker", "service worker", "离线壳",
+    "可安装到主屏", "安装到主屏", "添加到主屏", "添加到主屏幕", "添加到桌面", "manifest.json",
+)
+_EXPLICIT_FRAMEWORK_TOKENS = (
+    "react",
+    "reactjs",
+    "react-dom",
+    "vue",
+    "svelte",
+    "sveltekit",
+    "angular",
+    "solidjs",
+    "solid.js",
+    "qwik",
+    "ember",
+    "astro",
+    "backbone",
+    "preact",
+)
+_MANIFEST_LINK_RE = re.compile(
+    r"""<link\b[^>]*\brel\s*=\s*["']manifest["']""", re.IGNORECASE
+)
+_SW_REGISTER_RE = re.compile(
+    r"""serviceWorker\s*\.\s*register\s*\(\s*['"]([^'"]+)['"]""", re.IGNORECASE
+)
+
+
+def has_explicit_frontend_framework(lower: str, compact: str) -> bool:
+    """Whether request text explicitly names a known frontend framework."""
+    return any(token in lower or token in compact for token in _EXPLICIT_FRAMEWORK_TOKENS)
+
+
 _LIMIT_KEYS = (
     "max_body_bytes",
     "max_files",
@@ -279,10 +318,51 @@ def _validate_range(spec: str, label: str) -> None:
         _fail(f"{label} must be a supported semver range ({parsed['reason']})")
 
 
+def _expect_relative_path(value: Any, label: str, suffix: str) -> str:
+    path = _expect_string(value, label)
+    bad = ".." in path or path.startswith("/") or "\\" in path or not path.endswith(suffix)
+    if bad or path[0] == ".":
+        _fail(f"{label} must be a normalized relative {suffix} path")
+    return path
+
+
+def _validate_pwa(profile: Mapping[str, Any]) -> None:
+    if profile["runtime"] != "static":
+        _fail("profile.pwa requires runtime static")
+    if "pwa" not in profile["app_shapes"]:
+        _fail("profile.app_shapes must include pwa when profile.pwa is set")
+    pwa = _expect_object(profile["pwa"], "profile.pwa")
+    _expect_exact_keys(pwa, _PWA_KEYS, "profile.pwa")
+    _expect_relative_path(pwa["manifest"], "profile.pwa.manifest", ".webmanifest")
+    _expect_relative_path(pwa["service_worker"], "profile.pwa.service_worker", ".js")
+    if pwa["display"] not in _PWA_DISPLAYS:
+        _fail(f"profile.pwa.display must be one of {', '.join(sorted(_PWA_DISPLAYS))}")
+    for key in ("theme_color", "background_color"):
+        if not isinstance(pwa[key], str) or not _COLOR_RE.match(pwa[key]):
+            _fail(f"profile.pwa.{key} must be a #RRGGBB color")
+    icons = pwa["icons"]
+    if not isinstance(icons, list) or not icons:
+        _fail("profile.pwa.icons must be a non-empty array")
+    sizes: set[str] = set()
+    maskable = False
+    for index, raw_icon in enumerate(icons):
+        label = f"profile.pwa.icons[{index}]"
+        icon = _expect_object(raw_icon, label)
+        _expect_exact_keys(icon, _PWA_ICON_KEYS, label)
+        _expect_relative_path(icon["src"], f"{label}.src", ".png")
+        sizes.add(_expect_string(icon["sizes"], f"{label}.sizes"))
+        if icon["purpose"] not in _PWA_PURPOSES:
+            _fail(f"{label}.purpose must be any or maskable")
+        maskable = maskable or icon["purpose"] == "maskable"
+    if "192x192" not in sizes or "512x512" not in sizes or not maskable:
+        _fail("profile.pwa.icons must include 192x192, 512x512 and a maskable icon")
+
+
 def validate_profile(profile: Any) -> dict[str, Any]:
     """Validate the profile schema and internal consistency; return the dict."""
     data = _expect_object(profile, "profile")
-    _expect_exact_keys(data, _TOP_KEYS, "profile")
+    top_keys = _TOP_KEYS + (("pwa",) if "pwa" in data else ())
+    _expect_exact_keys(data, top_keys, "profile")
     if data["schema_version"] != 1 or isinstance(data["schema_version"], bool):
         _fail("profile.schema_version must be 1")
     if not _ID_RE.match(_expect_string(data["id"], "profile.id")):
@@ -298,6 +378,8 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         _fail(f"profile.app_shapes contains unknown shape: {bad_shape}")
     if data["runtime"] not in _RUNTIMES:
         _fail("profile.runtime must be static, function or container")
+    if "pwa" in data:
+        _validate_pwa(data)
     entry = _expect_string(data["entry"], "profile.entry")
     if ".." in entry or entry.startswith("/") or "\\" in entry:
         _fail("profile.entry must be a normalized relative path")
@@ -401,6 +483,12 @@ def validate_profile(profile: Any) -> dict[str, Any]:
         _fail("profile.acceptance.static.required_files must include package.json")
     if entry not in required_files:
         _fail(f"profile.acceptance.static.required_files must include {entry}")
+    if "pwa" in data:
+        for pwa_file in (data["pwa"]["manifest"], data["pwa"]["service_worker"]):
+            if pwa_file not in required_files:
+                _fail(f"profile.acceptance.static.required_files must include {pwa_file} for pwa")
+            if f"{output_dir}/{pwa_file}" not in required_output:
+                _fail(f"profile.build.required_output must include {output_dir}/{pwa_file} for pwa")
     for key in _STATIC_ACCEPTANCE_KEYS:
         if key != "required_files":
             _expect_bool(static_checks[key], f"profile.acceptance.static.{key}")
@@ -518,13 +606,65 @@ def _looks_like_vite_project_path(path: str) -> bool:
     )
 
 
+def _looks_like_pwa_tree(files: Mapping[str, Any]) -> bool:
+    """Combined PWA features; manifest/sw names alone must not imply L2 PWA."""
+    pwa = PROFILES.get(PWA_PROFILE_ID, {}).get("pwa")
+    if not isinstance(pwa, Mapping):
+        return False
+    manifest_path = str(pwa.get("manifest") or "")
+    sw_path = str(pwa.get("service_worker") or "")
+    manifest_raw = files.get(manifest_path)
+    sw_raw = files.get(sw_path)
+    index_raw = files.get("index.html")
+    if not all(
+        isinstance(value, str) and value.strip()
+        for value in (manifest_raw, sw_raw, index_raw)
+    ):
+        return False
+    try:
+        manifest = json.loads(str(manifest_raw))
+    except ValueError:
+        return False
+    if not isinstance(manifest, Mapping):
+        return False
+    if any(
+        not str(manifest.get(field) or "").strip()
+        for field in ("name", "short_name", "start_url")
+    ):
+        return False
+    icons = manifest.get("icons")
+    if not isinstance(icons, list) or not icons:
+        return False
+    if not _MANIFEST_LINK_RE.search(str(index_raw)):
+        return False
+    sw_name = PurePosixPath(sw_path).name
+    registered = False
+    for path, content in files.items():
+        if not isinstance(path, str) or not isinstance(content, str):
+            continue
+        if not path.lower().endswith((".js", ".mjs", ".html", ".htm")):
+            continue
+        for match in _SW_REGISTER_RE.finditer(content):
+            target = match.group(1).strip().lstrip("/").removeprefix("./")
+            if PurePosixPath(target).name == sw_name:
+                registered = True
+                break
+        if registered:
+            break
+    if not registered:
+        return False
+    return "caches." in str(sw_raw)
+
+
 def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
     """Pick the profile for a version from its file tree.
 
     ``.vue`` files or a ``package.json`` naming Vue/Vite-Vue tooling mean L1
-    Vue; other package.json or TS/JSX/Vite/tsconfig files mean L1 React; pure
-    HTML/CSS/JS (no package.json or build markers) means L0 static. Empty maps
-    keep the L1 default so legacy missing-manifest errors stay unchanged.
+    Vue; other package.json or TS/JSX/Vite/tsconfig files mean L1 React; a pure
+    static tree with combined PWA features (valid manifest + linked manifest +
+    registered service worker with cache shell) means L2 PWA; other pure
+    HTML/CSS/JS means L0 static. Empty maps keep the L1 default so legacy
+    missing-manifest errors stay unchanged.
 
     Only for trees that already passed verification under some profile (a parent
     version) or whose profile is known by construction (starter files). The worker
@@ -541,6 +681,8 @@ def profile_for_files(files: Mapping[str, Any] | None) -> dict[str, Any]:
         return get_profile(VUE_PROFILE_ID)
     if any(_looks_like_vite_project_path(path) for path in paths):
         return get_profile("l1-react-vite-ts")
+    if _looks_like_pwa_tree(files or {}):
+        return get_profile(PWA_PROFILE_ID)
     return get_profile("l0-static")
 
 
@@ -577,9 +719,29 @@ _L1_REQUEST_HINTS = (
 
 
 # Negated unsupported mentions (e.g. "不需要后端" / "不要用 Vue" / "无需 SSR"
-# / "do not use Vue" / "without Vue") must not trip rejection signals or
-# starter selection. Shared with entry capability routing so both consumers
-# agree on quoted/negated wording.
+# / "do not use Vue" / "without Vue" / "不要用 React 和 Vue" / "不用 Svelte
+# 和 Angular") must not trip rejection signals or starter selection. Shared
+# with entry capability routing so both consumers agree on quoted/negated
+# wording. A single negation can govern a coordinated list of stacks (separated
+# by Chinese/English conjunctions or list punctuation such as 、), but commas
+# separate clauses (e.g. a comma after the negated stack) and must not be consumed.
+_NEGATED_STACK_TOKEN = (
+    r"(?<![a-z])(?:"
+    r"vue(?:\.?js)?\d*|nuxt\d*|ssr|pwa|"
+    r"react[\s-]*native|react(?:\.?js|[- ]?dom)?\d*|"
+    r"svelte(?:kit)?\d*|angular\d*|solid(?:\.?js)?\d*|"
+    r"qwik\d*|ember\d*|astro\d*|backbone\d*|preact\d*|"
+    r"python|fastapi|flask|django|node(?:\.?js)?|express|koa|"
+    r"后端(?:服务)?|服务端(?:接口)?|backend|"
+    r"原生(?:app|应用)?|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店"
+    r")(?![a-z])"
+)
+_NEGATED_STACK_REPEAT = (
+    r"(?:\s*(?:以及|或者|和|与|及|或|、|/|&|\+|"
+    r"(?<![a-z])(?:and|or)(?![a-z]))\s*"
+    + _NEGATED_STACK_TOKEN
+    + r")*"
+)
 _NEGATED_UNSUPPORTED_RE = re.compile(
     r"(?:不需要|不想要|不想做|不想用|不想|不打算|不必|不用|不带|无需|无须|"
     r"没有|不含|不要|不做|去掉|别用|别再|禁止|不能使用|不能|不可|不得|"
@@ -588,9 +750,8 @@ _NEGATED_UNSUPPORTED_RE = re.compile(
     r"can['\u2019]t|won['\u2019]t|never|avoid|not|without|no)(?![a-z])"
     r")"
     r"\s*(?:(?:用|使用|带|做|要|加|引入|写|开发|搭建|use|using|include)\s*)?"
-    r"(?:vue(?:\.?js)?\d*|nuxt|ssr|pwa|python|fastapi|flask|django|node(?:\.?js)?|"
-    r"express|koa|后端(?:服务)?|服务端(?:接口)?|backend|原生(?:app|应用)?|"
-    r"react[\s-]*native|flutter|android|ios|安卓|手机[\s]*app|上架|应用商店)",
+    + _NEGATED_STACK_TOKEN
+    + _NEGATED_STACK_REPEAT,
     re.IGNORECASE,
 )
 
@@ -612,6 +773,10 @@ def profile_for_request_text(text: Any) -> dict[str, Any]:
     if isinstance(text, str) and text.strip():
         lowered = strip_negated_unsupported(text.strip().lower())
         compact = re.sub(r"\s+", "", lowered)
+        if any(
+            signal in lowered or signal in compact for signal in PWA_REQUEST_SIGNALS
+        ) and not has_explicit_frontend_framework(lowered, compact):
+            return get_profile(PWA_PROFILE_ID)
         if "vue" in lowered or "vue" in compact:
             return get_profile(VUE_PROFILE_ID)
         for signal in _STATIC_REQUEST_SIGNALS:

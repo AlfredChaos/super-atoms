@@ -15,7 +15,7 @@ from app.domain.capability import (
     COPY_BACKEND_PLANNED,
     COPY_NATIVE_APP,
     COPY_OTHER_FRAMEWORK,
-    COPY_PWA_PLANNED,
+    COPY_PWA_FRAMEWORK_PLANNED,
     COPY_VAGUE_REQUEST,
     failure_is_retryable,
     route_request_capability,
@@ -221,10 +221,38 @@ def _ensure_draft_snapshot(
         ),
         (
             "做一个可以安装到主屏的 PWA 应用",
+            "route",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个可安装到主屏、支持离线的 PWA",
+            "route",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用 React 做一个可安装到主屏的 PWA 应用",
             "reject",
             "pwa",
             None,
-            "reject_pwa_planned",
+            "reject_pwa_framework_planned",
+        ),
+        (
+            "用 Vue 3 做一个 PWA",
+            "reject",
+            "pwa",
+            None,
+            "reject_pwa_framework_planned",
+        ),
+        (
+            "用 Svelte 做一个 PWA",
+            "reject",
+            "other_framework",
+            None,
+            "reject_other_framework",
         ),
         ("用 Svelte 做一个页面", "reject", "other_framework", None, "reject_other_framework"),
         ("用 Nuxt 3 做一个官网", "reject", "backend", None, "reject_backend_planned"),
@@ -294,6 +322,146 @@ def test_negated_backend_mentions_do_not_reject(
 
 
 @pytest.mark.parametrize(
+    ("text", "category", "profile_id", "reason_code"),
+    [
+        (
+            "用 Vue 3 做一个看板，不要用 Angular",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，不要用 Svelte",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，不用 Svelte 和 Angular",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "用 Vue 3 做一个页面，do not use React or Svelte",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "不用 React，Vue 3 就行",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "不要用 React，Vue 3 做一个页面",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "no React, Vue is fine",
+            "vue",
+            "l1-vue-vite-ts",
+            "route_vue",
+        ),
+        (
+            "做一个 PWA，不要用 React",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不用 React",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不要用 React、Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，不用 Svelte 和 Angular",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "做一个 PWA，do not use React and Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不要用 React 和 Vue",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用纯静态 HTML/CSS/JS 做一个 PWA，不用 Svelte、Angular",
+            "pwa",
+            "l2-pwa",
+            "route_pwa",
+        ),
+        (
+            "用 React 做一个页面，不要用 Vue",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "用 React 做一个页面，不要用 Svelte 和 Angular",
+            "react",
+            "l1-react-vite-ts",
+            "route_react",
+        ),
+        (
+            "做一个项目管理看板，不要用 Vue 和 Angular",
+            "unknown",
+            "l1-react-vite-ts",
+            "route_unknown_default",
+        ),
+    ],
+)
+def test_negated_framework_mentions_keep_supported_route(
+    text: str,
+    category: str,
+    profile_id: str,
+    reason_code: str,
+) -> None:
+    from app.domain.profile import profile_for_request_text
+
+    route = route_request_capability(text)
+    assert route.action == "route", text
+    assert route.category == category, text
+    assert route.profile_id == profile_id, text
+    assert route.reason_code == reason_code, text
+    assert profile_for_request_text(text)["id"] == profile_id, text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "不要用 Vue，Svelte 就行",
+        "不要用 React，Svelte 做一个页面",
+        "do not use React, Svelte works",
+    ],
+)
+def test_comma_after_negation_does_not_swallow_following_framework(text: str) -> None:
+    route = route_request_capability(text)
+    assert route.action == "reject", text
+    assert route.category == "other_framework", text
+    assert route.profile_id is None, text
+    assert route.reason_code == "reject_other_framework", text
+    assert route.reply == COPY_OTHER_FRAMEWORK, text
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "用 Vue 3 做一个任务清单，不要 SSR",
@@ -344,7 +512,6 @@ def test_vue_request_routes_without_rejection_copy() -> None:
 def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
     samples = [
         "用 Python FastAPI 做一个记账服务",
-        "做一个可以安装到主屏的 PWA",
         "帮我做一个手机 App",
         "用 Svelte 做一个页面",
         "帮我做个东西",
@@ -352,7 +519,6 @@ def test_user_copy_is_chinese_without_raw_codes_or_english_stack() -> None:
     routes = [route_request_capability(text) for text in samples]
     assert {route.reason_code for route in routes} == {
         "reject_backend_planned",
-        "reject_pwa_planned",
         "reject_native_app",
         "reject_other_framework",
         "clarify_vague_request",
@@ -543,14 +709,28 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
         ),
         ("帮我做一个手机 App", "native_app", "reject_native_app", COPY_NATIVE_APP, "home"),
         (
-            "做一个可以安装到主屏的 PWA 应用",
-            "pwa",
-            "reject_pwa_planned",
-            COPY_PWA_PLANNED,
+            "用 Svelte 做一个页面",
+            "other_framework",
+            "reject_other_framework",
+            COPY_OTHER_FRAMEWORK,
             "chat",
         ),
         (
-            "用 Svelte 做一个页面",
+            "用 React 做一个可安装到主屏的 PWA 应用",
+            "pwa",
+            "reject_pwa_framework_planned",
+            COPY_PWA_FRAMEWORK_PLANNED,
+            "chat",
+        ),
+        (
+            "用 Vue 3 做一个 PWA",
+            "pwa",
+            "reject_pwa_framework_planned",
+            COPY_PWA_FRAMEWORK_PLANNED,
+            "chat",
+        ),
+        (
+            "用 Svelte 做一个 PWA",
             "other_framework",
             "reject_other_framework",
             COPY_OTHER_FRAMEWORK,
@@ -657,6 +837,13 @@ def test_unsupported_requests_are_rejected_before_ticket_or_version(cap2_env) ->
             "route_static_html",
             False,
         ),
+        (
+            "做一个可以安装到主屏的 PWA 应用",
+            "l2-pwa",
+            "pwa",
+            "route_pwa",
+            False,
+        ),
     ],
 )
 def test_supported_requests_route_to_implemented_profile(
@@ -726,6 +913,9 @@ def test_supported_requests_route_to_implemented_profile(
         assert draft.version.entry_file == "index.html"
         assert ("package.json" in draft.version.files) is expect_package_json
         assert "index.html" in draft.version.files
+        if profile_id == "l2-pwa":
+            assert "manifest.webmanifest" in draft.version.files
+            assert "sw.js" in draft.version.files
         if profile_id == "l1-vue-vite-ts":
             assert "src/App.vue" in draft.version.files
             assert "src/App.tsx" not in draft.version.files

@@ -110,6 +110,16 @@ L0_DEFAULT_CHECKLIST: tuple[str, ...] = (
     "应用为纯静态 HTML/CSS/JS，交互与数据持久化可用（localStorage 或 /sdk.js atomsdb 均可）",
 )
 
+PWA_DEFAULT_CHECKLIST: tuple[str, ...] = (
+    "页面实现了用户任务描述的核心功能与内容",
+    "界面完整可用，标题与正文清晰且无运行时报错",
+    "应用可安装到主屏（manifest 字段与图标完整）并支持离线访问（service worker 离线壳可用）",
+)
+
+_SW_REGISTER_RE = re.compile(
+    r"""serviceWorker\s*\.\s*register\s*\(\s*['"]([^'"]+)['"]""", re.IGNORECASE
+)
+
 _L0_FORBIDDEN_EXTENSIONS = frozenset(
     {
         ".py", ".pyw", ".rb", ".php", ".go", ".rs", ".java", ".kt", ".kts", ".cs",
@@ -147,23 +157,78 @@ _L0_BACKEND_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
-def _l0_incompatible_problems(files: dict[str, str]) -> list[str]:
+def _l0_incompatible_problems(
+    files: dict[str, str], *, profile_label: str = "L0 纯静态档位"
+) -> list[str]:
     problems: list[str] = []
     for path, content in files.items():
         pure = PurePosixPath(path)
         name = pure.name.lower()
         suffix = pure.suffix.lower()
         if name in _L0_FORBIDDEN_NAMES:
-            problems.append(f"{path}：L0 纯静态档位不支持 npm 锁文件或服务端/构建配置")
+            problems.append(f"{path}：{profile_label}不支持 npm 锁文件或服务端/构建配置")
             continue
         if suffix in _L0_FORBIDDEN_EXTENSIONS:
-            problems.append(f"{path}：L0 纯静态档位只支持 HTML/CSS/JS，不支持 {suffix} 文件")
+            problems.append(f"{path}：{profile_label}只支持 HTML/CSS/JS，不支持 {suffix} 文件")
             continue
         for pattern, label in _L0_BACKEND_PATTERNS:
             if pattern.search(content):
                 problems.append(f"{path}：检测到 {label} 后端/SSR 代码")
                 break
     return problems
+
+
+def _pwa_asset_path(src: Any) -> str | None:
+    if not isinstance(src, str):
+        return None
+    value = src.strip().lstrip("/").removeprefix("./")
+    if not value or ".." in value or "\\" in value or value.startswith("."):
+        return None
+    return value
+
+
+def _pwa_problems(
+    profile: Mapping[str, Any], files: Mapping[str, str], dist_paths: set[str]
+) -> list[str]:
+    pwa = profile["pwa"]
+    raw = files.get(str(pwa["manifest"]))
+    errors: list[str] = []
+    manifest: Any = None
+    if raw is None:
+        errors.append(f"缺少 {pwa['manifest']}")
+    else:
+        try:
+            manifest = json.loads(raw)
+        except (TypeError, ValueError):
+            errors.append("manifest 不是合法 JSON")
+    if manifest is not None and not isinstance(manifest, dict):
+        errors.append("manifest 顶层必须是对象")
+        manifest = None
+    if manifest is not None:
+        for field in ("name", "short_name", "start_url"):
+            if not str(manifest.get(field) or "").strip():
+                errors.append(f"manifest 缺少 {field}")
+        icons = manifest.get("icons") if isinstance(manifest.get("icons"), list) else []
+        for icon in pwa["icons"]:
+            match = (x for x in icons if isinstance(x, dict)
+                     and _pwa_asset_path(x.get("src")) == icon["src"])
+            item = next(match, None)
+            if item is None:
+                errors.append(f"manifest.icons 缺少 {icon['src']}")
+            elif (item.get("sizes") != icon["sizes"] or item.get("type") != "image/png"
+                  or str(item.get("purpose") or "any") != icon["purpose"]):
+                errors.append(f"manifest.icons {icon['src']} 的 sizes/type/purpose 不正确")
+    registered = any(
+        _pwa_asset_path(m.group(1)) == pwa["service_worker"]
+        for path, content in files.items() if path.endswith((".js", ".html", ".mjs"))
+        for m in _SW_REGISTER_RE.finditer(content)
+    )
+    if not registered:
+        errors.append(f'源码未找到 serviceWorker.register("./{pwa["service_worker"]}") 注册')
+    for icon in pwa["icons"]:
+        if icon["src"] not in dist_paths:
+            errors.append(f'产物缺少 PWA 图标 {icon["src"]}（由构建按 profile.pwa.icons 生成）')
+    return errors
 
 
 def is_safe_relative_path(path: Any) -> bool:
@@ -368,11 +433,27 @@ def find_real_atomsdb_calls(text: str) -> list[str]:
     return [method for _, method in hits]
 
 
+def _normalize_pwa_report(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    errors_raw = raw.get("errors")
+    return {
+        "ok": raw.get("ok") is True,
+        "errors": (
+            [str(item)[:500] for item in errors_raw[:20]]
+            if isinstance(errors_raw, list)
+            else []
+        ),
+    }
+
+
 def _normalize_verify(
     verify: Any,
-) -> tuple[list[Any], list[Any], list[Any], dict[str, str] | None]:
+) -> tuple[
+    list[Any], list[Any], list[Any], dict[str, str] | None, dict[str, Any] | None
+]:
     if not isinstance(verify, dict):
-        return [], [], [], None
+        return [], [], [], None, None
     console = verify.get("console_errors")
     pages = verify.get("page_errors")
     failed = verify.get("failed_requests")
@@ -388,6 +469,7 @@ def _normalize_verify(
         list(pages) if isinstance(pages, list) else [],
         list(failed) if isinstance(failed, list) else [],
         dom,
+        _normalize_pwa_report(verify.get("pwa")),
     )
 
 
@@ -405,6 +487,10 @@ def run_hard_rules(
         file_map = {str(k): v for k, v in files.items() if isinstance(v, str)}
     profile = get_profile(profile_id) if profile_id else profile_for_files(file_map)
     static_profile = profile["build"]["kind"] == "static"
+    pwa = profile.get("pwa")
+    is_pwa_profile = isinstance(pwa, dict)
+    pwa_label = "L2 PWA 档位" if is_pwa_profile else "L0 纯静态档位"
+    short_label = "L2 PWA" if is_pwa_profile else "L0"
     entry = str(profile["entry"])
     limits = profile["limits"]
     source_limits = {
@@ -427,21 +513,41 @@ def run_hard_rules(
     for required_file in static_acceptance["required_files"]:
         if required_file not in file_map:
             if static_profile and required_file == entry:
+                if is_pwa_profile:
+                    manifest_errors.append(
+                        f"缺少根目录 {required_file}：L2 PWA 档位请在项目根目录创建 "
+                        f"{required_file}，并包含 manifest 链接与 service worker 注册。"
+                    )
+                else:
+                    manifest_errors.append(
+                        f"缺少根目录 {required_file}：请在项目根目录创建 {required_file}，"
+                        "并用相对路径引用本地 CSS/JS（如 ./styles.css、./app.js）。"
+                    )
+            elif is_pwa_profile and required_file == pwa["manifest"]:
                 manifest_errors.append(
-                    f"缺少根目录 {required_file}：请在项目根目录创建 {required_file}，"
-                    "并用相对路径引用本地 CSS/JS（如 ./styles.css、./app.js）。"
+                    f"缺少根目录 {required_file}：L2 PWA 档位需要合法的 PWA manifest"
+                )
+            elif is_pwa_profile and required_file == pwa["service_worker"]:
+                manifest_errors.append(
+                    f"缺少根目录 {required_file}：L2 PWA 档位需要用于离线壳的 service worker"
                 )
             else:
                 manifest_errors.append(f"缺少 {required_file}")
     if static_profile:
         if "package.json" in file_map:
+            if is_pwa_profile:
+                manifest_errors.append(
+                    "L2 PWA 档位不支持 package.json 或 npm 依赖；请删除 package.json，"
+                    "仅保留静态 PWA 文件（index.html、manifest.webmanifest、sw.js 与 icons/ 等）。"
+                )
+            else:
+                manifest_errors.append(
+                    "L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json，"
+                    "仅保留 index.html、CSS/JS 与静态资源（可配 localStorage 或 /sdk.js）。"
+                )
+        for problem in _l0_incompatible_problems(file_map, profile_label=pwa_label):
             manifest_errors.append(
-                "L0 纯静态档位不支持 package.json 或 npm 依赖；请删除 package.json，"
-                "仅保留 index.html、CSS/JS 与静态资源（可配 localStorage 或 /sdk.js）。"
-            )
-        for problem in _l0_incompatible_problems(file_map):
-            manifest_errors.append(
-                f"{problem}；L0 仅支持静态 HTML/CSS/JS，"
+                f"{problem}；{short_label} 仅支持静态 HTML/CSS/JS，"
                 "后端/API 或 SSR 需要更高档位，请删除服务端代码。"
             )
     else:
@@ -451,7 +557,15 @@ def run_hard_rules(
     manifest_ok = not manifest_errors
     if manifest_ok:
         if static_profile:
-            evidence.append("static：纯静态 HTML/CSS/JS 完整，无 package.json、npm 依赖或后端代码")
+            if is_pwa_profile:
+                evidence.append(
+                    "static：静态 PWA 文件完整（HTML/CSS/JS、manifest 与 sw.js），"
+                    "无 package.json、npm 依赖或后端代码"
+                )
+            else:
+                evidence.append(
+                    "static：纯静态 HTML/CSS/JS 完整，无 package.json、npm 依赖或后端代码"
+                )
         else:
             evidence.append("manifest：package.json 合法、依赖在白名单内且无危险脚本")
     else:
@@ -502,8 +616,15 @@ def run_hard_rules(
 
     # --- build / artifact -----------------------------------------
     build_status = str((build or {}).get("status") or "")
-    build_passed = build_status == "passed"
     build_error = (build or {}).get("error")
+    build_error_code = (
+        str(build_error.get("code") or "") if isinstance(build_error, dict) else ""
+    )
+    build_passed = (
+        build_status == "passed"
+        and build_error_code != "verify_failed"
+        and not (isinstance(build_error, dict) and bool(build_error))
+    )
     if not build_passed:
         detail = ""
         if isinstance(build_error, dict):
@@ -595,12 +716,14 @@ def run_hard_rules(
     else:
         failures.extend(f"dist：{item}" for item in dist_errors[:8])
 
+    pwa_errors = _pwa_problems(profile, file_map, dist_paths) if is_pwa_profile else []
+
     limits_ok = source_limits_ok and not any(
         "超出" in item or "超过" in item for item in dist_errors
     )
 
     # --- page verify ----------------------------------------------
-    console, page_errors, failed_requests, dom = _normalize_verify(verify)
+    console, page_errors, failed_requests, dom, verify_pwa = _normalize_verify(verify)
     console_errors_ok = verify is None or not (
         playwright_acceptance["fail_on_console_errors"] and console
     )
@@ -642,6 +765,27 @@ def run_hard_rules(
                 f"title={_truncate(dom_title, 80)}"
             )
 
+    verify_pwa_ok = True
+    pwa_runtime_errors: list[str] = []
+    if is_pwa_profile:
+        verify_pwa_ok = bool(verify_pwa and verify_pwa.get("ok") is True)
+        if verify_pwa is None:
+            pwa_runtime_errors.append("缺少 PWA 页面验证报告")
+        elif not verify_pwa_ok:
+            raw_pwa_errors = verify_pwa.get("errors") or []
+            pwa_runtime_errors.extend(
+                raw_pwa_errors[:8] if raw_pwa_errors else ["PWA 页面验证未通过"]
+            )
+    pwa_ok = not pwa_errors and verify_pwa_ok
+    if is_pwa_profile:
+        if pwa_ok:
+            evidence.append(
+                "pwa：manifest 字段、图标、service worker 注册、产物图标与离线壳验证通过"
+            )
+        else:
+            failures.extend(f"pwa：{item}" for item in pwa_errors[:8])
+            failures.extend(f"pwa：{item}" for item in pwa_runtime_errors[:8])
+
     # --- atomsdb ---------------------------------------------------
     index_html = file_map.get(entry, "")
     sdk_script_ok = (not static_acceptance["sdk_script_in_index"]) or bool(
@@ -659,7 +803,7 @@ def run_hard_rules(
     if sdk_script_ok and atomsdb_ok:
         if static_profile:
             evidence.append(
-                "atomsdb：L0 未强制要求 /sdk.js；"
+                f"atomsdb：{short_label} 未强制要求 /sdk.js；"
                 + (
                     "调用 "
                     + ", ".join(
@@ -686,6 +830,7 @@ def run_hard_rules(
         and page_ok
         and sdk_script_ok
         and atomsdb_ok
+        and pwa_ok
     )
     hard_checks: dict[str, Any] = {
         "manifest_ok": manifest_ok,
@@ -701,6 +846,8 @@ def run_hard_rules(
         "page_ok": page_ok,
         "sdk_script_ok": sdk_script_ok,
         "atomsdb_ok": atomsdb_ok,
+        "pwa_ok": pwa_ok,
+        "verify_pwa_ok": verify_pwa_ok,
         "all_passed": all_passed,
     }
 
@@ -712,14 +859,21 @@ def run_hard_rules(
             return ok_text
         return "；".join(errors)[:500]
 
-    manifest_item = (
-        f"static：{entry} 完整，无 package.json/npm 依赖且无后端/SSR 代码"
-        if static_profile
-        else f"manifest：package.json/{entry} 完整、依赖白名单且无危险脚本"
-    )
-    manifest_ok_text = (
-        "纯静态 HTML/CSS/JS 校验通过" if static_profile else "manifest 校验通过"
-    )
+    if static_profile and is_pwa_profile:
+        manifest_item = (
+            f"static：PWA 文件完整（{entry}、manifest 与 service worker），"
+            "无 package.json/npm 依赖且无后端/SSR 代码"
+        )
+    elif static_profile:
+        manifest_item = f"static：{entry} 完整，无 package.json/npm 依赖且无后端/SSR 代码"
+    else:
+        manifest_item = f"manifest：package.json/{entry} 完整、依赖白名单且无危险脚本"
+    if static_profile and is_pwa_profile:
+        manifest_ok_text = "PWA 静态文件校验通过"
+    elif static_profile:
+        manifest_ok_text = "纯静态 HTML/CSS/JS 校验通过"
+    else:
+        manifest_ok_text = "manifest 校验通过"
     checks = [
         {
             "item": manifest_item,
@@ -773,14 +927,14 @@ def run_hard_rules(
         },
         {
             "item": (
-                "atomsdb：可选（L0 允许 localStorage 或 /sdk.js）"
+                f"atomsdb：可选（{short_label} 允许 localStorage 或 /sdk.js）"
                 if static_profile
                 else f"atomsdb：{entry} 引入 /sdk.js 且源码真实调用 window.atomsdb"
             ),
             "result": _result(sdk_script_ok and atomsdb_ok),
             "evidence": (
                 (
-                    "L0 未强制要求 /sdk.js；可使用 localStorage 或 /sdk.js"
+                    f"{short_label} 未强制要求 /sdk.js；可使用 localStorage 或 /sdk.js"
                     if static_profile
                     else "sdk.js 已引入；调用 "
                     + ", ".join(
@@ -795,12 +949,22 @@ def run_hard_rules(
             ),
         },
     ]
+    if is_pwa_profile:
+        checks.append({
+            "item": "pwa：manifest 字段、图标、service worker 注册与离线壳验证完整",
+            "result": _result(pwa_ok),
+            "evidence": _evidence(
+                [*pwa_errors, *pwa_runtime_errors],
+                "manifest、图标、service worker 注册与离线壳验证通过",
+            ),
+        })
     return {
         "hard_checks": hard_checks,
         "checks": checks,
         "passed": all_passed,
         "failures": failures,
         "evidence": evidence,
+        "build_error": build_error if isinstance(build_error, dict) else None,
     }
 
 
@@ -815,11 +979,12 @@ def build_checklist(
             items.append(text[:500])
         if len(items) >= 5:
             break
-    defaults = (
-        L0_DEFAULT_CHECKLIST
-        if profile is not None and profile["build"]["kind"] == "static"
-        else DEFAULT_CHECKLIST
-    )
+    if profile is not None and isinstance(profile.get("pwa"), dict):
+        defaults = PWA_DEFAULT_CHECKLIST
+    elif profile is not None and profile["build"]["kind"] == "static":
+        defaults = L0_DEFAULT_CHECKLIST
+    else:
+        defaults = DEFAULT_CHECKLIST
     for default in defaults:
         if len(items) >= 3:
             break
@@ -835,6 +1000,19 @@ def combine_assessment(
     checks: list[dict[str, Any]] = [dict(item) for item in hard.get("checks", [])]
     hard_check_count = len(checks)
     evidence: list[str] = [str(item) for item in hard.get("evidence", [])]
+    hard_checks = (
+        hard.get("hard_checks") if isinstance(hard.get("hard_checks"), dict) else {}
+    )
+    hard_build_error = (
+        hard.get("build_error") if isinstance(hard.get("build_error"), dict) else {}
+    )
+    hard_failed = (
+        not hard.get("passed", False)
+        or hard_checks.get("build_passed") is False
+        or hard_checks.get("pwa_ok") is False
+        or hard_checks.get("verify_pwa_ok") is False
+        or hard_build_error.get("code") == "verify_failed"
+    )
     judge_status = str(judge.get("status") or "invalid")
     judge_verdict = str(judge.get("verdict") or "uncertain")
     degraded = judge_status in ("degraded", "unavailable", "invalid", "error")
@@ -876,8 +1054,9 @@ def combine_assessment(
         evidence.append(f"judge invalid: {_truncate(message, 300)}")
         final_verdict = "uncertain"
 
-    if not hard.get("passed", False):
-        # Hard-rule failures are authoritative and cannot be overturned by the LLM.
+    if hard_failed:
+        # Hard-rule failures (including verify_failed / PWA verification) are
+        # authoritative and cannot be overturned by the LLM.
         final_verdict = "fail"
 
     pass_count = sum(1 for item in checks if item.get("result") == "pass")
@@ -938,6 +1117,8 @@ def combine_assessment(
     }
 
     failures: list[str] = list(hard.get("failures", []))
+    if hard_failed and hard.get("passed", False):
+        failures.append("硬规则未通过：构建或 PWA 页面验证失败")
     if judge_status == "ok":
         for item in judge_checks_payload:
             if item["result"] != "pass":
@@ -996,6 +1177,10 @@ def build_repair_guidance(
             lines.append("- 页面 DOM 标题为空")
         if not str(dom.get("text_excerpt") or "").strip():
             lines.append("- 页面 DOM 正文为空")
+        pwa_report = verify.get("pwa") if isinstance(verify.get("pwa"), dict) else None
+        if pwa_report is not None and pwa_report.get("ok") is False:
+            for item in (pwa_report.get("errors") or [])[:5]:
+                lines.append(f"- pwa：{item}")
     failures = assessment.get("failures") or []
     for item in failures[:12]:
         text = str(item)
@@ -1020,8 +1205,20 @@ def derive_failure_code(
     if isinstance(build_error, dict) and build_error.get("code"):
         return str(build_error["code"])[:64]
     hard_checks = hard.get("hard_checks") or {}
-    if not hard.get("passed", False):
-        if hard_checks.get("page_ok") is False:
+    hard_build_error = hard.get("build_error") if isinstance(hard.get("build_error"), dict) else {}
+    hard_failed = (
+        not hard.get("passed", False)
+        or hard_checks.get("build_passed") is False
+        or hard_checks.get("pwa_ok") is False
+        or hard_checks.get("verify_pwa_ok") is False
+        or hard_build_error.get("code") == "verify_failed"
+    )
+    if hard_failed:
+        if (
+            hard_checks.get("page_ok") is False
+            or hard_checks.get("verify_pwa_ok") is False
+            or hard_build_error.get("code") == "verify_failed"
+        ):
             return "verify_failed"
         return "hard_rule_failed"
     if assessment.get("verdict") == "uncertain":
